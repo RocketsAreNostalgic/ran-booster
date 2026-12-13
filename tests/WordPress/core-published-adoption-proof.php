@@ -12,8 +12,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 
 // Exercise the installed picker callbacks with the adopted fixture's real provider.
 return static function ( CoreContainer $container, string $type, string $identifier, int $revision, array $repository, string $archive_root, callable $assert ): void {
@@ -21,7 +20,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 	$prospective = $container->make( ProspectiveReleaseFacade::class );
 	$managed     = $container->make( ReleaseTrackingFacade::class );
 	$registry    = $container->make( ProviderRegistry::class );
-	$listing     = $registry->require_capability( 'gh', RepositoryReleaseCandidateListing::class );
+	$listing     = $registry->require_capability( 'gh', RepositoryReleaseSupport::class );
 	$reference   = new RepositoryReference( $repository['repository'], 'plugin' === $type ? '951001' : '951002', false, null );
 	$repo_url    = 'https://api.github.com/repos/' . $repository['repository'];
 	$release_url = $repo_url . '/releases';
@@ -144,9 +143,9 @@ return static function ( CoreContainer $container, string $type, string $identif
 		try {
 			$listing->list_release_candidates( $type, $reference, 'stable' );
 			throw new RuntimeException( 'The installed provider lost the listing failure.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
+		} catch ( ProviderRequestFailed $failure ) {
 			$fact = $failure->failure;
-			if ( null === $fact || 'rate_limited' !== $fact->reason || 120 !== $fact->retry_after || null !== $fact->http_status || 'release_updater.rate_limited' !== $fact->source_code ) {
+			if ( 'rate_limited' !== $fact->reason || 120 !== $fact->retry_after || null !== $fact->http_status || 'release_updater.rate_limited' !== $fact->source_code ) {
 				throw new RuntimeException( 'The listing carrier lost its retry delay or screened updater code.' );
 			}
 			$assert_capture(
@@ -201,7 +200,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 						delete_site_transient( 'ran_booster_anonymous_cooldown_gh' );
 					} else {
 						$assert( ! isset( $data['rate_limit'], $data['rate_limited_provider'], $data['lookup_hint'] ) && false === get_site_transient( 'ran_booster_anonymous_cooldown_gh' ), 'A service failure inherited a rate-limit hint or cooldown.' );
-						$assert( array( 'provider_failure' => 'http_5xx' ) === $data, 'A service failure lost its closed failure reason.' );
+						$assert( array( 'provider_failure' => 'transport_other' ) === $data, 'A service failure lost its closed failure reason.' );
 					}
 					continue;
 				}

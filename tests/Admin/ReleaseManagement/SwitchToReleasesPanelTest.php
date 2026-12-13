@@ -422,7 +422,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertTrue( $response['successful'] );
 		self::assertSame( 'checked', $response['code'] );
 		self::assertFalse( $response['data']['can_switch'] );
-		self::assertStringStartsWith( '0 of 8 ready', $response['data']['summary_text'] );
+		self::assertStringStartsWith( '1 of 8 ready', $response['data']['summary_text'] );
 		self::assertNotNull( $tracking->kept_switch_check );
 		self::assertFalse( $tracking->kept_switch_check['is_ready'] );
 	}

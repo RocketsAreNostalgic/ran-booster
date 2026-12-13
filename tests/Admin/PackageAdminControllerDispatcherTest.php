@@ -31,7 +31,7 @@ use RAN\Dashboard;
 use RAN\Dispatcher;
 use RAN\ManagedRepository;
 use RAN\Package;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -1805,7 +1805,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	public function test_no_js_owner_lookup_with_chosen_credential_dispatches_accessible_mode_with_owner(): void {
 		$code     = ProviderCode::parse( 'gh' );
-		$provider = new class( $code ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+		$provider = new class( $code ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -2429,7 +2429,7 @@ final class EditBoundaryThemeRepository extends ThemeRepository {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class CapturingPublicLookupProvider implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+final class CapturingPublicLookupProvider implements RepositoryProvider, RepositoryBrowser {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -2476,7 +2476,7 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class FailingLookupProvider implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+final class FailingLookupProvider implements RepositoryProvider, RepositoryBrowser {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

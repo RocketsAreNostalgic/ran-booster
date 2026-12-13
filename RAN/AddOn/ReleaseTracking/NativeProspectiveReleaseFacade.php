@@ -35,14 +35,10 @@ use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
@@ -343,9 +339,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
-		$provider     = $repository_request['provider'] ?? null;
-		$capabilities = is_string( $provider ) ? $this->release_inspection_capabilities( $provider ) : null;
-		if ( ! is_string( $provider ) || null === $capabilities ) {
+		$provider = $repository_request['provider'] ?? null;
+		$releases = is_string( $provider ) ? $this->release_support( $provider ) : null;
+		if ( ! is_string( $provider ) || null === $releases ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
 		try {
@@ -362,7 +358,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return $this->candidate_reader->provider_failure_result( $provider, $failure, PackageRepositoryRequestResolver::anonymous_lookup( $repository_request ) );
 		}
 
-		return $this->run_inspect( $capabilities, $type, $decoded, $release_id, $tag, $channel, true, $connect_identifier, $initial_policy );
+		return $this->run_inspect( $releases, $type, $decoded, $release_id, $tag, $channel, true, $connect_identifier, $initial_policy );
 	}
 
 	/**
@@ -386,22 +382,21 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
-		$capabilities = $this->release_inspection_capabilities( $provider );
-		if ( null === $capabilities ) {
+		$releases = $this->release_support( $provider );
+		if ( null === $releases ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
 
-		return $this->run_inspect( $capabilities, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_picker ), $release_id, $tag, $channel );
+		return $this->run_inspect( $releases, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_picker ), $release_id, $tag, $channel );
 	}
 
 	/**
-	 * @param array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata} $capabilities
-	 * @param DecodedRepositoryRequest                                                          $target
-	 * @param 'stable'|'prerelease'                                                             $channel
-	 * @param bool                                                                              $name_other_type Whether a missing header is checked against the other package type, for the Install form.
+	 * @param DecodedRepositoryRequest $target
+	 * @param 'stable'|'prerelease'    $channel
+	 * @param bool                     $name_other_type Whether a missing header is checked against the other package type, for the Install form.
 	 */
 	private function run_inspect(
-		array $capabilities,
+		RepositoryReleaseSupport $releases,
 		string $type,
 		array $target,
 		string $release_id,
@@ -427,7 +422,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			$connect_facts = null;
 			if ( null !== $connect_identifier ) {
 				$precheck = $this->precheck_connect_target(
-					$capabilities['metadata'],
+					$releases,
 					$type,
 					$connect_identifier,
 					$descriptor,
@@ -439,7 +434,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				}
 				$connect_facts = $precheck;
 			}
-			$inspection = $capabilities['inspector']->inspect_release(
+			$inspection = $releases->inspect_release(
 				$type,
 				$reference,
 				$release_id,
@@ -449,10 +444,10 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 			if ( $release_id !== $inspection->provider_release_id
 				|| ! hash_equals( $tag, $inspection->tag ) ) {
-				throw RepositoryReleaseInspectionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			if ( ! $this->valid_package_identity( $type, $inspection->package_root, $inspection->main_file ) ) {
-				throw RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' );
+				throw RepositoryReleaseRejected::for_reason( 'package_identity_mismatch' );
 			}
 
 			$connect_data = array();
@@ -474,7 +469,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				}
 			}
 
-			$details_url = $capabilities['metadata']->release_details_url( $reference, $inspection->tag );
+			$details_url = $releases->release_details_url( $reference, $inspection->tag );
 			return ProspectiveReleaseResult::success(
 				'release_ready',
 				array(
@@ -489,15 +484,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'channel'      => $channel,
 				) + $connect_data
 			);
-		} catch ( RepositoryReleaseInspectionRejected $rejection ) {
-			$detail = RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
-				&& is_string( $rejection->detail )
-				&& in_array( $rejection->detail, self::INSPECTION_REJECTION_REASONS, true )
-					? $rejection->detail
-					: null;
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			$primary = $rejection->primary_reason();
+			if ( 'no_releases' === $primary ) {
+				return ProspectiveReleaseResult::failure( 'no_releases' );
+			}
+			$reasons = self::extract_prospective_rejection_reasons( $rejection );
+			$detail  = $reasons[0] ?? null;
 			if ( $name_other_type && 'package_header_missing' === $detail
-				&& $this->holds_other_type( $capabilities['inspector'], $type, $reference, $release_id, $tag, $channel ) ) {
-				$detail = 'package_type_mismatch';
+				&& $this->holds_other_type( $releases, $type, $reference, $release_id, $tag, $channel ) ) {
+				$detail     = 'package_type_mismatch';
+				$reasons[0] = 'package_type_mismatch';
 				BoosterLogger::log(
 					'release inspection found the other package type',
 					array(
@@ -507,15 +504,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					)
 				);
 			}
-			return ProspectiveReleaseResult::failure(
-				match ( $rejection->reason ) {
-					RepositoryReleaseInspectionRejected::NO_RELEASES => 'no_releases',
-					RepositoryReleaseInspectionRejected::INVALID_RELEASE,
-					RepositoryReleaseInspectionRejected::INCOMPATIBLE => 'release_invalid',
-					default => 'unable_to_check',
-				},
-				null === $detail ? array() : array( 'rejection_reason' => $detail )
-			);
+			$data = null === $detail ? array() : array( 'rejection_reason' => $detail );
+			if ( count( $reasons ) > 1 ) {
+				$data['rejection_reasons'] = $reasons;
+			}
+			return ProspectiveReleaseResult::failure( 'release_invalid', $data );
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
 				'release inspection failed',
@@ -535,12 +528,22 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * Runs only after a missing-header rejection, so the provider's own validator stays the one definition of each type.
 	 * A rejection that names a later header check (Update URI, version, compatibility) still means the header was found.
 	 */
-	private function holds_other_type( RepositoryReleaseInspector $inspector, string $type, RepositoryReference $reference, string $release_id, string $tag, string $channel ): bool {
+	private function holds_other_type( RepositoryReleaseSupport $releases, string $type, RepositoryReference $reference, string $release_id, string $tag, string $channel ): bool {
 		try {
-			$inspection = $inspector->inspect_release( 'theme' === $type ? 'plugin' : 'theme', $reference, $release_id, $tag, $channel );
-		} catch ( RepositoryReleaseInspectionRejected $rejection ) {
-			return RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
-				&& in_array( $rejection->detail, array( 'package_update_uri_missing', 'package_update_uri_invalid', 'release_version_mismatch', 'package_compatibility_invalid', 'package_header_ambiguous' ), true );
+			$inspection = $releases->inspect_release( 'theme' === $type ? 'plugin' : 'theme', $reference, $release_id, $tag, $channel );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			return array() !== array_intersect(
+				$rejection->reasons(),
+				array(
+					'package_update_uri_missing',
+					'package_update_uri_invalid',
+					'release_version_mismatch',
+					'package_compatibility_invalid',
+					'archive_php_requirement_incompatible',
+					'archive_wordpress_requirement_incompatible',
+					'package_header_ambiguous',
+				)
+			);
 		} catch ( Throwable ) {
 			return false;
 		}
@@ -675,7 +678,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @param 'stable'|'prerelease'    $channel
 	 */
 	private function run_install(
-		RepositoryReleaseAcquirer $acquirer,
+		RepositoryReleaseSupport $acquirer,
 		string $type,
 		array $target,
 		string $release_id,
@@ -705,12 +708,12 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$expected_fingerprint,
 				$channel
 			);
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
+		} catch ( RepositoryReleaseRejected $rejection ) {
 			$refusal = $this->refused(
 				$type,
-				match ( $rejection->reason ) {
-					RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED => 'installation_cleanup_failed',
-					RepositoryReleaseAcquisitionRejected::CHANGED => 'release_changed',
+				match ( $rejection->primary_reason() ) {
+					'cleanup_failed' => 'installation_cleanup_failed',
+					'release_changed' => 'release_changed',
 					default => 'release_invalid',
 				}
 			);
@@ -742,7 +745,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @param 'stable'|'prerelease'    $channel
 	 */
 	private function run_install_one_shot(
-		RepositoryReleaseOneShotAcquirer $acquirer,
+		RepositoryReleaseSupport $acquirer,
 		string $type,
 		array $target,
 		string $release_id,
@@ -770,8 +773,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$tag,
 				$channel
 			);
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			$refusal = $this->one_shot_acquisition_rejected( $type, $target['provider'], $repository_reference, $release_id, $tag, $channel, $rejection );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			$refusal = $this->one_shot_acquisition_rejected( $type, $acquirer, $repository_reference, $release_id, $tag, $channel, $rejection );
 			if ( null !== $expected_identifier ) {
 				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
 			}
@@ -906,44 +909,63 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 	private function one_shot_acquisition_rejected(
 		string $type,
-		string $provider,
+		RepositoryReleaseSupport $releases,
 		RepositoryReference $reference,
 		string $release_id,
 		string $tag,
 		string $channel,
-		RepositoryReleaseAcquisitionRejected $rejection
+		RepositoryReleaseRejected $rejection
 	): ProspectiveReleaseResult {
-		if ( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED === $rejection->reason ) {
+		$primary = $rejection->primary_reason();
+		if ( 'cleanup_failed' === $primary ) {
 			return $this->refused( $type, 'installation_cleanup_failed' );
 		}
-		if ( RepositoryReleaseAcquisitionRejected::CHANGED === $rejection->reason ) {
+		if ( 'release_changed' === $primary ) {
 			return $this->refused( $type, 'release_changed' );
 		}
-		if ( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE !== $rejection->reason ) {
+		if ( in_array( $primary, array( 'no_releases', 'release_invalid' ), true ) ) {
 			return $this->refused( $type, 'release_invalid' );
 		}
 
-		$carried = $rejection->failure?->reason;
-		$detail  = null;
-		if ( in_array( $carried, array( 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
-			$detail = $carried;
-		} elseif ( is_string( $rejection->detail ) && in_array( $rejection->detail, self::ONE_SHOT_REJECTION_REASONS, true ) ) {
-			$detail = $rejection->detail;
+		$reasons = self::extract_prospective_rejection_reasons( $rejection );
+		$detail  = $reasons[0] ?? null;
+
+		if ( 'package_header_missing' === $detail
+			&& $this->holds_other_type( $releases, $type, $reference, $release_id, $tag, $channel ) ) {
+			$detail     = 'package_type_mismatch';
+			$reasons[0] = 'package_type_mismatch';
 		}
 
-		if ( 'package_header_missing' === $detail ) {
-			$inspector = $this->provider_capability( $provider, RepositoryReleaseInspector::class );
-			if ( null !== $inspector && $this->holds_other_type( $inspector, $type, $reference, $release_id, $tag, $channel ) ) {
-				$detail = 'package_type_mismatch';
-			}
+		$data = null === $detail ? array() : array( 'rejection_reason' => $detail );
+		if ( count( $reasons ) > 1 ) {
+			$data['rejection_reasons'] = $reasons;
 		}
 
 		return $this->refused(
 			$type,
 			'release_invalid',
 			$detail ?? 'release_invalid',
-			null === $detail ? array() : array( 'rejection_reason' => $detail )
+			$data
 		);
+	}
+
+	/**
+	 * Map a RepositoryReleaseRejected list into ordered prospective UI rejection reasons.
+	 *
+	 * @return list<string>
+	 */
+	private static function extract_prospective_rejection_reasons( RepositoryReleaseRejected $rejection ): array {
+		$mapped = array();
+		foreach ( $rejection->reasons() as $reason ) {
+			$normalized = in_array( $reason, array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true )
+				? 'package_compatibility_invalid'
+				: $reason;
+			if ( in_array( $normalized, self::INSPECTION_REJECTION_REASONS, true ) && ! in_array( $normalized, $mapped, true ) ) {
+				$mapped[] = $normalized;
+			}
+		}
+
+		return $mapped;
 	}
 
 	private function finish_install(
@@ -1510,7 +1532,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @return array{update_uri: string, version: ?string, working_copy: bool}|ProspectiveReleaseResult
 	 */
 	private function precheck_connect_target(
-		RepositoryReleaseMetadata $metadata,
+		RepositoryReleaseSupport $metadata,
 		string $type,
 		string $connect_identifier,
 		RepositoryDescriptor $descriptor,
@@ -1773,7 +1795,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 	/** @param array{update_uri: string, version: ?string, working_copy: bool} $facts */
 	private function working_copy_update_uri_refusal( string $type, RepositoryDescriptor $descriptor, RepositoryReference $reference, array $facts ): ?ProspectiveReleaseResult {
-		$metadata = $this->provider_capability( $descriptor->provider->value, RepositoryReleaseMetadata::class );
+		$metadata = $this->release_support( $descriptor->provider->value );
 		if ( null === $metadata ) {
 			return $this->refused( $type, 'unsupported_provider' );
 		}
@@ -1782,7 +1804,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return null === $reason ? null : $this->refused( $type, 'release_invalid', $reason, array( 'rejection_reason' => $reason ) );
 	}
 
-	private static function working_copy_update_uri_reason( RepositoryReleaseMetadata $metadata, RepositoryReference $reference, string $installed_update_uri ): ?string {
+	private static function working_copy_update_uri_reason( RepositoryReleaseSupport $metadata, RepositoryReference $reference, string $installed_update_uri ): ?string {
 		$expected_uri  = rtrim( trim( $metadata->expected_update_uri( $reference ) ), '/' );
 		$installed_uri = rtrim( trim( $installed_update_uri ), '/' );
 		if ( '' === $installed_uri ) {
@@ -1847,35 +1869,26 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return ! in_array( $relationship, array( ReleaseVersion::RELATIONSHIP_NEWER, ReleaseVersion::RELATIONSHIP_SAME ), true );
 	}
 
-	private function admit_install_provider( mixed $provider ): RepositoryReleaseAcquirer|ProspectiveReleaseResult {
+	private function admit_install_provider( mixed $provider ): RepositoryReleaseSupport|ProspectiveReleaseResult {
 		return $this->paused_refusal()
-			?? ( is_string( $provider ) ? $this->provider_capability( $provider, RepositoryReleaseAcquirer::class ) : null )
+			?? ( is_string( $provider ) ? $this->release_support( $provider ) : null )
 			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
-	private function admit_one_shot_install_provider( mixed $provider ): RepositoryReleaseOneShotAcquirer|ProspectiveReleaseResult {
+	private function admit_one_shot_install_provider( mixed $provider ): RepositoryReleaseSupport|ProspectiveReleaseResult {
 		return $this->paused_refusal()
 			?? ( is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null )
 			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
-	private function release_one_shot_acquirer( string $provider ): ?RepositoryReleaseOneShotAcquirer {
+	private function release_one_shot_acquirer( string $provider ): ?RepositoryReleaseSupport {
 		return $this->candidate_reader->supports_provider_code( $provider )
-			? $this->provider_capability( $provider, RepositoryReleaseOneShotAcquirer::class )
+			? $this->release_support( $provider )
 			: null;
 	}
 
-	/** @return array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata}|null */
-	private function release_inspection_capabilities( string $provider ): ?array {
-		$inspector = $this->provider_capability( $provider, RepositoryReleaseInspector::class );
-		$metadata  = null !== $inspector ? $this->provider_capability( $provider, RepositoryReleaseMetadata::class ) : null;
-
-		return null !== $inspector && null !== $metadata
-			? array(
-				'inspector' => $inspector,
-				'metadata'  => $metadata,
-			)
-			: null;
+	private function release_support( string $provider ): ?RepositoryReleaseSupport {
+		return $this->provider_capability( $provider, RepositoryReleaseSupport::class );
 	}
 
 	/**

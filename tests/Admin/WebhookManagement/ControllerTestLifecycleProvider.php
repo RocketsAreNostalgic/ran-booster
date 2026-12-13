@@ -49,7 +49,8 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 		private readonly ?\Throwable $check_throw = null,
 		private readonly ?\Throwable $ping_throw = null,
 		private readonly ?\Throwable $delete_throw = null,
-		array $upsert_results = array()
+		array $upsert_results = array(),
+		private readonly ?ProviderWebhookPolicy $webhook_policy = null
 	) {
 		$this->upsert_results = $upsert_results;
 	}
@@ -128,7 +129,7 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	}
 
 	public function get_webhook_policy(): ProviderWebhookPolicy {
-		return new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+		return $this->webhook_policy ?? new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
 	}
 
 	public function diagnose_webhook_readiness(): ProviderDiagnosticResult {

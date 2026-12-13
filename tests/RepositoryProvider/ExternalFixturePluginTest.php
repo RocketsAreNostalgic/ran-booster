@@ -17,7 +17,6 @@ require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 	use RAN\RepositoryProvider\ArchiveRequest;
 	use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 	use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
-	use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 	use RAN\RepositoryProvider\InvalidCredentialInput;
 	use RAN\RepositoryProvider\ProviderCode;
 	use RAN\RepositoryProvider\ProviderCredentialStore;
@@ -26,7 +25,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 	use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 	use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryReference;
-	use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
+	use RAN\RepositoryProvider\RepositoryReleaseSupport;
 	use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 	use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 	use RAN\RepositoryProvider\SignedWebhookVerification;
@@ -46,7 +45,7 @@ final class ExternalFixturePluginTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_presenter_suppresses_management_presentation_for_apartial_capability_provider(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
 		$this->load_fixture_plugin();
 		list( $registry, , $path ) = $this->registry();
 
@@ -111,7 +110,7 @@ final class ExternalFixturePluginTest extends TestCase {
 	public function test_plugin_loaded_before_the_api_marker_registers_on_the_later_hook(): void {
 		$this->load_fixture_plugin();
 		self::assertFalse( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) );
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
 
 		list( $registry, , $path ) = $this->registry();
 		$this->run_registration_hook( $registry );
@@ -123,7 +122,7 @@ final class ExternalFixturePluginTest extends TestCase {
 		#[RunInSeparateProcess]
 		#[PreserveGlobalState( false )]
 	public function test_plugin_loaded_after_the_api_marker_exercises_the_complete_provider_contract(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
 		$this->load_fixture_plugin();
 		list( $registry, $secrets, $path ) = $this->registry();
 
@@ -314,7 +313,7 @@ final class ExternalFixturePluginTest extends TestCase {
 			}
 			self::assertSame( $before_normalization, $provider->get_client()->get_request_count(), 'Normalization must not contact the provider client.' );
 
-			foreach ( array( RepositoryBrowser::class, CredentialedPublicRepositoryBrowser::class, RepositoryReleaseCandidateListing::class ) as $capability ) {
+			foreach ( array( RepositoryBrowser::class, RepositoryReleaseSupport::class ) as $capability ) {
 				try {
 					$registry->require_capability( 'fixture-provider', $capability );
 					self::fail( 'The fixture must not expose unsupported optional capabilities.' );
@@ -350,8 +349,8 @@ final class ExternalFixturePluginTest extends TestCase {
 			'api_11'   => array( 11 ),
 			'api_12'   => array( 12 ),
 			'api_13'   => array( 13 ),
-			'previous' => array( 14 ),
-			'future'   => array( 16 ),
+			'previous' => array( 15 ),
+			'future'   => array( 17 ),
 		);
 	}
 
@@ -386,6 +385,10 @@ final class ExternalFixturePluginTest extends TestCase {
 			static fn ( ProviderCode $code ): AuthenticatedWebhookDeliveryEvidenceReader => new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
 				public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 					return null;
+				}
+
+				public function has_webhook_profile(): bool {
+					return false;
 				}
 			},
 			new \RAN\RepositoryProvider\ProviderRegistrationContext( static fn (): int => 52_428_800 )

@@ -1879,15 +1879,15 @@ attaching its callbacks:
 
 ```php
 if ( ! defined( 'RAN_BOOSTER_ADDON_API_VERSION' )
-	|| 17 !== RAN_BOOSTER_ADDON_API_VERSION ) {
+	|| 18 !== RAN_BOOSTER_ADDON_API_VERSION ) {
 	return;
 }
 ```
 
-Add-on API 17 publishes only the named service documented for its surviving
+Add-on API 18 publishes only the named service documented for its surviving
 ready action. Core does not deliver an add-on logging facade, generic resolver
 or container.
-Provider API 14 remains a separate contract. Provider add-ons must continue to
+Provider API 16 remains a separate contract. Provider add-ons must continue to
 perform the exact checks described in the
 [Provider extension contract](provider-extension-contract.md).
 
@@ -1910,16 +1910,16 @@ and perform no remote work in the ready callback. A late listener is not
 replayed. Core catches a failed ready listener and continues without exposing
 its exception to the administrator.
 
-Release administration is bundled in Core. Add-on API 17 does not publish a
+Release administration is bundled in Core. Add-on API 18 does not publish a
 release-tracking ready action, a prospective-release ready action, or a
 prospective-release version marker. Core's fixed release controls call its
-internal typed coordinators after resolving the selected provider's exact
-release facets. A plugin must not treat those internal coordinators as a public
-service-delivery API.
+internal typed coordinators after resolving the selected provider's
+`RepositoryReleaseSupport` capability. A plugin must not treat those internal
+coordinators as a public service-delivery API.
 
 Portability API 5 is an independently versioned adoption-only contract for a
 trusted source bridge. Its consumer checks exact Portability API 5, not Add-on
-API 17. The separate
+API 18. The separate
 [Portability API contract](portability-api.md) documents its candidate, nonce,
 review, Apply, source-ownership, recovery, and cleanup boundaries.
 
@@ -2170,10 +2170,8 @@ add_action(
 				static function ( \RAN\Admin\AdminAddOnContext $context ): void {
 					// Render escaped, add-on-owned administration markup.
 				},
-				7,
-				7,
-				7,
-				7
+				18,
+				18
 			)
 		);
 	}
@@ -2182,8 +2180,8 @@ add_action(
 
 Core invokes the registration action on `plugins_loaded` at priority 100 and
 then seals the registry. It rejects unsafe or duplicate keys, more than one tab
-from the same add-on, late registration, incompatible API bounds and requests
-for undeclared facades. Registered tabs appear after Core and provider tabs.
+from the same add-on, late registration, and incompatible Add-on API bounds.
+Registered tabs appear after Core and provider tabs.
 
 An add-on translates its visible tab label and rendered markup through its own
 text domain before it registers or renders them. Core projects that already
@@ -2192,20 +2190,21 @@ add-on copy through the `ran-booster` domain.
 
 `AdminAddOnTab` also accepts an optional trailing
 `?\RAN\Extension\ExtensionMetadata $extension = null` argument, exposed through
-`AdminAddOnTab::extension()`. Supplying `ExtensionMetadata` is optional and
-backward-compatible with existing add-on registrations; when `version` is set,
-`RAN\Troubleshooting\InstallationFacts::components()` reports it when no valid
-catalogued WordPress plugin header takes precedence. See
+`AdminAddOnTab::extension()`. Supplying `ExtensionMetadata` is optional; when
+`version` is set, `RAN\Troubleshooting\InstallationFacts::components()` reports
+it when no valid catalogued WordPress plugin header takes precedence. See
 [Shared extension metadata](provider-extension-contract.md#shared-extension-metadata-ranextensionextensionmetadata)
 for the complete `RAN\Extension\ExtensionMetadata` field and validation rules.
 
 When selected, Core creates an immutable `AdminAddOnContext` only after the
-`manage_options` check. The context supplies the tab key, canonical Booster
-URL, `site` or `network` administration scope, Core/Add-on API versions,
-and only the explicitly requested allowlisted facade. It
-does not expose the service container, repositories, credentials, secrets or
-arbitrary Core models. Core contains a renderer failure and keeps the remaining
-dashboard usable.
+scope-dependent administrator capability check (`manage_network_options` for
+`network` scope, `manage_options` for `site` scope). The context supplies the
+tab key, canonical Booster URL, `site` or `network` administration scope, the
+Add-on API version, and `AdminAddOnContext::can_manage(): bool` to report
+whether the current user holds Core's required administrator capability for
+that scope. It does not expose the service container, repositories,
+credentials, secrets or arbitrary Core models. Core contains a renderer failure
+and keeps the remaining dashboard usable.
 
 Release management and repository webhook-management placement are Core code,
 not add-on composition consumers. Bitbucket uses the provider-tab contract.

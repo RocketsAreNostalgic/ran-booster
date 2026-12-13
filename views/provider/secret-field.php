@@ -13,6 +13,7 @@
  * @var bool|null   $secret_field_show_generate
  * @var bool|null   $secret_field_disabled
  * @var bool|null   $secret_field_required
+ * @var string|null $secret_field_format
  */
 
 // If this file is called directly, abort.
@@ -26,6 +27,9 @@ $secret_add_placeholder = isset( $secret_field_add_placeholder ) && is_string( $
 $secret_show_generate   = isset( $secret_field_show_generate ) && true === $secret_field_show_generate;
 $secret_input_disabled  = isset( $secret_field_disabled ) && true === $secret_field_disabled;
 $secret_input_required  = isset( $secret_field_required ) && true === $secret_field_required;
+$secret_generate_format = isset( $secret_field_format ) && \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $secret_field_format
+	? \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS
+	: '';
 ?>
 <span class="ran-booster-portability__password-control">
 	<span class="wp-pwd ran-booster-secret-field">
@@ -34,7 +38,7 @@ $secret_input_required  = isset( $secret_field_required ) && true === $secret_fi
 	</span>
 	<span class="ran-booster-portability__password-actions">
 		<?php if ( $secret_show_generate ) { ?>
-			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-webhook-secret-generate><?php esc_html_e( 'Generate secret', 'ran-booster' ); ?></button>
+			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-webhook-secret-generate<?php echo '' !== $secret_generate_format ? ' data-ran-booster-secret-format="' . esc_attr( $secret_generate_format ) . '"' : ''; ?>><?php esc_html_e( 'Generate secret', 'ran-booster' ); ?></button>
 		<?php } ?>
 		<?php
 		$copy_label    = __( 'Copy secret', 'ran-booster' );

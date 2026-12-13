@@ -307,6 +307,11 @@ final readonly class AuthorityWebhookPolicy implements ProviderWebhookPolicy {
 		return null;
 	}
 
+	public function repository_webhook_settings_url( string $locator ): ?string {
+		unset( $locator );
+		return null;
+	}
+
 	public function authorize_webhook(
 		SignedWebhookVerification $verification,
 		string $repository_authority_id,

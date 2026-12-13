@@ -317,7 +317,8 @@ final class BoosterServiceProvider {
 				$code,
 				static fn ( ProviderCode $bound_code ): ?\RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence => $container
 					->make( DeploymentAttemptRepository::class )
-					->latest_authenticated_delivery( $bound_code )
+					->latest_authenticated_delivery( $bound_code ),
+				static fn ( ProviderCode $bound_code ): bool => array() !== $secrets->webhook_profiles( $bound_code )
 			),
 			$provider_registration_context,
 			static fn ( ProviderCode $code ): \RAN\Activity\ActivityReporter => new \RAN\Activity\BoundActivityReporter(

@@ -389,6 +389,12 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 				return null;
 			}
 
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+
+				return null;
+			}
+
 			public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 				foreach ( $verification->get_profiles() as $profile ) {
 					if ( 'repository' === $profile['scope'] && $profile['authority_id'] === $repository_authority_id && $profile['target'] === $repository ) {

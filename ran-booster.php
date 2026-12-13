@@ -5,7 +5,7 @@
  * Plugin URI: https://github.com/RocketsAreNostalgic/ran-booster
  * Description: Repository deployment management for WordPress themes and plugins.
  * x-release-please-start-version
- * Version: 1.0.0-beta.54
+ * Version: 1.0.0-beta.55
  * x-release-please-end
  * Requires at least: 7.0
  * Requires PHP: 8.3
@@ -24,15 +24,15 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
-	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
-} elseif ( 15 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
-	throw new LogicException( 'RAN Booster Provider API 15 conflicts with an existing API version marker.' );
+	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+} elseif ( 16 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
+	throw new LogicException( 'RAN Booster Provider API 16 conflicts with an existing API version marker.' );
 }
 
 if ( ! defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) ) {
-	define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
-} elseif ( 17 !== constant( 'RAN_BOOSTER_ADDON_API_VERSION' ) ) {
-	throw new LogicException( 'RAN Booster Add-on API 17 conflicts with an existing API version marker.' );
+	define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
+} elseif ( 18 !== constant( 'RAN_BOOSTER_ADDON_API_VERSION' ) ) {
+	throw new LogicException( 'RAN Booster Add-on API 18 conflicts with an existing API version marker.' );
 }
 
 if ( ! defined( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' ) ) {

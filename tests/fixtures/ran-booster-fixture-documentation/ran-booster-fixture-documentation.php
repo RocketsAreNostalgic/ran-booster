@@ -17,7 +17,7 @@ add_action(
 	'plugins_loaded',
 	static function (): void {
 		if ( ! defined( 'RAN_BOOSTER_ADDON_API_VERSION' )
-			|| 17 !== RAN_BOOSTER_ADDON_API_VERSION ) {
+			|| 18 !== RAN_BOOSTER_ADDON_API_VERSION ) {
 			return;
 		}
 

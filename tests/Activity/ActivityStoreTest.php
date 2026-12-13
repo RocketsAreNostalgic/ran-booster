@@ -1866,4 +1866,87 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			)
 		);
 	}
+
+	public function test_release_check_rejections_fact_validates_closed_csv_and_reads_back_safely(): void {
+		$expected = array(
+			'package_update_uri_invalid',
+			'release_version_mismatch',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
+		);
+		$id       = $this->store->begin( 'gh', self::request(), self::capture() );
+		self::assertNotNull( $id );
+		self::assertTrue(
+			$this->store->complete(
+				$id,
+				'rejected',
+				'candidate_rejected',
+				facts: array( 'rejections' => implode( ',', $expected ) )
+			)
+		);
+		$update = end( $this->connection->prepared );
+		self::assertIsArray( $update );
+		$stored_facts = (string) $update['args'][4];
+		self::assertSame(
+			$expected,
+			ActivityStore::release_rejections(
+				array(
+					'status'       => 'rejected',
+					'purpose'      => 'release.check',
+					'subject_type' => 'plugin',
+					'facts'        => $stored_facts,
+				)
+			)
+		);
+
+		// Non-rejected status, other purposes, tampered JSON, and unclosed stored codes fail closed to empty list.
+		self::assertSame(
+			array(),
+			ActivityStore::release_rejections(
+				array(
+					'status'       => 'succeeded',
+					'purpose'      => 'release.check',
+					'subject_type' => 'plugin',
+					'facts'        => $stored_facts,
+				)
+			)
+		);
+		self::assertSame(
+			array(),
+			ActivityStore::release_rejections(
+				array(
+					'status'       => 'rejected',
+					'purpose'      => 'branch.check',
+					'subject_type' => 'plugin',
+					'facts'        => $stored_facts,
+				)
+			)
+		);
+		self::assertSame(
+			array(),
+			ActivityStore::release_rejections(
+				array(
+					'status'       => 'rejected',
+					'purpose'      => 'release.check',
+					'subject_type' => 'plugin',
+					'facts'        => '{"rejections":"unclosed_reason"}',
+				)
+			)
+		);
+
+		// Invalid rejections facts are refused before storage (unknown code, empty, duplicate, >16, non-string).
+		$seventeen = implode( ',', array_slice( \RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight::reason_codes(), 0, 17 ) );
+		foreach ( array( '', 'unknown_reason', 'digest_missing,digest_missing', 'digest_missing,', $seventeen, 123 ) as $bad ) {
+			$bad_id = $this->store->begin( 'gh', self::request(), self::capture() );
+			self::assertNotNull( $bad_id );
+			self::assertFalse(
+				$this->store->complete(
+					$bad_id,
+					'rejected',
+					'candidate_rejected',
+					facts: array( 'rejections' => $bad )
+				)
+			);
+		}
+	}
 }

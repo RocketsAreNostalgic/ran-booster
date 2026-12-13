@@ -305,7 +305,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertMatchesRegularExpression( '/id="ran-booster-switch-to-releases-status"[^>]*hidden[^>]*><\/small>/', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">8 of 8 ready</span>', $html );
 		self::assertStringContainsString( 'Another managed package already uses this repository.', $html );
-		self::assertStringContainsString( 'Checked once repository access is confirmed.', $html );
+		self::assertStringContainsString( 'Can&#039;t check until repository access is confirmed.', $html );
 		self::assertStringContainsString( 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-browser', $html );
 		self::assertStringNotContainsString( 'Published release status needs attention.', $html );
@@ -329,7 +329,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">0 of 8 ready<\/span>\s*<\/small>/', $html );
+		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">1 of 8 ready<\/span>\s*<\/small>/', $html );
 		self::assertStringContainsString( 'Booster could not safely read this package&#039;s repository storage. Check package storage and retry.', $html );
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', $html );
 		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Check now<\/button>/', $html );
@@ -4217,9 +4217,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'newer release'     => array( null, 'succeeded', 'update_available', 'Release check complete.', 'site_compatibility', 'is-ok', '8 of 8 ready' ),
 			'no newer release'  => array( null, 'succeeded', 'no_newer_candidate', 'Release check complete. No newer eligible release was found.', 'site_compatibility', 'is-ok', '8 of 8 ready' ),
 			'no releases'       => array( null, 'succeeded', 'no_candidates', 'Release check complete. No newer eligible release was found.', 'published_releases', 'is-error', '2 of 8 ready' ),
-			'rate limited'      => array( 'refresh_rate_limited', 'failed', 'rate_limited', 'The Git provider rate-limited this lookup. Try again later.', 'repository_access', 'is-warning', '0 of 8 ready' ),
-			'provider outage'   => array( 'refresh_check_failed', 'failed', 'release_list_failed', 'The release check failed.', 'repository_access', 'is-warning', '0 of 8 ready' ),
-			'malformed listing' => array( 'refresh_check_failed', 'failed', 'candidate_invalid', 'The release check failed.', 'repository_access', 'is-warning', '0 of 8 ready' ),
+			'rate limited'      => array( 'refresh_rate_limited', 'failed', 'rate_limited', 'The Git provider rate-limited this lookup. Try again later.', 'repository_access', 'is-warning', '1 of 8 ready' ),
+			'provider outage'   => array( 'refresh_check_failed', 'failed', 'release_list_failed', 'The release check failed.', 'repository_access', 'is-warning', '1 of 8 ready' ),
+			'malformed listing' => array( 'refresh_check_failed', 'failed', 'candidate_invalid', 'The release check failed.', 'repository_access', 'is-warning', '1 of 8 ready' ),
 			'rejected release'  => array( 'refresh_rejected', 'rejected', 'candidate_rejected', 'The newest release cannot be used.', 'single_zip', 'is-error', '3 of 8 ready' ),
 		);
 	}
@@ -4437,7 +4437,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertSame( 'The Git provider rate-limited this lookup. Try again later.', $this->readiness_gate( $html, 'repository_access' )['text'] );
 		self::assertSame( 'is-warning', $this->readiness_gate( $html, 'repository_access' )['state'] );
-		self::assertStringContainsString( '0 of 8 ready', $html );
+		self::assertStringContainsString( '1 of 8 ready', $html );
 		self::assertStringContainsString( 'Checked <time datetime="2026-11-18T11:06:40Z">2026-11-18 11:06</time>', $html );
 	}
 
@@ -4462,7 +4462,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$failed = $this->render_release_view( array(), last_check: self::stored_check( 'failed', 'release_list_failed', 2 ) );
 		self::assertSame( 'Booster could not finish the repository check. Try again.', $this->readiness_gate( $failed, 'repository_access' )['text'] );
 		self::assertSame( 'is-warning', $this->readiness_gate( $failed, 'repository_access' )['state'] );
-		self::assertStringContainsString( '0 of 8 ready', $failed );
+		self::assertStringContainsString( '1 of 8 ready', $failed );
 		self::assertStringContainsString( 'Checked <time datetime="2026-11-18T11:06:40Z">2026-11-18 11:06</time>', $failed );
 	}
 
@@ -5245,7 +5245,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">Manage credentials</a>', $authorised );
 		self::assertSame( 'is-error', $this->readiness_gate( $authorised, 'repository_access' )['state'] );
-		self::assertSame( 'is-pending', $this->readiness_gate( $authorised, 'installed_identity' )['state'] );
+		self::assertSame( 'is-ok', $this->readiness_gate( $authorised, 'installed_identity' )['state'] );
+		self::assertSame( 'is-pending', $this->readiness_gate( $authorised, 'published_releases' )['state'] );
 
 		ob_start();
 		$display->render_settings(

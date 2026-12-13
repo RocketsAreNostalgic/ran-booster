@@ -24,7 +24,7 @@ use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\CredentialValidator;
 use RAN\RepositoryProvider\PreparedArchive;
@@ -1669,7 +1669,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
 		$diagnostics = $this->createStub( ProviderDiagnostics::class );
 
-		return new class( $code, $credential_policy, $webhook_policy, $diagnostics, $scope_codes ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, CredentialedPublicRepositoryBrowser {
+		return new class( $code, $credential_policy, $webhook_policy, $diagnostics, $scope_codes ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, RepositoryBrowser {
 			public function __construct(
 				private ProviderCode $code,
 				private ProviderCredentialPolicy $credential_policy,

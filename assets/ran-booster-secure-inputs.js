@@ -428,6 +428,33 @@
 		return generated;
 	}
 
+	/**
+	 * Generate a canonical Standard Webhooks v1 secret (`whsec_` + standard base64 with `=` padding).
+	 *
+	 * @param {number} [byteLength=32] Random key length in bytes (>= 24).
+	 * @return {string} Canonical `whsec_`-prefixed secret.
+	 */
+	function generateStandardWebhooksSecret(byteLength = 32) {
+		if (
+			!window.crypto ||
+			typeof window.crypto.getRandomValues !== 'function' ||
+			typeof window.btoa !== 'function' ||
+			byteLength < 24
+		) {
+			throw new Error();
+		}
+
+		const bytes = new Uint8Array(byteLength);
+		window.crypto.getRandomValues(bytes);
+		const encoded = window.btoa(String.fromCharCode(...bytes));
+
+		if (encoded.length !== Math.ceil(byteLength / 3) * 4) {
+			throw new Error();
+		}
+
+		return `whsec_${encoded}`;
+	}
+
 	function initSecretVisibility(input, visibility, icon, onToggle) {
 		const toggleLabel =
 			visibility.dataset.showLabel ||
@@ -472,6 +499,7 @@
 			copy,
 			status,
 			byteLength,
+			generateSecret,
 			onGenerate,
 			onInput,
 		} = options;
@@ -522,7 +550,10 @@
 			generate.addEventListener('click', function () {
 				resetClipboard(copy);
 				try {
-					const generated = generateSecureBase64Url(byteLength);
+					const generated =
+						typeof generateSecret === 'function'
+							? generateSecret()
+							: generateSecureBase64Url(byteLength);
 					input.value = generated;
 					if (onGenerate) {
 						onGenerate(generated);
@@ -938,6 +969,10 @@
 					visibility.disabled = secret.value === '';
 					visibility.hidden = secret.value === '';
 				}
+				const isStandardWebhooks =
+					(generate?.dataset?.ranBoosterSecretFormat ||
+						toolRoot.dataset?.ranBoosterSecretFormat ||
+						'') === 'standard-webhooks';
 				const tools = initGeneratedSecretTools({
 					input: secret,
 					visibility,
@@ -946,6 +981,9 @@
 					copy,
 					status,
 					byteLength: 48,
+					generateSecret: isStandardWebhooks
+						? () => generateStandardWebhooksSecret(32)
+						: undefined,
 					onGenerate: updateVisibilityState,
 					onInput: updateVisibilityState,
 				});
@@ -3367,7 +3405,11 @@
 				if (generateNow) {
 					resetClipboard(copy);
 					try {
-						const generated = generateSecureBase64Url(48);
+						const generated =
+							toolRoot.dataset?.ranBoosterSecretFormat ===
+							'standard-webhooks'
+								? generateStandardWebhooksSecret(32)
+								: generateSecureBase64Url(48);
 						secretInput.type = 'password';
 						secretInput.value = generated;
 						visibility.disabled = false;

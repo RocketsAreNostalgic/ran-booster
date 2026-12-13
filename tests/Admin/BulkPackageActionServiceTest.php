@@ -1433,6 +1433,10 @@ final class BulkPackageActionServiceTest extends TestCase {
 				return array( 'RAN_BOOSTER_FIXTURE_TOKEN' );
 			}
 
+			public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+				unset( $metadata, $secret );
+			}
+
 			public function credential_from_constants( array $constants ): ?array {
 				$secret = $constants['RAN_BOOSTER_FIXTURE_TOKEN'] ?? null;
 				if ( ! is_string( $secret ) || '' === trim( $secret ) ) {

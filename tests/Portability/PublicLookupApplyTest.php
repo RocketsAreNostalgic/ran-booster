@@ -15,7 +15,7 @@ use RAN\Portability\BlueprintRepositoryVerifier;
 use RAN\Portability\BlueprintReviewer;
 use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -324,11 +324,15 @@ final class PublicLookupApplyTest extends TestCase {
 			public function credential_from_constants( array $constants ): ?array {
 				return null;
 			}
+
+			public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+				unset( $metadata, $secret );
+			}
 		};
 	}
 
-	private static function provider( bool $supports_default ): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class( $supports_default ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	private static function provider( bool $supports_default ): RepositoryProvider&RepositoryBrowser {
+		return new class( $supports_default ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

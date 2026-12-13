@@ -376,10 +376,83 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 
 		$expected_nonce = 'save-public-lookup-profile' === $action
-			? 'ran-booster-save-public-lookup-profile'
+			? ProviderProfileAdminController::public_lookup_nonce_action( 'fixture' )
 			: ProviderProfileAdminController::nonce_action( $action, 'fixture', 'credential_existing' );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $expected_nonce ), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	#[DataProvider( 'unauthorized_actions' )]
+	public function test_every_provider_profile_mutation_route_refuses_get_requests( string $action ): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credential_profiles' );
+		$secrets->expects( self::never() )->method( 'webhook_profiles' );
+		$secrets->expects( self::never() )->method( 'save_credential' );
+		$secrets->expects( self::never() )->method( 'delete_credential' );
+		$secrets->expects( self::never() )->method( 'save_webhook' );
+		$secrets->expects( self::never() )->method( 'delete_webhook' );
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$interaction               = new CapturingProviderProfileInteraction();
+		$lookups                   = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookups->profiles         = array( 'fixture' => 'credential_existing' );
+		$payload                   = array(
+			'action'     => $action,
+			'provider'   => 'fixture',
+			'id'         => 'credential_existing',
+			'label'      => 'Updated label',
+			'confirmed'  => '1',
+			'profile_id' => '',
+		);
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$_POST['ran_booster']      = $payload;
+
+		$dispatcher = $this->dispatcher( $dashboard, $secrets, $interaction, $lookups );
+		$dispatcher->dispatch_post_requests();
+
+		self::assertNull( $interaction->response );
+		self::assertSame( array( 'fixture' => 'credential_existing' ), $lookups->profiles );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+		// Direct controller invocation also fails closed on non-POST requests.
+		$controller = new ProviderProfileAdminController(
+			$dashboard,
+			$this->providers,
+			$secrets,
+			new ManagedPackageWebhookAuthorityResolver(
+				new class() extends PluginRepository { public function __construct() {} },
+				new class() extends ThemeRepository { public function __construct() {} }
+			),
+			$this->updater_lock,
+			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
+			$lookups,
+			new InMemoryCredentialExpiryObservationStore(),
+			null
+		);
+		foreach ( array( 'GET', null ) as $method ) {
+			if ( null === $method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $method;
+			}
+			try {
+				if ( 'save-public-lookup-profile' === $action ) {
+					$controller->manage_public_lookup_profile( $payload, false );
+				} elseif ( 'validate-access-profile' === $action ) {
+					$controller->manage_credential_validation( $payload, false );
+				} else {
+					$controller->manage_credential_profiles( $payload );
+				}
+				self::fail( 'Direct non-POST call to ProviderProfileAdminController must fail closed.' );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame( 'Invalid request method.', $failure->getMessage() );
+			}
+		}
+		self::assertNull( $interaction->response );
+		self::assertSame( array( 'fixture' => 'credential_existing' ), $lookups->profiles );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	public function test_htmx_expired_nonce_names_expired_session_while_capability_failure_keeps_permission_denial(): void {
@@ -4348,6 +4421,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 						unset( $constants );
 						return null;
 					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
+					}
 				};
 			}
 		};
@@ -4725,6 +4802,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					public function credential_from_constants( array $constants ): ?array {
 						unset( $constants );
 						return null;
+					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
 					}
 				};
 			}

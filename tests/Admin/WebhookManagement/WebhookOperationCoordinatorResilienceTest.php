@@ -21,18 +21,22 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
+use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
@@ -44,7 +48,9 @@ use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Webhook\SignedWebhookVerifier;
 
 final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementControllerTestCase {
 	use CapturesBoosterLog;
@@ -799,6 +805,155 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			if ( is_dir( $provisioned_dir ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
 				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	public function test_assisted_upsert_generates_canonical_whsec_secret_for_standard_webhooks_and_keeps_hex_for_hub_hmac(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-webhook-gen-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$standard_path = $directory . '/standard.json';
+		$hub_path      = $directory . '/hub.json';
+
+		try {
+			$standard_policy   = new class() implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+				public function get_provider(): ProviderCode {
+					return ProviderCode::parse( 'gh' );
+				}
+
+				public function get_retained_headers(): array {
+					return array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+				}
+
+				public function get_signature_header(): string {
+					return 'webhook-signature';
+				}
+
+				public function get_verification_scheme(): string {
+					return WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS;
+				}
+
+				public function normalize_webhook( array $metadata, mixed $secret ): array {
+					return array(
+						'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
+						'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : 'repository',
+						'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
+						'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
+						'secret'       => is_string( $secret ) ? $secret : '',
+					);
+				}
+
+				public function get_constant_names(): array {
+					return array();
+				}
+
+				public function repository_webhook_settings_url( string $locator ): ?string {
+					unset( $locator );
+					return null;
+				}
+
+				public function webhook_from_constants( array $constants ): ?array {
+					unset( $constants );
+					return null;
+				}
+
+				public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+					unset( $verification, $repository_authority_id, $repository );
+					return true;
+				}
+
+				public function repository_target_matches( string $target, string $repository_locator ): bool {
+					return 0 === strcasecmp( $target, $repository_locator );
+				}
+			};
+			$credential_policy = new class() implements ProviderCredentialPolicy {
+				public function get_provider(): ProviderCode {
+					return ProviderCode::parse( 'gh' );
+				}
+
+				public function normalize_credential( array $metadata, mixed $secret ): array {
+					return array(
+						'label'         => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
+						'kind'          => is_string( $metadata['kind'] ?? null ) ? $metadata['kind'] : 'pat',
+						'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+						'secret'        => is_string( $secret ) ? $secret : '',
+					);
+				}
+
+				public function get_constant_names(): array {
+					return array();
+				}
+
+				public function credential_from_constants( array $constants ): array {
+					unset( $constants );
+					return array(
+						'label'         => 'Constant token',
+						'kind'          => 'pat',
+						'configuration' => array(),
+						'secret'        => 'constant-token-value',
+					);
+				}
+
+				public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+					unset( $metadata, $secret );
+				}
+			};
+
+			// 1. Standard Webhooks provider receives canonical whsec_ + standard base64 (32 decoded bytes, '=' padded).
+			$standard_catalog = new ProviderSecretPolicyCatalog();
+			$standard_catalog->register( ProviderCode::parse( 'gh' ), $credential_policy, $standard_policy );
+			$standard_secrets  = SecretsFileTestFactory::create( $standard_path, array(), $standard_catalog );
+			$standard_provider = new ControllerTestLifecycleProvider( webhook_policy: $standard_policy );
+			$provisioner       = $this->createStub( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::storage_healthy( $standard_path, 'constant' ) );
+			$standard_harness = $this->fresh_storage_harness( $standard_provider, $standard_secrets, $provisioner );
+
+			$standard_outcome = $standard_harness['coordinator']->execute(
+				'upsert',
+				'gh',
+				'101',
+				SecretsFile::CONSTANT_PROFILE,
+				WebhookManagementController::CREATE_REPOSITORY_SECRET
+			);
+			self::assertTrue( $standard_outcome['successful'] );
+			self::assertIsArray( $standard_provider->last_upsert );
+			$generated_standard = $standard_provider->last_upsert['signing_secret'];
+			self::assertMatchesRegularExpression( '/\Awhsec_[A-Za-z0-9+\/]{43}=\z/', $generated_standard );
+			$decoded = SignedWebhookVerifier::decode_standard_webhooks_secret( $generated_standard );
+			self::assertIsString( $decoded );
+			self::assertSame( 32, strlen( $decoded ) );
+
+			// 2. Default hub-hmac-sha256 provider continues generating 64-character lowercase hex secrets unchanged.
+			$hub_catalog = new ProviderSecretPolicyCatalog();
+			$hub_catalog->register( ProviderCode::parse( 'gh' ), $credential_policy, ShippedSecretPolicyCatalog::create()->webhook_policy( 'gh' ) );
+			$hub_secrets  = SecretsFileTestFactory::create( $hub_path, array(), $hub_catalog );
+			$hub_provider = new ControllerTestLifecycleProvider();
+			$hub_harness  = $this->fresh_storage_harness( $hub_provider, $hub_secrets, $provisioner );
+
+			$hub_outcome = $hub_harness['coordinator']->execute(
+				'upsert',
+				'gh',
+				'101',
+				SecretsFile::CONSTANT_PROFILE,
+				WebhookManagementController::CREATE_REPOSITORY_SECRET
+			);
+			self::assertTrue( $hub_outcome['successful'] );
+			self::assertIsArray( $hub_provider->last_upsert );
+			self::assertMatchesRegularExpression( '/\A[a-f0-9]{64}\z/', $hub_provider->last_upsert['signing_secret'] );
+		} finally {
+			foreach ( array( $standard_path, $hub_path ) as $file ) {
+				InMemorySiteKeyStore::reset( $file );
+				foreach ( array( $file, $file . '.lock' ) as $entry ) {
+					if ( is_file( $entry ) ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
+						unlink( $entry );
+					}
+				}
+			}
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $directory );
 			}
 		}
 	}

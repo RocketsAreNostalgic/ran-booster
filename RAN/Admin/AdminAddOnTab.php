@@ -34,11 +34,8 @@ final readonly class AdminAddOnTab {
 		string $key,
 		string $label,
 		callable $renderer,
-		private int $minimum_core_api_version = 1,
-		private ?int $maximum_core_api_version = null,
 		private int $minimum_add_on_api_version = 1,
 		private ?int $maximum_add_on_api_version = null,
-		private ?string $facade_name = null,
 		private ?ExtensionMetadata $extension = null
 	) {
 		$add_on_slug = trim( $add_on_slug );
@@ -57,15 +54,9 @@ final readonly class AdminAddOnTab {
 			throw new InvalidArgumentException( 'Add-on tab labels must be short display values.' );
 		}
 
-		if ( $minimum_core_api_version < 1
-			|| ( null !== $maximum_core_api_version && $maximum_core_api_version < $minimum_core_api_version )
-			|| $minimum_add_on_api_version < 1
+		if ( $minimum_add_on_api_version < 1
 			|| ( null !== $maximum_add_on_api_version && $maximum_add_on_api_version < $minimum_add_on_api_version ) ) {
 			throw new InvalidArgumentException( 'Add-on API compatibility bounds are invalid.' );
-		}
-
-		if ( null !== $facade_name && 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/D', $facade_name ) ) {
-			throw new InvalidArgumentException( 'Add-on facade names must be short lowercase identifiers.' );
 		}
 
 		$this->add_on_slug = $add_on_slug;
@@ -87,18 +78,12 @@ final readonly class AdminAddOnTab {
 	}
 
 	public function supports( AdminAddOnContext $context ): bool {
-		return $this->supports_api_versions( $context->core_api_version(), $context->add_on_api_version() );
+		return $this->supports_api_versions( $context->add_on_api_version() );
 	}
 
-	public function supports_api_versions( int $core_api_version, int $add_on_api_version ): bool {
-		return $core_api_version >= $this->minimum_core_api_version
-			&& ( null === $this->maximum_core_api_version || $core_api_version <= $this->maximum_core_api_version )
-			&& $add_on_api_version >= $this->minimum_add_on_api_version
+	public function supports_api_versions( int $add_on_api_version ): bool {
+		return $add_on_api_version >= $this->minimum_add_on_api_version
 			&& ( null === $this->maximum_add_on_api_version || $add_on_api_version <= $this->maximum_add_on_api_version );
-	}
-
-	public function facade_name(): ?string {
-		return $this->facade_name;
 	}
 
 	/** Returns optional extension metadata declared when registering this tab, or null when omitted. */

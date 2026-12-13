@@ -1,8 +1,11 @@
 <?php
+/**
+ * WordPress filesystem, hook, HTTP, and header doubles for isolated GitHub provider tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
-
-// Focused WordPress Core filesystem doubles intentionally mirror Core names/globals in one support file.
 
 if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound -- WordPress class identity is required by the host fixture contract.
@@ -28,10 +31,16 @@ if ( ! function_exists( 'WP_Filesystem' ) ) {
 }
 
 if ( ! function_exists( 'plugin_basename' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The registry attributes a GitHub claim through this WordPress API; the temporary directory stands in for WP_PLUGIN_DIR.
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The registry attributes a GitHub claim through this WordPress API; WP_PLUGIN_DIR or the temporary directory stands in for the plugin root.
 	function plugin_basename( string $file ): string {
-		$root = rtrim( str_replace( '\\', '/', sys_get_temp_dir() ), '/' ) . '/';
 		$file = str_replace( '\\', '/', $file );
+		if ( defined( 'WP_PLUGIN_DIR' ) && is_string( WP_PLUGIN_DIR ) && '' !== WP_PLUGIN_DIR ) {
+			$plugin_root = rtrim( str_replace( '\\', '/', WP_PLUGIN_DIR ), '/' ) . '/';
+			if ( str_starts_with( $file, $plugin_root ) ) {
+				return substr( $file, strlen( $plugin_root ) );
+			}
+		}
+		$root = rtrim( str_replace( '\\', '/', sys_get_temp_dir() ), '/' ) . '/';
 		return str_starts_with( $file, $root ) ? substr( $file, strlen( $root ) ) : trim( $file, '/' );
 	}
 }
@@ -40,9 +49,119 @@ if ( defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) && RAN_BOOSTER_GITHUB_REAL
 	if ( ! function_exists( 'add_filter' ) ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated broker activation tests require the WordPress hook API.
 		function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-			unset( $hook, $callback, $priority, $accepted_args );
+			return function_exists( 'add_action' )
+				? add_action( $hook, $callback, $priority, $accepted_args )
+				: true;
+		}
+	}
 
+	if ( ! function_exists( 'remove_filter' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated broker activation tests require the WordPress hook API.
+		function remove_filter( string $hook, callable $callback, int $priority = 10 ): bool {
+			$registered = $GLOBALS['wp_filter'][ $hook ] ?? null;
+			if ( ! is_object( $registered ) || ! method_exists( $registered, 'remove_filter' ) ) {
+				return false;
+			}
+			$removed = (bool) $registered->remove_filter( $hook, $callback, $priority );
+			if ( $removed && isset( $registered->callbacks ) && array() === $registered->callbacks ) {
+				unset( $GLOBALS['wp_filter'][ $hook ] );
+			}
+
+			return $removed;
+		}
+	}
+
+	if ( ! function_exists( 'apply_filters' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated broker activation tests dispatch registered WordPress filters in priority order.
+		function apply_filters( string $hook, mixed $value, mixed ...$arguments ): mixed {
+			$GLOBALS['wp_current_filter'][] = $hook; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- No WordPress runtime is loaded; the double owns the filter stack.
+			try {
+				if ( ! isset( $GLOBALS['wp_filter'][ $hook ] ) || ! is_object( $GLOBALS['wp_filter'][ $hook ] ) ) {
+					return $value;
+				}
+				$last = null;
+				while ( true ) {
+					$callbacks = $GLOBALS['wp_filter'][ $hook ]->callbacks ?? array();
+					if ( ! is_array( $callbacks ) ) {
+						return $value;
+					}
+					$pending = array_filter( array_keys( $callbacks ), static fn ( int $priority ): bool => null === $last || $priority > $last );
+					if ( array() === $pending ) {
+						return $value;
+					}
+					$last = min( $pending );
+					foreach ( array_keys( $callbacks[ $last ] ) as $key ) {
+						if ( ! isset( $GLOBALS['wp_filter'][ $hook ]->callbacks[ $last ][ $key ] ) ) {
+							continue;
+						}
+						$entry = $GLOBALS['wp_filter'][ $hook ]->callbacks[ $last ][ $key ];
+						$args  = array_merge( array( $value ), $arguments );
+						if ( is_callable( $entry['function'] ?? null ) ) {
+							$value = call_user_func_array( $entry['function'], array_slice( $args, 0, (int) ( $entry['accepted_args'] ?? 1 ) ) );
+						}
+					}
+				}
+			} finally {
+				array_pop( $GLOBALS['wp_current_filter'] );
+			}
+		}
+	}
+
+	if ( ! function_exists( 'get_current_network_id' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress network identity must retain its host function name.
+		function get_current_network_id(): int {
+			return 1;
+		}
+	}
+
+	if ( ! function_exists( 'trailingslashit' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress path helper must retain its host function name.
+		function trailingslashit( string $value ): string {
+			return rtrim( $value, '/\\' ) . '/';
+		}
+	}
+
+	if ( ! function_exists( 'is_admin' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress context helper must retain its host function name.
+		function is_admin(): bool {
 			return true;
+		}
+	}
+
+	if ( ! function_exists( 'wp_doing_cron' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress context helper must retain its host function name.
+		function wp_doing_cron(): bool {
+			return false;
+		}
+	}
+
+	if ( ! function_exists( 'wp_doing_ajax' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress context helper must retain its host function name.
+		function wp_doing_ajax(): bool {
+			return false;
+		}
+	}
+
+	if ( ! function_exists( 'get_file_data' ) ) {
+		/**
+		 * @param array<string, string> $default_headers
+		 * @return array<string, string>
+		 */
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated broker tests parse real fixture plugin headers from disk.
+		function get_file_data( string $file, array $default_headers, string $context = '' ): array {
+			unset( $context );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test-owned plugin header fixture.
+			$contents = is_file( $file ) ? (string) file_get_contents( $file, false, null, 0, 8192 ) : '';
+			$result   = array();
+			foreach ( $default_headers as $field => $regex ) {
+				if ( '' !== $contents && 1 === preg_match( '/^(?:[ \t]*<\?php)?[ \t\/*#@]*' . preg_quote( $regex, '/' ) . ':(.*)$/mi', $contents, $match ) ) {
+					$result[ $field ] = trim( preg_replace( '/\s*(?:\*\/|\?>).*/', '', $match[1] ) ?? '' );
+				} else {
+					$result[ $field ] = '';
+				}
+			}
+
+			return $result;
 		}
 	}
 

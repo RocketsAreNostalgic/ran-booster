@@ -101,7 +101,7 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 		$provider = $this->createStubForIntersectionOfInterfaces(
 			array(
 				\RAN\RepositoryProvider\RepositoryProvider::class,
-				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+				\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
 			)
 		);
 		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );

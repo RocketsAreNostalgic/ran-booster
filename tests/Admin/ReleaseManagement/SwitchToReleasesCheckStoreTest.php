@@ -59,7 +59,54 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 		self::assertCount( 8, $found['gates'] );
 		self::assertSame( 'is-pending', $found['gates'][7]['state'] );
 		self::assertSame( 'Checked once version header matches.', $found['gates'][7]['message'] );
+		self::assertArrayNotHasKey( 'rejections', $found );
 		self::assertArrayNotHasKey( 'warnings', $found );
+	}
+
+	public function test_record_persists_ordered_rejections_and_reads_legacy_records_without_rejections(): void {
+		$store   = new InMemorySwitchToReleasesCheckStore( new InMemoryBranchEvidenceForSwitchTest() );
+		$package = new SwitchCheckTestPackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
+
+		$store->record(
+			'plugin',
+			$package,
+			null,
+			array(
+				'checked_at'  => 1796212800,
+				'channel'     => 'stable',
+				'release_tag' => 'v1.4.0',
+				'gates'       => self::sample_gates( 5 ),
+				'rejections'  => array(
+					'package_update_uri_invalid',
+					'release_version_mismatch',
+					'package_update_uri_invalid',
+					'Bad Reason!',
+					'archive_php_requirement_incompatible',
+				),
+			)
+		);
+
+		$found = $store->find( 'plugin', $package, null );
+		self::assertNotNull( $found );
+		self::assertSame(
+			array(
+				'package_update_uri_invalid',
+				'release_version_mismatch',
+				'archive_php_requirement_incompatible',
+			),
+			$found['rejections'] ?? null
+		);
+
+		// Legacy stored record without a `rejections` key reads back cleanly with an empty list.
+		$legacy = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at' => 1796212800,
+				'channel'    => 'stable',
+				'gates'      => self::sample_gates( 4 ),
+			)
+		);
+		self::assertNotNull( $legacy );
+		self::assertArrayNotHasKey( 'rejections', $legacy );
 	}
 
 	public function test_kept_result_is_invalidated_when_repository_subdirectory_credential_source_or_generation_changes(): void {

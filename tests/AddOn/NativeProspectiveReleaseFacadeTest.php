@@ -49,20 +49,15 @@ use RAN\Deployment\ReleaseArtifactCleanupFailure;
 	use RAN\RepositoryProvider\RepositoryLookupRequest;
 	use RAN\RepositoryProvider\RepositoryProvider;
 	use RAN\RepositoryProvider\RepositoryReference;
-	use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-	use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 	use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 	use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 	use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-	use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 	use RAN\RepositoryProvider\RepositoryReleaseInspection;
-	use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-	use RAN\RepositoryProvider\RepositoryReleaseInspector;
-	use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 	use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-	use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 	use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
-	use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+	use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+	use RAN\RepositoryProvider\RepositoryReleaseRejected;
+	use RAN\RepositoryProvider\RepositoryReleaseSupport;
 	use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\Database;
@@ -197,7 +192,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( array( 'alpha', 'zeta' ), $facade->supported_provider_codes( 'plugin' ) );
 	}
 
-	public function test_complete_product_placement_requires_all_five_release_facets_on_one_provider(): void {
+	public function test_complete_product_placement_requires_consolidated_release_support_capability(): void {
 		$listing     = new ProspectiveListingOnlyProvider( 'listing' );
 		$inspection  = new ProspectiveProviderWithoutAcquisition();
 		$acquisition = new ProspectiveAcquisitionOnlyProvider( 'acquisition' );
@@ -212,17 +207,10 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$registry    = new ProviderRegistry( array( $listing, $inspection, $acquisition, $partial, $zero, $complete ) );
 
 		self::assertSame( array( 'p2-release' ), $facade->supported_provider_codes( 'plugin' ) );
-		self::assertSame( $listing, $registry->require_capability( 'listing', RepositoryReleaseCandidateListing::class ) );
-		self::assertSame( $inspection, $registry->require_capability( 'gh', RepositoryReleaseInspector::class ) );
-		self::assertSame( $inspection, $registry->require_capability( 'gh', RepositoryReleaseMetadata::class ) );
-		self::assertSame( $acquisition, $registry->require_capability( 'acquisition', RepositoryReleaseAcquirer::class ) );
-		self::assertSame( $partial, $registry->require_capability( 'p2-partial', RepositoryReleaseCandidateListing::class ) );
-		self::assertSame( $partial, $registry->require_capability( 'p2-partial', RepositoryReleaseMetadata::class ) );
-		self::assertSame( $partial, $registry->require_capability( 'p2-partial', RepositoryReleaseNativeTargets::class ) );
-		foreach ( array( RepositoryReleaseCandidateListing::class, RepositoryReleaseInspector::class, RepositoryReleaseAcquirer::class, RepositoryReleaseMetadata::class, RepositoryReleaseNativeTargets::class ) as $capability ) {
-			self::assertFalse( ( new \ReflectionClass( $zero ) )->implementsInterface( $capability ) );
-			self::assertSame( $complete, $registry->require_capability( 'p2-release', $capability ) );
+		foreach ( array( $listing, $inspection, $acquisition, $partial, $zero ) as $unsupported ) {
+			self::assertFalse( ( new \ReflectionClass( $unsupported ) )->implementsInterface( RepositoryReleaseSupport::class ) );
 		}
+		self::assertSame( $complete, $registry->require_capability( 'p2-release', RepositoryReleaseSupport::class ) );
 	}
 
 	public function test_retired_discover_operation_has_no_nonce_scope(): void {
@@ -792,7 +780,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		);
 
 		foreach ( $cases as $name => [ $failure, $delay ] ) {
-			$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseReadUnavailable( 'listing-failure', 0, null, $failure ) );
+			$provider = new ProspectiveRepositoryProvider(
+				candidate_list: null === $failure ? new RuntimeException( 'listing-failure' ) : new ProviderRequestFailed( $failure )
+			);
 			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 			$before   = time();
 			$result   = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
@@ -838,7 +828,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		foreach ( $reasons as $reason ) {
 			$provider = new ProspectiveRepositoryProvider(
-				candidate_list: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( $reason ) )
+				candidate_list: new ProviderRequestFailed( new ProviderFailure( $reason ) )
 			);
 			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 			$result   = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
@@ -854,7 +844,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		try {
 			// 1. run_inspect() preserves non-rate-limit ProviderFailure reasons.
 			$inspect_provider = new ProspectiveRepositoryProvider(
-				inspection: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( 'site_filesystem_unsupported' ) )
+				inspection: new ProviderRequestFailed( new ProviderFailure( 'site_filesystem_unsupported' ) )
 			);
 			$inspect_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $inspect_provider );
 			$inspect_result   = $inspect_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
@@ -863,7 +853,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 			// 2. run_inspect() preserves rate_limited cooldown metadata and records anonymous cooldown.
 			$rate_provider = new ProspectiveRepositoryProvider(
-				inspection: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( 'rate_limited', 429, 300 ) )
+				inspection: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 300 ) )
 			);
 			$rate_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $rate_provider );
 			$rate_result   = $rate_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
@@ -993,7 +983,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_the_next_anonymous_listing(): void {
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
-			$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseReadUnavailable( 'listing-failure', 0, null, new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
+			$provider = new ProspectiveRepositoryProvider( candidate_list: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
 			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 			$first    = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' )->data();
 			$retry_at = $first['rate_limit']['retry_at'] ?? null;
@@ -1125,7 +1115,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_failed_exact_validation_does_not_execute_or_persist_anything(): void {
-		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseAcquisitionRejected::invalid_release();
+		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		$plugins                                    = new ProspectivePluginRepository();
 		$executor                                   = new ProspectiveExecutor();
 		$facade                                     = $this->facade( $plugins, $executor );
@@ -1173,7 +1163,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_a_changed_release_at_acquisition_is_reported_as_changed_before_install(): void {
-		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseAcquisitionRejected::changed();
+		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseRejected::for_reason( 'release_changed' );
 		$plugins                                    = new ProspectivePluginRepository();
 		$executor                                   = new ProspectiveExecutor();
 		$facade                                     = $this->facade( $plugins, $executor );
@@ -1218,7 +1208,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 	public function test_an_inspection_read_failure_is_logged_with_its_reason_and_keeps_the_closed_code(): void {
 		$provider = new ProspectiveRepositoryProvider(
-			inspection: new RepositoryReleaseReadUnavailable( 'sentinel-provider-message ghp_abcdefghijklmnop1234', 0, null, new ProviderFailure( 'rate_limited', 429, 90 ) )
+			inspection: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 90 ) )
 		);
 		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 
@@ -1235,7 +1225,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_provider_acquisition_cleanup_failure_is_preserved_before_install(): void {
-		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseAcquisitionRejected::cleanup_failed();
+		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 		$plugins                                    = new ProspectivePluginRepository();
 		$executor                                   = new ProspectiveExecutor();
 		$facade                                     = $this->facade( $plugins, $executor );
@@ -1499,92 +1489,53 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 'stable', ProspectiveRepositoryProvider::$inspection_input['channel'] ?? null );
 	}
 
-	public function test_inspect_requires_both_provider_facets_before_repository_resolution(): void {
-		$metadata_only  = new class() extends ProspectivePartialReleaseProvider implements RepositoryReleaseMetadata {
-			public int $metadata_calls = 0;
+	public function test_inspect_requires_release_support_before_repository_resolution(): void {
+		$provider = new class() extends ProspectivePartialReleaseProvider {};
+		$facade   = $this->facade(
+			new ProspectivePluginRepository(),
+			new ProspectiveExecutor(),
+			provider: $provider
+		);
+		$result   = $facade->inspect(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			'v1.2.3',
+			'stable',
+			'valid-nonce'
+		);
 
-			public function expected_update_uri( RepositoryReference $repository ): string {
-				unset( $repository );
-				++$this->metadata_calls;
-
-				return 'https://example.com/owner/example';
-			}
-
-			public function release_details_url( RepositoryReference $repository, string $tag ): string {
-				unset( $repository, $tag );
-				++$this->metadata_calls;
-
-				return 'https://example.com/owner/example/releases/tag/v1.2.3';
-			}
-		};
-		$inspector_only = new class() extends ProspectivePartialReleaseProvider implements RepositoryReleaseInspector {
-			public int $inspection_calls = 0;
-
-			public function inspect_release(
-				string $package_type,
-				RepositoryReference $repository,
-				string $provider_release_id,
-				string $tag,
-				string $channel
-			): RepositoryReleaseInspection {
-				unset( $package_type, $repository, $provider_release_id, $tag, $channel );
-				++$this->inspection_calls;
-
-				return ProspectiveRepositoryProvider::default_inspection();
-			}
-		};
-
-		foreach ( array( $metadata_only, $inspector_only ) as $provider ) {
-			$facade = $this->facade(
-				new ProspectivePluginRepository(),
-				new ProspectiveExecutor(),
-				provider: $provider
-			);
-			$result = $facade->inspect(
-				'plugin',
-				$this->repository_request(),
-				'42',
-				'v1.2.3',
-				'stable',
-				'valid-nonce'
-			);
-
-			self::assertFalse( $result->successful() );
-			self::assertSame( 'unsupported_provider', $result->code() );
-			self::assertSame( 0, $provider->resolve_calls );
-		}
-		self::assertSame( 0, $metadata_only->metadata_calls );
-		self::assertSame( 0, $inspector_only->inspection_calls );
+		self::assertFalse( $result->successful() );
+		self::assertSame( 'unsupported_provider', $result->code() );
+		self::assertSame( 0, $provider->resolve_calls );
 	}
 
 	public function test_inspect_maps_only_closed_provider_rejections(): void {
 		$cases = array(
-			array( 'no_releases', RepositoryReleaseInspectionRejected::no_releases(), array() ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::invalid_release(), array() ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible(), array() ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'download_digest_mismatch' ), array( 'rejection_reason' => 'download_digest_mismatch' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_missing' ), array( 'rejection_reason' => 'package_asset_missing' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_ambiguous' ), array( 'rejection_reason' => 'package_asset_ambiguous' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), array( 'rejection_reason' => 'package_header_missing' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_invalid' ), array( 'rejection_reason' => 'package_header_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_invalid' ), array( 'rejection_reason' => 'release_version_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_missing' ), array( 'rejection_reason' => 'package_update_uri_missing' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_update_uri_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_compatibility_invalid' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_too_large' ), array( 'rejection_reason' => 'package_archive_too_large' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_size_invalid' ), array( 'rejection_reason' => 'package_archive_size_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_unreadable' ), array( 'rejection_reason' => 'package_archive_unreadable' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_entry_limit' ), array( 'rejection_reason' => 'package_archive_entry_limit' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_path_unsafe' ), array( 'rejection_reason' => 'package_archive_path_unsafe' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_path_duplicate' ), array( 'rejection_reason' => 'package_archive_path_duplicate' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_root_invalid' ), array( 'rejection_reason' => 'package_archive_root_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'future_reason' ), array() ),
-			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing_remote_suffix' ), array() ),
+			array( 'no_releases', RepositoryReleaseRejected::for_reason( 'no_releases' ), array() ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_invalid' ), array() ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_incompatible' ), array() ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'download_digest_mismatch' ), array( 'rejection_reason' => 'download_digest_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_asset_missing' ), array( 'rejection_reason' => 'package_asset_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_asset_ambiguous' ), array( 'rejection_reason' => 'package_asset_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_header_missing' ), array( 'rejection_reason' => 'package_header_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_header_invalid' ), array( 'rejection_reason' => 'package_header_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_version_invalid' ), array( 'rejection_reason' => 'release_version_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_update_uri_missing' ), array( 'rejection_reason' => 'package_update_uri_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_update_uri_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_compatibility_invalid' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_too_large' ), array( 'rejection_reason' => 'package_archive_too_large' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_size_invalid' ), array( 'rejection_reason' => 'package_archive_size_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_unreadable' ), array( 'rejection_reason' => 'package_archive_unreadable' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_entry_limit' ), array( 'rejection_reason' => 'package_archive_entry_limit' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_path_unsafe' ), array( 'rejection_reason' => 'package_archive_path_unsafe' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_path_duplicate' ), array( 'rejection_reason' => 'package_archive_path_duplicate' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_root_invalid' ), array( 'rejection_reason' => 'package_archive_root_invalid' ) ),
 			array( 'unable_to_check', new RuntimeException( 'provider-secret-message' ), array() ),
 		);
 
@@ -1615,9 +1566,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$header_missing = array( 'rejection_reason' => 'package_header_missing' );
 		$cases          = array(
 			'theme release on Install a plugin'          => array( 'plugin', ProspectiveRepositoryProvider::default_inspection(), array( 'rejection_reason' => 'package_type_mismatch' ) ),
-			'plugin release with a later header failure' => array( 'theme', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_type_mismatch' ) ),
-			'neither type keeps the missing header'      => array( 'plugin', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), $header_missing ),
-			'an unexplained other-type rejection'        => array( 'theme', RepositoryReleaseInspectionRejected::incompatible(), $header_missing ),
+			'plugin release with a later header failure' => array( 'theme', RepositoryReleaseRejected::for_reason( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_type_mismatch' ) ),
+			'neither type keeps the missing header'      => array( 'plugin', RepositoryReleaseRejected::for_reason( 'package_header_missing' ), $header_missing ),
+			'an unexplained other-type rejection'        => array( 'theme', RepositoryReleaseRejected::for_reason( 'release_incompatible' ), $header_missing ),
 			'a failed other-type read'                   => array( 'plugin', new RuntimeException( 'provider-secret-message' ), $header_missing ),
 			'a different release from the other read'    => array( 'plugin', ProspectiveRepositoryProvider::default_inspection( '43' ), $header_missing ),
 		);
@@ -1627,7 +1578,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			ProspectiveRepositoryProvider::$inspect_by_type = static function ( string $inspected ) use ( $type, $other, &$types ): RepositoryReleaseInspection|Throwable {
 				$types[] = $inspected;
 
-				return $inspected === $type ? RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ) : $other;
+				return $inspected === $type ? RepositoryReleaseRejected::for_reason( 'package_header_missing' ) : $other;
 			};
 			$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
 			$result = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
@@ -1643,7 +1594,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		ProspectiveRepositoryProvider::$inspect_by_type = static function ( string $inspected ) use ( &$types ): Throwable {
 			$types[] = $inspected;
 
-			return RepositoryReleaseInspectionRejected::incompatible( 'plugin' === $inspected ? 'digest_missing' : 'package_header_missing' );
+			return RepositoryReleaseRejected::for_reason( 'plugin' === $inspected ? 'digest_missing' : 'package_header_missing' );
 		};
 		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
 		self::assertSame( array( 'rejection_reason' => 'digest_missing' ), $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' )->data() );
@@ -3052,7 +3003,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 0, $executor->install_calls );
 
 		// Changed fingerprint is rejected by acquisition before any Core install or adoption.
-		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseAcquisitionRejected::changed();
+		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseRejected::for_reason( 'release_changed' );
 		$changed_fingerprint                        = $facade->install_for_repository(
 			'plugin',
 			'gh',
@@ -4027,7 +3978,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class ProspectiveRepositoryProvider implements RepositoryProvider, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseAcquirer, RepositoryReleaseMetadata, RepositoryReleaseNativeTargets {
+final class ProspectiveRepositoryProvider implements RepositoryProvider, RepositoryReleaseSupport {
 	private const EXPECTED_FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 	public static ?\Closure $on_inspect = null;
@@ -4192,13 +4143,26 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 			throw self::$acquisition;
 		}
 		if ( self::EXPECTED_FINGERPRINT !== $expected_fingerprint ) {
-			throw RepositoryReleaseAcquisitionRejected::invalid_release();
+			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 		if ( ! self::$acquisition instanceof RepositoryReleaseArtifact ) {
 			throw new RuntimeException( 'Release acquisition fixture is unavailable.' );
 		}
 
 		return self::$acquisition;
+	}
+
+	public function acquire_release_one_shot(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $channel
+	): RepositoryReleaseOneShotAcquisition {
+		$inspection = $this->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel );
+		$artifact   = $this->acquire_release( $package_type, $repository, $provider_release_id, $tag, $inspection->fingerprint, $channel );
+
+		return new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
 	}
 
 	public function expected_update_uri( RepositoryReference $repository ): string {
@@ -4231,7 +4195,7 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class ProspectiveListingOnlyProvider implements RepositoryProvider, RepositoryReleaseCandidateListing {
+final class ProspectiveListingOnlyProvider implements RepositoryProvider {
 	private ProspectiveRepositoryProvider $provider;
 
 	public function __construct( string $code ) {
@@ -4264,7 +4228,7 @@ final class ProspectiveListingOnlyProvider implements RepositoryProvider, Reposi
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class ProspectiveProviderWithoutAcquisition implements RepositoryProvider, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseMetadata {
+final class ProspectiveProviderWithoutAcquisition implements RepositoryProvider {
 	private ProspectiveRepositoryProvider $provider;
 
 	public function __construct() {
@@ -4359,7 +4323,7 @@ abstract class ProspectivePartialReleaseProvider implements RepositoryProvider {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class ProspectiveAcquisitionOnlyProvider implements RepositoryProvider, RepositoryReleaseAcquirer {
+final class ProspectiveAcquisitionOnlyProvider implements RepositoryProvider {
 	private ProspectiveRepositoryProvider $provider;
 
 	public function __construct( string $code ) {

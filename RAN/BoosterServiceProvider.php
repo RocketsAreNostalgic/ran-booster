@@ -308,7 +308,8 @@ final class BoosterServiceProvider {
 			native_mutation_begin: static fn ( string $type, string $identity ): string => $container->make( ManagedReleaseTargetRegistrar::class )->begin_provider_native_mutation( $type, $identity ),
 			native_mutation_complete: static fn ( string $owner, string $type, string $identity, string $outcome ) => $container->make( ManagedReleaseTargetRegistrar::class )->complete_provider_native_mutation( $owner, $type, $identity, $outcome )
 		);
-		$providers                     = new ProviderRegistry(
+		$container->bind( \RAN\RepositoryProvider\ProviderRegistrationContext::class, $provider_registration_context );
+		$providers = new ProviderRegistry(
 			array(),
 			$secret_policies,
 			static fn ( ProviderCode $code ): ProviderCredentialStore => $secrets->credentials_for( $code ),

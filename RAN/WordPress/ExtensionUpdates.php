@@ -22,17 +22,22 @@ final class ExtensionUpdates {
 	private Closure $catalogue;
 	/** @var Closure(string): bool */
 	private Closure $managed_package_exists;
-	private bool $notice_registered = false;
+	/** @var (\Closure(): bool)|null */
+	private ?Closure $operation_allowed = null;
+	private bool $notice_registered     = false;
 	/** @param callable(string): bool $managed_package_exists
 	 *  @param callable(): list<array<string, mixed>> $catalogue
+	 *  @param (callable(): bool)|null $operation_allowed
 	 */
 	public function __construct(
 		private ManagedReleaseUpdaterRegistrar $registrar,
 		callable $managed_package_exists,
-		callable $catalogue
+		callable $catalogue,
+		?callable $operation_allowed = null
 	) {
 		$this->managed_package_exists = Closure::fromCallable( $managed_package_exists );
 		$this->catalogue              = Closure::fromCallable( $catalogue );
+		$this->operation_allowed      = null === $operation_allowed ? null : Closure::fromCallable( $operation_allowed );
 	}
 	public function register(): void {
 		foreach ( ( $this->catalogue )() as $extension ) {
@@ -53,6 +58,9 @@ final class ExtensionUpdates {
 					$this->notice();
 					$this->suppress( $plugin );
 					continue;
+				}
+				if ( null !== $this->operation_allowed ) {
+					$admitted = $admitted->with_operation_guard( $this->operation_allowed );
 				}
 				$target = $admitted->plugin( 'github', WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
 				if ( ! is_callable( array( $target, 'register' ) ) || ! $target->register() ) {
@@ -86,6 +94,9 @@ final class ExtensionUpdates {
 	}
 	/** @param array<string, mixed> $extension */
 	private function admits( array $extension, IdentityDescriptor $descriptor ): bool {
+		if ( null !== $this->operation_allowed && ! ( $this->operation_allowed )() ) {
+			return false;
+		}
 		try {
 			PackageMutationGuard::assert_package_mutation_allowed();
 			$current = $this->current( $extension['plugin'] );
@@ -135,6 +146,10 @@ final class ExtensionUpdates {
 				'site_transient_update_plugins',
 				function ( mixed $transient ) use ( $plugin, $check_managed ): mixed {
 					if ( ! is_object( $transient ) || ! isset( $transient->response ) || ! is_array( $transient->response ) || ! isset( $transient->response[ $plugin ] ) ) {
+						return $transient;
+					}
+					if ( null !== $this->operation_allowed && ! ( $this->operation_allowed )() ) {
+						unset( $transient->response[ $plugin ] );
 						return $transient;
 					}
 					if ( $check_managed ) {

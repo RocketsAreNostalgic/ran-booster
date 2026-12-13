@@ -1765,7 +1765,9 @@ final class ManagedReleaseTargetRegistrar {
 	 * Unhook Booster's standalone self-update NativePackageUpdater from pre-install,
 	 * download, discovery, and refresh hooks once replacement begins so a repeated
 	 * attempt cannot call clear_pending() and wipe the first install's shutdown
-	 * verification or lock ownership, while keeping completion/shutdown hooks intact.
+	 * verification or lock ownership, while retaining upgrader_source_selection
+	 * through the first self-update's staging verification and keeping completion
+	 * and shutdown hooks intact.
 	 */
 	private function unhook_self_update_native_updater(): void {
 		if ( ! function_exists( 'remove_filter' ) || ! is_array( $GLOBALS['wp_filter'] ?? null ) ) {
@@ -1778,7 +1780,6 @@ final class ManagedReleaseTargetRegistrar {
 		$hooks = array(
 			'upgrader_pre_download'                    => 'filter_pre_download',
 			'pre_unzip_file'                           => 'filter_pre_unzip_file',
-			'upgrader_source_selection'                => 'filter_source_selection',
 			'upgrader_package_options'                 => 'capture_package_options',
 			'plugins_update_check_locales'             => 'prepare_update_check_routing',
 			'site_transient_update_plugins'            => 'filter_cached_update',
@@ -1812,6 +1813,46 @@ final class ManagedReleaseTargetRegistrar {
 			add_filter( 'upgrader_pre_install', $unhook_pre_install, PHP_INT_MAX, 1 );
 		} else {
 			$this->remove_updater_hook_callbacks( 'upgrader_pre_install', 'filter_pre_install', $updaters );
+		}
+		// WordPress Core runs upgrader_source_selection after upgrader_pre_install inside
+		// WP_Upgrader::install_package(), so keep filter_source_selection attached through
+		// the first self-update's staging check and detach it right afterwards (or on
+		// upgrader_install_package_result if install_package() aborts earlier).
+		if ( function_exists( 'add_filter' ) ) {
+			/** @var array<string, callable> $cleanup */
+			$cleanup                       = array();
+			$detach_source_selection       = function () use ( $updaters, &$cleanup ): void {
+				$this->remove_updater_hook_callbacks( 'upgrader_source_selection', 'filter_source_selection', $updaters );
+				foreach ( $cleanup as $hook => $callback ) {
+					remove_filter( $hook, $callback, PHP_INT_MAX );
+				}
+				$cleanup = array();
+			};
+			$unhook_source_selection       = function ( mixed $source, mixed $remote_source = null, mixed $upgrader = null, mixed $hook_extra = array() ) use ( $detach_source_selection ): mixed {
+				unset( $remote_source, $upgrader );
+				$target = is_array( $hook_extra ) ? $this->native_target( $hook_extra, true ) : null;
+				if ( null !== $target && $this->is_self_plugin_target( $target ) ) {
+					$detach_source_selection();
+				}
+
+				return $source;
+			};
+			$unhook_install_package_result = function ( mixed $result, mixed $hook_extra = array() ) use ( $detach_source_selection ): mixed {
+				$target = is_array( $hook_extra ) ? $this->native_target( $hook_extra, true ) : null;
+				if ( null !== $target && $this->is_self_plugin_target( $target ) ) {
+					$detach_source_selection();
+				}
+
+				return $result;
+			};
+			$cleanup                       = array(
+				'upgrader_source_selection'       => $unhook_source_selection,
+				'upgrader_install_package_result' => $unhook_install_package_result,
+			);
+			add_filter( 'upgrader_source_selection', $unhook_source_selection, PHP_INT_MAX, 4 );
+			add_filter( 'upgrader_install_package_result', $unhook_install_package_result, PHP_INT_MAX, 2 );
+		} else {
+			$this->remove_updater_hook_callbacks( 'upgrader_source_selection', 'filter_source_selection', $updaters );
 		}
 	}
 

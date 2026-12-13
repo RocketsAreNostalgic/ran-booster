@@ -388,6 +388,80 @@ final class ExtensionUpdatesTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	public function test_operation_guard_is_forwarded_and_short_circuits_admission_and_suppression(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', '/tmp/wp-plugins' );
+		}
+		$allowed                  = true;
+		$recorded                 = array(
+			'admission' => null,
+			'guard'     => null,
+		);
+		$record                   = static function ( string $key, callable $callback ) use ( &$recorded ): void {
+			$recorded[ $key ] = $callback;
+		};
+		$runtime                  = new class( $record ) {
+			/** @param \Closure(string, callable): void $record */
+			public function __construct( private \Closure $record ) {}
+			public function with_descriptor_admission( callable $admission ): object {
+				( $this->record )( 'admission', $admission );
+				return clone $this;
+			}
+			public function with_operation_guard( callable $guard ): object {
+				( $this->record )( 'guard', $guard );
+				return clone $this;
+			}
+			public function plugin( mixed ...$arguments ): object {
+				unset( $arguments );
+				return new class() {
+					public function register(): bool {
+						return true;
+					}
+				};
+			}
+		};
+		$ineligible               = $this->extension( 'Active' );
+		$ineligible['plugin']     = 'ineligible/ineligible.php';
+		$ineligible['compatible'] = false;
+		$ownership_checks         = 0;
+
+		$updates = new ExtensionUpdates(
+			new ManagedReleaseUpdaterRegistrar( $runtime ),
+			static function ( string $plugin ) use ( &$ownership_checks ): bool {
+				unset( $plugin );
+				++$ownership_checks;
+				return false;
+			},
+			fn (): array => array( $this->extension( 'Active' ), $ineligible ),
+			static function () use ( &$allowed ): bool {
+				return $allowed;
+			}
+		);
+
+		$updates->register();
+
+		self::assertIsCallable( $recorded['guard'] );
+		self::assertTrue( ( $recorded['guard'] )() );
+		self::assertIsCallable( $recorded['admission'] );
+
+		$allowed = false;
+		self::assertFalse( ( $recorded['guard'] )() );
+		self::assertFalse( ( $recorded['admission'] )( $this->descriptor() ) );
+
+		$offer     = (object) array( 'new_version' => '1.2.4' );
+		$remaining = $this->read_offers(
+			array(
+				'ineligible/ineligible.php' => $offer,
+				'other/other.php'           => $offer,
+			)
+		);
+		self::assertSame( array( 'other/other.php' => $offer ), $remaining );
+		self::assertSame( 1, $ownership_checks, 'Post-latch suppression must drop offers without querying managed package ownership again.' );
+	}
+
 	private function unavailable_updates(): ExtensionUpdates {
 		return new ExtensionUpdates(
 			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),

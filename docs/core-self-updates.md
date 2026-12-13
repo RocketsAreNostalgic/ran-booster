@@ -184,13 +184,18 @@ they continue to resolve the selected repository provider's
 
 When discovery is enabled, Core declares the target with the public `manual`
 policy. A newer verified public release may appear in WordPress's manual update
-UI. Automatic installation remains disabled. Core separately rejects bulk
-self-updates, including a bulk operation containing only Booster, at its existing
-pre-download authority fence before repository lookup or lock acquisition.
-The updater's `manual` policy alone does not reject bulk installation.
+UI. Automatic installation remains disabled. Core self-updates work from the
+Plugins screen **Update now** control, single-plugin upgrades, and **Dashboard →
+Updates** bulk runs (alone or selected alongside ordinary non-Booster-managed
+plugins). Once Booster begins replacing itself in a PHP request, Core
+short-circuits subsequent hooks for ordinary plugins without lazy-loading
+uncached Booster classes and fails closed if any Booster-managed package or a
+second Core self-update attempts to execute in the same request.
 
 Managed plugin and theme release targets are separate. Their configured Manual,
-Automatic, or Disabled policies are not changed by the Core self-update mode.
+Automatic, or Disabled policies are not changed by the Core self-update mode,
+and multi-item bulk updates of Booster-managed Releases packages continue to
+fail closed so they update one at a time (`PU-005`).
 
 ## Administrator experience
 
@@ -400,9 +405,10 @@ Only the exact updater start/completion observation establishes a successful
 Core check. Passive target timestamps, an accepted refresh and WordPress's
 global `last_checked` do not. Settings shows unknown when no success is proved,
 and retains the latest successful timestamp separately from the latest outcome.
-Update now uses WordPress's native exact-plugin manual upgrade path; the updater
-reacquires/verifies the archive and WordPress installs it. No background install
-is enabled.
+Update now uses WordPress's native manual upgrade path (including the Plugins
+screen AJAX action and Dashboard → Updates alongside ordinary plugins); the
+updater reacquires/verifies the archive and WordPress installs it. No background
+install is enabled.
 
 ## Discovery guard uptake and qualification boundary
 

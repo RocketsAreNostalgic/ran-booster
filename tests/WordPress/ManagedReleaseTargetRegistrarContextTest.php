@@ -1,4 +1,9 @@
 <?php
+/**
+ * Request-context, deferred registration, and post-self-update guard tests for ManagedReleaseTargetRegistrar.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -96,7 +101,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', new \stdClass(), $unmanaged_extra ) );
 		self::assertTrue( $harness['registrar']->fence_native_mutation( true, $unmanaged_extra ) );
 
-		// Core self bulk-update guard remains enforced even when target registration was skipped.
+		// Core self single-target bulk update passes through the registrar without triggering managed target registration.
 		$core_bulk = $harness['registrar']->authorize_native_download(
 			false,
 			'ran-booster.zip',
@@ -111,8 +116,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'plugin' => 'ran-booster/ran-booster.php',
 			)
 		);
-		self::assertInstanceOf( \WP_Error::class, $core_bulk );
-		self::assertSame( 'ran_booster_native_update_unsupported_context', $core_bulk->get_error_code() );
+		self::assertFalse( $core_bulk );
 
 		// Any managed release target fails closed on download and pre-install if an upgrader runs unexpectedly.
 		if ( 0 < $target_count ) {
@@ -1092,6 +1096,1170 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 2, $authority_reads, 'Recovered authority snapshot should be read once and cached for subsequent reads.' );
 	}
 
+	public function test_public_frontend_self_update_short_circuits_deferred_hooks_and_fails_closed_for_managed_targets(): void {
+		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
+
+		$harness = $this->build_harness( 2 );
+		$harness['registrar']->register();
+
+		$self_extra = array(
+			'plugin'      => 'ran-booster/ran-booster.php',
+			'temp_backup' => array(
+				'slug' => 'ran-booster',
+				'dir'  => 'plugins',
+			),
+		);
+		$upgrader   = (object) array(
+			'bulk'           => true,
+			'update_count'   => 2,
+			'update_current' => 1,
+		);
+
+		self::assertFalse( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, $self_extra ) );
+		self::assertTrue( $harness['registrar']->fence_native_mutation( true, $self_extra ) );
+
+		$autoloaded_after_replace = array();
+		$spy                      = static function ( string $class_name ) use ( &$autoloaded_after_replace ): void {
+			if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+				$autoloaded_after_replace[] = $class_name;
+			}
+		};
+		spl_autoload_register( $spy, true, true );
+		try {
+			// Ordinary plugin in the same bulk run passes through without autoloading any RAN\* class.
+			$ordinary_extra = array(
+				'plugin'      => 'unmanaged/unmanaged.php',
+				'temp_backup' => array(
+					'slug' => 'unmanaged',
+					'dir'  => 'plugins',
+				),
+			);
+			self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', $upgrader, $ordinary_extra ) );
+			self::assertTrue( $harness['registrar']->fence_native_mutation( true, $ordinary_extra ) );
+
+			// Managed plugin and repeated Booster self-update fail closed with zero autoloads.
+			$managed_download = $harness['registrar']->authorize_native_download(
+				false,
+				'managed.zip',
+				$upgrader,
+				array( 'plugin' => 'plugin-1/plugin-1.php' )
+			);
+			$repeat_self      = $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $managed_download );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $managed_download->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $repeat_self );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_self->get_error_code() );
+
+			// Deferred transient and REST registration hooks stay short-circuited after self-update.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress's own REST request constant.
+			define( 'REST_REQUEST', true );
+			$this->hook_entry( 'rest_api_init', 1 )['callback']();
+			$sentinel = new \stdClass();
+			self::assertSame( $sentinel, $this->hook_entry( 'rest_pre_dispatch', PHP_INT_MIN )['callback']( $sentinel ) );
+
+			$filtered = $this->apply_filters_in_priority_order(
+				'site_transient_update_plugins',
+				(object) array(
+					'response' => array(
+						'plugin-1/plugin-1.php'   => (object) array( 'plugin' => 'plugin-1/plugin-1.php' ),
+						'unmanaged/unmanaged.php' => (object) array( 'plugin' => 'unmanaged/unmanaged.php' ),
+					),
+				)
+			);
+			self::assertArrayNotHasKey( 'plugin-1/plugin-1.php', $filtered->response );
+			self::assertArrayHasKey( 'unmanaged/unmanaged.php', $filtered->response );
+		} finally {
+			spl_autoload_unregister( $spy );
+		}
+
+		self::assertSame( array(), $autoloaded_after_replace );
+		self::assertSame( 0, $harness['counts']['created_targets'] );
+	}
+
+	public function test_self_update_gates_managed_provider_discovery_during_upgrader_process_complete_with_zero_credential_lookups_or_autoloads(): void {
+		$this->assert_post_latch_discovery_for_managed_and_extension_targets( true );
+	}
+
+	public function test_first_party_extension_discovery_runs_and_produces_offer_without_self_update_latch(): void {
+		$this->assert_post_latch_discovery_for_managed_and_extension_targets( false );
+	}
+
+	private function assert_post_latch_discovery_for_managed_and_extension_targets( bool $latch_self_update ): void {
+		$plugin_root       = sys_get_temp_dir() . '/ran-booster-self-update-discovery-' . bin2hex( random_bytes( 6 ) );
+		$bitbucket_catalog = null;
+		foreach ( Booster::extension_declarations( false ) as $entry ) {
+			if ( 'ran-booster-bitbucket/ran-booster-bitbucket.php' === ( $entry['plugin'] ?? null ) ) {
+				$bitbucket_catalog = $entry;
+				break;
+			}
+		}
+		self::assertIsArray( $bitbucket_catalog );
+		$bitbucket_version  = (string) $bitbucket_catalog['release_version'];
+		$bitbucket_sha256   = (string) $bitbucket_catalog['asset_sha256'];
+		$bitbucket_repo_id  = (string) $bitbucket_catalog['repository_id'];
+		$bitbucket_repo     = (string) $bitbucket_catalog['repository'];
+		$bitbucket_uri      = (string) $bitbucket_catalog['canonical_update_uri'];
+		$bitbucket_required = is_array( $bitbucket_catalog['required_apis'] ?? null ) ? $bitbucket_catalog['required_apis'] : array();
+
+		$this->write_fixture_file(
+			$plugin_root . '/managed-private/managed-private.php',
+			"<?php\n/**\n * Plugin Name: Managed Private\n * Version: 1.0.0\n * Update URI: https://github.com/owner/managed-private\n */\n"
+		);
+		$this->write_fixture_file(
+			$plugin_root . '/ran-booster/ran-booster.php',
+			"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 1.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+		);
+		$this->write_fixture_file(
+			$plugin_root . '/ran-booster-bitbucket/ran-booster-bitbucket.php',
+			"<?php\n/**\n * Plugin Name: Bitbucket Cloud\n * Version: 0.0.1\n * Update URI: {$bitbucket_uri}\n */\n"
+		);
+
+		try {
+			$this->load_wp_hook_runtime_shims( $plugin_root );
+			foreach ( $bitbucket_required as $marker => $api_version ) {
+				if ( is_string( $marker ) && ! defined( $marker ) ) {
+					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- Isolated process defines Booster's API compatibility markers for catalogue extension admission.
+					define( $marker, $api_version );
+				}
+			}
+			$this->load_extension_http_shims(
+				$bitbucket_repo,
+				$bitbucket_repo_id,
+				$bitbucket_version,
+				$bitbucket_sha256,
+				$bitbucket_uri
+			);
+			$wpdb = $this->create_recording_lock_wpdb();
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress database and version globals.
+			$GLOBALS['wpdb'] = $wpdb;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress version for release-updater activation.
+			$GLOBALS['wp_version'] = '7.0';
+
+			$credential_lookups = 0;
+			$secrets            = new class( $plugin_root . '/secrets.json', $credential_lookups ) extends SecretsFile {
+				public function __construct( string $path, private int &$lookups ) {
+					parent::__construct( $path );
+				}
+
+				public function credentials_for( \RAN\RepositoryProvider\ProviderCode|string $provider ): \RAN\RepositoryProvider\ProviderCredentialStore {
+					unset( $provider );
+					$lookups = &$this->lookups;
+
+					return new class( $lookups ) implements \RAN\RepositoryProvider\ProviderCredentialStore {
+						public function __construct( private int &$lookups ) {
+						}
+
+						public function credential_material( ?string $credential_id = null ): ?array {
+							unset( $credential_id );
+							++$this->lookups;
+							throw new \RuntimeException( 'Credential store must not be queried after self-update latches.' );
+						}
+
+						public function credential_profiles(): array {
+							return array();
+						}
+
+						public function default_credential_profile(): null {
+							return null;
+						}
+
+						public function has_webhook_profile(): bool {
+							return false;
+						}
+					};
+				}
+			};
+
+			$container       = new CoreContainer();
+			$runtime         = new Booster( $container );
+			$release_updater = \RAN\WordPress\ReleaseUpdaterBootstrap::register();
+			$service         = new BoosterServiceProvider( static fn (): SecretsFile => $secrets );
+			$service->register( $container, $runtime, $release_updater, 'ran-booster/ran-booster.php', array( 'version' => '1.0.0' ) );
+
+			$managed_package = $this->createStub( \RAN\AbstractPackage::class );
+			$managed_package->method( 'get_adoption_token' )->willReturn( 'gh:555001:11111111-1111-4111-8111-000000000001' );
+			$managed_package->method( 'get_identifier' )->willReturn( 'managed-private/managed-private.php' );
+			$managed_package->method( 'get_slug' )->willReturn( 'managed-private' );
+			$managed_package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+			$managed_package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+			$managed_package->method( 'get_source_revision' )->willReturn( 1 );
+			$managed_package->method( 'get_provider_code' )->willReturn( 'gh' );
+			$managed_package->method( 'get_repository' )->willReturn(
+				new ManagedRepository( 'gh', 'owner/managed-private', '555001', 'main', true, 'cred-1' )
+			);
+			$managed_package->method( 'get_provider_repository_id' )->willReturn( '555001' );
+			$managed_package->method( 'get_credential_id' )->willReturn( 'cred-1' );
+			$managed_package->method( 'get_private' )->willReturn( true );
+			$managed_package->method( 'get_version' )->willReturn( '1.0.0' );
+			$managed_package->method( 'get_subdirectory' )->willReturn( null );
+
+			$plugin_repo = $this->createStub( PluginRepository::class );
+			$plugin_repo->method( 'all_deployment_plugins' )->willReturn(
+				array( 'managed-private/managed-private.php' => $managed_package )
+			);
+			$plugin_repo->method( 'native_recovery_record' )->willReturn( null );
+			$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+				static function ( string $identifier ) use ( $managed_package ): Package {
+					if ( 'managed-private/managed-private.php' === $identifier ) {
+						return $managed_package;
+					}
+					throw new PluginNotFound( 'Not found' );
+				}
+			);
+			$theme_repo = $this->createStub( ThemeRepository::class );
+			$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+			$theme_repo->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Not found' ) );
+
+			$container->bind( PluginRepository::class, $plugin_repo );
+			$container->bind( ThemeRepository::class, $theme_repo );
+			$container->bind(
+				\RAN\WordPress\ManagedReleaseStore::class,
+				new class() extends \RAN\WordPress\ManagedReleaseStore {
+					public function __construct() {
+					}
+
+					public function configuration( string $type, string $identifier ): ?ManagedReleaseConfiguration {
+						return 'plugin' === $type && 'managed-private/managed-private.php' === $identifier
+							? new ManagedReleaseConfiguration( 'managed-private', 'managed-private.php' )
+							: null;
+					}
+				}
+			);
+
+			$providers = $container->make( ProviderRegistry::class );
+			$providers->seal();
+
+			$registrar = $container->make( ManagedReleaseTargetRegistrar::class );
+			// Replace the registrar's DB-backed store and source guard with in-memory test rows while keeping BoosterServiceProvider's on_self_update wiring.
+			( new \ReflectionProperty( ManagedReleaseTargetRegistrar::class, 'store' ) )->setValue(
+				$registrar,
+				$container->make( \RAN\WordPress\ManagedReleaseStore::class )
+			);
+			$guard_db = new class() {
+				public string $last_error = '';
+
+				/** @return array<array-key, mixed> */
+				public function prepare( string $query, mixed ...$arguments ): array {
+					unset( $query );
+
+					return $arguments;
+				}
+
+				/**
+				 * @param array<array-key, mixed> $arguments
+				 * @return list<object>
+				 */
+				public function get_results( array $arguments ): array {
+					unset( $arguments );
+
+					return array(
+						(object) array(
+							'type'                   => '1',
+							'package'                => 'managed-private/managed-private.php',
+							'source'                 => PackageSource::RELEASE_ASSET->value,
+							'provider'               => 'gh',
+							'provider_repository_id' => '555001',
+						),
+					);
+				}
+			};
+			( new \ReflectionProperty( ManagedReleaseTargetRegistrar::class, 'source_guard' ) )->setValue(
+				$registrar,
+				new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+			);
+
+			$registrar->register();
+			$runtime->register_extension_updates();
+			$this->do_wp_action( 'after_setup_theme' );
+
+			self::assertTrue( $registrar->status( 'plugin', 'managed-private/managed-private.php' )?->active );
+			self::assertArrayHasKey( 'update_plugins_github.com', $GLOBALS['wp_filter'] );
+
+			$self_extra = array(
+				'plugin'      => 'ran-booster/ran-booster.php',
+				'temp_backup' => array(
+					'slug' => 'ran-booster',
+					'dir'  => 'plugins',
+				),
+			);
+			$upgrader   = (object) array(
+				'bulk'           => true,
+				'update_count'   => 1,
+				'update_current' => 1,
+			);
+
+			if ( ! $latch_self_update ) {
+				$this->apply_wp_filter( 'plugins_update_check_locales', array( 'en_US' ) );
+				$extension_offer = $this->apply_wp_filter(
+					'update_plugins_github.com',
+					false,
+					array(
+						'Version'   => '0.0.1',
+						'UpdateURI' => $bitbucket_uri,
+					),
+					'ran-booster-bitbucket/ran-booster-bitbucket.php',
+					array( 'en_US' )
+				);
+				self::assertIsArray( $extension_offer, 'Without self-update latch, first-party extension discovery must produce an admitted update offer.' );
+				self::assertSame( $bitbucket_version, $extension_offer['version'] ?? null );
+				self::assertSame( 4, count( $GLOBALS['ran_booster_test_http_requests'] ), 'Negative control confirms extension discovery issues its 4 GitHub HTTP requests when unlatched.' );
+				return;
+			}
+
+			self::assertFalse( class_exists( \RAN\Deployment\PackageMutationGuard::class, false ) );
+			self::assertFalse( class_exists( \RAN\Portability\WpPusherCoexistencePolicy::class, false ) );
+
+			self::assertFalse( $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-booster.zip', $upgrader, $self_extra ) );
+			self::assertTrue( $this->apply_wp_filter( 'upgrader_pre_install', true, $self_extra ) );
+
+			$refresh_update_result   = 'unset';
+			$extension_update_result = 'unset';
+			$refresh_transient       = null;
+			$refresh_auto_update     = null;
+			$extension_auto_update   = null;
+			add_action(
+				'upgrader_process_complete',
+				function () use ( $bitbucket_uri, &$refresh_update_result, &$extension_update_result, &$refresh_transient, &$refresh_auto_update, &$extension_auto_update ): void {
+					$this->apply_wp_filter( 'plugins_update_check_locales', array( 'en_US' ) );
+					$refresh_update_result   = $this->apply_wp_filter(
+						'update_plugins_github.com',
+						false,
+						array(
+							'Version'   => '1.0.0',
+							'UpdateURI' => 'https://github.com/owner/managed-private',
+						),
+						'managed-private/managed-private.php',
+						array( 'en_US' )
+					);
+					$extension_update_result = $this->apply_wp_filter(
+						'update_plugins_github.com',
+						false,
+						array(
+							'Version'   => '0.0.1',
+							'UpdateURI' => $bitbucket_uri,
+						),
+						'ran-booster-bitbucket/ran-booster-bitbucket.php',
+						array( 'en_US' )
+					);
+					$transient               = (object) array(
+						'response' => array(
+							'managed-private/managed-private.php' => (object) array( 'plugin' => 'managed-private/managed-private.php' ),
+							'ran-booster-bitbucket/ran-booster-bitbucket.php' => (object) array( 'plugin' => 'ran-booster-bitbucket/ran-booster-bitbucket.php' ),
+							'ordinary/ordinary.php' => (object) array( 'plugin' => 'ordinary/ordinary.php' ),
+						),
+					);
+					$transient               = $this->apply_wp_filter( 'pre_set_site_transient_update_plugins', $transient );
+					$this->do_wp_action( 'set_site_transient_update_plugins' );
+					$refresh_transient     = $this->apply_wp_filter( 'site_transient_update_plugins', $transient );
+					$refresh_auto_update   = $this->apply_wp_filter(
+						'auto_update_plugin',
+						true,
+						(object) array(
+							'plugin'  => 'managed-private/managed-private.php',
+							'package' => 'ran-wp-release-updater:v1:stub',
+						)
+					);
+					$extension_auto_update = $this->apply_wp_filter(
+						'auto_update_plugin',
+						true,
+						(object) array(
+							'plugin'  => 'ran-booster-bitbucket/ran-booster-bitbucket.php',
+							'package' => 'ran-wp-release-updater:v1:stub',
+						)
+					);
+				},
+				10,
+				0
+			);
+
+			$autoloaded_after_replace = array();
+			$spy                      = static function ( string $class_name ) use ( &$autoloaded_after_replace ): void {
+				if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+					$autoloaded_after_replace[] = $class_name;
+				}
+			};
+			spl_autoload_register( $spy, true, true );
+			try {
+				$this->do_wp_action(
+					'upgrader_process_complete',
+					$upgrader,
+					array(
+						'action'  => 'update',
+						'type'    => 'plugin',
+						'bulk'    => true,
+						'plugins' => array( 'ran-booster/ran-booster.php' ),
+					)
+				);
+			} finally {
+				spl_autoload_unregister( $spy );
+			}
+
+			self::assertFalse( $refresh_update_result, 'Managed NativePackageUpdater::filter_update must short-circuit after self-update latches.' );
+			self::assertFalse( $extension_update_result, 'First-party extension NativePackageUpdater::filter_update must short-circuit after self-update latches.' );
+			self::assertInstanceOf( \stdClass::class, $refresh_transient );
+			self::assertIsArray( $refresh_transient->response );
+			self::assertArrayNotHasKey( 'managed-private/managed-private.php', $refresh_transient->response );
+			self::assertArrayNotHasKey( 'ran-booster-bitbucket/ran-booster-bitbucket.php', $refresh_transient->response );
+			self::assertArrayHasKey( 'ordinary/ordinary.php', $refresh_transient->response );
+			self::assertFalse( $refresh_auto_update );
+			self::assertFalse( $extension_auto_update );
+			self::assertSame( 0, $credential_lookups, 'Post-latch update refresh must perform zero managed credential lookups.' );
+			self::assertSame( array(), $GLOBALS['ran_booster_test_http_requests'], 'Post-latch update refresh must perform zero HTTP requests for catalogue extensions.' );
+			self::assertSame( array(), $autoloaded_after_replace, 'Post-latch update refresh must trigger zero uncached RAN\\* autoloads.' );
+		} finally {
+			$this->remove_directory_recursive( $plugin_root );
+		}
+	}
+
+	public function test_repeated_self_update_returns_unsupported_context_and_preserves_first_install_pending_verification_through_shutdown(): void {
+		$plugin_root = sys_get_temp_dir() . '/ran-booster-self-update-pending-' . bin2hex( random_bytes( 6 ) );
+		$booster_dir = $plugin_root . '/ran-booster';
+		$other_dir   = $plugin_root . '/other-plugin';
+		$this->write_fixture_file(
+			$booster_dir . '/ran-booster.php',
+			"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 1.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+		);
+		$this->write_fixture_file(
+			$other_dir . '/other-plugin.php',
+			"<?php\n/**\n * Plugin Name: Other Plugin\n * Version: 1.0.0\n * Update URI: https://github.com/owner/other-plugin\n */\n"
+		);
+
+		try {
+			$this->load_wp_hook_runtime_shims( $plugin_root );
+			$wpdb = $this->create_recording_lock_wpdb();
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress database global.
+			$GLOBALS['wpdb'] = $wpdb;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress version for release-updater activation.
+			$GLOBALS['wp_version'] = '7.0';
+			\RAN\WordPress\ReleaseUpdaterBootstrap::register();
+			$this->do_wp_action( 'after_setup_theme' );
+
+			$plugin_repo = $this->createStub( PluginRepository::class );
+			$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array() );
+			$plugin_repo->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Not found' ) );
+			$theme_repo = $this->createStub( ThemeRepository::class );
+			$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+			$theme_repo->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Not found' ) );
+
+			$providers = new ProviderRegistry();
+			$providers->seal();
+
+			$registrar = new ManagedReleaseTargetRegistrar(
+				$plugin_repo,
+				$theme_repo,
+				new class() extends \RAN\WordPress\ManagedReleaseStore {
+					public function __construct() {
+					}
+				},
+				$this->createStub( WordPressUpdaterLock::class ),
+				$providers,
+				new RepositorySourceGuard( $wpdb, $this->createStub( Database::class ) ),
+				self_plugin_identifier: 'ran-booster/ran-booster.php'
+			);
+			$registrar->reserve_core_self_update_target( 'ran-booster/ran-booster.php' );
+			$registrar->register();
+
+			// Build a real self-update release archive and register real standalone NativePackageUpdater instances.
+			$release_zip   = $this->create_fixture_plugin_zip(
+				$plugin_root . '/release-ran-booster-2.0.0.zip',
+				'ran-booster/ran-booster.php',
+				"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 2.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+			);
+			$self_updater  = $this->create_standalone_native_updater(
+				$booster_dir,
+				'ran-booster/ran-booster.php',
+				'RocketsAreNostalgic/ran-booster',
+				'1319710173',
+				'RAN Booster',
+				$wpdb,
+				$release_zip
+			);
+			$other_updater = $this->create_standalone_native_updater(
+				$other_dir,
+				'other-plugin/other-plugin.php',
+				'owner/other-plugin',
+				'999001',
+				'Other Plugin',
+				$wpdb
+			);
+			$self_updater->register();
+			$other_updater->register();
+
+			$offer = $this->apply_wp_filter(
+				'update_plugins_github.com',
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://github.com/RocketsAreNostalgic/ran-booster',
+				),
+				'ran-booster/ran-booster.php',
+				array( 'en_US' )
+			);
+			self::assertIsArray( $offer );
+			self::assertIsString( $offer['package'] ?? null );
+
+			$self_extra = array(
+				'plugin'      => 'ran-booster/ran-booster.php',
+				'action'      => 'update',
+				'type'        => 'plugin',
+				'temp_backup' => array(
+					'slug' => 'ran-booster',
+					'dir'  => 'plugins',
+				),
+			);
+			$upgrader   = (object) array(
+				'bulk'           => true,
+				'update_count'   => 2,
+				'update_current' => 1,
+			);
+
+			// Exercise the genuine WordPress Core hook order:
+			// upgrader_package_options -> upgrader_pre_download -> pre_unzip_file ->
+			// upgrader_pre_install -> upgrader_source_selection -> repeated attempt ->
+			// upgrader_install_package_result -> upgrader_process_complete -> shutdown.
+			$this->apply_wp_filter(
+				'upgrader_package_options',
+				array(
+					'is_multi'   => true,
+					'hook_extra' => $self_extra,
+				)
+			);
+			$owned_archive = $this->apply_wp_filter( 'upgrader_pre_download', false, $offer['package'], $upgrader, $self_extra );
+			self::assertIsString( $owned_archive );
+			self::assertFileExists( $owned_archive );
+			$lock_token = $wpdb->lock_value;
+			self::assertIsString( $lock_token );
+
+			$staged_root = $plugin_root . '/staged';
+			$staged_dir  = $staged_root . '/ran-booster';
+			$this->write_fixture_file(
+				$staged_dir . '/ran-booster.php',
+				"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 2.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+			);
+
+			self::assertNull( $this->apply_wp_filter( 'pre_unzip_file', null, $owned_archive, $staged_root, array(), 0.0 ) );
+
+			$pending = ( new \ReflectionProperty( $self_updater, 'pending_install' ) )->getValue( $self_updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
+			self::assertTrue( $pending->extraction_admitted() );
+			self::assertFalse( $pending->staging_verified(), 'Staging verification must not occur before upgrader_source_selection.' );
+
+			// First self-update passes upgrader_pre_install (latching self-update) while retaining upgrader_source_selection.
+			self::assertTrue( $this->apply_wp_filter( 'upgrader_pre_install', true, $self_extra ) );
+			self::assertFalse( $pending->staging_verified(), 'upgrader_pre_install must not skip or pre-mark staging verification.' );
+
+			// WordPress Core invokes upgrader_source_selection AFTER upgrader_pre_install; NativePackageUpdater verifies staged metadata here.
+			$selected_source = $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, $self_extra );
+			self::assertSame( $staged_dir, $selected_source );
+			self::assertTrue( $pending->staging_verified(), 'Standalone NativePackageUpdater::filter_source_selection must verify staging after upgrader_pre_install.' );
+
+			// WordPress replaces Booster's files on disk after upgrader_source_selection succeeds.
+			$this->write_fixture_file(
+				$booster_dir . '/ran-booster.php',
+				"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 2.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+			);
+
+			// Repeated Booster attempts in the same request (even before install_package_result) must fail closed
+			// without invoking NativePackageUpdater::clear_pending() or disturbing lock ownership.
+			$repeat_download = $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-wp-release-updater:v1:repeat', $upgrader, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $repeat_download );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_download->get_error_code() );
+
+			$repeat_install = $this->apply_wp_filter( 'upgrader_pre_install', true, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $repeat_install );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_install->get_error_code() );
+
+			$repeat_source = $this->apply_wp_filter( 'upgrader_source_selection', new \WP_Error( 'repeat_source', 'repeat' ), '/tmp', $upgrader, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $repeat_source );
+			self::assertSame( 'repeat_source', $repeat_source->get_error_code() );
+
+			// Pending installation evidence and updater lock must survive intact until completion and shutdown.
+			self::assertTrue( $pending->active(), 'Repeated Booster attempt must not clear pending_install.' );
+			self::assertTrue( $pending->staging_verified(), 'Verified staging evidence must survive repeated attempt.' );
+			self::assertSame( $lock_token, $wpdb->lock_value, 'Updater lock must stay held until shutdown verification.' );
+			self::assertSame( 0, $wpdb->delete_count, 'Repeated Booster attempt must not release the updater lock prematurely.' );
+
+			$install_result = array(
+				'source'             => $staged_dir,
+				'source_files'       => array( 'ran-booster.php' ),
+				'destination'        => $booster_dir,
+				'destination_name'   => 'ran-booster',
+				'local_destination'  => $plugin_root,
+				'remote_destination' => $booster_dir,
+				'clear_destination'  => true,
+			);
+			self::assertSame( $install_result, $this->apply_wp_filter( 'upgrader_install_package_result', $install_result, $self_extra ) );
+			self::assertTrue( $pending->install_result_captured(), 'First install result must be captured cleanly.' );
+
+			$this->do_wp_action(
+				'upgrader_process_complete',
+				$upgrader,
+				array(
+					'action'  => 'update',
+					'type'    => 'plugin',
+					'bulk'    => true,
+					'plugins' => array( 'ran-booster/ran-booster.php' ),
+				)
+			);
+			self::assertTrue( $pending->completion_observed(), 'First install completion must be observed cleanly.' );
+
+			$status_before_shutdown = $self_updater->status();
+			self::assertNull( $status_before_shutdown['last_native_outcome'] );
+
+			// Unrelated plugin's NativePackageUpdater remains hooked on upgrader_pre_download.
+			$other_pre_download = $this->apply_wp_filter(
+				'upgrader_pre_download',
+				false,
+				'invalid-token',
+				$upgrader,
+				array(
+					'plugin' => 'other-plugin/other-plugin.php',
+					'action' => 'update',
+					'type'   => 'plugin',
+				)
+			);
+			self::assertInstanceOf( \WP_Error::class, $other_pre_download );
+			self::assertSame( 'ran_wp_release_updater_unverified_pre_download', $other_pre_download->get_error_code() );
+
+			// Shutdown verification completes the first self-update as verified_success and releases the updater lock once.
+			$this->do_wp_action( 'shutdown' );
+
+			$status_after_shutdown = $self_updater->status();
+			$outcome               = $status_after_shutdown['last_native_outcome'];
+			self::assertIsArray( $outcome );
+			self::assertSame( 'verified_success', $outcome['outcome'] );
+			self::assertSame( '2.0.0', $outcome['version'] );
+			self::assertNull( $wpdb->lock_value, 'Shutdown verification must release the updater lock.' );
+			self::assertSame( 1, $wpdb->delete_count );
+		} finally {
+			$this->remove_directory_recursive( $plugin_root );
+		}
+	}
+
+	public function test_first_self_update_rejects_invalid_staged_package_during_upgrader_source_selection_after_pre_install(): void {
+		$plugin_root = sys_get_temp_dir() . '/ran-booster-self-update-bad-stage-' . bin2hex( random_bytes( 6 ) );
+		$booster_dir = $plugin_root . '/ran-booster';
+		$this->write_fixture_file(
+			$booster_dir . '/ran-booster.php',
+			"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 1.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+		);
+
+		try {
+			$this->load_wp_hook_runtime_shims( $plugin_root );
+			$wpdb = $this->create_recording_lock_wpdb();
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress database global.
+			$GLOBALS['wpdb'] = $wpdb;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress version for release-updater activation.
+			$GLOBALS['wp_version'] = '7.0';
+			\RAN\WordPress\ReleaseUpdaterBootstrap::register();
+			$this->do_wp_action( 'after_setup_theme' );
+
+			$plugin_repo = $this->createStub( PluginRepository::class );
+			$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array() );
+			$plugin_repo->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Not found' ) );
+			$theme_repo = $this->createStub( ThemeRepository::class );
+			$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+			$theme_repo->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Not found' ) );
+
+			$providers = new ProviderRegistry();
+			$providers->seal();
+
+			$registrar = new ManagedReleaseTargetRegistrar(
+				$plugin_repo,
+				$theme_repo,
+				new class() extends \RAN\WordPress\ManagedReleaseStore {
+					public function __construct() {
+					}
+				},
+				$this->createStub( WordPressUpdaterLock::class ),
+				$providers,
+				new RepositorySourceGuard( $wpdb, $this->createStub( Database::class ) ),
+				self_plugin_identifier: 'ran-booster/ran-booster.php'
+			);
+			$registrar->reserve_core_self_update_target( 'ran-booster/ran-booster.php' );
+			$registrar->register();
+
+			$release_zip  = $this->create_fixture_plugin_zip(
+				$plugin_root . '/release-ran-booster-2.0.0.zip',
+				'ran-booster/ran-booster.php',
+				"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 2.0.0\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+			);
+			$self_updater = $this->create_standalone_native_updater(
+				$booster_dir,
+				'ran-booster/ran-booster.php',
+				'RocketsAreNostalgic/ran-booster',
+				'1319710173',
+				'RAN Booster',
+				$wpdb,
+				$release_zip
+			);
+			$self_updater->register();
+
+			$offer = $this->apply_wp_filter(
+				'update_plugins_github.com',
+				false,
+				array(
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://github.com/RocketsAreNostalgic/ran-booster',
+				),
+				'ran-booster/ran-booster.php',
+				array( 'en_US' )
+			);
+			self::assertIsArray( $offer );
+			self::assertIsString( $offer['package'] ?? null );
+
+			$self_extra = array(
+				'plugin'      => 'ran-booster/ran-booster.php',
+				'action'      => 'update',
+				'type'        => 'plugin',
+				'temp_backup' => array(
+					'slug' => 'ran-booster',
+					'dir'  => 'plugins',
+				),
+			);
+			$upgrader   = (object) array(
+				'bulk'           => true,
+				'update_count'   => 1,
+				'update_current' => 1,
+			);
+
+			$this->apply_wp_filter(
+				'upgrader_package_options',
+				array(
+					'is_multi'   => true,
+					'hook_extra' => $self_extra,
+				)
+			);
+			$owned_archive = $this->apply_wp_filter( 'upgrader_pre_download', false, $offer['package'], $upgrader, $self_extra );
+			self::assertIsString( $owned_archive );
+			self::assertIsString( $wpdb->lock_value );
+
+			$staged_root = $plugin_root . '/staged-tampered';
+			$staged_dir  = $staged_root . '/ran-booster';
+			$this->write_fixture_file(
+				$staged_dir . '/ran-booster.php',
+				"<?php\n/**\n * Plugin Name: RAN Booster\n * Version: 9.9.9\n * Update URI: https://github.com/RocketsAreNostalgic/ran-booster\n */\n"
+			);
+
+			self::assertNull( $this->apply_wp_filter( 'pre_unzip_file', null, $owned_archive, $staged_root, array(), 0.0 ) );
+			self::assertTrue( $this->apply_wp_filter( 'upgrader_pre_install', true, $self_extra ) );
+
+			$selected_source = $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $selected_source, 'Tampered staged package must be rejected during upgrader_source_selection after upgrader_pre_install.' );
+			self::assertSame( 'ran_wp_release_updater_staged_package_identity_invalid', $selected_source->get_error_code() );
+
+			$pending = ( new \ReflectionProperty( $self_updater, 'pending_install' ) )->getValue( $self_updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
+			self::assertFalse( $pending->staging_verified() );
+			self::assertFalse( $pending->active() );
+			self::assertNull( $wpdb->lock_value, 'Failed staging verification must release the updater lock.' );
+			self::assertSame( 1, $wpdb->delete_count );
+		} finally {
+			$this->remove_directory_recursive( $plugin_root );
+		}
+	}
+
+	private function load_wp_hook_runtime_shims( string $plugin_root ): void {
+		require_once dirname( __DIR__ ) . '/Support/WPError.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines the WordPress plugin root for the fixture.
+		define( 'WP_PLUGIN_DIR', $plugin_root );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process initializes WordPress hook globals.
+		$GLOBALS['wp_filter'] = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process initializes WordPress action counts.
+		$GLOBALS['wp_actions'] = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process initializes WordPress filter stack.
+		$GLOBALS['wp_current_filter'] = array();
+
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process defines WordPress filter/environment doubles using the WP_Hook registry.
+		eval(
+			'function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool { return add_action( $hook, $callback, $priority, $accepted_args ); }'
+			. 'function remove_filter( string $hook, callable $callback, int $priority = 10 ): bool { return remove_action( $hook, $callback, $priority ); }'
+			. 'function apply_filters( string $hook, mixed $value, mixed ...$arguments ): mixed {'
+			. '  $GLOBALS["wp_current_filter"][] = $hook;'
+			. '  try {'
+			. '    if ( ! isset( $GLOBALS["wp_filter"][ $hook ] ) ) { return $value; }'
+			. '    $last = null;'
+			. '    while ( true ) {'
+			. '      $callbacks = $GLOBALS["wp_filter"][ $hook ]->callbacks ?? array();'
+			. '      $pending = array_filter( array_keys( $callbacks ), static fn ( int $p ): bool => null === $last || $p > $last );'
+			. '      if ( array() === $pending ) { return $value; }'
+			. '      $last = min( $pending );'
+			. '      foreach ( array_keys( $callbacks[ $last ] ) as $key ) {'
+			. '        if ( ! isset( $GLOBALS["wp_filter"][ $hook ]->callbacks[ $last ][ $key ] ) ) { continue; }'
+			. '        $entry = $GLOBALS["wp_filter"][ $hook ]->callbacks[ $last ][ $key ];'
+			. '        $args = array_merge( array( $value ), $arguments );'
+			. '        $value = call_user_func_array( $entry["function"], array_slice( $args, 0, (int) $entry["accepted_args"] ) );'
+			. '      }'
+			. '    }'
+			. '  } finally { array_pop( $GLOBALS["wp_current_filter"] ); }'
+			. '}'
+			. 'function doing_filter( ?string $hook = null ): bool { return doing_action( $hook ); }'
+			. 'function is_admin(): bool { return true; }'
+			. 'function wp_doing_cron(): bool { return false; }'
+			. 'function wp_doing_ajax(): bool { return false; }'
+			. 'function is_multisite(): bool { return false; }'
+			. 'function get_current_blog_id(): int { return 1; }'
+			. 'function get_current_network_id(): int { return 1; }'
+			. 'function get_theme_root(): string { return sys_get_temp_dir(); }'
+			. 'function trailingslashit( string $value ): string { return rtrim( $value, "/\\\\" ) . "/"; }'
+			. 'function ran_booster_table_name(): string { return "wp_ran_booster_packages"; }'
+			. 'function get_filesystem_method(): string { return "direct"; }'
+		);
+	}
+
+	/** @return object{prefix:string,options:string,last_error:string,lock_value:?string,delete_count:int} */
+	private function create_recording_lock_wpdb(): object {
+		return new class() {
+			public string $prefix      = 'wp_';
+			public string $options     = 'wp_options';
+			public string $last_error  = '';
+			public ?string $lock_value = null;
+			public int $delete_count   = 0;
+
+			public function prepare( string $query, mixed ...$args ): string {
+				$index = 0;
+				return (string) preg_replace_callback(
+					'/%[is]/',
+					static function ( array $matches ) use ( $args, &$index ): string {
+						$val = (string) ( $args[ $index++ ] ?? '' );
+
+						return '%i' === $matches[0] ? $val : "'" . $val . "'";
+					},
+					$query
+				);
+			}
+
+			public function query( string $sql ): int {
+				if ( str_starts_with( $sql, 'INSERT IGNORE INTO ' ) && 1 === preg_match( "/VALUES \('auto_updater\.lock', '([^']+)', 'off'\)/", $sql, $match ) ) {
+					if ( null !== $this->lock_value ) {
+						return 0;
+					}
+					$this->lock_value = $match[1];
+
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'DELETE FROM ' ) && 1 === preg_match( "/CAST\(option_value AS BINARY\) = '([^']+)'/", $sql, $match ) ) {
+					if ( null !== $this->lock_value && hash_equals( $this->lock_value, $match[1] ) ) {
+						$this->lock_value = null;
+						++$this->delete_count;
+
+						return 1;
+					}
+
+					return 0;
+				}
+
+				return 0;
+			}
+
+			public function get_row( string $sql ): ?object {
+				if ( str_contains( $sql, 'auto_updater.lock' ) && null !== $this->lock_value ) {
+					return (object) array( 'option_value' => $this->lock_value );
+				}
+
+				return null;
+			}
+
+			/**
+			 * @param mixed $sql
+			 * @return list<object>
+			 */
+			public function get_results( mixed $sql ): array {
+				unset( $sql );
+
+				return array();
+			}
+		};
+	}
+
+	private function load_extension_http_shims(
+		string $repo_locator,
+		string $repo_id,
+		string $release_version,
+		string $asset_sha256,
+		string $canonical_uri
+	): void {
+		$tag         = 'v' . $release_version;
+		$release_obj = array(
+			'id'           => 9001,
+			'draft'        => false,
+			'prerelease'   => str_contains( $release_version, '-' ),
+			'immutable'    => true,
+			'published_at' => '2026-01-01T00:00:00Z',
+			'tag_name'     => $tag,
+			'html_url'     => $canonical_uri . '/releases/tag/' . $tag,
+			'assets'       => array(
+				array(
+					'id'           => 9002,
+					'name'         => 'ran-booster-bitbucket-' . $release_version . '.zip',
+					'size'         => 2048,
+					'state'        => 'uploaded',
+					'content_type' => 'application/zip',
+					'digest'       => 'sha256:' . $asset_sha256,
+				),
+			),
+		);
+		$base_url    = 'https://api.github.com/repos/' . $repo_locator;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Isolated process records stubbed GitHub API traffic.
+		$GLOBALS['ran_booster_test_http_requests'] = array();
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Isolated process supplies deterministic GitHub API fixtures for extension discovery.
+		$GLOBALS['ran_booster_test_http_responses'] = array(
+			$base_url . '/releases?per_page=20&page=1'     => array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Isolated process builds deterministic GitHub API fixture payloads without wp_json_encode().
+				'body'     => (string) json_encode( array( $release_obj ) ),
+			),
+			$base_url                                      => array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Isolated process builds deterministic GitHub API fixture payloads without wp_json_encode().
+				'body'     => (string) json_encode(
+					array(
+						'id'        => (int) $repo_id,
+						'full_name' => $repo_locator,
+						'html_url'  => $canonical_uri,
+					)
+				),
+			),
+			$base_url . '/releases/9001'                   => array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Isolated process builds deterministic GitHub API fixture payloads without wp_json_encode().
+				'body'     => (string) json_encode( $release_obj ),
+			),
+			$base_url . '/commits/' . rawurlencode( $tag ) => array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => str_repeat( 'c', 40 ),
+			),
+		);
+
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process defines WordPress plugin-list and HTTP API doubles for extension discovery.
+		eval(
+			'function is_wp_error( mixed $thing ): bool { return $thing instanceof \WP_Error; }'
+			. 'function get_plugins(): array { return array( "ran-booster-bitbucket/ran-booster-bitbucket.php" => array( "Name" => "Bitbucket Cloud", "Version" => "0.0.1" ) ); }'
+			. 'function is_plugin_active( string $plugin ): bool { return "ran-booster-bitbucket/ran-booster-bitbucket.php" === $plugin; }'
+			. 'function wp_safe_remote_get( string $url, array $args = array() ): array { unset( $args ); $GLOBALS["ran_booster_test_http_requests"][] = $url; return $GLOBALS["ran_booster_test_http_responses"][ $url ] ?? array( "response" => array( "code" => 404 ), "headers" => array(), "body" => "{}" ); }'
+			. 'function wp_remote_retrieve_response_code( array $response ): int { return (int) ( $response["response"]["code"] ?? 0 ); }'
+			. 'function wp_remote_retrieve_header( array $response, string $header ): string { return (string) ( $response["headers"][ strtolower( $header ) ] ?? "" ); }'
+			. 'function wp_remote_retrieve_body( array $response ): string { return (string) ( $response["body"] ?? "" ); }'
+		);
+	}
+
+	private function create_fixture_plugin_zip( string $zip_path, string $entry_path, string $contents ): string {
+		$zip = new \ZipArchive();
+		self::assertTrue( $zip->open( $zip_path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+		self::assertTrue( $zip->addFromString( $entry_path, $contents ) );
+		self::assertTrue( $zip->close() );
+
+		return $zip_path;
+	}
+
+	private function create_standalone_native_updater(
+		string $installed_dir,
+		string $installed_identity,
+		string $repo_locator,
+		string $repo_id,
+		string $plugin_name,
+		object $wpdb,
+		?string $release_zip = null
+	): \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater {
+		$canonical_uri = 'https://github.com/' . $repo_locator;
+		$descriptor    = null;
+		if ( is_string( $release_zip ) ) {
+			$sha256 = hash_file( 'sha256', $release_zip );
+			$size   = filesize( $release_zip );
+			self::assertIsString( $sha256 );
+			self::assertIsInt( $size );
+			$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
+				array(
+					'artifact_filename'          => basename( $release_zip ),
+					'artifact_identity'          => 'asset-200',
+					'artifact_sha256'            => $sha256,
+					'artifact_size'              => $size,
+					'assurance_facts'            => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => true,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'publication_immutable'         => true,
+						'provenance_verified'           => false,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => true,
+					),
+					'canonical_update_uri'       => $canonical_uri,
+					'channel'                    => 'stable',
+					'commit_identity'            => str_repeat( 'b', 40 ),
+					'installed_package_identity' => $installed_identity,
+					'prerelease'                 => false,
+					'provider_code'              => 'github',
+					'release_identity'           => 'rel-200',
+					'repository_identity'        => $repo_id,
+					'repository_locator'         => $repo_locator,
+					'tag'                        => 'v2.0.0',
+					'target_type'                => 'plugin',
+					'version'                    => '2.0.0',
+				)
+			);
+		}
+		$adapter = new class( $release_zip, $descriptor ) implements \RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter {
+			public function __construct(
+				private ?string $release_zip,
+				private ?\RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor
+			) {
+			}
+
+			public function list_releases( array $conditional = array() ): array {
+				unset( $conditional );
+
+				return array(
+					'not_modified'     => false,
+					'search_exhausted' => false,
+					'candidates'       => null === $this->descriptor
+						? array()
+						: array(
+							array(
+								'release_identity' => 'rel-200',
+								'tag'              => 'v2.0.0',
+								'version'          => '2.0.0',
+							),
+						),
+				);
+			}
+
+			public function inspect( string $release_identity, ?string $expected_tag = null ): \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor {
+				unset( $release_identity, $expected_tag );
+				if ( null === $this->descriptor ) {
+					throw new \RuntimeException( 'Not used in this test.' );
+				}
+
+				return $this->descriptor;
+			}
+
+			public function acquire( \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor $descriptor ): \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact {
+				if ( null === $this->release_zip ) {
+					throw new \RuntimeException( 'Not used in this test.' );
+				}
+				$copy = dirname( $this->release_zip ) . '/acquired-' . bin2hex( random_bytes( 6 ) ) . '.zip';
+				copy( $this->release_zip, $copy );
+				$identity = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $copy );
+				if ( null === $identity ) {
+					throw new \RuntimeException( 'Unable to stat acquired fixture archive.' );
+				}
+
+				return new \RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact(
+					$copy,
+					$descriptor->to_array()['artifact_sha256'],
+					$identity
+				);
+			}
+		};
+
+		$updater = \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::from_configuration(
+			array(
+				'headers'                    => array(
+					'Author'      => 'Test Author',
+					'Description' => 'Test plugin.',
+					'Name'        => $plugin_name,
+					'PluginURI'   => $canonical_uri,
+					'RequiresPHP' => '8.2',
+					'RequiresWP'  => '6.5',
+					'UpdateURI'   => $canonical_uri,
+					'Version'     => '1.0.0',
+				),
+				'installed_directory'        => $installed_dir,
+				'installed_package_identity' => $installed_identity,
+				'policy'                     => 'manual',
+				'target_type'                => 'plugin',
+				'update_uri'                 => $canonical_uri,
+			),
+			array(
+				'canonical_repository_locator' => $repo_locator,
+				'canonical_update_uri'         => $canonical_uri,
+				'installed_package_identity'   => $installed_identity,
+				'maximum_artifact_bytes'       => 52428800,
+				'network_id'                   => 1,
+				'php_runtime_version'          => PHP_VERSION,
+				'provider_code'                => 'github',
+				'release_channel'              => 'stable',
+				'stable_repository_identity'   => $repo_id,
+				'target_type'                  => 'plugin',
+				'theme_template'               => '',
+				'update_policy'                => 'manual',
+				'wordpress_runtime_version'    => '7.0',
+			),
+			$adapter,
+			$wpdb,
+			array(
+				'archive_root'               => basename( $installed_dir ),
+				'configuration_update_uri'   => $canonical_uri,
+				'header_file'                => basename( $installed_identity ),
+				'installed_package_identity' => $installed_identity,
+				'maximum_artifact_bytes'     => 52428800,
+				'metadata_name'              => $plugin_name,
+				'offer_update_uri'           => $canonical_uri,
+				'php_runtime_version'        => PHP_VERSION,
+				'provider_code'              => 'github',
+				'repository_identity'        => $repo_id,
+				'repository_locator'         => $repo_locator,
+				'staged_package_update_uri'  => $canonical_uri,
+				'target_type'                => 'plugin',
+				'theme_template'             => '',
+				'wordpress_runtime_version'  => '7.0',
+			),
+			operation_guard: static fn (): bool => true
+		);
+		self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class, $updater );
+
+		return $updater;
+	}
+
+	private function write_fixture_file( string $path, string $contents ): void {
+		$directory = dirname( $path );
+		if ( ! is_dir( $directory ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated fixture directory in sys_get_temp_dir().
+			mkdir( $directory, 0700, true );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated fixture file in sys_get_temp_dir().
+		file_put_contents( $path, $contents );
+	}
+
+	/** @param non-empty-string $hook */
+	private function apply_wp_filter( string $hook, mixed $value, mixed ...$args ): mixed {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Dispatches WordPress-owned lifecycle hooks in isolated test process.
+		return apply_filters( $hook, $value, ...$args );
+	}
+
+	/** @param non-empty-string $hook */
+	private function do_wp_action( string $hook, mixed ...$args ): void {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Dispatches WordPress-owned lifecycle hooks in isolated test process.
+		do_action( $hook, ...$args );
+	}
+
+	private function remove_directory_recursive( string $directory ): void {
+		if ( ! is_dir( $directory ) ) {
+			return;
+		}
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $iterator as $item ) {
+			if ( $item->isDir() ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup in sys_get_temp_dir().
+				rmdir( $item->getPathname() );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup in sys_get_temp_dir().
+				unlink( $item->getPathname() );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup in sys_get_temp_dir().
+		rmdir( $directory );
+	}
+
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
 	private function hook_entry( string $hook, int $priority ): array {
 		$matches = array_values(
@@ -1369,7 +2537,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
 			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
-			bulk_forbidden_plugin_identifier: 'ran-booster/ran-booster.php'
+			self_plugin_identifier: 'ran-booster/ran-booster.php'
 		);
 
 		return array(

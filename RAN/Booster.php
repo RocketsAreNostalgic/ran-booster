@@ -474,7 +474,7 @@ class Booster {
 		exit;
 	}
 
-	/** Register native updates for installed fixed-catalogue extensions. */
+	/** Register native updates for installed fixed-catalogue extensions under the shared request-local operation guard. */
 	public function register_extension_updates(): void {
 		if ( ! function_exists( 'get_plugins' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
@@ -483,7 +483,8 @@ class Booster {
 			$this->service( \RAN\WordPress\ManagedReleaseUpdaterRegistrar::class ),
 			fn ( string $plugin ): bool => null !== $this->service( 'RAN\\Storage\\PluginRepository' )->native_recovery_record( $plugin ),
 			// Registers during plugin load, so it must not translate display text.
-			fn (): array => $this->extension_cards( get_plugins(), false )
+			fn (): array => $this->extension_cards( get_plugins(), false ),
+			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... )
 		) )->register();
 	}
 

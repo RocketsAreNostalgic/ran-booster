@@ -964,6 +964,159 @@ function hasVcsAncestor(dirPath, fsOps = fs) {
 }
 
 /**
+ * Parse and strictly validate a loopback MySQL host specification for
+ * disposable CI service containers (`RAN_E2E_DB_DISPOSABLE=1`).
+ *
+ * Accepts `127.0.0.1[:port]`, `localhost[:port|:/socket]`, `[::1][:port]`, or
+ * `::1`. Refuses non-loopback hosts, invalid ports, and relative sockets.
+ *
+ * @param {string} rawDbHost WordPress-style DB_HOST string.
+ * @return {{ host: string, port: number, socket: string }} Parsed loopback connection target.
+ */
+export function parseLoopbackDbHost(rawDbHost) {
+	if (typeof rawDbHost !== 'string' || rawDbHost.trim() === '') {
+		throw new Error(
+			'Refusing RAN_E2E_DB_DISPOSABLE=1: database host is empty.'
+		);
+	}
+	const trimmed = rawDbHost.trim();
+	if (/\s/.test(trimmed)) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1 for malformed database host: ${trimmed}`
+		);
+	}
+
+	if (trimmed === '::1') {
+		return { host: '::1', port: 3306, socket: '' };
+	}
+
+	const match = trimmed.match(/^(?:\[([^\]]+)\]|([^:[\]]+))(?::(.+))?$/);
+	if (!match) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1 for malformed database host: ${trimmed}`
+		);
+	}
+	const normalizedHost = (match[1] ?? match[2]).toLowerCase();
+	const remainder = match[3] ?? '';
+	if (!['127.0.0.1', 'localhost', '::1'].includes(normalizedHost)) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1 for non-loopback database host: ${trimmed}`
+		);
+	}
+
+	if (remainder === '') {
+		return { host: normalizedHost, port: 3306, socket: '' };
+	}
+	if (remainder.startsWith('/')) {
+		if (normalizedHost !== 'localhost') {
+			throw new Error(
+				`Refusing RAN_E2E_DB_DISPOSABLE=1: Unix socket path requires localhost host (${trimmed}).`
+			);
+		}
+		return { host: 'localhost', port: 0, socket: remainder };
+	}
+	if (!/^\d+$/.test(remainder)) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1 for invalid database port in host: ${trimmed}`
+		);
+	}
+	const port = Number.parseInt(remainder, 10);
+	if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1 for out-of-range database port in host: ${trimmed}`
+		);
+	}
+	return { host: normalizedHost, port, socket: '' };
+}
+
+/**
+ * Verify that an externally provisioned loopback MySQL service opted into
+ * `RAN_E2E_DB_DISPOSABLE=1` (such as a fresh GitHub Actions MySQL container)
+ * is reachable and contains zero pre-existing tables before granting
+ * harness-owned custody. Credentials stay strictly in child env, never argv.
+ *
+ * @param {Object}   options            Database probe configuration.
+ * @param {string}   options.phpBin     PHP CLI binary with mysqli enabled.
+ * @param {string}   options.dbHost     Loopback DB_HOST string.
+ * @param {string}   options.dbName     Target database name.
+ * @param {string}   options.dbUser     Database user name.
+ * @param {string}   options.dbPass     Database password.
+ * @param {Function} [options.execFile] Optional execFileSync override for tests.
+ */
+export function verifyDisposableExternalDatabase({
+	phpBin,
+	dbHost,
+	dbName,
+	dbUser,
+	dbPass,
+	execFile = execFileSync,
+}) {
+	if (typeof dbName !== 'string' || dbName.trim() === '') {
+		throw new Error(
+			'Refusing RAN_E2E_DB_DISPOSABLE=1: target database name is empty.'
+		);
+	}
+	const target = parseLoopbackDbHost(dbHost);
+	const probeScript = [
+		'mysqli_report(MYSQLI_REPORT_OFF);',
+		'$host = (string) getenv("RAN_E2E_PROBE_DB_HOST");',
+		'$user = (string) getenv("RAN_E2E_PROBE_DB_USER");',
+		'$pass = (string) getenv("RAN_E2E_PROBE_DB_PASS");',
+		'$name = (string) getenv("RAN_E2E_PROBE_DB_NAME");',
+		'$port = (int) getenv("RAN_E2E_PROBE_DB_PORT");',
+		'$socket = (string) getenv("RAN_E2E_PROBE_DB_SOCKET");',
+		'$mysqli = @new mysqli($host, $user, $pass, $name, $port, $socket !== "" ? $socket : null);',
+		'if ($mysqli->connect_errno) { fwrite(STDERR, "connect_error:" . $mysqli->connect_errno . "\\n"); exit(2); }',
+		'$result = $mysqli->query("SHOW TABLES");',
+		'if (!($result instanceof mysqli_result)) { $errno = $mysqli->errno; $mysqli->close(); fwrite(STDERR, "query_error:" . $errno . "\\n"); exit(3); }',
+		'$count = $result->num_rows;',
+		'$result->free();',
+		'$mysqli->close();',
+		'echo (string) $count;',
+	].join(' ');
+
+	let rawCount;
+	try {
+		rawCount = String(
+			execFile(phpBin, ['-r', probeScript], {
+				encoding: 'utf8',
+				stdio: ['ignore', 'pipe', 'pipe'],
+				env: {
+					...process.env,
+					RAN_E2E_PROBE_DB_HOST: target.host,
+					RAN_E2E_PROBE_DB_PORT: String(target.port),
+					RAN_E2E_PROBE_DB_SOCKET: target.socket,
+					RAN_E2E_PROBE_DB_NAME: dbName,
+					RAN_E2E_PROBE_DB_USER: dbUser,
+					RAN_E2E_PROBE_DB_PASS: dbPass,
+				},
+			})
+		).trim();
+	} catch (error) {
+		const detail =
+			typeof error?.stderr === 'string' && error.stderr.trim()
+				? error.stderr.trim()
+				: error?.message || 'probe failed';
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1: could not verify empty database "${dbName}" on ${dbHost} (${detail}).`,
+			{ cause: error }
+		);
+	}
+
+	if (!/^\d+$/.test(rawCount)) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1: unexpected table count probe output for "${dbName}" on ${dbHost}.`
+		);
+	}
+	const tableCount = Number.parseInt(rawCount, 10);
+	if (tableCount !== 0) {
+		throw new Error(
+			`Refusing RAN_E2E_DB_DISPOSABLE=1: target database "${dbName}" on ${dbHost} already contains ${tableCount} table(s).`
+		);
+	}
+}
+
+/**
  * Bootstrap the full disposable E2E runtime (or attach to a verified existing site).
  *
  * @return {Promise<Object>} Persisted non-sensitive runtime state.
@@ -1043,7 +1196,7 @@ export async function bootstrapE2eEnvironment() {
 		let wpPath = existingWpPath ? fs.realpathSync(existingWpPath) : '';
 		let wpServerLogPath = null;
 		let mode = 'existing';
-		let createdLocalDb = false;
+		let dbOwned = false;
 
 		if (!baseUrl || !wpPath) {
 			mode = 'self-bootstrap';
@@ -1071,8 +1224,17 @@ export async function bootstrapE2eEnvironment() {
 				dbPass = localDb.dbPass;
 				dbName = localDb.dbName;
 				dbHost = localDb.dbHost;
-				createdLocalDb = true;
+				dbOwned = true;
 				timings.mysqlMs = Date.now() - mysqlStart;
+			} else if (process.env.RAN_E2E_DB_DISPOSABLE === '1') {
+				verifyDisposableExternalDatabase({
+					phpBin,
+					dbHost,
+					dbName,
+					dbUser,
+					dbPass,
+				});
+				dbOwned = true;
 			}
 
 			const zipStart = Date.now();
@@ -1200,8 +1362,8 @@ export async function bootstrapE2eEnvironment() {
 		// Credentials stay strictly in process env, never written to runtime state.
 		const state = {
 			mode,
-			dbOwned: createdLocalDb,
-			harnessOwned: mode === 'self-bootstrap' && createdLocalDb,
+			dbOwned,
+			harnessOwned: mode === 'self-bootstrap' && dbOwned,
 			baseUrl,
 			wpPath,
 			phpBin,

@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared SERIALIZABLE transaction, wp_options CAS, and ephemeral lease primitives.
+ * Shared SERIALIZABLE transaction, pinned-session, wp_options CAS, and ephemeral lease primitives.
  *
  * @package RAN\Booster
  */
@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Storage;
 
 /**
- * Shared SERIALIZABLE SQL transaction, wp_options CAS, and lease primitives.
+ * Shared SERIALIZABLE SQL transaction, pinned-session, wp_options CAS, and lease primitives.
  *
  * Uses MySQL 8.0+ / MariaDB bytewise `CAST(option_value AS BINARY)` comparisons
  * (avoiding the deprecated bare `BINARY` operator), non-autoload (`'no'`) option
@@ -75,6 +75,85 @@ final class AtomicStorage {
 				$run( 'ROLLBACK' );
 			}
 		}
+	}
+
+	/**
+	 * Build a session-pinned SQL executor bound to one verified wpdb/mysqli session.
+	 *
+	 * Non-ROLLBACK statements fail closed if `$GLOBALS['wpdb']`, its backing handle, or the
+	 * server thread ID changes; ROLLBACK still targets the original mysqli session while its
+	 * server thread ID matches.
+	 *
+	 * @param callable(\wpdb|SchemaConnection, string): list<object> $fallback_read Read executor for non-mysqli SchemaConnection doubles.
+	 * @return (\Closure(string, bool=): (list<object>|int|bool))|null
+	 */
+	public static function pinned_session(
+		\wpdb|SchemaConnection $wpdb,
+		mixed $handle,
+		?string $thread_id,
+		callable $fallback_read
+	): ?\Closure {
+		$native = $wpdb instanceof \wpdb && $handle instanceof \mysqli ? $handle : null;
+		if ( $wpdb instanceof \wpdb && ( null === $native || null === $thread_id ) ) {
+			return null;
+		}
+		$matches = static fn (): bool => ( $GLOBALS['wpdb'] ?? null ) === $wpdb
+			&& self::connection_handle( $wpdb ) === $handle
+			&& ( null === $native || self::mysqli_thread_id( $native ) === $thread_id );
+
+		return static function ( string $sql, bool $read = false ) use ( $wpdb, $native, $thread_id, $matches, $fallback_read ): array|int|bool {
+			try {
+				$rollback = 'ROLLBACK' === $sql;
+				if ( null !== $native && $wpdb instanceof \wpdb ) {
+					$sql = $rollback ? $sql : $wpdb->remove_placeholder_escape( $sql );
+					// Rollback can use the original session even if WordPress now points elsewhere.
+					if ( $rollback ? self::mysqli_thread_id( $native ) !== $thread_id : ! $matches() ) {
+						return false;
+					}
+					$result = self::execute_mysqli_query( $native, $sql, $read );
+				} else {
+					if ( ! $matches() ) {
+						return false;
+					}
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Only fixed transaction statements and prepared recovery SQL reach the SchemaConnection fallback.
+					$result = $read ? $fallback_read( $wpdb, $sql ) : $wpdb->query( $sql );
+				}
+				return $rollback || $matches() ? $result : false;
+			} catch ( \Throwable ) {
+				return false;
+			}
+		};
+	}
+
+	private static function connection_handle( \wpdb|SchemaConnection $wpdb ): mixed {
+		$properties = get_mangled_object_vars( $wpdb );
+		return $properties["\0*\0dbh"] ?? $properties['dbh'] ?? null;
+	}
+
+	private static function mysqli_thread_id( \mysqli $handle ): ?string {
+		try {
+			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Read the native server session ID without WordPress callbacks or queries.
+			$id = (string) mysqli_thread_id( $handle );
+			return 1 === preg_match( '/\A[1-9][0-9]*\z/', $id ) ? $id : null;
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/** @return list<object>|int|bool */
+	private static function execute_mysqli_query( \mysqli $handle, string $sql, bool $read ): array|int|bool {
+		// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- Execute prepared or fixed SQL on the original session without wpdb filters or reconnect retries.
+		$result = mysqli_query( $handle, $sql );
+		if ( $result instanceof \mysqli_result ) {
+			try {
+				return $read ? array_map( static fn ( array $row ): object => (object) $row, $result->fetch_all( MYSQLI_ASSOC ) ) : false;
+			} finally {
+				$result->free();
+			}
+		}
+		// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_affected_rows -- Read the affected row count from the pinned session that executed the statement.
+		$affected = mysqli_affected_rows( $handle );
+		return ! $read && true === $result && is_int( $affected ) ? $affected : false;
 	}
 
 	public static function invalidate_option_cache( string $option ): void {

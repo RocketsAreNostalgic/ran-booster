@@ -370,6 +370,18 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->updates );
 	}
 
+	public function test_edit_rejects_omitted_repository_key_without_php_warning_or_write(): void {
+		global $wpdb;
+
+		$input = $this->edit_input();
+		unset( $input['repository'] );
+
+		$result = $this->storage()->edit_for_test( 'example/example.php', $input );
+		self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
+		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $result->get_diagnostic_id() );
+		self::assertSame( array(), $wpdb->updates );
+	}
+
 	public function test_adoption_treats_alate_management_row_as_aconflict_rather_than_overwriting_it(): void {
 		global $wpdb;
 
@@ -783,8 +795,10 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertNotContains( array( 'ran_booster_overview_presentation', 'options' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		$wpdb->rows                   = array();
 		$wpdb->query_failure_contains = 'ran_booster_overview_presentation';
-		self::assertTrue( $this->storage()->store_for_test( $this->package() )->is_successful() );
+		$package_with_failed_pref     = $this->package();
+		self::assertTrue( $this->storage()->store_for_test( $package_with_failed_pref )->is_successful() );
 		self::assertSame( 'automatic', $wpdb->presentation_value );
+		self::assertIsString( \RAN\AdoptionIdentity::of( $package_with_failed_pref ) );
 		$wpdb->query_failure_contains = null;
 		$wpdb->rows                   = array();
 		$wpdb->options_engine         = 'MyISAM';

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin request handlers for deployment recovery actions and background failure notices.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -129,7 +134,9 @@ final class DeploymentAdminController {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 		}
 		$this->attempts->resolve_needs_attention( $attempt_id, $correlation_id, $this->current_user_id() );
-		$this->dashboard->add_message( __( 'Retry is allowed. No package files or settings were changed.', 'ran-booster' ) );
+		$this->dashboard->add_message(
+			__( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' )
+		);
 	}
 
 	private function canonical_attempt_id( mixed $value ): int {

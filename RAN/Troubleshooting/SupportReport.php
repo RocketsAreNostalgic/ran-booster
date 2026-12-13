@@ -77,6 +77,7 @@ final class SupportReport {
 		'webhook.remote_unconfirmed',
 		'webhook.local_persistence_conflict',
 		'webhook.local_persistence_unconfirmed',
+		'webhook.skipped.needs_attention',
 		'credential.valid',
 		'credential.invalid',
 		'credential.unavailable',

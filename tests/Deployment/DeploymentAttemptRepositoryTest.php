@@ -2540,7 +2540,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( $failed->get_id(), $summary['latest']?->get_id() );
 		self::assertSame( $successful->get_id(), $summary['last_successful']?->get_id() );
 		self::assertCount( 1, $this->database->queries );
-		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 2', $this->database->queries[0] );
+		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->database->queries[0] );
 	}
 
 	public function test_package_activity_summaries_reads_multiple_packages_in_one_batched_query(): void {

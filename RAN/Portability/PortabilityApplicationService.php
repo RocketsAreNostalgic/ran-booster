@@ -483,9 +483,6 @@ final readonly class PortabilityApplicationService {
 		}
 
 		$source = $credential_action->value ?? ( null !== $target_credential_id && '' !== $target_credential_id ? 'target' : null );
-		if ( 'import' === $source && null !== $credential && ( TargetPackageAction::MANAGED === $item->action || ( $this->is_actionable( $item ) && ! self::paused( $item->package ) ) ) ) {
-			$this->assert_local_secret_store_ready_for_package( $package, provision: true );
-		}
 
 		return $this->apply_item( $blueprint, $item, $credential, $source, $target_credential_id, $repository_private );
 	}
@@ -505,18 +502,20 @@ final readonly class PortabilityApplicationService {
 			}
 
 			try {
-				$this->credential_id( $blueprint, $credential, $source, $target_credential_id );
+				$this->credential_id( $blueprint, $item->package, $credential, $source, $target_credential_id );
 
 				return $this->result(
 					'credential_available',
 					__( 'The repository credential is available on this site. The managed package settings were not changed.', 'ran-booster' ),
 					'transferred_available'
 				);
+			} catch ( LocalSecretStoreUnavailable $failure ) {
+				throw $failure;
 			} catch ( Throwable $failure ) {
 				$this->record_package_apply_activity(
 					$item->package,
 					'failed',
-					$failure instanceof LocalSecretStoreUnavailable ? 'credential_store_unavailable' : 'credential_import_failed',
+					'credential_import_failed',
 					__( 'Booster could not import the repository credential for this Blueprint package.', 'ran-booster' )
 				);
 				return $this->result(
@@ -537,7 +536,7 @@ final readonly class PortabilityApplicationService {
 		$verification_recorded = false;
 		$step                  = 'credential';
 		try {
-			$credential_id    = $this->credential_id( $blueprint, $credential, $source, $target_credential_id );
+			$credential_id    = $this->credential_id( $blueprint, $item->package, $credential, $source, $target_credential_id );
 			$credential_state = 'import' === $source ? 'transferred_available' : ( 'target' === $source ? 'target_selected' : 'none' );
 			$step             = 'verify_private';
 			if ( null === $repository_private ) {
@@ -575,6 +574,8 @@ final readonly class PortabilityApplicationService {
 			}
 
 			return $this->deployment_result( $result ) + array( 'credential_state' => $credential_state );
+		} catch ( LocalSecretStoreUnavailable $failure ) {
+			throw $failure;
 		} catch ( Throwable $failure ) {
 			if ( ! $verification_recorded ) {
 				$this->record_apply_exception( $item, $failure, $delegated, $step );
@@ -834,6 +835,7 @@ final readonly class PortabilityApplicationService {
 
 	private function credential_id(
 		PackageBlueprint $blueprint,
+		BlueprintPackage $package,
 		?BlueprintCredential $credential,
 		?string $source,
 		?string $target_credential_id
@@ -845,7 +847,7 @@ final readonly class PortabilityApplicationService {
 			return null;
 		}
 
-		$this->assert_local_secret_store_ready( provision: true );
+		$this->assert_local_secret_store_ready_for_package( $package, provision: true );
 
 		return $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
 	}
@@ -938,7 +940,7 @@ final readonly class PortabilityApplicationService {
 	 *
 	 * @throws LocalSecretStoreUnavailable When storage is unavailable, needs attention, or automatic provisioning fails.
 	 */
-	private function assert_local_secret_store_ready( bool $provision = false ): void {
+	private function assert_local_secret_store_ready( bool $provision ): void {
 		try {
 			$this->secrets->assert_managed_storage_ready();
 			return;
@@ -1029,7 +1031,7 @@ final readonly class PortabilityApplicationService {
 		);
 	}
 
-	private function assert_local_secret_store_ready_for_package( BlueprintPackage $package, bool $provision = true ): void {
+	private function assert_local_secret_store_ready_for_package( BlueprintPackage $package, bool $provision ): void {
 		try {
 			$this->assert_local_secret_store_ready( provision: $provision );
 		} catch ( LocalSecretStoreUnavailable $failure ) {

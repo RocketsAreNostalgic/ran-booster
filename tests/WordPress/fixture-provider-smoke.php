@@ -2,8 +2,8 @@
 
 // Executed by WP-CLI inside a disposable WordPress installation.
 
-if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 15 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
-	throw new RuntimeException( 'Provider API 15 is unavailable.' );
+if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+	throw new RuntimeException( 'Provider API 16 is unavailable.' );
 }
 
 if ( defined( 'RAN_BOOSTER_LOGGING_API_VERSION' ) ) {
@@ -115,7 +115,7 @@ if ( in_array( $ran_booster_troubleshooting['partial_reason'] ?? null, array( 'p
 	throw new RuntimeException( 'The external fixture troubleshooting integration is invalid.' );
 }
 
-foreach ( array( RAN\RepositoryProvider\RepositoryBrowser::class, RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser::class, RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class ) as $ran_booster_capability ) {
+foreach ( array( RAN\RepositoryProvider\RepositoryBrowser::class, RAN\RepositoryProvider\RepositoryReleaseSupport::class ) as $ran_booster_capability ) {
 	try {
 		$ran_booster_registry->require_capability( 'fixture-provider', $ran_booster_capability );
 		throw new RuntimeException( 'The external fixture exposed an unsupported capability.' );

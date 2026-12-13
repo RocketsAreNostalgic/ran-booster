@@ -49,13 +49,14 @@ final class AdminAddOnRegistryTest extends TestCase {
 		);
 
 		self::assertSame( array( 'add_on_api_version' ), $registry_parameters );
+		self::assertSame( array( 'tab_key', 'booster_url', 'scope', 'add_on_api_version' ), $context_parameters );
 		self::assertNotContains( 'logging', $registry_parameters );
 		self::assertNotContains( 'logger', $context_parameters );
 		self::assertNotContains( 'facades', $context_parameters );
 	}
 
 	public function test_sealed_registry_provides_one_trusted_callable_tab(): void {
-		$registry = new AdminAddOnRegistry( 17 );
+		$registry = new AdminAddOnRegistry( 18 );
 		$rendered = array();
 		$tab      = new AdminAddOnTab(
 			'ran-booster-example',
@@ -64,10 +65,8 @@ final class AdminAddOnRegistryTest extends TestCase {
 			static function ( AdminAddOnContext $context ) use ( &$rendered ): void {
 				$rendered[] = $context->tab_key();
 			},
-			17,
-			17,
-			17,
-			17
+			18,
+			18
 		);
 
 		self::assertTrue( $registry->register( $tab ) );
@@ -83,8 +82,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 		self::assertSame( $tab, $registry->get( 'example' ) );
 		self::assertSame( array( 'example' ), $rendered );
 		self::assertSame( 'site', $context->scope() );
-		self::assertSame( 17, $context->add_on_api_version() );
-		self::assertSame( 17, $context->core_api_version() );
+		self::assertSame( 18, $context->add_on_api_version() );
 	}
 
 	/** @return list<array{string, string}> */
@@ -110,9 +108,9 @@ final class AdminAddOnRegistryTest extends TestCase {
 		new AdminAddOnRegistry( 0 );
 	}
 
-	public function test_tab_rejects_a_facade_name_with_a_trailing_newline(): void {
+	public function test_tab_rejects_invalid_api_bounds(): void {
 		$this->expectException( InvalidArgumentException::class );
-		new AdminAddOnTab( 'ran-booster-example', 'example', 'Example', static function (): void {}, facade_name: "example_service\n" );
+		new AdminAddOnTab( 'ran-booster-example', 'example', 'Example', static function (): void {}, 18, 17 );
 	}
 
 	public function test_registry_rejects_duplicate_and_late_registration(): void {
@@ -149,36 +147,20 @@ final class AdminAddOnRegistryTest extends TestCase {
 		);
 	}
 
-	public function test_registry_rejects_undeclared_facade_and_incompatible_generation(): void {
+	public function test_registry_rejects_incompatible_generation(): void {
 		$this->start_log_capture();
-		$registry = new AdminAddOnRegistry( 17 );
-		$healthy  = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
+		$registry = new AdminAddOnRegistry( 18 );
+		$healthy  = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 18, 18 );
 
 		self::assertFalse(
 			$registry->register(
-				new AdminAddOnTab(
-					'ran-booster-test',
-					'needs-facade',
-					'Needs facade',
-					static function (): void {},
-					17,
-					17,
-					17,
-					17,
-					'unknown_service'
-				)
-			)
-		);
-		self::assertFalse(
-			$registry->register(
-				new AdminAddOnTab( 'ran-booster-future', 'future', 'Future', static function (): void {}, 18, null, 18, null )
+				new AdminAddOnTab( 'ran-booster-future', 'future', 'Future', static function (): void {}, 19, null )
 			)
 		);
 		self::assertTrue( $registry->register( $healthy ) );
 		self::assertSame( array( $healthy ), $registry->all() );
 		self::assertSame(
 			array(
-				'[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"unapproved_facade"}',
 				'[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"incompatible_api_version"}',
 			),
 			$this->captured_log_lines()
@@ -191,7 +173,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		$this->start_log_capture();
 
-		$healthy = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
+		$healthy = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 18, 18 );
 		add_action(
 			'ran_booster_register_admin_tabs',
 			static function ( AdminAddOnRegistry $registry ) use ( $healthy ): void {
@@ -207,7 +189,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 			20
 		);
 
-		$registry = new AdminAddOnRegistry( 17 );
+		$registry = new AdminAddOnRegistry( 18 );
 		$registry->dispatch_registration();
 
 		self::assertSame( array( $healthy ), $registry->all() );
@@ -234,11 +216,11 @@ final class AdminAddOnRegistryTest extends TestCase {
 	}
 
 	public function test_tab_renders_only_inside_its_declared_api_bounds(): void {
-		$tab = new AdminAddOnTab( 'ran-booster-test', 'compatible', 'Compatible', static function (): void {}, 7, 7, 7, 7 );
+		$tab = new AdminAddOnTab( 'ran-booster-test', 'compatible', 'Compatible', static function (): void {}, 18, 18 );
 
-		self::assertFalse( $tab->supports( $this->context( 'compatible', 6, 7 ) ) );
-		self::assertFalse( $tab->supports( $this->context( 'compatible', 7, 6 ) ) );
-		self::assertTrue( $tab->supports( $this->context( 'compatible', 7, 7 ) ) );
+		self::assertFalse( $tab->supports( $this->context( 'compatible', 17 ) ) );
+		self::assertFalse( $tab->supports( $this->context( 'compatible', 19 ) ) );
+		self::assertTrue( $tab->supports( $this->context( 'compatible', 18 ) ) );
 	}
 
 	public function test_tab_supports_optional_extension_metadata_with_null_default(): void {
@@ -255,11 +237,8 @@ final class AdminAddOnRegistryTest extends TestCase {
 			'example',
 			'Example',
 			static function (): void {},
-			17,
-			17,
-			17,
-			17,
-			null,
+			18,
+			18,
 			$extension
 		);
 
@@ -270,13 +249,12 @@ final class AdminAddOnRegistryTest extends TestCase {
 		return new AdminAddOnTab( 'ran-booster-test', $key, 'Label', static function (): void {} );
 	}
 
-	private function context( string $tab_key, int $core_api_version = 7, int $add_on_api_version = 7 ): AdminAddOnContext {
+	private function context( string $tab_key, int $add_on_api_version = 18 ): AdminAddOnContext {
 		return AdminAddOnContext::for_current_administrator(
 			$tab_key,
 			'https://example.test/wp-admin/admin.php?page=ran-booster',
 			'site',
-			$add_on_api_version,
-			$core_api_version
+			$add_on_api_version
 		);
 	}
 }

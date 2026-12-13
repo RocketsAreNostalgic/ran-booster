@@ -695,6 +695,10 @@ final readonly class RegistrationGuardCredentialPolicy implements ProviderCreden
 	public function credential_from_constants( array $constants ): ?array {
 		return null;
 	}
+
+	public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+		unset( $metadata, $secret );
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
@@ -739,6 +743,11 @@ final readonly class RegistrationGuardWebhookPolicy implements ProviderWebhookPo
 
 	public function repository_target_matches( string $target, string $repository_locator ): bool {
 		return false;
+	}
+
+	public function repository_webhook_settings_url( string $locator ): ?string {
+		unset( $locator );
+		return null;
 	}
 }
 

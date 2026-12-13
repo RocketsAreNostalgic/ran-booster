@@ -2,8 +2,8 @@
 
 // Executed by WP-CLI against the installed release ZIP in a disposable site.
 
-if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 15 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
-	throw new RuntimeException( 'The installed runtime does not expose Provider API 15.' );
+if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+	throw new RuntimeException( 'The installed runtime does not expose Provider API 16.' );
 }
 
 $ran_booster_plugin_root = realpath( WP_PLUGIN_DIR . '/ran-booster' );
@@ -46,16 +46,10 @@ foreach (
 	array(
 		RAN\RepositoryProvider\CredentialValidator::class,
 		RAN\RepositoryProvider\RepositoryBrowser::class,
-		RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser::class,
 		RAN\RepositoryProvider\ProviderCredentialPolicySupplier::class,
 		RAN\RepositoryProvider\WebhookNormalizer::class,
-		RAN\RepositoryProvider\RepositoryWebhookSettingsLink::class,
 		RAN\RepositoryProvider\RepositoryWebhookLifecycle::class,
-		RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
-		RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
-		RAN\RepositoryProvider\RepositoryReleaseInspector::class,
-		RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
-		RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+		RAN\RepositoryProvider\RepositoryReleaseSupport::class,
 	) as $ran_booster_capability
 ) {
 	if ( $ran_booster_provider !== $ran_booster_registry->require_capability( 'gh', $ran_booster_capability ) ) {

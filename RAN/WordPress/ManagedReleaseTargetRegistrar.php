@@ -19,8 +19,8 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
@@ -1349,9 +1349,9 @@ final class ManagedReleaseTargetRegistrar {
 			|| ! $this->configuration_matches_package( $type, $identifier, $configuration ) ) {
 			throw new \RuntimeException( 'The managed release target is ineligible.' );
 		}
-		$native_targets = $this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );
-		$metadata_file  = $this->metadata_path( $type, $configuration, $identifier );
-		$target         = $native_targets->create_native_target(
+		$releases      = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
+		$metadata_file = $this->metadata_path( $type, $configuration, $identifier );
+		$target        = $releases->create_native_target(
 			$type,
 			$package->get_repository()->reference,
 			$metadata_file,
@@ -1473,7 +1473,7 @@ final class ManagedReleaseTargetRegistrar {
 			);
 		}
 		try {
-			$this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );
+			$this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 		} catch ( Throwable ) {
 			return array(
 				'release'   => true,

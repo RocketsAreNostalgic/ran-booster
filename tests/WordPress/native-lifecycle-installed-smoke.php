@@ -4,7 +4,7 @@
 
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Troubleshooting\CoreSelfUpdateStatus;
 
 if ( ! defined( 'WP_CLI' ) || ! WP_CLI || '1' !== getenv( 'RAN_BOOSTER_RELEASE_CAPABILITY_TEST_DISPOSABLE' ) ) {
@@ -191,7 +191,7 @@ foreach ( array( 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater', '
 }
 $ran_booster_container = require __DIR__ . '/core-container-fixture.php';
 $ran_booster_registry  = $ran_booster_container->make( ProviderRegistry::class );
-$ran_booster_provider  = $ran_booster_registry->require_capability( 'gh', RepositoryReleaseNativeTargets::class );
+$ran_booster_provider  = $ran_booster_registry->require_capability( 'gh', RepositoryReleaseSupport::class );
 if ( ! $ran_booster_provider instanceof GitHubProvider ) {
 	throw new RuntimeException( 'The installed Core did not select its built-in GitHub provider.' );
 }

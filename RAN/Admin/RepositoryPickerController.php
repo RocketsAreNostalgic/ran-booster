@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin AJAX/HTMX controller for bounded provider repository browsing in the package picker.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,7 +12,6 @@ namespace RAN\Admin;
 use InvalidArgumentException;
 use RAN\Internal\AnonymousLookupCooldown;
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -119,7 +123,8 @@ final class RepositoryPickerController {
 				$chosen_credential_id = $this->credential_id( $credential_input, true );
 				$credential_id        = null;
 				$provider_instance    = $this->providers->get( $provider_code );
-				$supports_cred_public = $provider_instance instanceof CredentialedPublicRepositoryBrowser;
+				$supports_cred_public = $provider_instance instanceof RepositoryBrowser
+					&& null !== $provider_instance->get_public_repository_browse_metadata();
 
 				if ( '' !== $chosen_credential_id && $supports_cred_public ) {
 					if ( ! current_user_can( 'activate_plugins' ) ) {
@@ -163,11 +168,11 @@ final class RepositoryPickerController {
 						return $cooldown;
 					}
 				}
-				$browser = $this->providers->require_capability(
-					$provider_code,
-					null === $credential_id ? RepositoryBrowser::class : CredentialedPublicRepositoryBrowser::class
-				);
-				$result  = $browser->browse_repositories(
+				$browser = $this->providers->require_capability( $provider_code, RepositoryBrowser::class );
+				if ( null !== $credential_id && null === $browser->get_public_repository_browse_metadata() ) {
+					throw UnsupportedProviderCapability::for_provider();
+				}
+				$result = $browser->browse_repositories(
 					RepositoryBrowseRequest::public_owner(
 						$owner,
 						$credential_id
@@ -443,7 +448,7 @@ final class RepositoryPickerController {
 		$public_repositories   = array();
 		$public_partial_reason = null;
 
-		if ( $browser instanceof CredentialedPublicRepositoryBrowser ) {
+		if ( null !== $browser->get_public_repository_browse_metadata() ) {
 			$public_result = null;
 			try {
 				$public_result = $browser->browse_repositories(
@@ -800,8 +805,8 @@ final class RepositoryPickerController {
 		}
 
 		$instance = $this->providers->get( $provider );
-		if ( ! $instance instanceof CredentialedPublicRepositoryBrowser
-			|| ! $instance->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+		if ( ! $instance instanceof RepositoryBrowser
+			|| true !== $instance->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
 			return null;
 		}
 

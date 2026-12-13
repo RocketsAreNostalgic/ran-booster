@@ -11,7 +11,6 @@ use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
-use RAN\RepositoryProvider\ProviderWebhookProfileReader;
 
 /**
  * The shipped GitHub provider interpolates the delivery time (`Y-m-d H:i:s`) into its webhook readiness
@@ -29,20 +28,19 @@ final class GitHubWebhookReadinessMessageTest extends TestCase {
 
 	#[DataProvider( 'deliveries' )]
 	public function test_the_real_readiness_message_with_a_delivery_time_survives_the_display_screen( bool $matched, string $status, string $code ): void {
-		$profiles = new class() implements ProviderWebhookProfileReader {
-			public function has_webhook_profile(): bool {
-				return true;
-			}
-		};
 		$evidence = new class( $matched ) implements AuthenticatedWebhookDeliveryEvidenceReader {
 			public function __construct( private bool $matched ) {}
 
 			public function latest_authenticated_delivery(): AuthenticatedWebhookDeliveryEvidence {
 				return new AuthenticatedWebhookDeliveryEvidence( ProviderCode::parse( 'gh' ), '2026-08-13 12:00:00', $this->matched );
 			}
+
+			public function has_webhook_profile(): bool {
+				return true;
+			}
 		};
 
-		$result = ( new WebhookNormalizer( $profiles, $evidence ) )->diagnose_webhook_readiness();
+		$result = ( new WebhookNormalizer( $evidence ) )->diagnose_webhook_readiness();
 
 		self::assertSame( $status, $result->status );
 		self::assertSame( $code, $result->code );

@@ -1252,6 +1252,11 @@ final class TroubleshootingWebhookProviderFixture extends TroubleshootingProvide
 			public function repository_target_matches( string $target, string $repository_locator ): bool {
 				return $target === $repository_locator;
 			}
+
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+				return null;
+			}
 		};
 	}
 

@@ -1,9 +1,17 @@
 <?php
+/**
+ * Provider webhook normalization, authorization, target matching, and settings-link contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\RepositoryProvider;
 
+/**
+ * Defines provider-owned webhook normalization, signature authorization, and repository settings link rules.
+ */
 interface ProviderWebhookPolicy {
 
 	public function get_provider(): ProviderCode;
@@ -39,4 +47,10 @@ interface ProviderWebhookPolicy {
 	): bool;
 
 	public function repository_target_matches( string $target, string $repository_locator ): bool;
+
+	/**
+	 * Return the remote webhook-settings URL for a provider-owned repository locator,
+	 * or null when the provider does not expose a direct settings link.
+	 */
+	public function repository_webhook_settings_url( string $locator ): ?string;
 }

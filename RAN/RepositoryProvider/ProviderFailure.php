@@ -28,8 +28,42 @@ final readonly class ProviderFailure {
 	private const HTTP       = array( 'http_4xx_other', 'http_5xx', 'response_invalid', 'response_too_large' );
 	private const SITE       = array( 'site_filesystem_unsupported', 'site_zip_unavailable', 'operation_superseded' );
 
-	/** The release group: the four ids plus the two `package_*` causes whose copy Core already owns. */
-	public const RELEASE_REASONS = array( 'no_releases', 'release_invalid', 'release_changed', 'release_incompatible', 'package_asset_missing', 'package_asset_ambiguous' );
+	/** Closed release-domain rejection reasons carried by RepositoryReleaseRejected. */
+	public const RELEASE_REASONS = array(
+		'no_releases',
+		'release_invalid',
+		'release_changed',
+		'release_incompatible',
+		'cleanup_failed',
+		'package_asset_missing',
+		'package_asset_ambiguous',
+		'digest_missing',
+		'download_digest_mismatch',
+		'download_size_mismatch',
+		'package_archive_unreadable',
+		'package_zip_extension_unavailable',
+		'package_archive_size_invalid',
+		'package_archive_too_large',
+		'package_archive_path_unsafe',
+		'package_archive_path_duplicate',
+		'package_archive_root_invalid',
+		'package_archive_entry_duplicate',
+		'package_archive_entry_limit',
+		'package_type_mismatch',
+		'package_identity_mismatch',
+		'release_identity_mismatch',
+		'release_version_invalid',
+		'release_version_mismatch',
+		'package_header_missing',
+		'package_header_invalid',
+		'package_header_ambiguous',
+		'package_update_uri_missing',
+		'package_update_uri_invalid',
+		'package_compatibility_missing',
+		'package_compatibility_invalid',
+		'archive_php_requirement_incompatible',
+		'archive_wordpress_requirement_incompatible',
+	);
 
 	/** Every reason a request, release listing or inspection read may report. */
 	public const REQUEST_REASONS = array(
@@ -136,9 +170,7 @@ final readonly class ProviderFailure {
 	public static function carried( Throwable $failure ): ?self {
 		return match ( true ) {
 			$failure instanceof ProviderRequestFailed,
-			$failure instanceof RepositoryReleaseReadUnavailable,
-			$failure instanceof RepositoryReleaseInspectionRejected,
-			$failure instanceof RepositoryReleaseAcquisitionRejected => $failure->failure,
+			$failure instanceof RepositoryReleaseRejected => $failure->failure,
 			default => null,
 		};
 	}
@@ -306,8 +338,35 @@ final readonly class ProviderFailure {
 			'no_releases' => __( 'No published release was found for this track.', 'ran-booster' ),
 			'release_invalid' => __( 'The release could not be validated.', 'ran-booster' ),
 			'release_changed' => __( 'The release changed after it was inspected.', 'ran-booster' ),
+			'cleanup_failed' => __( 'Booster could not clean up the downloaded release archive.', 'ran-booster' ),
 			'package_asset_missing' => __( 'The published release has no qualifying ZIP asset.', 'ran-booster' ),
 			'package_asset_ambiguous' => __( 'The published release has multiple qualifying ZIP assets.', 'ran-booster' ),
+			'digest_missing' => __( 'The published release ZIP has no published digest.', 'ran-booster' ),
+			'download_digest_mismatch' => __( 'The downloaded release ZIP did not match its published digest.', 'ran-booster' ),
+			'download_size_mismatch' => __( 'The downloaded release ZIP did not match its published size.', 'ran-booster' ),
+			'package_archive_unreadable' => __( 'The published release archive could not be read.', 'ran-booster' ),
+			'package_zip_extension_unavailable' => __( 'This server cannot read ZIP packages.', 'ran-booster' ),
+			'package_archive_size_invalid' => __( 'The published release archive size is invalid.', 'ran-booster' ),
+			'package_archive_too_large' => __( 'The published release archive exceeds the configured size limit.', 'ran-booster' ),
+			'package_archive_path_unsafe' => __( 'The published release archive contains an unsafe path.', 'ran-booster' ),
+			'package_archive_path_duplicate' => __( 'The published release archive contains duplicate paths.', 'ran-booster' ),
+			'package_archive_root_invalid' => __( 'The published release archive does not contain a single root directory.', 'ran-booster' ),
+			'package_archive_entry_duplicate' => __( 'The published release archive contains duplicate entries.', 'ran-booster' ),
+			'package_archive_entry_limit' => __( 'The published release archive contains too many entries.', 'ran-booster' ),
+			'package_type_mismatch' => __( 'The published release archive contains a different WordPress package type.', 'ran-booster' ),
+			'package_identity_mismatch' => __( 'The published release package identity does not match this target.', 'ran-booster' ),
+			'release_identity_mismatch' => __( 'The published release identity does not match the inspected candidate.', 'ran-booster' ),
+			'release_version_invalid' => __( 'The published release tag does not contain a valid version.', 'ran-booster' ),
+			'release_version_mismatch' => __( 'The packaged Version header does not match the release tag.', 'ran-booster' ),
+			'package_header_missing' => __( 'The published release archive is missing its WordPress package header.', 'ran-booster' ),
+			'package_header_invalid' => __( 'The published release archive has an invalid WordPress package header.', 'ran-booster' ),
+			'package_header_ambiguous' => __( 'The published release archive contains more than one WordPress package header.', 'ran-booster' ),
+			'package_update_uri_missing' => __( 'The published release archive is missing its Update URI header.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'The published release Update URI header does not match this repository.', 'ran-booster' ),
+			'package_compatibility_missing' => __( 'The published release is missing required compatibility headers.', 'ran-booster' ),
+			'package_compatibility_invalid' => __( 'The published release is not compatible with this site.', 'ran-booster' ),
+			'archive_php_requirement_incompatible' => __( 'The published release requires a different PHP version.', 'ran-booster' ),
+			'archive_wordpress_requirement_incompatible' => __( 'The published release requires a different WordPress version.', 'ran-booster' ),
 			default => __( 'The release is not a compatible package.', 'ran-booster' ),
 		};
 

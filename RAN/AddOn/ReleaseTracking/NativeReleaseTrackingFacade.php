@@ -28,21 +28,17 @@ use RAN\Package;
 use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use RAN\RepositoryProvider\UnknownProvider;
@@ -383,7 +379,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			// probe must never be treated as an available target during adoption.
 			$targets = $this->providers->require_capability(
 				(string) $package->get_provider_code(),
-				RepositoryReleaseNativeTargets::class
+				RepositoryReleaseSupport::class
 			);
 			if ( $this->registrar->has_reserved_core_self_update_target( $type, ManagedReleaseTargetRegistrar::target_identity( $type, $identifier ) )
 				|| $targets->has_registered_native_target( $type, ManagedReleaseTargetRegistrar::target_identity( $type, $identifier ) ) ) {
@@ -459,7 +455,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				|| ! $this->release_source_supported( $package ) ) {
 				return null;
 			}
-			$listing = $this->providers->require_capability( (string) $package->get_provider_code(), RepositoryReleaseCandidateListing::class );
+			$listing = $this->providers->require_capability( (string) $package->get_provider_code(), RepositoryReleaseSupport::class );
 
 			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
 				$this->reset_lookup_failure();
@@ -523,8 +519,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 	/** Whether a throwable is a typed provider read failure or maps to a closed ProviderFailure request reason. */
 	private static function is_provider_read_failure( Throwable $failure ): bool {
-		return $failure instanceof RepositoryReleaseReadUnavailable
-			|| $failure instanceof ProviderRequestFailed
+		return $failure instanceof ProviderRequestFailed
 			|| null !== ProviderFailure::within( ProviderFailure::from_throwable( $failure ), ProviderFailure::REQUEST_REASONS );
 	}
 
@@ -604,8 +599,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				return null;
 			}
 			$provider   = (string) $package->get_provider_code();
-			$inspector  = $this->providers->require_capability( $provider, RepositoryReleaseInspector::class );
-			$metadata   = $this->providers->require_capability( $provider, RepositoryReleaseMetadata::class );
+			$releases   = $this->providers->require_capability( $provider, RepositoryReleaseSupport::class );
 			$inspection = null;
 			$repository = null;
 			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
@@ -614,15 +608,30 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					continue;
 				}
 				try {
-					$inspection = $inspector->inspect_release( $type, $repository, $release_id, $tag, $channel );
+					$inspection = $releases->inspect_release( $type, $repository, $release_id, $tag, $channel );
 					break;
-				} catch ( RepositoryReleaseInspectionRejected $rejection ) {
-					$detail = $rejection->detail ?? $rejection->failure?->reason;
-					return RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
-						&& is_string( $detail )
-						&& in_array( $detail, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true )
-						&& in_array( $detail, ReleaseTrackingPreflight::reason_codes(), true )
-						? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $configuration->package_root(), reason_code: $detail ) : null;
+				} catch ( RepositoryReleaseRejected $rejection ) {
+					$primary = $rejection->primary_reason();
+					if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
+						return null;
+					}
+					$allowed = array();
+					foreach ( $rejection->reasons() as $candidate_reason ) {
+						if ( ( in_array( $candidate_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true )
+								|| in_array( $candidate_reason, array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true ) )
+							&& in_array( $candidate_reason, ReleaseTrackingPreflight::reason_codes(), true ) ) {
+							$allowed[] = $candidate_reason;
+						}
+					}
+
+					return array() !== $allowed
+						? new ReleaseTrackingPreflight(
+							ReleaseTrackingPreflight::RELEASE_UNAVAILABLE,
+							$configuration->package_root(),
+							reason_code: $allowed[0],
+							rejection_reasons: $allowed
+						)
+						: null;
 				} catch ( Throwable $failure ) {
 					if ( self::is_provider_read_failure( $failure ) ) {
 						BoosterLogger::log_provider_failure(
@@ -666,7 +675,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				|| ! hash_equals( $configuration->metadata_file(), $inspection->main_file ) ) {
 				return null;
 			}
-			$url = $metadata->release_details_url( $repository, $inspection->tag );
+			$url = $releases->release_details_url( $repository, $inspection->tag );
 			if ( '' === $url ) {
 				return null;
 			}
@@ -1401,6 +1410,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *   release_version: string,
 	 *   failure_code: string,
 	 *   failure_reason: string,
+	 *   failure_reasons: list<string>,
 	 *   failure_detail: string,
 	 *   provider_access_reason: ?string,
 	 *   provider_code: string,
@@ -1446,6 +1456,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *   release_version: string,
 	 *   failure_code: string,
 	 *   failure_reason: string,
+	 *   failure_reasons: list<string>,
 	 *   failure_detail: string,
 	 *   provider_access_reason: ?string,
 	 *   provider_code: string,
@@ -1475,6 +1486,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			'release_version'        => '',
 			'failure_code'           => '',
 			'failure_reason'         => '',
+			'failure_reasons'        => array(),
 			'failure_detail'         => '',
 			'provider_access_reason' => null,
 			'provider_code'          => '',
@@ -1572,10 +1584,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 
 			try {
-				$this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );
-				$listing   = $this->providers->require_capability( $provider_code, RepositoryReleaseCandidateListing::class );
-				$inspector = $this->providers->require_capability( $provider_code, RepositoryReleaseInspector::class );
-				$metadata  = $this->providers->require_capability( $provider_code, RepositoryReleaseMetadata::class );
+				$releases = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 			} catch ( UnsupportedProviderCapability | UnknownProvider ) {
 				return array_merge(
 					$base,
@@ -1613,11 +1622,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					continue;
 				}
 				try {
-					$listed_candidates = $listing->list_release_candidates( $type, $repository, $channel )->candidates;
+					$listed_candidates = $releases->list_release_candidates( $type, $repository, $channel )->candidates;
 					$used_repository   = $repository;
 					$this->reset_lookup_failure();
 					break;
-				} catch ( RepositoryReleaseReadUnavailable $unavailable ) {
+				} catch ( ProviderRequestFailed $unavailable ) {
 					BoosterLogger::log_provider_failure(
 						'release read failed',
 						$unavailable,
@@ -1636,20 +1645,26 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				return $this->switch_check_access_error_payload( $base, $list_failure_code, $list_failure_rsn );
 			}
 
-			// Gate 1 passed. Evaluate Gate 2 (installed identity / Update URI / subdirectory).
-			$eligibility = $this->eligibility( $type, $identifier, $package );
-			if ( ! $eligibility->eligible() ) {
-				$record_cooldown();
-
-				return array_merge(
-					$base,
-					array(
-						'successful'   => true,
-						'code'         => 'checked',
-						'checked'      => true,
-						'failure_code' => $eligibility->code(),
-					)
-				);
+			// Gate 2 (local installed identity and Update URI) is independent of remote checks:
+			// record any local eligibility failure, then continue running remote gates 3–8 (#1493).
+			$eligibility        = $this->eligibility( $type, $identifier, $package );
+			$local_failure_code = $eligibility->eligible() ? '' : $eligibility->code();
+			$effective_root     = $eligibility->package_root();
+			$check_layout       = true;
+			if ( '' === $effective_root ) {
+				$identifier_root = explode( '/', $identifier )[0];
+				$slug_root       = (string) $package->get_slug();
+				if ( PackageDirectory::is_valid_name( $identifier_root ) ) {
+					$effective_root = $identifier_root;
+				} elseif ( PackageDirectory::is_valid_name( $slug_root ) ) {
+					$effective_root = $slug_root;
+				} else {
+					$effective_root = 'unknown';
+					$check_layout   = false;
+				}
+				if ( in_array( $local_failure_code, array( ReleaseTrackingEligibility::INVALID_PACKAGE_IDENTITY, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED ), true ) ) {
+					$check_layout = false;
+				}
 			}
 
 			// Gates 3–8: reuse the exact candidate selection and inspection rules as repository_preflight().
@@ -1657,15 +1672,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				$inspected = $this->inspect_release_candidates(
 					$type,
 					$used_repository,
-					$eligibility->package_root(),
+					$effective_root,
 					$this->header_file( $type, $identifier ),
 					$channel,
 					$package,
 					$listed_candidates,
-					$inspector,
-					$metadata
+					$releases,
+					$check_layout
 				);
-			} catch ( RepositoryReleaseReadUnavailable $unavailable ) {
+			} catch ( ProviderRequestFailed $unavailable ) {
 				BoosterLogger::log_provider_failure(
 					'release read failed',
 					$unavailable,
@@ -1694,10 +1709,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					$base,
 					array(
 						'successful'      => true,
-						'code'            => 'ready',
+						'code'            => '' === $local_failure_code ? 'ready' : 'checked',
 						'checked'         => true,
 						'release_tag'     => $inspected['release_tag'],
 						'release_version' => $inspected['release_version'],
+						'failure_code'    => $local_failure_code,
 					)
 				);
 			}
@@ -1711,13 +1727,20 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 						'checked'         => true,
 						'release_tag'     => $inspected['release_tag'],
 						'release_version' => $inspected['release_version'],
-						'failure_code'    => ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
+						'failure_code'    => '' !== $local_failure_code ? $local_failure_code : ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
 						'failure_reason'  => 'unable_to_check',
+						'failure_reasons' => array( 'unable_to_check' ),
 					)
 				);
 			}
 
 			$record_cooldown();
+			$primary_reason = '' !== $inspected['raw_rejection_reason']
+				? $inspected['raw_rejection_reason']
+				: ( '' !== $preflight->reason_code() ? $preflight->reason_code() : 'unable_to_check' );
+			$all_reasons    = array() !== $inspected['raw_rejection_reasons']
+				? $inspected['raw_rejection_reasons']
+				: ( array() !== $preflight->rejection_reasons() ? $preflight->rejection_reasons() : array( $primary_reason ) );
 
 			return array_merge(
 				$base,
@@ -1727,9 +1750,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					'checked'         => true,
 					'release_tag'     => $inspected['release_tag'],
 					'release_version' => $inspected['release_version'],
-					'failure_reason'  => '' !== $inspected['raw_rejection_reason']
-						? $inspected['raw_rejection_reason']
-						: ( '' !== $preflight->reason_code() ? $preflight->reason_code() : 'unable_to_check' ),
+					'failure_code'    => $local_failure_code,
+					'failure_reason'  => $primary_reason,
+					'failure_reasons' => $all_reasons,
 					'failure_detail'  => $preflight->detail_text(),
 				)
 			);
@@ -1766,6 +1789,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *   release_version: string,
 	 *   failure_code: string,
 	 *   failure_reason: string,
+	 *   failure_reasons: list<string>,
 	 *   failure_detail: string,
 	 *   provider_access_reason: ?string,
 	 *   provider_code: string,
@@ -1782,6 +1806,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *   release_version: string,
 	 *   failure_code: string,
 	 *   failure_reason: string,
+	 *   failure_reasons: list<string>,
 	 *   failure_detail: string,
 	 *   provider_access_reason: ?string,
 	 *   provider_code: string,
@@ -1835,9 +1860,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	}
 
 	/** @return array{0: string, 1: string} Tuple of [failure_code, failure_reason] for Gate 1 access failures. */
-	private static function switch_check_access_failure( RepositoryReleaseReadUnavailable $unavailable ): array {
-		$failure = ProviderFailure::from_throwable( $unavailable );
-		$reason  = null !== $failure ? $failure->reason : '';
+	private static function switch_check_access_failure( ProviderRequestFailed $unavailable ): array {
+		$reason = $unavailable->failure->reason;
 
 		return match ( $reason ) {
 			'rate_limited', 'rate_limited_secondary' => array( '', 'rate_limited' ),
@@ -1941,8 +1965,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$profile_id = ( $this->public_lookup_profile )( $provider_code_str );
 			if ( is_string( $profile_id ) && '' !== $profile_id ) {
 				try {
-					$browser = $this->providers->require_capability( $provider_code_str, CredentialedPublicRepositoryBrowser::class );
-					if ( $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+					$browser = $this->providers->require_capability( $provider_code_str, RepositoryBrowser::class );
+					if ( true === $browser->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
 						$trusted_public_lookup = array( 'profile_id' => $profile_id );
 						$lookup_reference      = $this->repository_with_credential( $repository, $profile_id );
 					}
@@ -2603,9 +2627,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER );
 		}
 		try {
-			$metadata       = $this->providers->require_capability( $provider_code, RepositoryReleaseMetadata::class );
-			$native_targets = $this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );
-			$expected       = $metadata->expected_update_uri( $package->get_repository()->reference );
+			$releases = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
+			$expected = $releases->expected_update_uri( $package->get_repository()->reference );
 		} catch ( UnsupportedProviderCapability | UnknownProvider ) {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER );
 		} catch ( Throwable ) {
@@ -2625,7 +2648,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 
 		if ( $this->metadata_eligibility_overridden && ( $this->metadata_eligible )() ) {
-			return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root, $native_targets );
+			return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root, $releases );
 		}
 		$update_uri = $this->update_uri( $type, $identifier );
 		if ( '' === $update_uri ) {
@@ -2635,7 +2658,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISMATCHED_UPDATE_URI, $expected, $package_root );
 		}
 
-		return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root, $native_targets );
+		return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root, $releases );
 	}
 
 	private function eligible_or_self_managed_target(
@@ -2644,12 +2667,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		Package $package,
 		string $expected_update_uri,
 		string $package_root,
-		RepositoryReleaseNativeTargets $native_targets
+		RepositoryReleaseSupport $releases
 	): ReleaseTrackingEligibility {
 		$target_identity = ManagedReleaseTargetRegistrar::target_identity( $type, $identifier );
 		if ( PackageSource::BRANCH === $package->get_source()
 			&& ( $this->registrar->has_reserved_core_self_update_target( $type, $target_identity )
-				|| $this->has_registered_target( $native_targets, $type, $target_identity ) ) ) {
+				|| $this->has_registered_target( $releases, $type, $target_identity ) ) ) {
 			return new ReleaseTrackingEligibility(
 				ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER,
 				$expected_update_uri,
@@ -2664,9 +2687,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		);
 	}
 
-	private function has_registered_target( RepositoryReleaseNativeTargets $native_targets, string $type, string $identity ): bool {
+	private function has_registered_target( RepositoryReleaseSupport $releases, string $type, string $identity ): bool {
 		try {
-			return $native_targets->has_registered_native_target( $type, $identity );
+			return $releases->has_registered_native_target( $type, $identity );
 		} catch ( Throwable ) {
 			return false;
 		}
@@ -2723,10 +2746,14 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
 			// A theme in a secondary registered directory lives under its own root.
 			: ( function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
-		$file = 'plugin' === $type
-			? trailingslashit( $root ) . $identifier
-			: trailingslashit( $root ) . $identifier . '/style.css';
-		if ( '' === $root || ! is_file( $file ) ) {
+		if ( '' === $root ) {
+			return '';
+		}
+		$prefix = function_exists( 'trailingslashit' ) ? trailingslashit( $root ) : rtrim( $root, '/\\' ) . '/';
+		$file   = 'plugin' === $type
+			? $prefix . $identifier
+			: $prefix . $identifier . '/style.css';
+		if ( ! is_file( $file ) ) {
 			return '';
 		}
 		$data       = get_file_data( $file, array( 'UpdateURI' => 'Update URI' ) );
@@ -2788,10 +2815,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 
 		try {
-			$this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );
-			$listing      = $this->providers->require_capability( $provider_code, RepositoryReleaseCandidateListing::class );
-			$inspector    = $this->providers->require_capability( $provider_code, RepositoryReleaseInspector::class );
-			$metadata     = $this->providers->require_capability( $provider_code, RepositoryReleaseMetadata::class );
+			$releases     = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 			$repositories = $allow_public_lookup_profile
 				? $this->release_browser_repositories( $package )
 				: array( $package->get_repository()->reference );
@@ -2799,7 +2823,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			foreach ( $repositories as $repository ) {
 				$this->reset_lookup_failure();
 				try {
-					return $this->repository_preflight( $type, $repository, $package_root, $header_file, $channel, $package, $listing, $inspector, $metadata );
+					return $this->repository_preflight( $type, $repository, $package_root, $header_file, $channel, $package, $releases );
 				} catch ( Throwable $unavailable ) {
 					if ( ! self::is_provider_read_failure( $unavailable ) ) {
 						throw $unavailable;
@@ -2852,11 +2876,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $header_file,
 		string $channel,
 		Package $package,
-		RepositoryReleaseCandidateListing $listing,
-		RepositoryReleaseInspector $inspector,
-		RepositoryReleaseMetadata $metadata
+		RepositoryReleaseSupport $releases
 	): ReleaseTrackingPreflight {
-		$candidates = $listing->list_release_candidates( $type, $repository, $channel )->candidates;
+		$candidates = $releases->list_release_candidates( $type, $repository, $channel )->candidates;
 		$inspected  = $this->inspect_release_candidates(
 			$type,
 			$repository,
@@ -2865,8 +2887,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$channel,
 			$package,
 			$candidates,
-			$inspector,
-			$metadata
+			$releases
 		);
 		if ( $inspected['release_url_missing'] ) {
 			throw new InvalidArgumentException( 'The release details URL is unavailable.' );
@@ -2885,6 +2906,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *   release_tag: string,
 	 *   release_version: string,
 	 *   raw_rejection_reason: string,
+	 *   raw_rejection_reasons: list<string>,
 	 *   release_url_missing: bool
 	 * }
 	 */
@@ -2896,41 +2918,28 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $channel,
 		Package $package,
 		array $candidates,
-		RepositoryReleaseInspector $inspector,
-		RepositoryReleaseMetadata $metadata
+		RepositoryReleaseSupport $releases,
+		bool $check_layout = true
 	): array {
-		$make = static fn (
-			ReleaseTrackingPreflight $preflight,
-			string $release_tag = '',
-			string $release_version = '',
-			string $raw_rejection_reason = '',
-			bool $release_url_missing = false
-		): array => array(
-			'preflight'            => $preflight,
-			'release_tag'          => $release_tag,
-			'release_version'      => $release_version,
-			'raw_rejection_reason' => $raw_rejection_reason,
-			'release_url_missing'  => $release_url_missing,
-		);
-
 		if ( array() === $candidates ) {
-			return $make(
+			return self::inspected_candidate_result(
 				new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $package_root, reason_code: 'no_releases' ),
 				raw_rejection_reason: 'no_releases'
 			);
 		}
 
-		$inspected  = 0;
-		$newest     = null;
-		$detail     = null;
-		$raw_reason = '';
+		$inspected   = 0;
+		$newest      = null;
+		$detail      = null;
+		$raw_reason  = '';
+		$raw_reasons = array();
 		// The newest release's layout rejection, kept apart from its display text, which is empty when too long to show.
 		$layout = null;
 		foreach ( $candidates as $candidate ) {
 			$candidate_tag     = ReleaseTrackingPreflight::detail( $candidate->tag );
 			$candidate_version = ReleaseTrackingPreflight::detail( $candidate->version );
 			if ( 'stable' === $channel && $candidate->prerelease ) {
-				return $make(
+				return self::inspected_candidate_result(
 					new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'invalid_release' ),
 					$candidate_tag,
 					$candidate_version,
@@ -2940,61 +2949,68 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			++$inspected;
 
 			try {
-				$inspection = $inspector->inspect_release(
+				$inspection = $releases->inspect_release(
 					$type,
 					$repository,
 					$candidate->provider_release_id,
 					$candidate->tag,
 					$channel
 				);
-			} catch ( RepositoryReleaseInspectionRejected $failure ) {
-				if ( RepositoryReleaseInspectionRejected::INCOMPATIBLE === $failure->reason ) {
-					// Look past the newest release once, then stop. The newest release is the one named,
-					// even when the older one failed differently: it is the release the maintainer last published.
-					if ( null === $newest ) {
-						$newest     = $candidate;
-						$raw_reason = null !== $failure->failure && '' !== $failure->failure->reason
-							? $failure->failure->reason
-							: ( is_string( $failure->detail ) ? $failure->detail : '' );
-						// The provider's failure reason wins over its legacy detail.
-						$detail = null !== $failure->failure && in_array( $failure->failure->reason, ReleaseTrackingPreflight::reason_codes(), true )
-							? $failure->failure->reason
-							: $failure->detail;
-					}
-					if ( 2 === $inspected ) {
-						break;
-					}
-					continue;
+			} catch ( RepositoryReleaseRejected $failure ) {
+				$primary = $failure->primary_reason();
+				if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
+					$is_no_releases = 'no_releases' === $primary;
+
+					return self::inspected_candidate_result(
+						new ReleaseTrackingPreflight(
+							$is_no_releases
+								? ReleaseTrackingPreflight::RELEASE_UNAVAILABLE
+								: ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS,
+							$package_root,
+							reason_code: $is_no_releases ? 'no_releases' : 'invalid_release'
+						),
+						$candidate_tag,
+						$candidate_version,
+						$is_no_releases ? 'no_releases' : 'invalid_release'
+					);
 				}
 
-				$is_no_releases = RepositoryReleaseInspectionRejected::NO_RELEASES === $failure->reason;
-
-				return $make(
-					new ReleaseTrackingPreflight(
-						$is_no_releases
-							? ReleaseTrackingPreflight::RELEASE_UNAVAILABLE
-							: ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS,
-						$package_root,
-						reason_code: $is_no_releases ? 'no_releases' : 'invalid_release'
-					),
-					$candidate_tag,
-					$candidate_version,
-					$is_no_releases ? 'no_releases' : 'invalid_release'
-				);
+				// Look past the newest release once, then stop. The newest release is the one named,
+				// even when the older one failed differently: it is the release the maintainer last published.
+				if ( null === $newest ) {
+					$newest          = $candidate;
+					$allowed_reasons = ReleaseTrackingPreflight::reason_codes();
+					$collected       = array();
+					foreach ( $failure->reasons() as $candidate_reason ) {
+						if ( in_array( $candidate_reason, $allowed_reasons, true ) && ! in_array( $candidate_reason, $collected, true ) ) {
+							$collected[] = $candidate_reason;
+							if ( ReleaseTrackingPreflight::MAX_REJECTION_REASONS === count( $collected ) ) {
+								break;
+							}
+						}
+					}
+					$raw_reasons = $collected;
+					$raw_reason  = $collected[0] ?? $primary;
+					$detail      = $collected[0] ?? null;
+				}
+				if ( 2 === $inspected ) {
+					break;
+				}
+				continue;
 			}
 
 			if ( ! hash_equals( $candidate->provider_release_id, $inspection->provider_release_id )
 				|| ! hash_equals( $candidate->tag, $inspection->tag )
 				|| ! hash_equals( $candidate->version, $inspection->version ) ) {
 				// Listing and inspection disagree about which release this is: stop.
-				return $make(
+				return self::inspected_candidate_result(
 					new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'release_identity_mismatch' ),
 					$candidate_tag,
 					$candidate_version,
 					'release_identity_mismatch'
 				);
 			}
-			if ( ! hash_equals( $package_root, $inspection->package_root ) || ! hash_equals( $header_file, $inspection->main_file ) ) {
+			if ( $check_layout && ( ! hash_equals( $package_root, $inspection->package_root ) || ! hash_equals( $header_file, $inspection->main_file ) ) ) {
 				// A faithfully identified release built for another folder or main file does not fit this target: look past it as for a provider rejection.
 				BoosterLogger::log(
 					'release layout mismatch',
@@ -3004,10 +3020,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					)
 				);
 				if ( null === $newest ) {
-					$newest     = $candidate;
-					$detail     = 'release_identity_mismatch';
-					$raw_reason = 'release_identity_mismatch';
-					$layout     = ReleaseTrackingPreflight::detail( $inspection->package_root . '/' . $inspection->main_file );
+					$newest      = $candidate;
+					$detail      = 'release_identity_mismatch';
+					$raw_reason  = 'release_identity_mismatch';
+					$raw_reasons = array( 'release_identity_mismatch' );
+					$layout      = ReleaseTrackingPreflight::detail( $inspection->package_root . '/' . $inspection->main_file );
 				}
 				if ( 2 === $inspected ) {
 					break;
@@ -3017,25 +3034,25 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 			$relationship = class_exists( ReleaseVersion::class, false ) ? ReleaseVersion::relationship( $inspection->version, $package->get_version() ) : '';
 			if ( ! in_array( $relationship, array( 'newer', 'same', 'older' ), true ) ) {
-				return $make(
+				return self::inspected_candidate_result(
 					new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root ),
 					$candidate_tag,
 					$candidate_version,
 					'unable_to_check'
 				);
 			}
-			$release_url = $metadata->release_details_url( $repository, $inspection->tag );
+			$release_url = $releases->release_details_url( $repository, $inspection->tag );
 			if ( '' === $release_url ) {
-				return $make(
+				return self::inspected_candidate_result(
 					new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root ),
 					$candidate_tag,
 					$candidate_version,
 					'unable_to_check',
-					true
+					release_url_missing: true
 				);
 			}
 
-			return $make(
+			return self::inspected_candidate_result(
 				new ReleaseTrackingPreflight(
 					ReleaseTrackingPreflight::READY,
 					$package_root,
@@ -3046,23 +3063,56 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					$relationship,
 					reason_code: null === $newest ? '' : (
 						in_array( $detail, ReleaseTrackingPreflight::reason_codes(), true )
-							? $detail : $this->rejected_release_preflight( $package_root, $newest, $detail )->reason_code()
+							? $detail : $this->rejected_release_preflight( $package_root, $newest, $detail, $layout, $raw_reasons )->reason_code()
 					),
 					detail: $newest->version ?? '',
-					release_identity: $inspection->provider_release_id
+					release_identity: $inspection->provider_release_id,
+					rejection_reasons: null === $newest ? array() : $raw_reasons
 				),
 				ReleaseTrackingPreflight::detail( $inspection->tag ),
 				ReleaseTrackingPreflight::detail( $inspection->version )
 			);
 		}
 
-		$rejected = $this->rejected_release_preflight( $package_root, $newest, $detail, $layout );
+		$rejected = $this->rejected_release_preflight( $package_root, $newest, $detail, $layout, $raw_reasons );
 
-		return $make(
+		return self::inspected_candidate_result(
 			$rejected,
 			null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->tag ),
 			null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->version ),
-			'' !== $raw_reason ? $raw_reason : $rejected->reason_code()
+			'' !== $raw_reason ? $raw_reason : $rejected->reason_code(),
+			array() !== $raw_reasons ? $raw_reasons : $rejected->rejection_reasons()
+		);
+	}
+
+	/**
+	 * @param list<string> $raw_rejection_reasons
+	 * @return array{
+	 *   preflight: ReleaseTrackingPreflight,
+	 *   release_tag: string,
+	 *   release_version: string,
+	 *   raw_rejection_reason: string,
+	 *   raw_rejection_reasons: list<string>,
+	 *   release_url_missing: bool
+	 * }
+	 */
+	private static function inspected_candidate_result(
+		ReleaseTrackingPreflight $preflight,
+		string $release_tag = '',
+		string $release_version = '',
+		string $raw_rejection_reason = '',
+		array $raw_rejection_reasons = array(),
+		bool $release_url_missing = false
+	): array {
+		return array(
+			'preflight'             => $preflight,
+			'release_tag'           => $release_tag,
+			'release_version'       => $release_version,
+			'raw_rejection_reason'  => $raw_rejection_reason,
+			'raw_rejection_reasons' => array() !== $raw_rejection_reasons
+				? $raw_rejection_reasons
+				: ( '' !== $raw_rejection_reason ? array( $raw_rejection_reason ) : array() ),
+			'release_url_missing'   => $release_url_missing,
 		);
 	}
 
@@ -3071,24 +3121,28 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 * ZIP count chooses the wording, after inspection has rejected the release. One ZIP means the cause is
 	 * inside the archive, which only the provider can name. A newest release built for another folder or
 	 * main file is named by the layout its ZIP holds, or by no detail when that layout is too long to show.
+	 *
+	 * @param list<string> $all_reasons Ordered closed rejection reasons from the newest candidate.
 	 */
-	private function rejected_release_preflight( string $package_root, ?RepositoryReleaseCandidate $newest, ?string $provider_reason, ?string $layout = null ): ReleaseTrackingPreflight {
+	private function rejected_release_preflight( string $package_root, ?RepositoryReleaseCandidate $newest, ?string $provider_reason, ?string $layout = null, array $all_reasons = array() ): ReleaseTrackingPreflight {
 		if ( null !== $layout ) {
 			return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'release_identity_mismatch', detail: $layout );
 		}
-		$zips = null === $newest ? 1 : count( $newest->expected_asset_names );
+		$zips        = null === $newest ? 1 : count( $newest->expected_asset_names );
+		$reason_code = match ( true ) {
+			'digest_missing' === $provider_reason => 'digest_missing',
+			null !== $provider_reason && in_array( $provider_reason, self::EXPLAINED_PROVIDER_REASONS, true ) => $provider_reason,
+			0 === $zips => 'package_asset_missing',
+			$zips > 1 => 'package_asset_ambiguous',
+			default => 'release_incompatible',
+		};
 
 		return new ReleaseTrackingPreflight(
 			ReleaseTrackingPreflight::RELEASE_UNAVAILABLE,
 			$package_root,
-			reason_code: match ( true ) {
-				'digest_missing' === $provider_reason => 'digest_missing',
-				null !== $provider_reason && in_array( $provider_reason, self::EXPLAINED_PROVIDER_REASONS, true ) => $provider_reason,
-				0 === $zips => 'package_asset_missing',
-				$zips > 1 => 'package_asset_ambiguous',
-				default => 'release_incompatible',
-			},
-			detail: null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->tag )
+			reason_code: $reason_code,
+			detail: null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->tag ),
+			rejection_reasons: $all_reasons
 		);
 	}
 
@@ -3204,9 +3258,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			return '';
 		}
 		try {
-			$metadata = $this->providers->require_capability( $provider_code, RepositoryReleaseMetadata::class );
+			$releases = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 
-			return $metadata->release_details_url( $package->get_repository()->reference, $tag );
+			return $releases->release_details_url( $package->get_repository()->reference, $tag );
 		} catch ( Throwable ) {
 			return '';
 		}

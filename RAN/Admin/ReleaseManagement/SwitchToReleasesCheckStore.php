@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded non-secret store for Switch to releases readiness checks per Branch package.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -35,15 +40,17 @@ use RuntimeException;
  *   passed_count: int,
  *   total_count: int,
  *   is_ready: bool,
- *   gates: list<SwitchGateRow>
+ *   gates: list<SwitchGateRow>,
+ *   rejections?: list<string>
  * }
  */
 class SwitchToReleasesCheckStore {
 
 	public const OPTION_NAME = 'ran_booster_switch_to_releases_check';
 
-	private const MAX_RECORDS  = 200;
-	private const CAS_ATTEMPTS = 5;
+	private const MAX_RECORDS    = 200;
+	private const MAX_REJECTIONS = 16;
+	private const CAS_ATTEMPTS   = 5;
 
 	/**
 	 * Exact ordered release readiness gate keys for the switch_panel surface (#965, #1476).
@@ -305,8 +312,7 @@ class SwitchToReleasesCheckStore {
 		}
 
 		$total_count = count( self::GATE_KEYS );
-
-		return array(
+		$normalized  = array(
 			'checked_at'      => $checked_at,
 			'channel'         => $channel,
 			'release_tag'     => $release_tag,
@@ -316,6 +322,40 @@ class SwitchToReleasesCheckStore {
 			'is_ready'        => $passed_count === $total_count,
 			'gates'           => $gates,
 		);
+
+		$rejections = self::normalize_rejections( $record['rejections'] ?? null );
+		if ( array() !== $rejections ) {
+			$normalized['rejections'] = $rejections;
+		}
+
+		return $normalized;
+	}
+
+	/**
+	 * Normalize an optional ordered list of bounded rejection reason codes for stored check evidence.
+	 * Legacy records without `rejections` normalize cleanly to an empty list.
+	 *
+	 * @return list<string>
+	 */
+	private static function normalize_rejections( mixed $raw ): array {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+
+		$normalized = array();
+		foreach ( $raw as $item ) {
+			if ( ! is_string( $item ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $item ) ) {
+				continue;
+			}
+			if ( ! in_array( $item, $normalized, true ) ) {
+				$normalized[] = $item;
+				if ( self::MAX_REJECTIONS === count( $normalized ) ) {
+					break;
+				}
+			}
+		}
+
+		return $normalized;
 	}
 
 	private static function bounded_text( mixed $value, int $max_bytes, bool $allow_empty ): ?string {

@@ -16,7 +16,7 @@ use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Dashboard;
 use RAN\Dispatcher;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -260,8 +260,8 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	private function provider(): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class() implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	private function provider(): RepositoryProvider&RepositoryBrowser {
+		return new class() implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

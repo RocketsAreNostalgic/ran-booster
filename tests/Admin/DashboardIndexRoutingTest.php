@@ -38,7 +38,7 @@ use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
@@ -50,7 +50,6 @@ use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
@@ -2883,8 +2882,6 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'Fixture',
 				static function (): void {},
 				7,
-				7,
-				7,
 				7
 			)
 		);
@@ -3348,7 +3345,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_a_registered_add_on_tab_and_every_built_in_tab_still_resolve(): void {
 		$registry = new AdminAddOnRegistry( 7 );
-		$registry->register( new AdminAddOnTab( 'ran-booster-fixture', 'fixture', 'Fixture', static function (): void {}, 7, 7, 7, 7 ) );
+		$registry->register( new AdminAddOnTab( 'ran-booster-fixture', 'fixture', 'Fixture', static function (): void {}, 7, 7 ) );
 		$registry->seal();
 
 		foreach ( array( 'overview', 'OVERVIEW ', 'gh', 'bb', 'documentation', 'troubleshooting', 'portability', 'fixture' ) as $tab ) {
@@ -3369,8 +3366,6 @@ final class DashboardIndexRoutingTest extends TestCase {
 				static function (): void {
 					self::fail( 'Colliding add-on tab must never override Core GitHub routing.' );
 				},
-				7,
-				7,
 				7,
 				7
 			)
@@ -6527,7 +6522,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 	}
 
 	private function provider( ProviderCode $code, string $label, bool $with_credentials = false ): RepositoryProvider {
-		return new class( $code, $label, $with_credentials ) implements RepositoryProvider, ProviderCredentialPolicySupplier, RepositoryWebhookSettingsLink, \RAN\RepositoryProvider\WebhookNormalizer {
+		return new class( $code, $label, $with_credentials ) implements RepositoryProvider, ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\WebhookNormalizer {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -6560,7 +6555,28 @@ final class DashboardIndexRoutingTest extends TestCase {
 			}
 
 			public function get_webhook_policy(): \RAN\RepositoryProvider\ProviderWebhookPolicy {
-				return ShippedSecretPolicyCatalog::create()->webhook_policy( $this->code );
+				$inner = ShippedSecretPolicyCatalog::create()->webhook_policy( $this->code );
+				return new class( $inner ) implements \RAN\RepositoryProvider\ProviderWebhookPolicy {
+					public function __construct( private \RAN\RepositoryProvider\ProviderWebhookPolicy $inner ) {}
+					public function get_provider(): ProviderCode {
+						return $this->inner->get_provider(); }
+					public function get_retained_headers(): array {
+						return $this->inner->get_retained_headers(); }
+					public function get_signature_header(): string {
+						return $this->inner->get_signature_header(); }
+					public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+						return $this->inner->normalize_webhook( $metadata, $secret ); }
+					public function get_constant_names(): array {
+						return $this->inner->get_constant_names(); }
+					public function webhook_from_constants( array $constants ): ?array {
+						return $this->inner->webhook_from_constants( $constants ); }
+					public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+						return $this->inner->authorize_webhook( $verification, $repository_authority_id, $repository ); }
+					public function repository_target_matches( string $target, string $repository_locator ): bool {
+						return $this->inner->repository_target_matches( $target, $repository_locator ); }
+					public function repository_webhook_settings_url( string $locator ): ?string {
+						return 'https://example.test/' . trim( $locator, '/' ) . '/settings/hooks'; }
+				};
 			}
 
 			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
@@ -6570,10 +6586,6 @@ final class DashboardIndexRoutingTest extends TestCase {
 			public function normalize_webhook( \RAN\RepositoryProvider\WebhookRequest $request ): \RAN\RepositoryProvider\WebhookEnvelope {
 				unset( $request );
 				return \RAN\RepositoryProvider\WebhookEnvelope::ignored();
-			}
-
-			public function repository_webhook_settings_url( string $locator ): string {
-				return 'https://example.test/' . trim( $locator, '/' ) . '/settings/hooks';
 			}
 		};
 	}
@@ -6818,7 +6830,7 @@ final class ReadyDashboardDatabase extends Database {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The bounded database fake belongs to its production-controller test.
-final class DashboardBranchCheckProvider implements RepositoryProvider, CredentialedPublicRepositoryBrowser, \RAN\RepositoryProvider\RepositoryPathInspector {
+final class DashboardBranchCheckProvider implements RepositoryProvider, RepositoryBrowser, \RAN\RepositoryProvider\RepositoryPathInspector {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -6910,7 +6922,7 @@ final class DashboardBranchCheckProvider implements RepositoryProvider, Credenti
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The bounded database fake belongs to its production-controller test.
-final class DashboardBranchCheckProviderWithoutPathInspector implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+final class DashboardBranchCheckProviderWithoutPathInspector implements RepositoryProvider, RepositoryBrowser {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

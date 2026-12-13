@@ -1006,6 +1006,10 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 						unset( $constants );
 						return null;
 					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
+					}
 				};
 			}
 

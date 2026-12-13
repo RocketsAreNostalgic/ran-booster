@@ -1,4 +1,9 @@
 <?php
+/**
+ * Single Core projection for package readiness, status, source indicators, and list/edit display facts.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -40,6 +45,19 @@ final class PackageStatusProjection {
 
 	/** GitHub documentation for immutable releases (#890, #1434). */
 	public const IMMUTABLE_RELEASES_DOCS_URL = 'https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases';
+
+	/** Local-only release eligibility/header failure codes that never imply a remote check ran. */
+	private const array LOCAL_ONLY_RELEASE_FAILURES = array(
+		'subdirectory_not_supported',
+		'missing_update_uri',
+		'mismatched_update_uri',
+		'invalid_package_identity',
+		'target_already_uses_ran_updater',
+		'github_updater_installed_header_missing',
+		'github_updater_installed_header_invalid',
+		'github_updater_installed_header_ambiguous',
+		'github_updater_installed_update_uri_mismatch',
+	);
 
 	/**
 	 * Evaluate tri-state release immutability facts for Automatic release updates (#890, #1434).
@@ -1902,7 +1920,7 @@ final class PackageStatusProjection {
 	 *
 	 * @param 'package_page'|'switch_panel'|'install_form' $surface
 	 * @param 'plugin'|'theme'                             $package_type
-	 * @param array{id?:int,status:string,reason:string,checked_at?:int}|false|null $last_check
+	 * @param array{id?:int,status:string,reason:string,checked_at?:int,rejections?:list<string>}|false|null $last_check
 	 * @param array{
 	 *   repository_blocker?: string,
 	 *   updates_forced_off?: bool,
@@ -1911,6 +1929,7 @@ final class PackageStatusProjection {
 	 *   published_releases_message?: ?string,
 	 *   failure_code?: string,
 	 *   failure_reason?: string,
+	 *   failure_reasons?: list<string>,
 	 *   failure_detail?: string,
 	 *   checked?: ?bool,
 	 *   checked_through?: ?string,
@@ -1958,29 +1977,28 @@ final class PackageStatusProjection {
 		$include_installed = 'install_form' !== $surface;
 		$is_theme          = 'theme' === $package_type;
 
-		$effective_eligibility = $eligibility ?? $status?->eligibility();
-		$eligibility_code      = $effective_eligibility?->code() ?? '';
-		$policy                = $deployment_policy instanceof DeploymentPolicy
+		$effective_eligibility  = $eligibility ?? $status?->eligibility();
+		$eligibility_code       = $effective_eligibility?->code() ?? '';
+		$policy                 = $deployment_policy instanceof DeploymentPolicy
 			? $deployment_policy->value
 			: ( is_string( $deployment_policy ) && '' !== $deployment_policy
 				? $deployment_policy
 				: ( $status?->deployment_policy() ?? DeploymentPolicy::MANUAL->value ) );
-		$updates_off           = true === ( $context['updates_forced_off'] ?? false )
+		$updates_off            = true === ( $context['updates_forced_off'] ?? false )
 			|| DeploymentPolicy::DISABLED->value === $policy;
-		$repository_blocker    = is_string( $context['repository_blocker'] ?? null )
+		$repository_blocker     = is_string( $context['repository_blocker'] ?? null )
 			? $context['repository_blocker']
 			: ( null !== $status ? ReleaseTrackingOperations::repository_blocker( $status ) : '' );
-		$preflight             = $status?->preflight();
-		$failure_code          = is_string( $context['failure_code'] ?? null ) && '' !== $context['failure_code']
+		$preflight              = $status?->preflight();
+		$failure_code           = is_string( $context['failure_code'] ?? null ) && '' !== $context['failure_code']
 			? $context['failure_code']
 			: ( $status?->failure_code() ?? '' );
-		$failure_reason        = is_string( $context['failure_reason'] ?? null ) && '' !== $context['failure_reason']
+		$failure_reason         = is_string( $context['failure_reason'] ?? null ) && '' !== $context['failure_reason']
 			? $context['failure_reason']
 			: ( $preflight?->reason_code() ?? '' );
-		$failure_detail        = is_string( $context['failure_detail'] ?? null ) && '' !== $context['failure_detail']
+		$failure_detail         = is_string( $context['failure_detail'] ?? null ) && '' !== $context['failure_detail']
 			? $context['failure_detail']
 			: ( $preflight?->detail_text() ?? '' );
-
 		$manage_credentials_url = is_string( $context['manage_credentials_url'] ?? null ) && '' !== trim( $context['manage_credentials_url'] )
 			? trim( $context['manage_credentials_url'] )
 			: null;
@@ -1996,24 +2014,24 @@ final class PackageStatusProjection {
 			? $last_check['checked_at']
 			: null;
 
-		$local_only_failures        = array(
-			'subdirectory_not_supported',
-			'missing_update_uri',
-			'mismatched_update_uri',
-			'invalid_package_identity',
-			'target_already_uses_ran_updater',
-			'github_updater_installed_header_missing',
-			'github_updater_installed_header_invalid',
-			'github_updater_installed_header_ambiguous',
-			'github_updater_installed_update_uri_mismatch',
+		$legacy_check_rejection = 'rejected' === $check_status && is_string( $check_reason ) && '' !== $check_reason && 'candidate_rejected' !== $check_reason
+			? $check_reason
+			: '';
+		$failure_reasons        = self::collect_release_rejection_reasons(
+			$context['failure_reasons'] ?? null,
+			$preflight?->rejection_reasons() ?? array(),
+			is_array( $last_check ) ? ( $last_check['rejections'] ?? null ) : null,
+			'' !== $failure_reason ? $failure_reason : $legacy_check_rejection
 		);
+
 		$remote_checked             = is_bool( $context['checked'] ?? null )
 			? $context['checked']
 			: (
 				( is_array( $last_check ) && ! $check_no_result )
 				|| ( null === $last_check && ! $updates_off && true === $status?->update_available() )
 				|| '' !== $failure_reason
-				|| ( '' !== $failure_code && ! in_array( $failure_code, $local_only_failures, true ) )
+				|| array() !== $failure_reasons
+				|| ( '' !== $failure_code && ! in_array( $failure_code, self::LOCAL_ONLY_RELEASE_FAILURES, true ) )
 			);
 		$checked_through            = is_string( $context['checked_through'] ?? null ) && '' !== $context['checked_through']
 			? $context['checked_through']
@@ -2025,14 +2043,18 @@ final class PackageStatusProjection {
 		$definitions = self::release_readiness_gate_definitions( $is_theme, $include_installed, $published_releases_message );
 		$order       = array_keys( $definitions );
 
-		// Resolve first failing gate in strict check order (beta.53 stops at first failure).
-		$failure = self::resolve_release_readiness_failure(
+		// Resolve every failed gate in dependency order (#1493):
+		// 1. Repository access (blocks remote gates 3–8; independent of local Gate 2 unless repo/provider invalid)
+		// 2. Installed identity & Update URI (local files; independent of remote checks)
+		// 3. Published releases -> 4. Single ZIP -> 5. ZIP folder -> 6. Update URI + Version + Compatibility (reported together).
+		$resolved = self::resolve_release_readiness_failures(
 			$include_installed,
 			$is_theme,
 			$eligibility_code,
 			$repository_blocker,
 			$failure_code,
 			$failure_reason,
+			$failure_reasons,
 			$failure_detail,
 			$check_code,
 			$check_status,
@@ -2042,53 +2064,64 @@ final class PackageStatusProjection {
 			$manage_credentials_url,
 			$provider_access_reason
 		);
-
-		$failure_index = null !== $failure ? array_search( $failure['gate'], $order, true ) : false;
-		$through_index = null !== $checked_through ? array_search( $checked_through, $order, true ) : false;
-		if ( null !== $failure && 'succeeded' === $check_status && 'no_candidates' !== $check_reason ) {
+		$failures = $resolved['failures'];
+		if ( array() !== $failures && 'succeeded' === $check_status && 'no_candidates' !== $check_reason ) {
 			$checked_at = null;
 		}
 
-		$gates        = array();
-		$passed_count = 0;
-		$has_error    = false;
+		$through_index      = null !== $checked_through ? array_search( $checked_through, $order, true ) : false;
+		$remote_blocker     = null;
+		$group_six_keys     = array( 'update_uri_header', 'version_header', 'site_compatibility' );
+		$gates              = array();
+		$passed_count       = 0;
+		$has_error          = false;
+		$header_unreadable  = $resolved['header_unreadable'];
+		$update_uri_missing = $resolved['update_uri_missing'];
 
 		foreach ( $order as $index => $key ) {
 			$definition = $definitions[ $key ];
 
-			if ( null !== $failure && $key === $failure['gate'] ) {
+			if ( 'installed_identity' === $key ) {
+				if ( $resolved['blocks_installed_identity'] ) {
+					$row = self::release_readiness_row( $key, $definition['label'], 'is-pending', false, $definitions['repository_access']['blocked'] );
+				} elseif ( isset( $failures[ $key ] ) ) {
+					$row = self::release_readiness_row(
+						$key,
+						$definition['label'],
+						$failures[ $key ]['state'],
+						false,
+						$failures[ $key ]['message'],
+						$failures[ $key ]['fix_url'],
+						$failures[ $key ]['fix_label']
+					);
+				} elseif ( null === $effective_eligibility ) {
+					$row = self::release_readiness_row(
+						$key,
+						$definition['label'],
+						'is-pending',
+						false,
+						__( 'Cannot be checked until release status is available.', 'ran-booster' )
+					);
+				} else {
+					$row = self::release_readiness_row( $key, $definition['label'], 'is-ok', true, $definition['pass'] );
+				}
+			} elseif ( null !== $remote_blocker ) {
+				$row = self::release_readiness_row( $key, $definition['label'], 'is-pending', false, $definitions[ $remote_blocker ]['blocked'] );
+			} elseif ( isset( $failures[ $key ] ) ) {
 				$row = self::release_readiness_row(
 					$key,
 					$definition['label'],
-					$failure['state'],
+					$failures[ $key ]['state'],
 					false,
-					$failure['message'],
-					$failure['fix_url'],
-					$failure['fix_label']
+					$failures[ $key ]['message'],
+					$failures[ $key ]['fix_url'],
+					$failures[ $key ]['fix_label']
 				);
-			} elseif ( false !== $failure_index && $index > $failure_index ) {
-				$waiting_gate = $definitions[ $failure['gate'] ]['waiting'];
-				$row          = self::release_readiness_row( $key, $definition['label'], 'is-pending', false, $waiting_gate );
+				if ( ! in_array( $key, $group_six_keys, true ) ) {
+					$remote_blocker = $key;
+				}
 			} elseif ( ! $remote_checked ) {
-				if ( 'installed_identity' === $key ) {
-					if ( null === $effective_eligibility ) {
-						$row = self::release_readiness_row(
-							$key,
-							$definition['label'],
-							'is-pending',
-							false,
-							__( 'Cannot be checked until release status is available.', 'ran-booster' )
-						);
-					} else {
-						$row = self::release_readiness_row(
-							$key,
-							$definition['label'],
-							'is-ok',
-							true,
-							$definition['pass']
-						);
-					}
-				} elseif ( 'repository_access' === $key ) {
+				if ( 'repository_access' === $key ) {
 					$row = self::release_readiness_row(
 						$key,
 						$definition['label'],
@@ -2105,14 +2138,6 @@ final class PackageStatusProjection {
 						$definitions['repository_access']['waiting']
 					);
 				}
-			} elseif ( 'installed_identity' === $key && null === $effective_eligibility ) {
-				$row = self::release_readiness_row(
-					$key,
-					$definition['label'],
-					'is-pending',
-					false,
-					__( 'Cannot be checked until release status is available.', 'ran-booster' )
-				);
 			} elseif ( false !== $through_index && $index > $through_index ) {
 				$row = self::release_readiness_row(
 					$key,
@@ -2120,6 +2145,22 @@ final class PackageStatusProjection {
 					'is-pending',
 					false,
 					__( 'Checked when the latest release ZIP is inspected.', 'ran-booster' )
+				);
+			} elseif ( $header_unreadable && in_array( $key, array( 'update_uri_header', 'site_compatibility' ), true ) ) {
+				$row = self::release_readiness_row(
+					$key,
+					$definition['label'],
+					'is-pending',
+					false,
+					__( 'Can\'t check until the package header can be read.', 'ran-booster' )
+				);
+			} elseif ( $update_uri_missing && in_array( $key, array( 'version_header', 'site_compatibility' ), true ) ) {
+				$row = self::release_readiness_row(
+					$key,
+					$definition['label'],
+					'is-pending',
+					false,
+					__( 'Can\'t check until the Update URI header is present.', 'ran-booster' )
 				);
 			} else {
 				$row = self::release_readiness_row(
@@ -2201,7 +2242,7 @@ final class PackageStatusProjection {
 	/**
 	 * Ordered gate definitions (8 gates on package page and switch panel; 7 on install form).
 	 *
-	 * @return array<string, array{label:string, pass:string, waiting:string}>
+	 * @return array<string, array{label:string, pass:string, waiting:string, blocked:string}>
 	 */
 	private static function release_readiness_gate_definitions(
 		bool $is_theme,
@@ -2213,6 +2254,7 @@ final class PackageStatusProjection {
 				'label'   => __( 'Repository access', 'ran-booster' ),
 				'pass'    => __( 'Booster reached the repository at the last check.', 'ran-booster' ),
 				'waiting' => __( 'Checked once repository access is confirmed.', 'ran-booster' ),
+				'blocked' => __( 'Can\'t check until repository access is confirmed.', 'ran-booster' ),
 			),
 		);
 
@@ -2221,6 +2263,7 @@ final class PackageStatusProjection {
 				'label'   => __( 'Installed identity and Update URI', 'ran-booster' ),
 				'pass'    => __( 'Package identity and Update URI match the repository.', 'ran-booster' ),
 				'waiting' => __( 'Checked once installed identity and Update URI pass.', 'ran-booster' ),
+				'blocked' => __( 'Can\'t check until installed identity and Update URI pass.', 'ran-booster' ),
 			);
 		}
 
@@ -2228,11 +2271,13 @@ final class PackageStatusProjection {
 			'label'   => __( 'Repository has published releases', 'ran-booster' ),
 			'pass'    => $published_releases_message ?? __( 'Published releases are available for the selected track.', 'ran-booster' ),
 			'waiting' => __( 'Checked once the repository has published releases.', 'ran-booster' ),
+			'blocked' => __( 'Can\'t check until the repository has published releases.', 'ran-booster' ),
 		);
 		$gates['single_zip']         = array(
 			'label'   => __( 'Latest release has one ZIP', 'ran-booster' ),
 			'pass'    => __( 'The latest release has one verifiable ZIP asset.', 'ran-booster' ),
 			'waiting' => __( 'Checked once the release has one ZIP.', 'ran-booster' ),
+			'blocked' => __( 'Can\'t check until the release has one ZIP.', 'ran-booster' ),
 		);
 		$gates['zip_folder']         = array(
 			'label'   => $is_theme
@@ -2244,21 +2289,27 @@ final class PackageStatusProjection {
 			'waiting' => $is_theme
 				? __( 'Checked once the ZIP folder matches this theme.', 'ran-booster' )
 				: __( 'Checked once the ZIP folder matches this plugin.', 'ran-booster' ),
+			'blocked' => $is_theme
+				? __( 'Can\'t check until the ZIP folder matches this theme.', 'ran-booster' )
+				: __( 'Can\'t check until the ZIP folder matches this plugin.', 'ran-booster' ),
 		);
 		$gates['update_uri_header']  = array(
 			'label'   => __( 'Update URI header', 'ran-booster' ),
 			'pass'    => __( 'The release ZIP Update URI header matches this repository.', 'ran-booster' ),
 			'waiting' => __( 'Checked once the Update URI header matches.', 'ran-booster' ),
+			'blocked' => __( 'Can\'t check until the Update URI header matches.', 'ran-booster' ),
 		);
 		$gates['version_header']     = array(
 			'label'   => __( 'Version header matches tag', 'ran-booster' ),
 			'pass'    => __( 'The packaged Version header matches the release tag.', 'ran-booster' ),
 			'waiting' => __( 'Checked once the Version header matches the tag.', 'ran-booster' ),
+			'blocked' => __( 'Can\'t check until the Version header matches the tag.', 'ran-booster' ),
 		);
 		$gates['site_compatibility'] = array(
 			'label'   => __( 'Compatible with this site', 'ran-booster' ),
 			'pass'    => __( 'The release meets this site\'s WordPress and PHP requirements.', 'ran-booster' ),
 			'waiting' => __( 'Checked once the release is compatible with this site.', 'ran-booster' ),
+			'blocked' => __( 'Can\'t check until the release is compatible with this site.', 'ran-booster' ),
 		);
 
 		return $gates;
@@ -2299,18 +2350,58 @@ final class PackageStatusProjection {
 	}
 
 	/**
-	 * Resolve the first failing release readiness gate in check order (1 to 8), or null when none failed.
+	 * Collect ordered, deduplicated rejection reasons from live context, preflight, and stored checks.
 	 *
-	 * @param array{id?:int,status:string,reason:string,checked_at?:int}|false|null $last_check
-	 * @return array{gate:string, state:'is-warning'|'is-error', message:string, fix_url:?string, fix_label:?string}|null
+	 * @param list<string> $preflight_reasons
+	 * @return list<string>
 	 */
-	private static function resolve_release_readiness_failure(
+	private static function collect_release_rejection_reasons(
+		mixed $context_reasons,
+		array $preflight_reasons,
+		mixed $last_check_reasons,
+		string $single_reason
+	): array {
+		$sources = array(
+			is_array( $context_reasons ) ? $context_reasons : array(),
+			$preflight_reasons,
+			is_array( $last_check_reasons ) ? $last_check_reasons : array(),
+			'' !== $single_reason ? array( $single_reason ) : array(),
+		);
+		$reasons = array();
+		foreach ( $sources as $source ) {
+			foreach ( $source as $value ) {
+				if ( is_string( $value ) && '' !== $value && ! in_array( $value, $reasons, true ) ) {
+					$reasons[] = $value;
+				}
+			}
+		}
+
+		return $reasons;
+	}
+
+	/**
+	 * Resolve every failing release readiness gate in dependency order (#1493).
+	 *
+	 * Gate 2 (local installed identity) is evaluated independently of remote gates 1 and 3–8.
+	 * Group 6 (Update URI header, Version header, and site compatibility) reports all simultaneous failures together.
+	 *
+	 * @param list<string>                                                                                  $failure_reasons
+	 * @param array{id?:int,status:string,reason:string,checked_at?:int,rejections?:list<string>}|false|null $last_check
+	 * @return array{
+	 *   failures: array<string, array{state:'is-warning'|'is-error', message:string, fix_url:?string, fix_label:?string}>,
+	 *   blocks_installed_identity: bool,
+	 *   header_unreadable: bool,
+	 *   update_uri_missing: bool
+	 * }
+	 */
+	private static function resolve_release_readiness_failures(
 		bool $include_installed,
 		bool $is_theme,
 		string $eligibility_code,
 		string $repository_blocker,
 		string $failure_code,
 		string $failure_reason,
+		array $failure_reasons,
 		string $failure_detail,
 		string $check_code,
 		string $check_status,
@@ -2319,122 +2410,39 @@ final class PackageStatusProjection {
 		bool $remote_checked,
 		?string $manage_credentials_url,
 		?string $provider_access_reason
-	): ?array {
-		$make = static fn ( string $gate, string $state, string $message, ?string $fix_url = null, ?string $fix_label = null ): array => array(
-			'gate'      => $gate,
+	): array {
+		$make   = static fn ( string $state, string $message, ?string $fix_url = null, ?string $fix_label = null ): array => array(
 			'state'     => 'is-warning' === $state ? 'is-warning' : 'is-error',
 			'message'   => $message,
 			'fix_url'   => $fix_url,
 			'fix_label' => $fix_label,
 		);
-
-		// Gate 1: Repository access.
-		if ( 'release_repository_conflict' === $repository_blocker
-			|| in_array( $failure_code, array( 'release_repository_conflict', 'repository_release_owner_exists' ), true ) ) {
-			return $make(
-				'repository_access',
-				'is-error',
-				__( 'Another managed package already uses this repository.', 'ran-booster' )
-			);
-		}
-		if ( 'repository_source_unavailable' === $repository_blocker || 'repository_source_unavailable' === $failure_code ) {
-			return $make(
-				'repository_access',
-				'is-error',
-				__( 'Repository storage could not be read for this package.', 'ran-booster' )
-			);
-		}
-		if ( ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER === $eligibility_code ) {
-			return $make(
-				'repository_access',
-				'is-error',
-				__( 'The Git provider does not support published release tracking.', 'ran-booster' )
-			);
-		}
-		if ( ReleaseTrackingEligibility::INVALID_REPOSITORY === $eligibility_code ) {
-			return $make(
-				'repository_access',
-				'is-error',
-				__( 'The configured repository is invalid.', 'ran-booster' )
-			);
-		}
-		if ( in_array( $failure_code, array( 'provider_unavailable', 'release_runtime_unavailable', 'release_configuration_invalid', 'target_registration_failed' ), true )
-			|| 'provider_unavailable' === $failure_reason ) {
-			$message = match ( $failure_code ) {
-				'release_runtime_unavailable' => __( 'This server cannot currently run the published-release validator.', 'ran-booster' ),
-				'release_configuration_invalid', 'target_registration_failed' => __( 'Saved release tracking settings are invalid. Return to Branch, then switch back to Releases.', 'ran-booster' ),
-				default => __( 'The Git provider is unavailable.', 'ran-booster' ),
-			};
-			return $make( 'repository_access', 'is-error', $message );
-		}
-
-		$credential_rejection_codes = array(
-			'credential_rejected',
-			'provider_credential_rejected',
-			'provider_access_denied',
-			'provider_credential_unavailable',
-			'access_denied',
-			'unauthorized',
-			'forbidden',
-			'credential_unavailable',
-			'not_found_or_no_access',
+		$result = static fn ( array $gate_failures, bool $blocks_local = false, bool $unreadable_header = false, bool $missing_uri = false ): array => array(
+			'failures'                  => $gate_failures,
+			'blocks_installed_identity' => $blocks_local,
+			'header_unreadable'         => $unreadable_header,
+			'update_uri_missing'        => $missing_uri,
 		);
-		if ( in_array( $failure_code, $credential_rejection_codes, true )
-			|| in_array( $failure_reason, $credential_rejection_codes, true )
-			|| in_array( $check_reason, $credential_rejection_codes, true ) ) {
-			return $make(
-				'repository_access',
-				'is-error',
-				$provider_access_reason ?? __( 'The Git provider rejected access to this repository.', 'ran-booster' ),
-				$manage_credentials_url,
-				null !== $manage_credentials_url ? __( 'Manage credentials', 'ran-booster' ) : null
-			);
-		}
-		if ( 'refresh_rate_limited' === $check_code || 'rate_limited' === $failure_reason || 'rate_limited' === $check_reason ) {
-			return $make(
-				'repository_access',
-				'is-warning',
-				$provider_access_reason ?? __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' )
-			);
-		}
-		$access_failure_codes = array(
-			'release_list_failed',
-			'preflight_unavailable',
-			'unable_to_check',
-			'provider_failed',
-			'provider_repository_missing',
-			'provider_repository_changed',
-			'repository_identity_changed',
-			'provider_unreachable',
-		);
-		if ( 'refresh_check_failed' === $check_code
-			|| in_array( $failure_code, $access_failure_codes, true )
-			|| in_array( $failure_reason, $access_failure_codes, true )
-			|| in_array( $check_reason, $access_failure_codes, true ) ) {
-			$identity_changed = 'provider_repository_changed' === $failure_code
-				|| 'repository_identity_changed' === $failure_code
-				|| 'repository_identity_changed' === $failure_reason
-				|| 'repository_identity_changed' === $check_reason;
-			$state            = $identity_changed || 'provider_repository_missing' === $failure_code
-				? 'is-error'
-				: 'is-warning';
-			$message          = $provider_access_reason ?? match ( true ) {
-				'operation_in_progress' === $failure_reason => __( 'Another deployment is still running or needs attention.', 'ran-booster' ),
-				'provider_repository_missing' === $failure_code => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
-				$identity_changed => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
-				default => __( 'Booster could not finish the repository check. Try again.', 'ran-booster' ),
-			};
-			return $make( 'repository_access', $state, $message );
-		}
-		if ( false === $last_check && ! $remote_checked ) {
-			return $make(
-				'repository_access',
-				'is-warning',
-				__( 'The last release check could not be read.', 'ran-booster' )
-			);
-		}
 
-		// Gate 2: Installed identity and Update URI (local check; omitted on install form).
+		$failures                  = array();
+		$blocks_installed_identity = false;
+		$header_unreadable         = false;
+		$update_uri_missing        = false;
+		$all_reasons               = $failure_reasons;
+		if ( '' !== $failure_reason && ! in_array( $failure_reason, $all_reasons, true ) ) {
+			$all_reasons[] = $failure_reason;
+		}
+		$has_any_reason = static fn ( array $needles ): bool => array() !== array_intersect( $all_reasons, $needles );
+		$first_reason   = static function ( array $needles ) use ( $all_reasons ): ?string {
+			foreach ( $all_reasons as $candidate ) {
+				if ( in_array( $candidate, $needles, true ) ) {
+					return $candidate;
+				}
+			}
+			return null;
+		};
+
+		// Gate 2: Installed identity and Update URI (local check; independent of remote checks, omitted on install form).
 		if ( $include_installed ) {
 			$installed_failure = match ( true ) {
 				ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $eligibility_code || 'subdirectory_not_supported' === $failure_code
@@ -2454,99 +2462,129 @@ final class PackageStatusProjection {
 				default => null,
 			};
 			if ( null !== $installed_failure ) {
-				return $make( 'installed_identity', 'is-error', $installed_failure );
+				$failures['installed_identity'] = $make( 'is-error', $installed_failure );
 			}
+		}
+
+		// Gate 1: Repository access (remote chain root; blocks remote gates 3–8).
+		$credential_rejection_codes = array(
+			'credential_rejected',
+			'provider_credential_rejected',
+			'provider_access_denied',
+			'provider_credential_unavailable',
+			'access_denied',
+			'unauthorized',
+			'forbidden',
+			'credential_unavailable',
+			'not_found_or_no_access',
+		);
+		$access_failure_codes       = array(
+			'release_list_failed',
+			'preflight_unavailable',
+			'unable_to_check',
+			'provider_failed',
+			'provider_repository_missing',
+			'provider_repository_changed',
+			'repository_identity_changed',
+			'provider_unreachable',
+			'operation_in_progress',
+		);
+
+		if ( 'release_repository_conflict' === $repository_blocker
+			|| in_array( $failure_code, array( 'release_repository_conflict', 'repository_release_owner_exists' ), true ) ) {
+			$failures['repository_access'] = $make(
+				'is-error',
+				__( 'Another managed package already uses this repository.', 'ran-booster' )
+			);
+		} elseif ( 'repository_source_unavailable' === $repository_blocker || 'repository_source_unavailable' === $failure_code ) {
+			$failures['repository_access'] = $make(
+				'is-error',
+				__( 'Repository storage could not be read for this package.', 'ran-booster' )
+			);
+		} elseif ( ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER === $eligibility_code ) {
+			$failures['repository_access'] = $make(
+				'is-error',
+				__( 'The Git provider does not support published release tracking.', 'ran-booster' )
+			);
+			$blocks_installed_identity     = true;
+		} elseif ( ReleaseTrackingEligibility::INVALID_REPOSITORY === $eligibility_code ) {
+			$failures['repository_access'] = $make(
+				'is-error',
+				__( 'The configured repository is invalid.', 'ran-booster' )
+			);
+			$blocks_installed_identity     = true;
+		} elseif ( in_array( $failure_code, array( 'provider_unavailable', 'release_runtime_unavailable', 'release_configuration_invalid', 'target_registration_failed' ), true )
+			|| $has_any_reason( array( 'provider_unavailable' ) ) ) {
+			$message = match ( $failure_code ) {
+				'release_runtime_unavailable' => __( 'This server cannot currently run the published-release validator.', 'ran-booster' ),
+				'release_configuration_invalid', 'target_registration_failed' => __( 'Saved release tracking settings are invalid. Return to Branch, then switch back to Releases.', 'ran-booster' ),
+				default => __( 'The Git provider is unavailable.', 'ran-booster' ),
+			};
+			$failures['repository_access'] = $make( 'is-error', $message );
+		} elseif ( in_array( $failure_code, $credential_rejection_codes, true )
+			|| $has_any_reason( $credential_rejection_codes )
+			|| in_array( $check_reason, $credential_rejection_codes, true ) ) {
+			$failures['repository_access'] = $make(
+				'is-error',
+				$provider_access_reason ?? __( 'The Git provider rejected access to this repository.', 'ran-booster' ),
+				$manage_credentials_url,
+				null !== $manage_credentials_url ? __( 'Manage credentials', 'ran-booster' ) : null
+			);
+		} elseif ( 'refresh_rate_limited' === $check_code
+			|| $has_any_reason( array( 'rate_limited', 'rate_limited_secondary' ) )
+			|| 'rate_limited' === $check_reason ) {
+			$failures['repository_access'] = $make(
+				'is-warning',
+				$provider_access_reason ?? __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' )
+			);
+		} elseif ( 'refresh_check_failed' === $check_code
+			|| in_array( $failure_code, $access_failure_codes, true )
+			|| $has_any_reason( $access_failure_codes )
+			|| in_array( $check_reason, $access_failure_codes, true ) ) {
+			$identity_changed = 'provider_repository_changed' === $failure_code
+				|| 'repository_identity_changed' === $failure_code
+				|| $has_any_reason( array( 'repository_identity_changed' ) )
+				|| 'repository_identity_changed' === $check_reason;
+			$state            = $identity_changed || 'provider_repository_missing' === $failure_code
+				? 'is-error'
+				: 'is-warning';
+			$message          = $provider_access_reason ?? match ( true ) {
+				$has_any_reason( array( 'operation_in_progress' ) ) => __( 'Another deployment is still running or needs attention.', 'ran-booster' ),
+				'provider_repository_missing' === $failure_code => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
+				$identity_changed => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
+				default => __( 'Booster could not finish the repository check. Try again.', 'ran-booster' ),
+			};
+			$failures['repository_access'] = $make( $state, $message );
+		} elseif ( false === $last_check && ! $remote_checked ) {
+			$failures['repository_access'] = $make(
+				'is-warning',
+				__( 'The last release check could not be read.', 'ran-booster' )
+			);
+		}
+
+		if ( isset( $failures['repository_access'] ) ) {
+			return $result( $failures, $blocks_installed_identity );
 		}
 
 		// Gate 3: Repository has published releases.
 		if ( 'no_candidates' === $check_reason
-			|| 'no_releases' === $failure_reason
-			|| ( 'release_unavailable' === $failure_code && '' === $failure_reason ) ) {
-			return $make(
-				'published_releases',
+			|| $has_any_reason( array( 'no_releases' ) )
+			|| ( 'release_unavailable' === $failure_code && array() === $all_reasons ) ) {
+			$failures['published_releases'] = $make(
 				'is-error',
 				__( 'No eligible published releases were found for this track.', 'ran-booster' )
 			);
+
+			return $result( $failures );
 		}
 
-		// Resolve specific gate failures for Gates 5 through 8 before applying generic Gate 4 fallbacks
-		// (`invalid_release_assets`, `release_unavailable`, `release_archive_unreadable`), because
-		// NativeReleaseTrackingFacade wraps specific candidate validation reasons under those wrapper codes.
-
-		// Gate 5: ZIP folder matches this plugin / theme.
-		if ( 'release_identity_mismatch' === $failure_reason
-			|| in_array( $failure_code, array( 'release_identity_mismatch', 'package_identity_mismatch' ), true ) ) {
-			if ( '' !== $failure_detail ) {
-				$message = $is_theme
-					/* translators: %s: theme folder found in the release ZIP. */
-					? sprintf( __( 'The ZIP folder (%s) does not match this theme.', 'ran-booster' ), $failure_detail )
-					/* translators: %s: plugin folder and main file found in the release ZIP. */
-					: sprintf( __( 'The ZIP folder or main file (%s) does not match this plugin.', 'ran-booster' ), $failure_detail );
-			} else {
-				$message = $is_theme
-					? __( 'The ZIP folder does not match this theme.', 'ran-booster' )
-					: __( 'The ZIP folder or main file does not match this plugin.', 'ran-booster' );
-			}
-			return $make( 'zip_folder', 'is-error', $message );
-		}
-
-		// Gate 6: Update URI header.
-		if ( in_array( $failure_code, array( 'package_update_uri_missing', 'package_update_uri_invalid' ), true )
-			|| in_array( $failure_reason, array( 'package_update_uri_missing', 'package_update_uri_invalid' ), true ) ) {
-			$missing = 'package_update_uri_missing' === $failure_code || 'package_update_uri_missing' === $failure_reason;
-			return $make(
-				'update_uri_header',
-				'is-error',
-				$missing
-					? __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' )
-					: __( 'The published ZIP Update URI header does not match its configured repository.', 'ran-booster' )
-			);
-		}
-
-		// Gate 7: Version header matches tag.
-		$version_codes = array(
-			'release_version_mismatch',
-			'release_version_invalid',
-			'release_header_missing',
-			'release_header_invalid',
-			'package_header_missing',
-			'package_header_invalid',
-			'package_header_ambiguous',
-		);
-		if ( in_array( $failure_code, $version_codes, true ) || in_array( $failure_reason, $version_codes, true ) ) {
-			$code    = in_array( $failure_reason, $version_codes, true ) ? $failure_reason : $failure_code;
-			$message = match ( $code ) {
-				'release_header_missing', 'package_header_missing' => __( 'The published package is missing its WordPress Version header.', 'ran-booster' ),
-				'release_header_invalid', 'package_header_invalid' => __( 'The published package has an invalid WordPress Version header.', 'ran-booster' ),
-				'package_header_ambiguous' => __( 'The published ZIP contains more than one possible WordPress package header.', 'ran-booster' ),
-				'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
-				default => __( 'The packaged Version header does not match the release tag.', 'ran-booster' ),
-			};
-			return $make( 'version_header', 'is-error', $message );
-		}
-
-		// Gate 8: Compatible with this site.
-		$compat_codes = array(
-			'package_compatibility_missing',
-			'package_compatibility_invalid',
-			'archive_php_requirement_incompatible',
-			'archive_wordpress_requirement_incompatible',
-		);
-		if ( in_array( $failure_code, $compat_codes, true ) || in_array( $failure_reason, $compat_codes, true ) ) {
-			$code    = in_array( $failure_reason, $compat_codes, true ) ? $failure_reason : $failure_code;
-			$message = match ( $code ) {
-				'archive_php_requirement_incompatible' => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
-				'archive_wordpress_requirement_incompatible' => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
-				default => __( 'The published release is not compatible with this site.', 'ran-booster' ),
-			};
-			return $make( 'site_compatibility', 'is-error', $message );
-		}
-
-		// Gate 4: Latest release has one ZIP (specific ZIP reasons/codes and generic wrapper fallbacks).
-		$zip_reasons = array(
+		// Gate 4 specific ZIP/archive/asset reasons (evaluated before Gate 5–8 so a missing/corrupt ZIP blocks Gates 5–8).
+		$specific_zip_reasons = array(
 			'package_asset_missing',
 			'package_asset_ambiguous',
 			'digest_missing',
+			'download_digest_mismatch',
+			'download_size_mismatch',
 			'package_archive_unreadable',
 			'package_zip_extension_unavailable',
 			'package_archive_size_invalid',
@@ -2556,13 +2594,9 @@ final class PackageStatusProjection {
 			'package_archive_root_invalid',
 			'package_archive_entry_duplicate',
 			'package_archive_entry_limit',
-			'invalid_release',
-			'release_incompatible',
 		);
-		$zip_codes   = array(
+		$specific_zip_codes   = array(
 			'release_archive_unreadable',
-			'invalid_release_assets',
-			'release_unavailable',
 			'download_digest_mismatch',
 			'download_size_mismatch',
 			'package_zip_extension_unavailable',
@@ -2574,41 +2608,131 @@ final class PackageStatusProjection {
 			'package_archive_entry_duplicate',
 			'package_archive_entry_limit',
 		);
-		if ( in_array( $failure_reason, $zip_reasons, true )
-			|| in_array( $failure_code, $zip_codes, true ) ) {
-			$message = match ( true ) {
-				'package_asset_missing' === $failure_reason && '' !== $failure_detail => sprintf(
-					/* translators: %s: release tag, for example v1.2.0. */
-					__( 'Release %s has no .zip package asset.', 'ran-booster' ),
-					$failure_detail
-				),
-				'package_asset_missing' === $failure_reason => __( 'The latest release has no .zip package asset.', 'ran-booster' ),
-				'package_asset_ambiguous' === $failure_reason && '' !== $failure_detail => sprintf(
-					/* translators: %s: release tag, for example v1.2.0. */
-					__( 'Release %s has more than one .zip package asset.', 'ran-booster' ),
-					$failure_detail
-				),
-				'package_asset_ambiguous' === $failure_reason => __( 'The latest release has more than one .zip package asset.', 'ran-booster' ),
-				'digest_missing' === $failure_reason => __( 'The release ZIP has no published digest.', 'ran-booster' ),
-				'download_digest_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
-				'download_size_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published size.', 'ran-booster' ),
-				'release_archive_unreadable' === $failure_code || 'package_archive_unreadable' === $failure_reason => __( 'The published release archive could not be inspected.', 'ran-booster' ),
-				default => __( 'The latest release does not have one valid package ZIP asset.', 'ran-booster' ),
+		$matched_zip_reason   = $first_reason( $specific_zip_reasons );
+		if ( null !== $matched_zip_reason || in_array( $failure_code, $specific_zip_codes, true ) ) {
+			$zip_reason             = $matched_zip_reason ?? $failure_code;
+			$failures['single_zip'] = $make( 'is-error', self::single_zip_failure_message( $zip_reason, $failure_code, $failure_detail ) );
+
+			return $result( $failures );
+		}
+
+		// Gate 5: ZIP folder matches this plugin / theme.
+		$folder_codes = array( 'release_identity_mismatch', 'package_identity_mismatch', 'package_type_mismatch', 'connect_folder_mismatch' );
+		if ( $has_any_reason( $folder_codes ) || in_array( $failure_code, $folder_codes, true ) ) {
+			$folder_reason = $first_reason( $folder_codes ) ?? $failure_code;
+			if ( 'package_type_mismatch' === $folder_reason ) {
+				$message = $is_theme
+					? __( 'The release ZIP contains a plugin instead of a theme.', 'ran-booster' )
+					: __( 'The release ZIP contains a theme instead of a plugin.', 'ran-booster' );
+			} elseif ( '' !== $failure_detail ) {
+				$message = $is_theme
+					/* translators: %s: theme folder found in the release ZIP. */
+					? sprintf( __( 'The ZIP folder (%s) does not match this theme.', 'ran-booster' ), $failure_detail )
+					/* translators: %s: plugin folder and main file found in the release ZIP. */
+					: sprintf( __( 'The ZIP folder or main file (%s) does not match this plugin.', 'ran-booster' ), $failure_detail );
+			} else {
+				$message = $is_theme
+					? __( 'The ZIP folder does not match this theme.', 'ran-booster' )
+					: __( 'The ZIP folder or main file does not match this plugin.', 'ran-booster' );
+			}
+			$failures['zip_folder'] = $make( 'is-error', $message );
+
+			return $result( $failures );
+		}
+
+		// Group 6: Update URI header, Version header matches tag, and Compatible with this site (reported together).
+		$uri_codes     = array( 'package_update_uri_missing', 'package_update_uri_invalid' );
+		$version_codes = array(
+			'release_version_mismatch',
+			'release_version_invalid',
+			'release_header_missing',
+			'release_header_invalid',
+			'package_header_missing',
+			'package_header_invalid',
+			'package_header_ambiguous',
+		);
+		$compat_codes  = array(
+			'package_compatibility_missing',
+			'package_compatibility_invalid',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
+		);
+
+		$matched_uri = $first_reason( $uri_codes ) ?? ( in_array( $failure_code, $uri_codes, true ) ? $failure_code : null );
+		if ( null !== $matched_uri ) {
+			$missing                       = 'package_update_uri_missing' === $matched_uri;
+			$failures['update_uri_header'] = $make(
+				'is-error',
+				$missing
+					? __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' )
+					: __( 'The published ZIP Update URI header does not match its configured repository.', 'ran-booster' )
+			);
+			$update_uri_missing            = $missing;
+		}
+
+		$matched_version = $first_reason( $version_codes ) ?? ( in_array( $failure_code, $version_codes, true ) ? $failure_code : null );
+		if ( null !== $matched_version ) {
+			$message = match ( $matched_version ) {
+				'release_header_missing', 'package_header_missing' => __( 'The published package is missing its WordPress Version header.', 'ran-booster' ),
+				'release_header_invalid', 'package_header_invalid' => __( 'The published package has an invalid WordPress Version header.', 'ran-booster' ),
+				'package_header_ambiguous' => __( 'The published ZIP contains more than one possible WordPress package header.', 'ran-booster' ),
+				'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
+				default => __( 'The packaged Version header does not match the release tag.', 'ran-booster' ),
 			};
-			return $make( 'single_zip', 'is-error', $message );
+			$failures['version_header'] = $make( 'is-error', $message );
+			if ( in_array( $matched_version, array( 'release_header_missing', 'package_header_missing', 'release_header_invalid', 'package_header_invalid', 'package_header_ambiguous' ), true ) ) {
+				$header_unreadable = true;
+			}
+		}
+
+		$php_unmet = $has_any_reason( array( 'archive_php_requirement_incompatible' ) ) || 'archive_php_requirement_incompatible' === $failure_code;
+		$wp_unmet  = $has_any_reason( array( 'archive_wordpress_requirement_incompatible' ) ) || 'archive_wordpress_requirement_incompatible' === $failure_code;
+		if ( $php_unmet || $wp_unmet || $has_any_reason( $compat_codes ) || in_array( $failure_code, $compat_codes, true ) ) {
+			$message = match ( true ) {
+				$php_unmet && $wp_unmet => __( 'The release ZIP requires a different WordPress and PHP version.', 'ran-booster' ),
+				$php_unmet              => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
+				$wp_unmet               => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+				default                 => __( 'The published release is not compatible with this site.', 'ran-booster' ),
+			};
+			$failures['site_compatibility'] = $make( 'is-error', $message );
+		}
+
+		// When explicit Group 6 failures occurred, only mark siblings pending if header was unreadable or Update URI was missing without sibling failures.
+		if ( isset( $failures['update_uri_header'] ) || isset( $failures['version_header'] ) || isset( $failures['site_compatibility'] ) ) {
+			if ( isset( $failures['version_header'] ) || isset( $failures['site_compatibility'] ) ) {
+				$update_uri_missing = false;
+			}
+			if ( isset( $failures['update_uri_header'] ) || isset( $failures['site_compatibility'] ) ) {
+				$header_unreadable = false;
+			}
+
+			return $result( $failures, false, $header_unreadable, $update_uri_missing );
+		}
+
+		// Gate 4 generic wrapper fallbacks (when no specific Gate 5–8 reason was present).
+		$generic_zip_reasons = array( 'invalid_release', 'release_incompatible', 'release_invalid' );
+		$generic_zip_codes   = array( 'invalid_release_assets', 'release_unavailable' );
+		if ( $has_any_reason( $generic_zip_reasons ) || in_array( $failure_code, $generic_zip_codes, true ) ) {
+			$failures['single_zip'] = $make(
+				'is-error',
+				self::single_zip_failure_message( $first_reason( $generic_zip_reasons ) ?? $failure_code, $failure_code, $failure_detail )
+			);
+
+			return $result( $failures );
 		}
 
 		// Stored rejected check without a more specific gate code fails at ZIP/metadata validation (Gate 4).
 		if ( 'rejected' === $check_status || 'refresh_rejected' === $check_code ) {
-			return $make(
-				'single_zip',
+			$failures['single_zip'] = $make(
 				'is-error',
 				__( 'The newest release did not pass Booster\'s ZIP and metadata checks.', 'ran-booster' )
 			);
+
+			return $result( $failures );
 		}
 
-		// Fail closed on any remaining unrecognised failure code or reason so Ready never sits above a warning or failure notice.
-		if ( '' !== $failure_code || '' !== $failure_reason ) {
+		// Fail closed on any remaining unrecognised non-local failure code or reason so Ready never sits above a warning or failure notice.
+		if ( ( '' !== $failure_code && ! in_array( $failure_code, self::LOCAL_ONLY_RELEASE_FAILURES, true ) ) || array() !== $all_reasons ) {
 			$state   = 'target_is_working_copy' === $failure_code ? 'is-error' : 'is-warning';
 			$message = match ( $failure_code ) {
 				'github_updater_status_unavailable' => __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' ),
@@ -2617,10 +2741,31 @@ final class PackageStatusProjection {
 				'remote_release_changed'            => __( 'The published release changed during validation. Use Check now and try again.', 'ran-booster' ),
 				default                             => __( 'Published release readiness could not be confirmed. Use Check now and try again.', 'ran-booster' ),
 			};
-
-			return $make( 'repository_access', $state, $message );
+			$failures['repository_access'] = $make( $state, $message );
 		}
 
-		return null;
+		return $result( $failures );
+	}
+
+	private static function single_zip_failure_message( string $reason, string $failure_code, string $failure_detail ): string {
+		return match ( true ) {
+			'package_asset_missing' === $reason && '' !== $failure_detail => sprintf(
+				/* translators: %s: release tag, for example v1.2.0. */
+				__( 'Release %s has no .zip package asset.', 'ran-booster' ),
+				$failure_detail
+			),
+			'package_asset_missing' === $reason => __( 'The latest release has no .zip package asset.', 'ran-booster' ),
+			'package_asset_ambiguous' === $reason && '' !== $failure_detail => sprintf(
+				/* translators: %s: release tag, for example v1.2.0. */
+				__( 'Release %s has more than one .zip package asset.', 'ran-booster' ),
+				$failure_detail
+			),
+			'package_asset_ambiguous' === $reason => __( 'The latest release has more than one .zip package asset.', 'ran-booster' ),
+			'digest_missing' === $reason => __( 'The release ZIP has no published digest.', 'ran-booster' ),
+			'download_digest_mismatch' === $reason || 'download_digest_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
+			'download_size_mismatch' === $reason || 'download_size_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published size.', 'ran-booster' ),
+			'release_archive_unreadable' === $failure_code || 'package_archive_unreadable' === $reason => __( 'The published release archive could not be inspected.', 'ran-booster' ),
+			default => __( 'The latest release does not have one valid package ZIP asset.', 'ran-booster' ),
+		};
 	}
 }

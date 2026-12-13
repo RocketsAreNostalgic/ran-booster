@@ -47,7 +47,7 @@ use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\CredentialValidator;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
@@ -1084,7 +1084,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 
 		// 1. PackageAdminController: branch tool outer catch, preflight subdirectory catch, confirmation subdirectory catch, and updater lock catch.
 		$stored_plugin = $this->branch_plugin_with_subdir( 'packages/plugin' );
-		$failing_path  = new class() implements RepositoryProvider, RepositoryPathInspector, CredentialedPublicRepositoryBrowser {
+		$failing_path  = new class() implements RepositoryProvider, RepositoryPathInspector, RepositoryBrowser {
 			use SuppliesProviderDiagnostics;
 
 			/** @var list<RepositoryReference> */

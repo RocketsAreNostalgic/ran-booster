@@ -1,9 +1,17 @@
 <?php
+/**
+ * Provider credential normalization, constant resolution, and submission validation contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\RepositoryProvider;
 
+/**
+ * Normalizes and validates provider-owned credentials without exposing secrets to Core internals.
+ */
 interface ProviderCredentialPolicy {
 
 	public function get_provider(): ProviderCode;
@@ -24,4 +32,19 @@ interface ProviderCredentialPolicy {
 	 * @return array{label: string, kind: string, configuration: array<string, mixed>, secret: string}|null
 	 */
 	public function credential_from_constants( array $constants ): ?array;
+
+	/**
+	 * Validate newly submitted or replacement credential material.
+	 *
+	 * Existing saved, constant, and imported credentials deliberately bypass this
+	 * check so provider format changes do not make historical material unreadable.
+	 * Providers without extra submission rules implement a no-op body.
+	 *
+	 * @param array<string, mixed> $metadata Canonical non-secret credential metadata.
+	 * @throws InvalidCredentialInput When submitted credential material violates provider rules.
+	 */
+	public function validate_submitted_credential(
+		array $metadata,
+		#[\SensitiveParameter] string $secret
+	): void;
 }

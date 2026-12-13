@@ -194,18 +194,19 @@ implementations.
 Custom vendors can add optional capability interfaces when the vendor supports
 them:
 
-- `RAN\RepositoryProvider\RepositoryBrowser` for repository browsing.
-- `RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser` for public-only
-  browsing with one explicitly selected access profile and typed
-  provider-default applicability.
+- `RAN\RepositoryProvider\RepositoryBrowser` for repository browsing. Its
+  `get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata`
+  method opts the provider into public-only browsing with an explicitly
+  selected access profile and typed provider-default applicability (return
+  `null` when unsupported).
 - `RAN\RepositoryProvider\ProviderCredentialPolicySupplier` for credential
-  normalization and deployment constant mapping.
-- `RAN\RepositoryProvider\SubmittedCredentialValidator` on the returned
-  credential policy for new or replacement credential-shape checks.
+  normalization, deployment constant mapping, and submitted credential-shape
+  checks via `ProviderCredentialPolicy::validate_submitted_credential()` (leave
+  as a no-op when normalization alone suffices).
 - `RAN\RepositoryProvider\WebhookNormalizer` for push-to-deploy web hook
-  normalization and signing policy.
-- `RAN\RepositoryProvider\RepositoryWebhookSettingsLink` to link a managed
-  repository directly to its provider-owned webhook settings screen.
+  normalization and signing policy. `ProviderWebhookPolicy::repository_webhook_settings_url( string $locator ): ?string`
+  optionally links a managed repository directly to its provider-owned webhook
+  settings screen (return `null` when unsupported).
 - `RAN\RepositoryProvider\RepositoryWebhookLifecycle` (alongside
   `WebhookNormalizer`) for the exact `repository-webhook-management/4`
   stateless `upsert`, `check`, `ping` and `delete` operations matched verbatim
@@ -213,55 +214,32 @@ them:
   authorization, binding, secret custody and bounded results. Core does not
   generate a management form, credential schema or route from the backend
   capability.
-- `RAN\RepositoryProvider\RepositoryReleaseMetadata` for the provider's
-  canonical Update URI and public release-details URL. This is local metadata
-  only; it does not opt the provider into discovery, archive inspection,
-  downloads or WordPress updates.
-- `RAN\RepositoryProvider\RepositoryReleaseCandidateListing` for a bounded,
-  read-only list of typed release candidates for one resolved repository and
-  stable or prerelease channel. The provider owns remote calls and credential
-  use; the facet grants no download, inspection, installation or mutation
-  authority.
+- `RAN\RepositoryProvider\RepositoryReleaseSupport` for complete published-release
+  consumption: canonical Update URI and release-details URLs, bounded candidate
+  listing with optional `search_exhausted`/`diagnostics` observations, exact
+  release inspection, reviewed and one-shot release acquisition returning a
+  single-use `RepositoryReleaseArtifact`, and WordPress native update targets.
+  Core retains installed package enumeration, authority snapshots, mutation
+  fences, locks, installation, readback, and source transitions.
 
-    Core #828 adds optional `search_exhausted` and `diagnostics` fields to
-    `RepositoryReleaseCandidateList`. Detect both class properties before
-    passing either new named constructor argument; older hosts receive only
-    candidates. The Provider API number remains 15. Older providers supply
-    unknown observations, not an exhaustive search or a measured zero skips.
-
-    Forward actual updater observations. The wire report has bounded counts,
-    exactly up to eight samples and the seven closed listing reasons in the
-    [provider contract](provider-extension-contract.md#optional-listing-observations-core-828).
+    Forward actual updater observations in `RepositoryReleaseCandidateList`. The
+    wire report has bounded counts, up to eight samples and the seven closed
+    listing reasons in the
+    [provider contract](provider-extension-contract.md#optional-listing-observations).
     Core screens original tags and omits diagnostic identities. Invalid
-    optional metadata must not discard valid candidates. Search-limit and
-    sample-limit flags describe different facts, including on an empty list.
-    No listing call downloads a ZIP. A missing digest is reported only after
-    exact inspection through `incompatible('digest_missing')`; do not infer it
-    from expected asset names or add a `ProviderFailure` reason.
+    optional metadata must not discard valid candidates. No listing call
+    downloads a ZIP.
 
     When an otherwise eligible release read cannot complete with the supplied
     access profile because of credential/access denial, rate limiting, or a
-    transport failure, throw
-    `RAN\RepositoryProvider\RepositoryReleaseReadUnavailable`. Core can then
-    make its one allowed public-lookup retry for a public repository. Do not throw
-    it for an empty release list, an invalid release, or package incompatibility;
-    do not retry or choose another credential inside the provider.
-
-- `RAN\RepositoryProvider\RepositoryReleaseInspector` for inspecting one exact
-  release and returning bounded, path-free evidence. The provider owns archive
-  acquisition, verification and disposal; the facet grants no installation,
-  updater or mutation authority.
-- `RAN\RepositoryProvider\RepositoryReleaseAcquirer` for freshly reacquiring
-  one inspected release and returning a typed, single-use artifact. The
-  provider owns remote access, verification and custody until handoff; Core
-  alone installs, reads back and adopts the package.
-- `RAN\RepositoryProvider\RepositoryReleaseNativeTargets` to construct and
-  register provider-owned WordPress native update targets, detect an existing
-  provider target, normalize passive status and perform an explicit refresh.
-  Implement all five release-consumption capabilities together to make a provider
-  eligible for managed published-release tracking. Core retains installed
-  package enumeration, authority snapshots, mutation fences, locks and source
-  transitions.
+    transport failure, throw `RAN\RepositoryProvider\ProviderRequestFailed`
+    carrying a request-group `ProviderFailure`. Core can then make its one
+    allowed public-lookup retry for a public repository. For domain release
+    rejections (empty release list, invalid release, missing/ambiguous ZIP,
+    header/version/compatibility mismatches, or cleanup failure), throw
+    `RAN\RepositoryProvider\RepositoryReleaseRejected` carrying an ordered
+    non-empty list of release-group `ProviderFailure` values. Do not retry or
+    choose another credential inside the provider.
 
 The earlier pre-1.0 release-workflow provisioning capability
 (`RepositoryReleaseWorkflowManagementV3`/`V4`) was retired (#1252); custom
@@ -280,7 +258,7 @@ metadata is missing or malformed; do not pass raw provider headers into Core.
 Vendors that report no expiry remain compatible and use Booster's optional
 manual credential date.
 
-`SubmittedCredentialValidator` may reject new or replacement material with
+`ProviderCredentialPolicy::validate_submitted_credential()` may reject new or replacement material with
 `InvalidCredentialInput`. Use only the provider-neutral reasons
 `invalid_configuration`, `credential_kind_mismatch` or `invalid_secret_shape`
 and a non-empty, single-line administrator message of at most 512 bytes. Core
@@ -298,35 +276,34 @@ shape check.
    path before any deployment work is attempted.
 1. Add `ProviderCredentialPolicySupplier` if the vendor uses named credential
    profiles or deployment constants.
-1. Add `SubmittedCredentialValidator` to that policy only when current
-   submissions need a provider-specific shape check; test both accepted bounded
-   copy and Core's generic fallback for unsafe failures.
+1. Implement `ProviderCredentialPolicy::validate_submitted_credential()` on that
+   policy when current submissions need a provider-specific shape check (or
+   leave it as a no-op); test both accepted bounded copy and Core's generic
+   fallback for unsafe failures.
 1. Add `WebhookNormalizer` only if the vendor can normalize and authorize
    signed web hooks safely.
-1. Add `RepositoryWebhookSettingsLink` only if the provider has a stable HTTPS
-   webhook-settings route. Validate its repository locator inside the provider;
-   Booster will omit invalid or unsafe URLs instead of guessing.
+1. Implement `ProviderWebhookPolicy::repository_webhook_settings_url()` if the
+   provider has a stable HTTPS webhook-settings route (return `null` otherwise).
+   Validate its repository locator inside the provider; Booster will omit
+   invalid or unsafe URLs instead of guessing.
 1. Add `RepositoryWebhookLifecycle` only when the provider implements the
    complete stateless callback-URL-matched `upsert`, `check`, `ping` and
    `delete` contract, including authoritative readback and ambiguous/partial
    outcomes. Do not add an operation dispatcher or generic authenticated
    transport.
 1. Add `RepositoryBrowser` only if you want in-WordPress repository discovery.
-1. Add `CredentialedPublicRepositoryBrowser` only if the provider can
+   Return a `PublicRepositoryBrowseMetadata` instance from
+   `get_public_repository_browse_metadata()` only if the provider can
    authenticate public-owner browsing without returning private repositories or
-   turning the lookup profile into a package credential.
-1. Add `RepositoryReleaseCandidateListing` only when the provider can return a
-   bounded typed list and distinguish no eligible release from operational
-   failure without exposing upstream payloads.
-1. Add `RepositoryReleaseInspector` only when the provider can acquire, verify
-   and discard one exact release archive and return its bounded typed evidence.
-   Use the two typed rejection reasons for no matching releases and invalid
-   release contents; expose no local path, URL, credential or artifact handle.
-1. Add `RepositoryReleaseAcquirer` only when the provider can freshly acquire
-   the inspected release, compare its opaque fingerprint and return a
-   single-use `RepositoryReleaseArtifact`. Do not return a path, URL, archive
-   bytes, provider result payload or reusable claim. Report a bounded cleanup
-   failure when provider-owned bytes cannot be discarded before handoff.
+   turning the lookup profile into a package credential (return `null`
+   otherwise).
+1. Add `RepositoryReleaseSupport` only when the provider implements complete
+   published-release consumption: bounded candidate listing, exact archive
+   inspection and disposal, reviewed and one-shot single-use artifact
+   acquisition, canonical release metadata, and native update target creation.
+   Use `ProviderRequestFailed` for operational/auth/rate-limit/transport
+   failures and `RepositoryReleaseRejected` for domain release rejections;
+   expose no local path, URL, credential or reusable claim.
 1. Test registration from the main plugin file with the version guard in place.
 1. Verify the provider registers cleanly, seals cleanly, and surfaces the
    correct optional capabilities.
@@ -361,7 +338,7 @@ Common setup failures and what they mean:
 
 If the vendor registers in tests but not in WordPress, confirm that the callback
 runs on the active plugin load path and that `RAN_BOOSTER_PROVIDER_API_VERSION`
-is exactly `10`.
+is exactly `16`.
 
 ## Related types
 
@@ -380,11 +357,14 @@ The main types you will usually touch while adding a new vendor are:
 - `RAN\RepositoryProvider\RepositoryDescriptor`
 - `RAN\RepositoryProvider\RepositoryBrowser`
 - `RAN\RepositoryProvider\ProviderCredentialPolicySupplier`
-- `RAN\RepositoryProvider\SubmittedCredentialValidator`
+- `RAN\RepositoryProvider\ProviderCredentialPolicy`
 - `RAN\RepositoryProvider\InvalidCredentialInput`
 - `RAN\RepositoryProvider\ProviderWebhookPolicy`
 - `RAN\RepositoryProvider\RepositoryWebhookLifecycle`
 - `RAN\RepositoryProvider\RepositoryWebhookOperationResult`
+- `RAN\RepositoryProvider\RepositoryReleaseSupport`
+- `RAN\RepositoryProvider\ProviderRequestFailed`
+- `RAN\RepositoryProvider\RepositoryReleaseRejected`
 - `RAN\RepositoryProvider\PreparedArchive`
 - `RAN\RepositoryProvider\AuthenticatedPreparedArchive`
 - `RAN\RepositoryProvider\GitReferenceSyntax`

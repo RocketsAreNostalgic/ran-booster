@@ -1185,10 +1185,11 @@ final class PackageStatusProjectionTest extends TestCase {
 		}
 	}
 
-	public function test_release_readiness_stops_at_first_failure_and_marks_later_gates_pending(): void {
+	public function test_release_readiness_stops_at_blocking_gates_and_keeps_local_identity_independent(): void {
 		$status = $this->release_status( 'plugin', 'example/example.php' );
 
 		// Gate 1: credential rejected shows provider reason + Manage credentials link only when authorised.
+		// Gate 2 (Installed identity) is local and independent, so it still passes while remote gates 3–8 are blocked.
 		$with_link = PackageStatusProjection::release_readiness(
 			'package_page',
 			'plugin',
@@ -1207,18 +1208,20 @@ final class PackageStatusProjectionTest extends TestCase {
 				'manage_credentials_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
 			)
 		);
-		self::assertSame( 0, $with_link['passed_count'] );
-		self::assertSame( '0 of 8 ready', $with_link['badge_label'] );
+		self::assertSame( 1, $with_link['passed_count'] );
+		self::assertSame( '1 of 8 ready', $with_link['badge_label'] );
 		self::assertSame( 'high', $with_link['badge_intent'] );
 		self::assertFalse( $with_link['is_ready'] );
 		self::assertSame( 'is-error', $with_link['gates'][0]['state'] );
 		self::assertSame( 'GitHub returned 401 Bad credentials.', $with_link['gates'][0]['message'] );
 		self::assertSame( 'Manage credentials', $with_link['gates'][0]['fix_label'] );
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $with_link['gates'][0]['fix_url'] );
-		for ( $i = 1; $i < 8; ++$i ) {
+		self::assertSame( 'is-ok', $with_link['gates'][1]['state'] );
+		self::assertTrue( $with_link['gates'][1]['passed'] );
+		for ( $i = 2; $i < 8; ++$i ) {
 			self::assertSame( 'is-pending', $with_link['gates'][ $i ]['state'] );
 			self::assertFalse( $with_link['gates'][ $i ]['passed'] );
-			self::assertSame( 'Checked once repository access is confirmed.', $with_link['gates'][ $i ]['message'] );
+			self::assertSame( 'Can\'t check until repository access is confirmed.', $with_link['gates'][ $i ]['message'] );
 		}
 
 		$without_link = PackageStatusProjection::release_readiness(
@@ -1239,10 +1242,9 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertNull( $without_link['gates'][0]['fix_url'] );
 		self::assertNull( $without_link['gates'][0]['fix_label'] );
 
-		// Gates 2 through 8: each failure passes earlier gates and leaves later gates pending naming the blocker.
-		$cases = array(
-			array( 1, 'installed_identity', array( 'eligibility' => ReleaseTrackingEligibility::MISSING_UPDATE_URI ), 'Checked once installed identity and Update URI pass.', '1 of 8 ready' ),
-			array( 2, 'published_releases', array( 'failure_reason' => 'no_releases' ), 'Checked once the repository has published releases.', '2 of 8 ready' ),
+		// Blocking remote gates 3–5 pass earlier gates and explicitly name the blocking earlier gate on downstream rows.
+		$blocking_cases = array(
+			array( 2, 'published_releases', array( 'failure_reason' => 'no_releases' ), 'Can\'t check until the repository has published releases.', '2 of 8 ready' ),
 			array(
 				3,
 				'single_zip',
@@ -1250,7 +1252,7 @@ final class PackageStatusProjectionTest extends TestCase {
 					'failure_reason' => 'package_asset_ambiguous',
 					'failure_detail' => 'v1.4.0',
 				),
-				'Checked once the release has one ZIP.',
+				'Can\'t check until the release has one ZIP.',
 				'3 of 8 ready',
 			),
 			array(
@@ -1260,20 +1262,14 @@ final class PackageStatusProjectionTest extends TestCase {
 					'failure_reason' => 'release_identity_mismatch',
 					'failure_detail' => 'wrong-slug/wrong.php',
 				),
-				'Checked once the ZIP folder matches this plugin.',
+				'Can\'t check until the ZIP folder matches this plugin.',
 				'4 of 8 ready',
 			),
-			array( 5, 'update_uri_header', array( 'failure_reason' => 'package_update_uri_invalid' ), 'Checked once the Update URI header matches.', '5 of 8 ready' ),
-			array( 6, 'version_header', array( 'failure_reason' => 'release_version_mismatch' ), 'Checked once the Version header matches the tag.', '6 of 8 ready' ),
-			array( 7, 'site_compatibility', array( 'failure_reason' => 'archive_php_requirement_incompatible' ), 'Checked once the release is compatible with this site.', '7 of 8 ready' ),
 		);
 
-		foreach ( $cases as $case ) {
-			list( $fail_idx, $fail_key, $opts, $expected_waiting, $expected_badge ) = $case;
-			$eligibility = isset( $opts['eligibility'] )
-				? new ReleaseTrackingEligibility( $opts['eligibility'], 'https://github.com/owner/example', 'example' )
-				: $status->eligibility();
-			$context     = array( 'checked' => true );
+		foreach ( $blocking_cases as $case ) {
+			list( $fail_idx, $fail_key, $opts, $expected_blocked, $expected_badge ) = $case;
+			$context = array( 'checked' => true );
 			if ( isset( $opts['failure_reason'] ) ) {
 				$context['failure_reason'] = $opts['failure_reason'];
 			}
@@ -1284,7 +1280,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			$result = PackageStatusProjection::release_readiness(
 				'package_page',
 				'plugin',
-				$eligibility,
+				$status->eligibility(),
 				$status,
 				null,
 				DeploymentPolicy::MANUAL,
@@ -1304,8 +1300,28 @@ final class PackageStatusProjectionTest extends TestCase {
 			for ( $i = $fail_idx + 1; $i < 8; ++$i ) {
 				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $fail_key . ' later gate ' . $i );
 				self::assertFalse( $result['gates'][ $i ]['passed'], $fail_key . ' later gate ' . $i );
-				self::assertSame( $expected_waiting, $result['gates'][ $i ]['message'], $fail_key . ' later gate ' . $i );
+				self::assertSame( $expected_blocked, $result['gates'][ $i ]['message'], $fail_key . ' later gate ' . $i );
 			}
+		}
+
+		// Local Gate 2 failure is independent: remote gates 1 and 3–8 still report pass when checked and green.
+		$local_only_fail = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISSING_UPDATE_URI, 'https://github.com/owner/example', 'example' ),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array( 'checked' => true )
+		);
+		self::assertSame( '7 of 8 ready', $local_only_fail['badge_label'] );
+		self::assertSame( 'high', $local_only_fail['badge_intent'] );
+		self::assertFalse( $local_only_fail['is_ready'] );
+		self::assertSame( 'is-ok', $local_only_fail['gates'][0]['state'] );
+		self::assertSame( 'is-error', $local_only_fail['gates'][1]['state'] );
+		for ( $i = 2; $i < 8; ++$i ) {
+			self::assertSame( 'is-ok', $local_only_fail['gates'][ $i ]['state'], 'independent remote gate ' . $i );
 		}
 
 		// Install form uses 7 gates and counts "n of 7 ready".
@@ -1325,7 +1341,109 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 7, $install_fail['total_count'] );
 		self::assertSame( 3, $install_fail['passed_count'] );
 		self::assertSame( '3 of 7 ready', $install_fail['badge_label'] );
-		self::assertSame( 'Checked once the ZIP folder matches this theme.', $install_fail['gates'][4]['message'] );
+		self::assertSame( 'Can\'t check until the ZIP folder matches this theme.', $install_fail['gates'][4]['message'] );
+	}
+
+	public function test_release_readiness_reports_all_simultaneous_failures_from_one_check(): void {
+		$status = $this->release_status( 'plugin', 'example/example.php' );
+
+		// 1. Local installed-identity failure + remote single-ZIP failure reported together; downstream gates name the ZIP blocker.
+		$local_and_remote = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISSING_UPDATE_URI, 'https://github.com/owner/example', 'example' ),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => 'package_asset_missing',
+				'failure_reasons' => array( 'package_asset_missing' ),
+			)
+		);
+		self::assertFalse( $local_and_remote['is_ready'] );
+		self::assertSame( '2 of 8 ready', $local_and_remote['badge_label'] );
+		self::assertSame( 'is-ok', $local_and_remote['gates'][0]['state'] );
+		self::assertSame( 'is-error', $local_and_remote['gates'][1]['state'] );
+		self::assertSame( 'is-ok', $local_and_remote['gates'][2]['state'] );
+		self::assertSame( 'is-error', $local_and_remote['gates'][3]['state'] );
+		for ( $i = 4; $i < 8; ++$i ) {
+			self::assertSame( 'is-pending', $local_and_remote['gates'][ $i ]['state'] );
+			self::assertSame( 'Can\'t check until the release has one ZIP.', $local_and_remote['gates'][ $i ]['message'] );
+		}
+
+		// 2. Group 6 simultaneous failures: Update URI + Version + both WordPress and PHP compatibility reported together.
+		$all_group_six = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => 'package_update_uri_invalid',
+				'failure_reasons' => array(
+					'package_update_uri_invalid',
+					'release_version_mismatch',
+					'archive_php_requirement_incompatible',
+					'archive_wordpress_requirement_incompatible',
+				),
+			)
+		);
+		self::assertFalse( $all_group_six['is_ready'] );
+		self::assertSame( '5 of 8 ready', $all_group_six['badge_label'] );
+		for ( $i = 0; $i < 5; ++$i ) {
+			self::assertSame( 'is-ok', $all_group_six['gates'][ $i ]['state'] );
+		}
+		self::assertSame( 'is-error', $all_group_six['gates'][5]['state'] );
+		self::assertSame( 'is-error', $all_group_six['gates'][6]['state'] );
+		self::assertSame( 'is-error', $all_group_six['gates'][7]['state'] );
+		self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $all_group_six['gates'][7]['message'] );
+
+		// 3. Partial Group 6 failure: Update URI + PHP fail, while Version header passes.
+		$partial_group_six = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => 'package_update_uri_invalid',
+				'failure_reasons' => array(
+					'package_update_uri_invalid',
+					'archive_php_requirement_incompatible',
+				),
+			)
+		);
+		self::assertSame( '6 of 8 ready', $partial_group_six['badge_label'] );
+		self::assertSame( 'is-error', $partial_group_six['gates'][5]['state'] );
+		self::assertSame( 'is-ok', $partial_group_six['gates'][6]['state'] );
+		self::assertSame( 'is-error', $partial_group_six['gates'][7]['state'] );
+
+		// 4. Legacy single-code stored record (last_check with single reason and no rejections array) reads back cleanly.
+		$legacy = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			array(
+				'id'         => 15,
+				'status'     => 'rejected',
+				'reason'     => 'release_version_mismatch',
+				'checked_at' => 1795000000,
+			),
+			DeploymentPolicy::MANUAL
+		);
+		self::assertSame( '7 of 8 ready', $legacy['badge_label'] );
+		self::assertSame( 'is-ok', $legacy['gates'][5]['state'] );
+		self::assertSame( 'is-error', $legacy['gates'][6]['state'] );
+		self::assertSame( 'is-ok', $legacy['gates'][7]['state'] );
 	}
 
 	public function test_release_readiness_warnings_are_separate_uncounted_and_keep_badge_amber(): void {
@@ -1477,14 +1595,14 @@ final class PackageStatusProjectionTest extends TestCase {
 
 			self::assertFalse( $result['is_ready'], $code );
 			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
-			self::assertSame( '1 of 8 ready', $result['badge_label'], $code );
+			self::assertSame( '7 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( 'high', $result['badge_intent'], $code );
 			self::assertSame( 'is-ok', $result['gates'][0]['state'], $code );
 			self::assertSame( 'installed_identity', $result['gates'][1]['key'], $code );
 			self::assertSame( 'is-error', $result['gates'][1]['state'], $code );
 			self::assertSame( $expected_message, $result['gates'][1]['message'], $code );
 			for ( $i = 2; $i < 8; ++$i ) {
-				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $code . ' gate ' . $i );
+				self::assertSame( 'is-ok', $result['gates'][ $i ]['state'], $code . ' gate ' . $i );
 			}
 		}
 
@@ -1527,12 +1645,13 @@ final class PackageStatusProjectionTest extends TestCase {
 
 			self::assertFalse( $result['is_ready'], $code );
 			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
-			self::assertSame( '0 of 8 ready', $result['badge_label'], $code );
+			self::assertSame( '1 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( $expected_intent, $result['badge_intent'], $code );
 			self::assertSame( 'repository_access', $result['gates'][0]['key'], $code );
 			self::assertSame( $expected_state, $result['gates'][0]['state'], $code );
 			self::assertFalse( $result['gates'][0]['passed'], $code );
-			for ( $i = 1; $i < 8; ++$i ) {
+			self::assertSame( 'is-ok', $result['gates'][1]['state'], $code . ' local gate' );
+			for ( $i = 2; $i < 8; ++$i ) {
 				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $code . ' gate ' . $i );
 			}
 		}
@@ -1547,18 +1666,106 @@ final class PackageStatusProjectionTest extends TestCase {
 		);
 
 		$pairings = array(
-			array( 'release_unavailable', 'release_version_mismatch', 6, 'version_header', '6 of 8 ready' ),
-			array( 'release_unavailable', 'package_header_missing', 6, 'version_header', '6 of 8 ready' ),
-			array( 'release_unavailable', 'package_header_invalid', 6, 'version_header', '6 of 8 ready' ),
-			array( 'release_unavailable', 'package_header_ambiguous', 6, 'version_header', '6 of 8 ready' ),
-			array( 'invalid_release_assets', 'package_update_uri_missing', 5, 'update_uri_header', '5 of 8 ready' ),
-			array( 'invalid_release_assets', 'package_update_uri_invalid', 5, 'update_uri_header', '5 of 8 ready' ),
-			array( 'invalid_release_assets', 'release_version_invalid', 6, 'version_header', '6 of 8 ready' ),
-			array( 'invalid_release_assets', 'package_compatibility_invalid', 7, 'site_compatibility', '7 of 8 ready' ),
+			array(
+				'release_unavailable',
+				'release_version_mismatch',
+				6,
+				'version_header',
+				'7 of 8 ready',
+				array(
+					5 => 'is-ok',
+					6 => 'is-error',
+					7 => 'is-ok',
+				),
+			),
+			array(
+				'release_unavailable',
+				'package_header_missing',
+				6,
+				'version_header',
+				'5 of 8 ready',
+				array(
+					5 => 'is-pending',
+					6 => 'is-error',
+					7 => 'is-pending',
+				),
+			),
+			array(
+				'release_unavailable',
+				'package_header_invalid',
+				6,
+				'version_header',
+				'5 of 8 ready',
+				array(
+					5 => 'is-pending',
+					6 => 'is-error',
+					7 => 'is-pending',
+				),
+			),
+			array(
+				'release_unavailable',
+				'package_header_ambiguous',
+				6,
+				'version_header',
+				'5 of 8 ready',
+				array(
+					5 => 'is-pending',
+					6 => 'is-error',
+					7 => 'is-pending',
+				),
+			),
+			array(
+				'invalid_release_assets',
+				'package_update_uri_missing',
+				5,
+				'update_uri_header',
+				'5 of 8 ready',
+				array(
+					5 => 'is-error',
+					6 => 'is-pending',
+					7 => 'is-pending',
+				),
+			),
+			array(
+				'invalid_release_assets',
+				'package_update_uri_invalid',
+				5,
+				'update_uri_header',
+				'7 of 8 ready',
+				array(
+					5 => 'is-error',
+					6 => 'is-ok',
+					7 => 'is-ok',
+				),
+			),
+			array(
+				'invalid_release_assets',
+				'release_version_invalid',
+				6,
+				'version_header',
+				'7 of 8 ready',
+				array(
+					5 => 'is-ok',
+					6 => 'is-error',
+					7 => 'is-ok',
+				),
+			),
+			array(
+				'invalid_release_assets',
+				'package_compatibility_invalid',
+				7,
+				'site_compatibility',
+				'7 of 8 ready',
+				array(
+					5 => 'is-ok',
+					6 => 'is-ok',
+					7 => 'is-error',
+				),
+			),
 		);
 
 		foreach ( $pairings as $pairing ) {
-			list( $failure_code, $reason_code, $expected_index, $expected_gate, $expected_badge ) = $pairing;
+			list( $failure_code, $reason_code, $expected_index, $expected_gate, $expected_badge, $group_six_states ) = $pairing;
 			$preflight = new ReleaseTrackingPreflight(
 				$failure_code,
 				'example',
@@ -1600,13 +1807,12 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertFalse( $result['is_ready'], $label );
 			self::assertSame( $expected_badge, $result['badge_label'], $label );
 			self::assertSame( 'high', $result['badge_intent'], $label );
-			for ( $i = 0; $i < $expected_index; ++$i ) {
+			for ( $i = 0; $i < 5; ++$i ) {
 				self::assertSame( 'is-ok', $result['gates'][ $i ]['state'], $label . ' prior gate ' . $i );
 			}
 			self::assertSame( $expected_gate, $result['gates'][ $expected_index ]['key'], $label );
-			self::assertSame( 'is-error', $result['gates'][ $expected_index ]['state'], $label );
-			for ( $i = $expected_index + 1; $i < 8; ++$i ) {
-				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $label . ' later gate ' . $i );
+			foreach ( $group_six_states as $gate_idx => $expected_state ) {
+				self::assertSame( $expected_state, $result['gates'][ $gate_idx ]['state'], $label . ' gate ' . $gate_idx );
 			}
 		}
 	}

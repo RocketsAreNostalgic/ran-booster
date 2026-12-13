@@ -27,7 +27,7 @@ use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\ProviderNavigationPlacement;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\CredentialValidator;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
 use RAN\BoosterGitHubProvider\V1\Diagnostics as GitHubDiagnostics;
@@ -43,17 +43,9 @@ use RAN\RepositoryProvider\RepositoryBranchLister;
 use RAN\RepositoryProvider\RepositoryBranchListRequest;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
@@ -230,20 +222,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		self::assertInstanceOf( CredentialValidator::class, $provider );
-		self::assertInstanceOf( CredentialedPublicRepositoryBrowser::class, $provider );
+		self::assertInstanceOf( RepositoryBrowser::class, $provider );
 		self::assertInstanceOf( RepositoryBranchLister::class, $provider );
 		self::assertInstanceOf( ProviderCredentialPolicySupplier::class, $provider );
 		self::assertInstanceOf( WebhookNormalizer::class, $provider );
-		self::assertInstanceOf( RepositoryWebhookSettingsLink::class, $provider );
 		self::assertInstanceOf( RepositoryWebhookLifecycle::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseAcquirer::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseOneShotAcquirer::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseCandidateListing::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseInspector::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseMetadata::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseNativeTargets::class, $provider );
+		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
 		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryBranchLister::class ) );
-		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryReleaseOneShotAcquirer::class ) );
+		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryReleaseSupport::class ) );
 		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'plugin' ) );
 		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'theme' ) );
 		self::assertTrue( is_callable( array( $updater, 'releases' ) ) );
@@ -707,20 +693,18 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		try {
 			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'inspect_release must preserve package_type_mismatch.' );
-		} catch ( RepositoryReleaseInspectionRejected $rejected ) {
-			self::assertSame( RepositoryReleaseInspectionRejected::INCOMPATIBLE, $rejected->reason );
-			self::assertSame( 'package_type_mismatch', $rejected->detail );
+		} catch ( RepositoryReleaseRejected $rejected ) {
+			self::assertSame( 'package_type_mismatch', $rejected->primary_reason() );
 		}
 		$queue_theme();
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'acquire_release_one_shot must preserve package_type_mismatch.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejected ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $rejected->reason );
-			self::assertSame( 'package_type_mismatch', $rejected->detail );
+		} catch ( RepositoryReleaseRejected $rejected ) {
+			self::assertSame( 'package_type_mismatch', $rejected->primary_reason() );
 		}
 
-		// 4. #1662: Real beta.27 + beta.33 propagates 409 repository_identity_changed on inspect_release and acquire_release_one_shot.
+		// 4. #1662: Real updater propagates 409 repository_identity_changed on inspect_release and acquire_release_one_shot.
 		$changed_repo                                    = array(
 			array(
 				'response' => array( 'code' => 200 ),
@@ -732,18 +716,18 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		try {
 			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'inspect_release must report 409 repository_identity_changed.' );
-		} catch ( RepositoryReleaseReadUnavailable $unavailable ) {
+		} catch ( ProviderRequestFailed $unavailable ) {
 			self::assertSame( 409, $unavailable->getCode() );
-			self::assertSame( 'repository_identity_changed', $unavailable->failure?->reason );
+			self::assertSame( 'repository_identity_changed', $unavailable->failure->reason );
 		}
 		$GLOBALS['ran_booster_test_safe_http_responses'] = $changed_repo;
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'acquire_release_one_shot must report 409 repository_identity_changed.' );
 		} catch ( \RuntimeException $unavailable ) {
-			self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $unavailable );
+			self::assertInstanceOf( ProviderRequestFailed::class, $unavailable );
 			self::assertSame( 409, $unavailable->getCode() );
-			self::assertSame( 'repository_identity_changed', $unavailable->failure?->reason );
+			self::assertSame( 'repository_identity_changed', $unavailable->failure->reason );
 		}
 	}
 

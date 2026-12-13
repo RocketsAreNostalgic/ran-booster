@@ -18,46 +18,54 @@ use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\ProviderSetupMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 
 final class ProviderContractsTest extends TestCase {
-	public function test_release_native_targets_are_one_exact_typed_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseNativeTargets::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
+	public function test_release_support_is_one_consolidated_typed_capability(): void {
+		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseSupport::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
+		$methods = get_class_methods( RepositoryReleaseSupport::class );
+		sort( $methods );
 		self::assertSame(
-			array( 'has_registered_native_target', 'create_native_target' ),
-			get_class_methods( RepositoryReleaseNativeTargets::class )
+			array(
+				'acquire_release',
+				'acquire_release_one_shot',
+				'create_native_target',
+				'expected_update_uri',
+				'has_registered_native_target',
+				'inspect_release',
+				'list_release_candidates',
+				'release_details_url',
+			),
+			$methods
 		);
-		$factory = new \ReflectionMethod( RepositoryReleaseNativeTargets::class, 'create_native_target' );
+
+		$factory = new \ReflectionMethod( RepositoryReleaseSupport::class, 'create_native_target' );
 		self::assertSame( RepositoryReleaseNativeTarget::class, (string) $factory->getReturnType() );
 		self::assertSame(
 			array( 'package_type', 'repository', 'metadata_file', 'package_root', 'installed_identifier', 'channel', 'deployment_policy' ),
@@ -135,13 +143,8 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
-	public function test_release_candidate_listing_is_one_exact_typed_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseCandidateListing::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
-
-		$methods = get_class_methods( RepositoryReleaseCandidateListing::class );
-		self::assertSame( array( 'list_release_candidates' ), $methods );
-
-		$method = new \ReflectionMethod( RepositoryReleaseCandidateListing::class, 'list_release_candidates' );
+	public function test_release_candidate_listing_method_contract(): void {
+		$method = new \ReflectionMethod( RepositoryReleaseSupport::class, 'list_release_candidates' );
 		self::assertSame( RepositoryReleaseCandidateList::class, (string) $method->getReturnType() );
 		self::assertSame(
 			array( 'package_type', 'repository', 'channel' ),
@@ -612,11 +615,8 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
-	public function test_release_inspection_is_one_exact_typed_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseInspector::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
-		self::assertSame( array( 'inspect_release' ), get_class_methods( RepositoryReleaseInspector::class ) );
-
-		$method     = new \ReflectionMethod( RepositoryReleaseInspector::class, 'inspect_release' );
+	public function test_release_inspection_method_contract(): void {
+		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'inspect_release' );
 		$parameters = $method->getParameters();
 		self::assertSame( RepositoryReleaseInspection::class, (string) $method->getReturnType() );
 		self::assertSame(
@@ -630,11 +630,8 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( 'string', (string) $parameters[4]->getType() );
 	}
 
-	public function test_release_acquisition_is_one_exact_typed_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseAcquirer::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
-		self::assertSame( array( 'acquire_release' ), get_class_methods( RepositoryReleaseAcquirer::class ) );
-
-		$method     = new \ReflectionMethod( RepositoryReleaseAcquirer::class, 'acquire_release' );
+	public function test_release_acquisition_method_contract(): void {
+		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'acquire_release' );
 		$parameters = $method->getParameters();
 		self::assertSame( RepositoryReleaseArtifact::class, (string) $method->getReturnType() );
 		self::assertSame(
@@ -647,11 +644,8 @@ final class ProviderContractsTest extends TestCase {
 		}
 	}
 
-	public function test_release_one_shot_acquisition_is_an_additive_typed_capability_and_readonly_value(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseOneShotAcquirer::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
-		self::assertSame( array( 'acquire_release_one_shot' ), get_class_methods( RepositoryReleaseOneShotAcquirer::class ) );
-
-		$method     = new \ReflectionMethod( RepositoryReleaseOneShotAcquirer::class, 'acquire_release_one_shot' );
+	public function test_release_one_shot_acquisition_method_contract_and_readonly_value(): void {
+		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'acquire_release_one_shot' );
 		$parameters = $method->getParameters();
 		self::assertSame( RepositoryReleaseOneShotAcquisition::class, (string) $method->getReturnType() );
 		self::assertSame(
@@ -709,50 +703,18 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
-	public function test_release_acquisition_rejection_is_bounded(): void {
-		$rejection = RepositoryReleaseAcquisitionRejected::invalid_release();
+	public function test_release_rejection_carries_bounded_release_failures(): void {
+		$rejection = RepositoryReleaseRejected::for_reason( 'release_invalid' );
 
-		self::assertSame( RepositoryReleaseAcquisitionRejected::INVALID_RELEASE, $rejection->reason );
-		self::assertNull( $rejection->detail );
+		self::assertSame( 'release_invalid', $rejection->primary_reason() );
+		self::assertSame( array( 'release_invalid' ), $rejection->reasons() );
+		self::assertSame( 'cleanup_failed', RepositoryReleaseRejected::for_reason( 'cleanup_failed' )->primary_reason() );
+		self::assertSame( 'release_changed', RepositoryReleaseRejected::for_reason( 'release_changed' )->primary_reason() );
+		self::assertSame( 'release_incompatible', RepositoryReleaseRejected::for_reason( 'release_incompatible' )->primary_reason() );
+		self::assertSame( 'no_releases', RepositoryReleaseRejected::for_reason( 'no_releases' )->primary_reason() );
 		self::assertSame(
-			RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED,
-			RepositoryReleaseAcquisitionRejected::cleanup_failed()->reason
-		);
-		self::assertNull( RepositoryReleaseAcquisitionRejected::cleanup_failed()->detail );
-		self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, RepositoryReleaseAcquisitionRejected::changed()->reason );
-		self::assertNull( RepositoryReleaseAcquisitionRejected::changed()->detail );
-		self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, RepositoryReleaseAcquisitionRejected::incompatible()->reason );
-		self::assertSame(
-			array(
-				'INVALID_RELEASE' => 'invalid_release',
-				'CLEANUP_FAILED'  => 'cleanup_failed',
-				'CHANGED'         => 'release_changed',
-				'INCOMPATIBLE'    => 'incompatible',
-			),
-			( new \ReflectionClass( RepositoryReleaseAcquisitionRejected::class ) )->getConstants()
-		);
-		self::assertTrue(
-			( new \ReflectionClass( RepositoryReleaseAcquisitionRejected::class ) )->getConstructor()?->isPrivate()
-		);
-	}
-
-	public function test_release_acquisition_rejection_detail_is_optional_bounded_and_scoped(): void {
-		$release_failure   = new \RAN\RepositoryProvider\ProviderFailure( 'package_asset_missing' );
-		$rate_failure      = new \RAN\RepositoryProvider\ProviderFailure( 'rate_limited', 429 );
-		$with_release_fail = RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing', $release_failure );
-		$with_rate_fail    = RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing', $rate_failure );
-
-		self::assertNull( RepositoryReleaseAcquisitionRejected::incompatible()->detail );
-		self::assertSame( 'package_header_missing', $with_release_fail->detail );
-		self::assertSame( $release_failure, $with_release_fail->failure );
-		self::assertNull( $with_rate_fail->failure );
-		self::assertSame( 'a' . str_repeat( 'b', 63 ), RepositoryReleaseAcquisitionRejected::incompatible( 'a' . str_repeat( 'b', 63 ) )->detail );
-		foreach ( array( '', 'Upper', 'package-header', '1abc', "abc\n", 'a' . str_repeat( 'b', 64 ), "caf\u{e9}" ) as $malformed ) {
-			self::assertNull( RepositoryReleaseAcquisitionRejected::incompatible( $malformed )->detail, $malformed );
-		}
-		self::assertSame(
-			RepositoryReleaseAcquisitionRejected::INCOMPATIBLE,
-			$with_release_fail->reason
+			array( 'MAX_FAILURES' => 16 ),
+			( new \ReflectionClass( RepositoryReleaseRejected::class ) )->getConstants()
 		);
 	}
 
@@ -818,53 +780,19 @@ final class ProviderContractsTest extends TestCase {
 		new RepositoryReleaseInspection( ...$values );
 	}
 
-	public function test_release_inspection_rejection_has_only_the_bounded_domain_reasons(): void {
-		$no_releases  = RepositoryReleaseInspectionRejected::no_releases();
-		$invalid      = RepositoryReleaseInspectionRejected::invalid_release();
-		$incompatible = RepositoryReleaseInspectionRejected::incompatible();
-
-		self::assertSame( RepositoryReleaseInspectionRejected::NO_RELEASES, $no_releases->reason );
-		self::assertSame( RepositoryReleaseInspectionRejected::INVALID_RELEASE, $invalid->reason );
-		self::assertSame( RepositoryReleaseInspectionRejected::INCOMPATIBLE, $incompatible->reason );
-		self::assertSame( $no_releases->getMessage(), $invalid->getMessage() );
-		self::assertSame( $no_releases->getMessage(), $incompatible->getMessage() );
-		self::assertTrue(
-			( new \ReflectionClass( RepositoryReleaseInspectionRejected::class ) )->getConstructor()?->isPrivate()
-		);
-	}
-
-	public function test_release_inspection_rejection_detail_is_optional_bounded_and_never_a_new_reason(): void {
-		self::assertNull( RepositoryReleaseInspectionRejected::incompatible()->detail );
-		self::assertSame( 'package_header_missing', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' )->detail );
-		self::assertSame( 'a' . str_repeat( 'b', 63 ), RepositoryReleaseInspectionRejected::incompatible( 'a' . str_repeat( 'b', 63 ) )->detail );
-		foreach ( array( '', 'Upper', 'package-header', '1abc', "abc\n", 'a' . str_repeat( 'b', 64 ), 'caf\u{e9}' ) as $malformed ) {
-			self::assertNull( RepositoryReleaseInspectionRejected::incompatible( $malformed )->detail, $malformed );
-		}
-		self::assertSame(
-			RepositoryReleaseInspectionRejected::INCOMPATIBLE,
-			RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' )->reason
-		);
-	}
-
-	public function test_release_metadata_is_an_exact_optional_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseMetadata::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
-
-		$methods = get_class_methods( RepositoryReleaseMetadata::class );
-		sort( $methods );
-
-		self::assertSame( array( 'expected_update_uri', 'release_details_url' ), $methods );
+	public function test_release_metadata_methods_on_release_support(): void {
 		self::assertSame(
 			array( 'repository' ),
 			array_map(
 				static fn ( \ReflectionParameter $parameter ): string => $parameter->name,
-				( new \ReflectionMethod( RepositoryReleaseMetadata::class, 'expected_update_uri' ) )->getParameters()
+				( new \ReflectionMethod( RepositoryReleaseSupport::class, 'expected_update_uri' ) )->getParameters()
 			)
 		);
 		self::assertSame(
 			array( 'repository', 'tag' ),
 			array_map(
 				static fn ( \ReflectionParameter $parameter ): string => $parameter->name,
-				( new \ReflectionMethod( RepositoryReleaseMetadata::class, 'release_details_url' ) )->getParameters()
+				( new \ReflectionMethod( RepositoryReleaseSupport::class, 'release_details_url' ) )->getParameters()
 			)
 		);
 	}
@@ -1160,18 +1088,30 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
-	public function test_credentialed_public_browsing_is_an_additive_optional_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( CredentialedPublicRepositoryBrowser::class ) )->isSubclassOf( RepositoryBrowser::class ) );
-
-		$methods = get_class_methods( CredentialedPublicRepositoryBrowser::class );
-		sort( $methods );
-
+	public function test_folded_api_sixteen_interfaces_carry_their_methods(): void {
+		$browser_methods = get_class_methods( RepositoryBrowser::class );
+		sort( $browser_methods );
 		self::assertSame(
 			array( 'browse_repositories', 'get_public_repository_browse_metadata' ),
-			$methods
+			$browser_methods
 		);
 		self::assertTrue( ( new PublicRepositoryBrowseMetadata( true ) )->supports_provider_default_profile );
 		self::assertFalse( ( new PublicRepositoryBrowseMetadata( false ) )->supports_provider_default_profile );
+
+		$credential_policy_methods = get_class_methods( ProviderCredentialPolicy::class );
+		sort( $credential_policy_methods );
+		self::assertContains( 'validate_submitted_credential', $credential_policy_methods );
+
+		$webhook_policy_methods = get_class_methods( ProviderWebhookPolicy::class );
+		sort( $webhook_policy_methods );
+		self::assertContains( 'repository_webhook_settings_url', $webhook_policy_methods );
+
+		$evidence_methods = get_class_methods( AuthenticatedWebhookDeliveryEvidenceReader::class );
+		sort( $evidence_methods );
+		self::assertSame(
+			array( 'has_webhook_profile', 'latest_authenticated_delivery' ),
+			$evidence_methods
+		);
 	}
 
 	public function test_repository_webhook_lifecycle_has_only_four_callback_matched_actions(): void {
@@ -1368,6 +1308,10 @@ final class ProviderContractsTest extends TestCase {
 						unset( $constants );
 						return null;
 					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
+					}
 				};
 			}
 		};
@@ -1426,6 +1370,10 @@ final class ProviderContractsTest extends TestCase {
 					public function credential_from_constants( array $constants ): ?array {
 						unset( $constants );
 						return null;
+					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
 					}
 				};
 			}

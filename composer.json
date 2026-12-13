@@ -52,10 +52,10 @@
         "ran/booster-github-provider": "1.0.0-beta.34",
         "ran/updater-support": "1.0.0-beta.13",
         "ran/wp-branch-updater": "1.0.0-beta.22",
-        "ran/wp-release-updater": "1.0.0-beta.28"
+        "ran/wp-release-updater": "1.0.0-beta.29"
     },
     "extra": {
-        "ran-updater-runtime-protocol": 11
+        "ran-updater-runtime-protocol": 12
     },
     "scripts": {
         "test:characterization": "@php tests/characterization.php",

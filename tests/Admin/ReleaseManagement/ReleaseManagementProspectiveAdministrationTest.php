@@ -856,11 +856,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$provider     = $this->createMockForIntersectionOfInterfaces(
 			array(
 				\RAN\RepositoryProvider\RepositoryProvider::class,
-				\RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
-				\RAN\RepositoryProvider\RepositoryReleaseInspector::class,
-				\RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
-				\RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
-				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+				\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
 			)
 		);
 		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
@@ -1038,11 +1034,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$provider = $this->createStubForIntersectionOfInterfaces(
 				array(
 					\RAN\RepositoryProvider\RepositoryProvider::class,
-					\RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
-					\RAN\RepositoryProvider\RepositoryReleaseInspector::class,
-					\RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
-					\RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
-					\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+					\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
 				)
 			);
 			$provider->method( 'get_metadata' )->willReturn(

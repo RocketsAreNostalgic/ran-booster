@@ -1088,7 +1088,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	public function test_branch_credential_failure_targets_public_lookup_credential_when_package_has_none(): void {
 		$stored       = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: '', revision: 7 );
-		$provider     = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+		$provider     = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister, \RAN\RepositoryProvider\RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			public function get_metadata(): ProviderMetadata {

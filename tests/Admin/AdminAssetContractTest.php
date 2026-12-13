@@ -428,7 +428,7 @@ final class AdminAssetContractTest extends TestCase {
 		$debug      = $this->view( 'debug-capture.php' );
 		$packages   = $this->view( 'packages/index.php' );
 		$provider   = $this->view( 'provider.php' );
-		$projection = $this->source( 'RAN/Admin/ProviderSettingsPresenter.php' );
+		$projection = $this->source( 'RAN/Admin/ProviderProfileListPresenter.php' );
 		$component  = $this->asset( 'ran-booster/40-tables-and-pills.css' );
 		$activity   = $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' );
 
@@ -2028,7 +2028,7 @@ final class AdminAssetContractTest extends TestCase {
 		$modals     = $this->view( 'provider/modals.php' );
 		$renderer   = $this->source( 'RAN/Admin/Component/ProviderManagementTableRenderer.php' );
 		$dashboard  = $this->source( 'RAN/Dashboard.php' );
-		$projection = $this->source( 'RAN/Admin/ProviderSettingsPresenter.php' );
+		$projection = $this->source( 'RAN/Admin/ProviderProfileListPresenter.php' );
 
 		self::assertStringContainsString( 'ProviderManagementTableRenderer', $dashboard );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--<?php echo esc_attr( $type ); ?>', $renderer );

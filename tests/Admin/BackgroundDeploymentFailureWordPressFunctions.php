@@ -44,6 +44,13 @@ function apply_filters( string $hook, mixed $value, mixed ...$arguments ): mixed
 
 		return $value;
 	}
+	if ( isset( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] ) ) {
+		foreach ( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] as $callback ) {
+			$value = $callback( $value, ...$arguments );
+		}
+
+		return $value;
+	}
 
 	$context = $arguments[0] ?? null;
 	$GLOBALS['ran_booster_background_failure_filter_context'] = array( $hook, $context );

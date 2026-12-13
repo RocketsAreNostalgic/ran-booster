@@ -2581,9 +2581,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				),
 			),
 		);
-		$presenter               = ( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$credential_form         = ( new \ReflectionMethod( \RAN\Admin\ProviderSettingsPresenter::class, 'credential_form' ) )->invoke(
-			$presenter,
+		$credential_form         = ( new \RAN\Admin\ProviderProfileListPresenter() )->credential_form(
 			$provider,
 			array(
 				array(

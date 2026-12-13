@@ -22,7 +22,7 @@ final class ActivityAnnouncementBoundaryTest extends TestCase {
 		yield 'dashboard redirect' => array( \RAN\Dispatcher::class, 'redirect_to', 'ActivityStore::announce_held()' );
 		yield 'diagnostics response' => array( \RAN\Dispatcher::class, 'respond_to_htmx_diagnostics', 'ActivityStore::announce_held()' );
 		yield 'credential validation response' => array( \RAN\Admin\ProviderProfileAdminController::class, 'manage_credential_validation', 'ActivityStore::announce_held()' );
-		yield 'branch check result' => array( \RAN\Admin\ProviderSettingsPresenter::class, 'check_package_repository_branch', 'ActivityStore::announce_after(' );
+		yield 'branch check result' => array( \RAN\Admin\PackageRepositoryBranchCheckService::class, 'check', 'ActivityStore::announce_after(' );
 		yield 'release refresh' => array( \RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade::class, 'refresh', 'ActivityStore::announce_after(' );
 		yield 'release management result' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'handle_admin_post', 'ActivityStore::announce_after(' );
 		yield 'release check after a package save' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'filter_post_save_release_check', 'ActivityStore::announce_after(' );
@@ -33,8 +33,8 @@ final class ActivityAnnouncementBoundaryTest extends TestCase {
 		yield 'Blueprint export record and log line' => array( \RAN\Admin\PortabilityController::class, 'record_export', 'ActivityStore::announce_after(' );
 		yield 'Blueprint apply result and response' => array( \RAN\Admin\PortabilityController::class, 'handle_apply', 'ActivityStore::announce_after(' );
 		yield 'Portability API adoption result' => array( \RAN\AddOn\Portability\NativePortabilityFacade::class, 'apply', 'ActivityStore::announce_after(' );
-		yield 'package branch check result marker and log line' => array( \RAN\Dashboard::class, 'requested_package_repository_branch_check', 'ActivityStore::announce_after(' );
-		yield 'package release save check marker and log line' => array( \RAN\Dashboard::class, 'requested_package_release_save_check', 'ActivityStore::announce_after(' );
+		yield 'package branch check result marker and log line' => array( \RAN\Admin\PackageEditCheckCoordinator::class, 'branch_check', 'ActivityStore::announce_after(' );
+		yield 'package release save check marker and log line' => array( \RAN\Admin\PackageEditCheckCoordinator::class, 'release_save_check', 'ActivityStore::announce_after(' );
 	}
 
 	/** @param class-string $class_name */

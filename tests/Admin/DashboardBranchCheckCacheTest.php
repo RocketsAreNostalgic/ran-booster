@@ -240,14 +240,14 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		}
 		$profiles = $this->createStub( PublicRepositoryLookupProfileStore::class );
 		$profiles->method( 'get' )->willReturn( null );
-		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		foreach ( array(
-			'branch_check_lock'      => $lock,
-			'branch_check_evidence'  => $evidence,
-			'public_lookup_profiles' => $profiles,
-		) as $name => $dependency ) {
-			( new ReflectionProperty( ProviderSettingsPresenter::class, $name ) )->setValue( $presenter, $dependency );
-		}
+		$presenter = new ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry(),
+			$this->createStub( \RAN\Secrets\SecretsFile::class ),
+			new \RAN\Storage\CredentialUsageReader(),
+			$profiles,
+			branch_check_evidence: $evidence,
+			branch_check_lock: $lock
+		);
 		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		( new ReflectionProperty( Dashboard::class, 'provider_settings' ) )->setValue( $dashboard, $presenter );
 		$_GET = array(

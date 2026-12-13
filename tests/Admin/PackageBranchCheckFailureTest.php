@@ -606,10 +606,13 @@ final class PackageBranchCheckFailureTest extends TestCase {
 	public function test_the_default_lookup_profile_checks_the_branch_only_with_secret_authority(): void {
 		$profiles           = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
 		$profiles->profiles = array( 'gh' => 'public-profile' );
-		$presenter          = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'public_lookup_profiles' ) )->setValue( $presenter, $profiles );
-		$profile = new ReflectionMethod( ProviderSettingsPresenter::class, 'effective_branch_check_profile' );
-		$package = static function ( bool $is_private, ?string $credential_id = null ): AbstractPackage {
+		$service            = new \RAN\Admin\PackageRepositoryBranchCheckService(
+			new ProviderRegistry(),
+			$profiles,
+			new RepositoryBranchCheckEvidenceStore(),
+			new \RAN\WordPress\WordPressUpdaterLock()
+		);
+		$package            = static function ( bool $is_private, ?string $credential_id = null ): AbstractPackage {
 			$package = new class() extends AbstractPackage {
 				public function get_identifier(): string {
 					return 'example/example.php';
@@ -635,9 +638,9 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				self::assertSame(
 					$expected,
 					array(
-						$profile->invoke( $presenter, $package( false ) ),
-						$profile->invoke( $presenter, $package( false, 'own-profile' ) ),
-						$profile->invoke( $presenter, $package( true, 'own-profile' ) ),
+						$service->effective_profile( $package( false ) ),
+						$service->effective_profile( $package( false, 'own-profile' ) ),
+						$service->effective_profile( $package( true, 'own-profile' ) ),
 					)
 				);
 			}
@@ -655,13 +658,17 @@ final class PackageBranchCheckFailureTest extends TestCase {
 	}
 
 	private function check( RepositoryProvider $provider, string $code ): string {
-		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'providers' ) )->setValue( $presenter, new ProviderRegistry( array( $provider ) ) );
+		$service = new \RAN\Admin\PackageRepositoryBranchCheckService(
+			new ProviderRegistry( array( $provider ) ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new RepositoryBranchCheckEvidenceStore(),
+			new \RAN\WordPress\WordPressUpdaterLock()
+		);
 		$package = $this->createStub( AbstractPackage::class );
 		$package->method( 'get_provider_code' )->willReturn( $code );
 		$package->method( 'get_repository' )->willReturn( new ManagedRepository( $code, 'owner/repository', 'repo-42', 'feature/ref', true, 'fixture-profile' ) );
 		$package->method( 'get_branch' )->willReturn( 'feature/ref' );
-		return (string) ( new ReflectionMethod( ProviderSettingsPresenter::class, 'check_package_repository_branch_while_locked' ) )->invoke( $presenter, $package, null, $this->createStub( ActivityProgress::class ) );
+		return $service->check_while_locked( $package, null, $this->createStub( ActivityProgress::class ) );
 	}
 
 	private function evidence_package( string $branch, bool $is_private, ?string $credential_id ): AbstractPackage {
@@ -764,12 +771,13 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-11-21 10:05:00', new \DateTimeZone( 'UTC' ) ),
 			database_lifecycle: $this->createStub( Database::class )
 		);
-		$presenter            = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'providers' ) )->setValue( $presenter, new ProviderRegistry( array( $this->provider( 'gh' ) ) ) );
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'branch_check_evidence' ) )->setValue( $presenter, $store );
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'public_lookup_profiles' ) )->setValue( $presenter, $profiles );
-		( new ReflectionProperty( ProviderSettingsPresenter::class, 'deployment_attempts' ) )->setValue( $presenter, $attempts );
-
-		return $presenter;
+		return new ProviderSettingsPresenter(
+			new ProviderRegistry( array( $this->provider( 'gh' ) ) ),
+			$this->createStub( \RAN\Secrets\SecretsFile::class ),
+			new \RAN\Storage\CredentialUsageReader(),
+			$profiles,
+			branch_check_evidence: $store,
+			deployment_attempts: $attempts
+		);
 	}
 }

@@ -602,10 +602,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		bool $storage_unavailable = false,
 		bool $file_mods_disabled = false
 	): ?array {
-		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$method    = new ReflectionMethod( ProviderSettingsPresenter::class, 'confirm_action' );
-		$result    = $method->invoke(
-			$presenter,
+		return ( new \RAN\Admin\ProviderProfileListPresenter() )->confirm_action(
 			'gh',
 			'GitHub',
 			$view,
@@ -616,8 +613,6 @@ final class NoJsConfirmActionTest extends TestCase {
 			$storage_unavailable,
 			$file_mods_disabled
 		);
-
-		return is_array( $result ) ? $result : null;
 	}
 
 	/** @param array<string, mixed> $confirm_action */

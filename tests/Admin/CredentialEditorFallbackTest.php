@@ -396,8 +396,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	private function project( array $request ): array {
-		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$rows      = array(
+		$rows = array(
 			array(
 				'id'                  => 'saved',
 				'label'               => 'Stored label',
@@ -412,7 +411,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 				'editable' => false,
 			),
 		);
-		return ( new ReflectionMethod( ProviderSettingsPresenter::class, 'credential_form' ) )->invoke( $presenter, $this->provider(), $rows, $request );
+		return ( new \RAN\Admin\ProviderProfileListPresenter() )->credential_form( $this->provider(), $rows, $request );
 	}
 
 	/** @param array<string, mixed> $credential_form Safe form projection. */

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
@@ -16,10 +17,10 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
-use RAN\Admin\CredentialAuthority;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
-use RAN\Admin\PackageConnectionEligibility;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageConnectionEligibility;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;

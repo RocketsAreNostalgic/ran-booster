@@ -18,14 +18,15 @@ require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\CredentialProfileService;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\Interaction\SignedAdminInteractionRequest;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Dispatcher;
@@ -508,7 +509,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					ManagedPackageWebhookAuthorityResolver $webhook_authority,
 					WordPressUpdaterLock $updater_lock,
 					CredentialUsageReader $credential_usage,
-					\RAN\Admin\PublicRepositoryLookupProfileStore $public_lookup_profiles,
+					\RAN\Settings\PublicRepositoryLookupProfileStore $public_lookup_profiles,
 					\RAN\Admin\CredentialExpiryObservationStore $expiry_observations,
 					private readonly \ArrayObject $captured
 				) {
@@ -1238,7 +1239,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				ManagedPackageWebhookAuthorityResolver $webhook_authority,
 				WordPressUpdaterLock $updater_lock,
 				CredentialUsageReader $credential_usage,
-				\RAN\Admin\PublicRepositoryLookupProfileStore $public_lookup_profiles,
+				\RAN\Settings\PublicRepositoryLookupProfileStore $public_lookup_profiles,
 				\RAN\Admin\CredentialExpiryObservationStore $expiry_observations,
 				RepositoryBranchCheckEvidenceStore $branch_check_evidence,
 				private readonly \ArrayObject $captured
@@ -3085,7 +3086,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'provider'               => 'fixture',
 			'id'                     => 'credential_existing',
 			'confirmed'              => '1',
-			'replacement_id'         => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+			'replacement_id'         => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT,
 			'transfer_public_lookup' => '1',
 		);
 		$default_error        = $this->native_failure( $default_dashboard, $default_interaction, $default_dispatcher );
@@ -3774,7 +3775,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'provider'       => 'fixture',
 				'id'             => 'credential_existing',
 				'confirmed'      => '1',
-				'replacement_id' => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+				'replacement_id' => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT,
 			);
 			$public_response      = $public_interaction->dispatch( $public_dispatcher );
 

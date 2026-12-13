@@ -6,7 +6,7 @@ namespace RAN\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\PackageStatusProjection;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;

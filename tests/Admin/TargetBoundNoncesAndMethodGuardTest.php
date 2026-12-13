@@ -23,7 +23,7 @@ use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\AdoptionIdentity;
 use RAN\Dashboard;

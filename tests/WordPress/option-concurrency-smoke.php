@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use RAN\Admin\CredentialExpiryObservationStore;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 
 // Called only by the existing disposable installed-archive database proof.
 return static function ( wpdb $database ): void {

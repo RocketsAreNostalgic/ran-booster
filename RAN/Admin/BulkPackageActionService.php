@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;

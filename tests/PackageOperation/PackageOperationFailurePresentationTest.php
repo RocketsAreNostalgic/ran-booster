@@ -391,7 +391,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
 		self::assertCount( 1, $dashboard->messages );
 		self::assertSame( 'ran_booster_refused_' . $code, $dashboard->messages[0]['code'] );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( $code ), $dashboard->messages[0]['message'] );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( $code ), $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'Internal detail', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
 
@@ -413,7 +413,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
 		self::assertCount( 1, $dashboard->messages );
 		self::assertSame( 'ran_booster_refused_deployment_multisite_unsupported', $dashboard->messages[0]['code'] );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_multisite_unsupported' ), $dashboard->messages[0]['message'] );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'deployment_multisite_unsupported' ), $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'Booster managed operations are unavailable', $dashboard->messages[0]['message'] );
 		unset( $GLOBALS['ran_booster_test_status_header'] );

@@ -8,7 +8,7 @@ use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Internal\CoreContainer;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\RepositoryProvider\ProviderRegistry;

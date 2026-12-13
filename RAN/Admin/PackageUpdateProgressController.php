@@ -7,6 +7,7 @@ namespace RAN\Admin;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
@@ -86,7 +87,7 @@ final readonly class PackageUpdateProgressController {
 			$item = array(
 				'attempt_id' => $id,
 				'reference'  => $attempt->get_correlation_id(),
-				'state'      => DeploymentOutcomeMessage::display_state( $attempt->get_state()->value, $attempt->get_outcome()?->get_code() ),
+				'state'      => DeploymentOutcome::display_state( $attempt->get_state()->value, $attempt->get_outcome()?->get_code() ),
 			);
 			// A settled row needs today's eligibility, which may have changed since the page loaded.
 			if ( ! in_array( $item['state'], array( 'queued', 'running' ), true ) ) {

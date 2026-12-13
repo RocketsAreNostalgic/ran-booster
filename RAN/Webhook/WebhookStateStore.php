@@ -32,7 +32,7 @@ use Throwable;
  *   created_secret_revision:?int
  * }
  */
-class WebhookStateStore {
+final class WebhookStateStore {
 	public const OPTION_NAME     = 'ran_booster_assisted_hooks_installations';
 	public const SCHEMA_VERSION  = 6;
 	public const WRITE_APPLIED   = 'applied';

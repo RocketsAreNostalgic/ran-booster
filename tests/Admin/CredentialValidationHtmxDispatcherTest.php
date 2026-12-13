@@ -12,7 +12,7 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
@@ -289,7 +289,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
-			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			$evidence                                = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
 					return array( 'generation' => 1 );
@@ -395,7 +395,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
-			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			$evidence                                = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 				public int $generation = 1;
 				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
@@ -451,7 +451,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$database->fail_insert                   = 'insert' === $failure;
 			$database->query_results                 = array( false );
-			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			$evidence                                = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
 					return array( 'generation' => 1 ); }
@@ -468,7 +468,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	public function test_provider_exception_closes_activity_as_failed_without_its_text(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
-		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+		$evidence                                = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 			/** @return array<array-key, mixed> */
 			protected function read_option(): array {
 				return array( 'generation' => 1 ); }
@@ -549,7 +549,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	public function test_later_expiry_persistence_failure_does_not_rewrite_validation_observation(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
-		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+		$evidence                                = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 			/** @return array<array-key, mixed> */
 			protected function read_option(): array {
 				return array( 'generation' => 1 ); }
@@ -646,7 +646,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	private function dispatcher( Dashboard $dashboard, CredentialValidationResult $result, ?\RAN\Activity\ActivityStore $activity = null, ?\RAN\Admin\RepositoryBranchCheckEvidenceStore $evidence = null, ?SecretsFile $secrets = null, ?InMemoryCredentialExpiryObservationStore $expiry = null, ?\Closure $on_validate = null ): Dispatcher {
+	private function dispatcher( Dashboard $dashboard, CredentialValidationResult $result, ?\RAN\Activity\ActivityStore $activity = null, ?\RAN\Deployment\RepositoryBranchCheckEvidenceStore $evidence = null, ?SecretsFile $secrets = null, ?InMemoryCredentialExpiryObservationStore $expiry = null, ?\Closure $on_validate = null ): Dispatcher {
 		$provider  = new CredentialValidationProvider( $result, $on_validate );
 		$providers = new ProviderRegistry( array( $provider ) );
 		$plugins   = new class() extends PluginRepository { public function __construct() {} };

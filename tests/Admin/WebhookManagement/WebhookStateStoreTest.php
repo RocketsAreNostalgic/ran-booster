@@ -6,7 +6,7 @@ namespace RAN\Tests\Admin\WebhookManagement;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 
 final class WebhookStateStoreTest extends TestCase {
 	public function test_schema6_crud_and_legacy_schema5_rows_are_ignored_and_dropped_on_write(): void {

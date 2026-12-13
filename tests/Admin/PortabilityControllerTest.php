@@ -31,7 +31,7 @@ use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -5690,7 +5690,7 @@ PHP;
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'has_available_credential' )->willReturn( true );
 		$lookups             = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$evidence            = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+		$evidence            = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 			public int $bumps = 0;
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture keeps the production contract and only counts calls.
@@ -5889,7 +5889,7 @@ PHP;
 		};
 		$registry      = new ProviderRegistry( array( $make_provider( 'gh', 'GitHub' ), $make_provider( 'bb', 'Bitbucket' ) ), $catalog );
 		$lookups       = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$evidence      = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+		$evidence      = new class() extends \RAN\Deployment\RepositoryBranchCheckEvidenceStore {
 			public int $bumps = 0;
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture counts invalidations only.

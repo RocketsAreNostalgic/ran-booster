@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RuntimeException;
 
 final class ThrowingDashboardBranchCheckEvidenceStore extends RepositoryBranchCheckEvidenceStore {

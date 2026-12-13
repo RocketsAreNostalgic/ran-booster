@@ -1120,7 +1120,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		// Push-to-Deploy enrichment pass fallback reports exact approved sentence and Troubleshooting -> Logging link.
 		$GLOBALS['ran_booster_admin_view_filters']         = array();
 		$GLOBALS['ran_booster_documentation_test_filters'] = array();
-		$throwing_state                                    = new \RAN\Admin\WebhookManagement\WebhookStateStore(
+		$throwing_state                                    = new \RAN\Webhook\WebhookStateStore(
 			static fn (): bool => true,
 			static function (): array {
 				throw new \RuntimeException( 'Webhook state read failed.' );

@@ -11,7 +11,7 @@ use RAN\Activity\ActivityStore;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;

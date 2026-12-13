@@ -7,7 +7,7 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CredentialSelfDestructPurger;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\RepositoryProvider\CredentialExpiryReport;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\SecretsFile;

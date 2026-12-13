@@ -155,7 +155,7 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 		self::assertSame( 'packages/create', $result['view'] );
 		self::assertIsArray( $result['data'] );
 		self::assertArrayNotHasKey( 'recovery_identifier', $result['data'] );
-		if ( ! $valid_utf8 || ! \RAN\Admin\PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
+		if ( ! $valid_utf8 || ! \RAN\PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
 			// Only an identifier Connect supports is preselected; the rest open a plain install form.
 			self::assertArrayNotHasKey( 'connect_identifier', $result['data'] );
 			return;

@@ -15,7 +15,7 @@ use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\Operation\WebhookOperationCoordinator;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;

@@ -13,8 +13,9 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 
 /**
- * Frozen baseline ratchets preventing new production reflection, reverse Admin
- * layer dependencies, and test reflection/source-scanner debt.
+ * Frozen baseline ratchets preventing new production reflection and test
+ * reflection/source-scanner debt. (Headless Core -> Admin boundary enforcement
+ * lives in CoreAdminBoundaryTest across all of RAN/.)
  *
  * Uses nikic/php-parser with NameResolver to resolve real PHP class, namespace,
  * group-use, and function aliases; dynamic class/callable string dispatch is
@@ -32,16 +33,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'RAN/Storage/Database.php',
 		'RAN/Troubleshooting/InstallationFacts.php',
 		'RAN/Troubleshooting/SupportReport.php',
-	);
-
-	/**
-	 * Tracked files under RAN/Deployment/, RAN/AddOn/, and RAN/Storage/ with
-	 * legacy RAN\Admin\* references. Only the ReleaseTracking facades owned by
-	 * parallel lane #1208 remain; prune once #1853 finishes those two files.
-	 */
-	private const REVERSE_ADMIN_IMPORT_ALLOWLIST = array(
-		'RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php',
-		'RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php',
 	);
 
 	/**
@@ -141,19 +132,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		);
 	}
 
-	public function test_domain_addon_and_storage_layers_do_not_add_admin_dependencies(): void {
-		$actual = $this->matching_php_files(
-			array( 'RAN/Deployment', 'RAN/AddOn', 'RAN/Storage' ),
-			fn ( array $nodes ): bool => $this->references_admin_namespace( $nodes )
-		);
-
-		$this->assert_ratchet_matches(
-			$actual,
-			self::REVERSE_ADMIN_IMPORT_ALLOWLIST,
-			'Reverse RAN\\Admin\\* references in RAN/Deployment, RAN/AddOn, or RAN/Storage'
-		);
-	}
-
 	public function test_new_instance_without_constructor_is_confined_to_frozen_allowlist(): void {
 		$actual = $this->matching_php_files(
 			array( 'tests' ),
@@ -192,18 +170,6 @@ final class CodeHealthRatchetTest extends TestCase {
 			'aliased-reflection-probe.php'
 		);
 		self::assertTrue( $this->uses_reflection_or_closure_bind( $aliased_reflection ) );
-
-		$aliased_admin = $this->parse_resolved_ast(
-			"<?php\nnamespace RAN\\Deployment;\nuse RAN as Root;\nRoot\\Admin\\Foo::bar();\n",
-			'aliased-admin-probe.php'
-		);
-		self::assertTrue( $this->references_admin_namespace( $aliased_admin ) );
-
-		$non_admin_alias = $this->parse_resolved_ast(
-			"<?php\nnamespace RAN\\Deployment;\nuse RAN\\{Storage\\Database as Admin};\n\$ref = Admin::class;\n",
-			'non-admin-alias-probe.php'
-		);
-		self::assertFalse( $this->references_admin_namespace( $non_admin_alias ) );
 
 		$aliased_file_read = $this->parse_resolved_ast(
 			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function file_get_contents as read_file;\n\$css = read_file( dirname( __DIR__, 2 ) . '/assets/ran-booster.css' );\n",
@@ -350,24 +316,6 @@ final class CodeHealthRatchetTest extends TestCase {
 				}
 				return false;
 			}
-		);
-	}
-
-	/**
-	 * @param array<Node> $nodes
-	 */
-	private function references_admin_namespace( array $nodes ): bool {
-		foreach ( $this->imported_targets( $nodes ) as $target ) {
-			if ( 1 === preg_match( '/^RAN\\\\Admin(?:\\\\|$)/i', $target ) ) {
-				return true;
-			}
-		}
-
-		$finder = new NodeFinder();
-		return null !== $finder->findFirst(
-			$nodes,
-			static fn ( Node $node ): bool => $node instanceof Node\Name\FullyQualified
-				&& 1 === preg_match( '/^RAN\\\\Admin(?:\\\\|$)/i', $node->toString() )
 		);
 	}
 

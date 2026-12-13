@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\PackageStatusProjection;
@@ -1038,8 +1039,8 @@ final class ReleaseSwitchWorkflowController {
 			'channel'         => $record['channel'],
 			'release_tag'     => $record['release_tag'],
 			'release_version' => $record['release_version'],
-			'summary_text'    => SwitchToReleasesCheckStore::format_closed_summary( $record ),
-			'release_line'    => SwitchToReleasesCheckStore::format_release_line( $record ),
+			'summary_text'    => ReleaseManagementDisplay::format_closed_summary( $record ),
+			'release_line'    => ReleaseManagementDisplay::format_release_line( $record ),
 			'cooldown_active' => $cooldown_active,
 			'message'         => $cooldown_active ? __( 'Checked just now. Showing the last check result.', 'ran-booster' ) : '',
 			'can_switch'      => $record['is_ready'] && '' === $blocker,

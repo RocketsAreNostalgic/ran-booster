@@ -1,4 +1,9 @@
 <?php
+/**
+ * Encrypted secrets-storage discovery, provisioning, recovery, and on-demand write bootstrap.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\Secrets;
 
 // Native metadata reads verify local inode, permission and device boundaries.
 
+use RAN\Logging\BoosterLogger;
 use Throwable;
 
 /**
@@ -19,6 +25,26 @@ class SecretsStorageProvisioner {
 
 	private const RECOVERY_MAX_ENTRIES = 64;
 	public const RESET_CONFIRMATION    = 'RESET STORAGE';
+
+	/** @var list<string> */
+	private const array WP_CONFIG_WRITE_CODES = array(
+		'wp_config_not_writable',
+		'config_directory_invalid',
+		'config_file_invalid',
+		'config_owner_invalid',
+		'config_permissions_unsafe',
+		'lock_open_failed',
+		'lock_permissions_failed',
+		'lock_failed',
+		'temporary_create_failed',
+		'temporary_write_failed',
+		'temporary_permissions_failed',
+		'temporary_ownership_failed',
+		'temporary_flush_failed',
+		'temporary_sync_failed',
+		'replace_failed',
+		'wp_config_write_failed',
+	);
 
 	public function __construct(
 		private readonly PrivateLocationCandidateResolver $resolver = new PrivateLocationCandidateResolver(),
@@ -217,6 +243,125 @@ class SecretsStorageProvisioner {
 				$this->probe->remove_owned_empty_leaf( $candidate, $owned_leaf );
 			}
 		}
+	}
+
+	/**
+	 * Provision default encrypted storage on demand and bind the resulting path onto $secrets.
+	 *
+	 * Returns null on success, or the bounded failure code and optional cause after logging.
+	 *
+	 * @param array<string, scalar> $extra_context Optional non-secret log context fields.
+	 * @return array{code: string, cause: ?Throwable}|null
+	 */
+	public static function provision_for_write(
+		SecretsFile $secrets,
+		?self $provisioner = null,
+		string $operation = 'credential_profile',
+		bool $verify_ready = false,
+		array $extra_context = array()
+	): ?array {
+		$provisioner ??= new self( secrets: $secrets );
+		$code          = 'storage_status_failed';
+		$message       = 'Encrypted storage setup status check failed.';
+		$cause         = null;
+		try {
+			$status = $provisioner->status();
+			if ( ! $status->can_provision_automatically() ) {
+				$code    = $status->code();
+				$message = 'Encrypted storage setup refused.';
+			} else {
+				$code      = 'provisioning_failed';
+				$message   = 'Encrypted storage setup failed.';
+				$result    = $provisioner->provision();
+				$candidate = $result->candidate_path();
+				if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
+					$code    = $result->code();
+					$message = 'Encrypted storage setup did not complete.';
+				} else {
+					$secrets->bind_provisioned_path( $candidate );
+					if ( $verify_ready ) {
+						$secrets->assert_managed_storage_ready();
+					}
+					return null;
+				}
+			}
+		} catch ( Throwable $failure ) {
+			$cause = $failure;
+		}
+		$context = $extra_context + array(
+			'operation'    => $operation,
+			'outcome_code' => $code,
+			'step'         => 'storage_setup',
+		);
+		if ( null !== $cause ) {
+			BoosterLogger::log_exception( $message, $cause, $context );
+		} else {
+			BoosterLogger::log( $message, $context );
+		}
+		return array(
+			'code'  => $code,
+			'cause' => $cause,
+		);
+	}
+
+	/**
+	 * Persist via $save, automatically provisioning encrypted storage once when no path is configured yet.
+	 *
+	 * @param callable(): string                         $save
+	 * @param array<string, scalar>                      $extra_context Optional non-secret log context fields.
+	 * @param (callable(): void)|null                    $before_provision Optional pre-provisioning guard.
+	 * @param (callable(string, ?Throwable): never)|null $on_failure Optional caller failure mapper; defaults to SecretsStorageUnavailable.
+	 * @return array{id: string, storage_created: bool}
+	 * @throws Throwable Propagates $save failures or invokes $on_failure when provisioning fails.
+	 */
+	public static function save_with_auto_provision(
+		SecretsFile $secrets,
+		callable $save,
+		?self $provisioner = null,
+		string $operation = 'credential_profile',
+		array $extra_context = array(),
+		?callable $before_provision = null,
+		?callable $on_failure = null
+	): array {
+		try {
+			return array(
+				'id'              => $save(),
+				'storage_created' => false,
+			);
+		} catch ( SecretsStorageUnavailable $failure ) {
+			if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+				throw $failure;
+			}
+			if ( null !== $before_provision ) {
+				$before_provision();
+			}
+			$failed = self::provision_for_write( $secrets, $provisioner, $operation, extra_context: $extra_context );
+			if ( null !== $failed ) {
+				if ( null !== $on_failure ) {
+					$on_failure( $failed['code'], $failed['cause'] );
+				}
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated storage guidance is escaped by the response boundary.
+				throw new SecretsStorageUnavailable( self::auto_provision_failure_message( $failed['code'] ), $failed['code'] );
+			}
+			return array(
+				'id'              => $save(),
+				'storage_created' => true,
+			);
+		}
+	}
+
+	/**
+	 * Actionable storage-setup failure copy for a bounded provision_for_write() failure code.
+	 */
+	public static function auto_provision_failure_message( string $code ): string {
+		return match ( true ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			in_array( $code, self::WP_CONFIG_WRITE_CODES, true ) => __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			'wp_config_unavailable' === $code                    => __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			default                                              => __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
+		};
 	}
 
 	/**

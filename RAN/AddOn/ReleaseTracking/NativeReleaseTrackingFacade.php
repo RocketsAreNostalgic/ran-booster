@@ -10,10 +10,10 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
-use RAN\Admin\CredentialAuthority;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\Secrets\CredentialAuthority;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
-use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\BoosterLogger;

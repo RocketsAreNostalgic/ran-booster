@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;

@@ -414,7 +414,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		$package->set_adoption_token( 'gh:repository-1:11111111-1111-4111-8111-111111111111' );
 		$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
 		$package->set_deployment_policy( \RAN\Deployment\DeploymentPolicy::DISABLED );
-		$evidence = new \RAN\Admin\RepositoryBranchCheckEvidenceStore();
+		$evidence = new \RAN\Deployment\RepositoryBranchCheckEvidenceStore();
 		$before   = $evidence->activity_context( 'plugin', $package, 'release.check' )['context'];
 
 		// Saving settings advances the source revision, which is part of the Activity context.

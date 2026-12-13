@@ -13,7 +13,7 @@ use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\ArchiveRequest;

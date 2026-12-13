@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\PackageConnectionEligibility;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
@@ -354,7 +356,7 @@ final readonly class ProviderProfileListPresenter {
 					? array_merge(
 						array(
 							array(
-								'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+								'id'    => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT,
 								'label' => __( 'Default / public repository', 'ran-booster' ),
 							),
 						),

@@ -9,6 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\PackageRepositoryRequestResolver;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Secrets\CredentialAuthority;
 use DateTimeImmutable;
 use DateTimeZone;
 use RAN\Activity\ActivityProgress;

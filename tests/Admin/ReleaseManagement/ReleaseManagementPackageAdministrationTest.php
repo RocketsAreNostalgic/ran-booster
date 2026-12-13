@@ -2773,16 +2773,16 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$rows   = $display->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
 			return $rows[ $package->identifier() ]['status'];
 		};
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'archive_download_failed' ), $display_check( 'acquisition_failed' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'binding_fence_lost' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'outcome_uncertain' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'descriptor_admission_rejected' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'runtime_liveness_lost' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'policy_blocked' ), $display_check( 'policy_blocked' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'remote_release_changed' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'target_is_working_copy' ), $display_check( 'target_is_working_copy' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'worker_stopped' ), $display_check( 'unverified_pre_install' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'unverified_install_result' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'archive_download_failed' ), $display_check( 'acquisition_failed' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'deployment_snapshot_changed' ), $display_check( 'binding_fence_lost' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'restoration_uncertain' ), $display_check( 'outcome_uncertain' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'restoration_uncertain' ), $display_check( 'descriptor_admission_rejected' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'restoration_uncertain' ), $display_check( 'runtime_liveness_lost' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'policy_blocked' ), $display_check( 'policy_blocked' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'deployment_snapshot_changed' ), $display_check( 'remote_release_changed' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'target_is_working_copy' ), $display_check( 'target_is_working_copy' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'worker_stopped' ), $display_check( 'unverified_pre_install' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'restoration_uncertain' ), $display_check( 'unverified_install_result' ) );
 
 		// Post-execution / uncertain codes must give recovery & inspection guidance with NO premature retry advice.
 		foreach ( array( 'descriptor_admission_rejected', 'runtime_liveness_lost', 'outcome_uncertain', 'unverified_install_result' ) as $uncertain_code ) {

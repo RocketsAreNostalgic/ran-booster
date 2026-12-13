@@ -7,8 +7,9 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
-use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
+use RAN\WordPress\SwitchToReleasesCheckStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RuntimeException;
@@ -288,8 +289,8 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 			)
 		);
 		self::assertNotNull( $record );
-		self::assertSame( '7 of 8 ready · checked 2026-12-02', SwitchToReleasesCheckStore::format_closed_summary( $record ) );
-		self::assertSame( 'Checked release v1.4.0', SwitchToReleasesCheckStore::format_release_line( $record ) );
+		self::assertSame( '7 of 8 ready · checked 2026-12-02', ReleaseManagementDisplay::format_closed_summary( $record ) );
+		self::assertSame( 'Checked release v1.4.0', ReleaseManagementDisplay::format_release_line( $record ) );
 	}
 
 	public function test_native_cas_persists_without_advisory_locks_and_retries_contention(): void {

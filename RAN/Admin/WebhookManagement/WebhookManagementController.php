@@ -4,8 +4,9 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
+use RAN\Webhook\WebhookStateStore;
 use RAN\Admin\AdminRoutes;
-use RAN\Admin\CredentialAuthority;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\AdminInteractionOutcome;
 use RAN\Admin\Interaction\AdminInteractionRequest;

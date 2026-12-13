@@ -12,10 +12,10 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Component\NoticeIcon;
-use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\RepositoryProvider\ProviderFailure;
 
 /**
@@ -313,7 +313,7 @@ final readonly class ReleaseDiagnosticPresenter {
 					? sprintf( __( 'Release %s has more than one .zip package asset.', 'ran-booster' ), $detail )
 					: __( 'The published release has more than one .zip package asset.', 'ran-booster' ),
 				'release_incompatible' => __( 'A published release was found, but it does not have exactly one package ZIP, or its header or Update URI does not match.', 'ran-booster' ),
-				'package_type_mismatch' => DeploymentOutcomeMessage::for_code( 'package_type_mismatch' ),
+				'package_type_mismatch' => DeploymentOutcome::message_for_code( 'package_type_mismatch' ),
 				default => __( 'Booster could not confirm an eligible published release for this track.', 'ran-booster' ),
 			};
 		}
@@ -323,7 +323,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		}
 		$outcome_code = $this->native_failure_outcome_code( $code );
 		if ( null !== $outcome_code ) {
-			return DeploymentOutcomeMessage::for_code( $outcome_code );
+			return DeploymentOutcome::message_for_code( $outcome_code );
 		}
 
 		return match ( $code ) {

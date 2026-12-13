@@ -12,7 +12,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\Admin\PackageConnectionEligibility;
+use RAN\PackageConnectionEligibility;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\ProviderFailure;

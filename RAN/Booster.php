@@ -71,10 +71,10 @@ class Booster {
 	/** @var string|null Bootstrap assigns the plugin location before runtime use. */
 	public $booster_url;
 
-	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}|null Plugins-screen row state, read on first use. */
+	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\PackageConnectionEligibility|null}|null Plugins-screen row state, read on first use. */
 	private ?array $plugin_row_state = null;
 
-	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}|null Themes-screen row state, read on first use. */
+	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\PackageConnectionEligibility|null}|null Themes-screen row state, read on first use. */
 	private ?array $theme_row_state = null;
 
 	/** @internal Core constructs the live runtime with its request-local container. */
@@ -610,7 +610,7 @@ class Booster {
 					'label' => $this->managed_package_auto_update_label( $package ),
 				);
 			} elseif ( null !== $this->theme_row_state['eligibility']
-				&& \RAN\Admin\PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ) ) {
+				&& \RAN\PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ) ) {
 				$installed_themes ??= wp_get_themes();
 				$wp_theme           = $installed_themes[ $stylesheet ] ?? null;
 				if ( $wp_theme instanceof \WP_Theme && $wp_theme->exists() && false === $wp_theme->errors() ) {
@@ -708,7 +708,7 @@ class Booster {
 	 * the native Plugins and Themes screens (#959, #1416, #892).
 	 *
 	 * @param 'plugin'|'theme'                                                                                  $type
-	 * @param array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null} $state
+	 * @param array{managed: array<string, Package>|null, eligibility: \RAN\PackageConnectionEligibility|null} $state
 	 */
 	private function package_action_link( string $type, string $identifier, string $update_uri, ?string $installed_version, array $state ): ?string {
 		if ( null === $state['managed'] ) {
@@ -720,7 +720,7 @@ class Booster {
 		$base        = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
 		$page_slug   = 'plugin' === $type ? 'ran-booster-plugins' : 'ran-booster-themes';
 		$eligibility = $state['eligibility'];
-		$connection  = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
+		$connection  = null !== $eligibility && \RAN\PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
 			? $eligibility->connection( $identifier, $update_uri, $installed_version )
 			: null;
 		if ( null === $connection ) {
@@ -781,7 +781,7 @@ class Booster {
 	 * package unmanaged.
 	 *
 	 * @param 'plugin'|'theme' $type
-	 * @return array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}
+	 * @return array{managed: array<string, Package>|null, eligibility: \RAN\PackageConnectionEligibility|null}
 	 */
 	private function package_row_state( string $type ): array {
 		$unavailable = array(
@@ -804,7 +804,7 @@ class Booster {
 			} catch ( \Throwable ) {
 				$providers = array();
 			}
-			$eligibility = new \RAN\Admin\PackageConnectionEligibility(
+			$eligibility = new \RAN\PackageConnectionEligibility(
 				$providers,
 				get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 			);
@@ -875,7 +875,7 @@ class Booster {
 					return;
 				}
 				$seen[ $type . "\0" . (string) $package->get_identifier() ] = true;
-				$evidence ??= $this->service( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+				$evidence ??= $this->service( \RAN\Deployment\RepositoryBranchCheckEvidenceStore::class );
 				foreach ( array( 'branch.check', 'release.check', 'workflow.assessment' ) as $purpose ) {
 					$contexts[] = $evidence->activity_context( $type, $package, $purpose );
 				}
@@ -1094,7 +1094,7 @@ class Booster {
 
 		if ( $is_package_page ) {
 			// The picker offers only choices the current user can save (#1350).
-			$package_settings = \RAN\Admin\CredentialAuthority::package_choices( $this->service( 'RAN\\Admin\\ProviderSettingsPresenter' )->build_package_form() );
+			$package_settings = \RAN\Admin\ProviderSettingsPresenter::package_choices( $this->service( 'RAN\\Admin\\ProviderSettingsPresenter' )->build_package_form() );
 			if ( array() === $package_settings['providers'] ) {
 				BoosterLogger::log(
 					'package page loaded without a Git provider',

@@ -7,7 +7,7 @@ namespace RAN\Tests\Admin;
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;

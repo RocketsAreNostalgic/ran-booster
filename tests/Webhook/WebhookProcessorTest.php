@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Webhook;
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;

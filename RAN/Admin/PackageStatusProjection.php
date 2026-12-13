@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Secrets\CredentialAuthority;
 use DateTimeImmutable;
 use DateTimeZone;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
@@ -16,6 +18,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\ReleaseManagement\ReleaseTrackingOperations;
 use RAN\Deployment\DeploymentAttempt;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentState;
 use RAN\Package;
@@ -844,7 +847,7 @@ final class PackageStatusProjection {
 		$latest_activity          = $latest_attempt instanceof DeploymentAttempt ? $latest_attempt->safe_data() : null;
 		$last_successful_activity = $last_successful_attempt instanceof DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
 		$latest_activity_state    = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
-			? DeploymentOutcomeMessage::display_state(
+			? DeploymentOutcome::display_state(
 				$latest_activity['state'],
 				is_string( $latest_activity['outcome_code'] ?? null ) ? $latest_activity['outcome_code'] : null
 			)

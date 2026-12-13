@@ -10,7 +10,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
 use RAN\Dispatcher;
 use RAN\RepositoryProvider\ProviderRegistry;

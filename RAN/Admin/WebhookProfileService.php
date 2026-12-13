@@ -9,8 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, InvalidWebhookInput, ProviderCode, ProviderRegistry, WebhookNormalizer};
-use RAN\Secrets\SecretsFile;
+use RAN\RepositoryProvider\{InvalidWebhookInput, ProviderCode, ProviderRegistry, WebhookNormalizer};
+use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
 
 /**
  * Validates, persists, and removes provider webhook signing secrets independent of HTTP transport.
@@ -22,7 +22,7 @@ final readonly class WebhookProfileService {
 		private ProviderRegistry $providers,
 		private SecretsFile $secrets,
 		private ManagedPackageWebhookAuthorityResolver $webhook_authorities,
-		private CredentialStorageBootstrapper $storage_bootstrapper
+		private ?SecretsStorageProvisioner $secrets_storage = null
 	) {}
 
 	/**
@@ -32,7 +32,7 @@ final readonly class WebhookProfileService {
 	 * @throws CredentialRequestException When scope, target, secret, capacity, or read-back checks fail.
 	 */
 	public function save( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, string $secret ): array {
-		$admin          = $this->provider_admin( $provider );
+		$admin          = CredentialProfileService::require_provider_admin( $this->providers, $provider );
 		$normalizer     = $this->providers->require_capability( $provider, WebhookNormalizer::class );
 		$scope_metadata = $admin->get_webhook_scope( $scope );
 		if ( null === $scope_metadata ) {
@@ -64,7 +64,8 @@ final readonly class WebhookProfileService {
 		}
 		$value_changed = false;
 		try {
-			$saved           = $this->storage_bootstrapper->save_with_bootstrap(
+			$saved           = SecretsStorageProvisioner::save_with_auto_provision(
+				$this->secrets,
 				function () use ( $provider, $id, $label, $scope, $target, $authority_id, $secret, &$value_changed ): string {
 					return $this->secrets->save_webhook(
 						$provider,
@@ -79,7 +80,9 @@ final readonly class WebhookProfileService {
 						$secret,
 						$value_changed
 					);
-				}
+				},
+				$this->secrets_storage,
+				on_failure: CredentialRequestException::storage_setup_failed( ... )
 			);
 			$saved_id        = $saved['id'];
 			$storage_created = $saved['storage_created'];
@@ -147,20 +150,5 @@ final readonly class WebhookProfileService {
 		}
 
 		return __( 'Webhook secret removed.', 'ran-booster' );
-	}
-
-	private function provider_admin( ProviderCode $provider ): ProviderAdminMetadata {
-		try {
-			$admin = $this->providers->get( $provider )->get_metadata()->admin;
-		} catch ( \Throwable ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported Git provider.', 'ran-booster' ) );
-		}
-		if ( null === $admin ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Git provider settings are unavailable.', 'ran-booster' ) );
-		}
-
-		return $admin;
 	}
 }

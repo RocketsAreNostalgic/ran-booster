@@ -24,7 +24,7 @@ use RAN\UpdaterSupport\V1\PluginFileIdentifier;
  * domain list: only active providers' own repository URL bases are recognised.
  * Themes reuse it with `update_themes` and the theme header (#892).
  */
-class PackageConnectionEligibility {
+final class PackageConnectionEligibility {
 
 	/** Maximum stored plugin identifier length, matching PackageModel and PackageOperation. */
 	private const MAX_PLUGIN_FILE_BYTES = 255;

@@ -10,8 +10,8 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\CredentialSelfDestructPurger;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Secrets\SecretsFile;
 
 final class CredentialSelfDestructPurgerTest extends TestCase {

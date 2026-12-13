@@ -6,7 +6,7 @@ namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\PackageOperationService;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintCredentialAction;

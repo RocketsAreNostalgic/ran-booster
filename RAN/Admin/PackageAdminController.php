@@ -9,6 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\PackageConnectionEligibility;
+use RAN\PackageRepositoryRequestResolver;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Secrets\CredentialAuthority;
 use InvalidArgumentException;
 use LogicException;
 use RAN\Dashboard;
@@ -3058,7 +3062,7 @@ final class PackageAdminController {
 				null !== $label
 					/* translators: %s: saved credential name. */
 					? sprintf( __( 'Booster could not read the saved credential "%s".', 'ran-booster' ), $label )
-					: DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ),
+					: DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ),
 			),
 			'access_denied' => null !== $label
 				? array(

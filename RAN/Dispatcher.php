@@ -16,7 +16,7 @@ use RAN\Admin\DeploymentAdminController;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderProfileAdminController;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Admin\SettingsAdminController;
 use RAN\Admin\TroubleshootingAdminController;
 use RAN\Deployment\DeploymentAttemptRepository;

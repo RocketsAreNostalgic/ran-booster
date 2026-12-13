@@ -1269,10 +1269,10 @@ final class PackageStatusProjectionTest extends TestCase {
 
 		foreach ( $blocking_cases as $case ) {
 			list( $fail_idx, $fail_key, $opts, $expected_blocked, $expected_badge ) = $case;
-			$context = array( 'checked' => true );
-			if ( isset( $opts['failure_reason'] ) ) {
-				$context['failure_reason'] = $opts['failure_reason'];
-			}
+			$context = array(
+				'checked'        => true,
+				'failure_reason' => $opts['failure_reason'],
+			);
 			if ( isset( $opts['failure_detail'] ) ) {
 				$context['failure_detail'] = $opts['failure_detail'];
 			}

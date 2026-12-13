@@ -12,8 +12,8 @@ use RuntimeException;
 final readonly class InertWebhookPolicy implements ProviderWebhookPolicy {
 
 	/**
-	 * @param list<string>                  $headers
-	 * @param (callable(string): ?string)|null $settings_url
+	 * @param list<string>                   $headers
+	 * @param (\Closure(string): ?string)|null $settings_url
 	 */
 	public function __construct(
 		private ProviderCode $provider,

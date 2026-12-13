@@ -25,6 +25,7 @@ parameters:
 		- ran-booster.php
 		- tests/WordPress/WordPressOrgUpdateRequestFilterWordPressFunctions.php
 		- scripts/analysis-stubs/WpCliCommand.php
+		- scripts/verify-listed-extensions.php
 	excludePaths:
 		analyseAndScan:
 			# Deliberately unloadable historical contracts: exact identities are pinned by the coverage test.

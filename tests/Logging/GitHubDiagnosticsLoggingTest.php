@@ -14,10 +14,9 @@ use RAN\BoosterGitHubProvider\V1\Diagnostics as GitHubDiagnostics;
 use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
-use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
@@ -77,38 +76,29 @@ final class GitHubDiagnosticsLoggingTest extends TestCase {
 		string $provider_input,
 		int $code
 	): void {
-		$browser = new class() extends RepositoryBrowser {
-			public ?Throwable $credential_exception = null;
-			public ?Throwable $repository_exception = null;
-
-			public function __construct() {
+		$failure     = new LogicException( self::SECRET_CANARY, $code );
+		$credentials = new class() implements ProviderCredentialStore {
+			public function credential_profiles(): array {
+				return array();
 			}
 
-			public function validate_credential( string $credential_id, float $timeout = 15.0 ): CredentialValidationResult {
-				unset( $credential_id, $timeout );
-				throw $this->credential_exception ?? new LogicException( 'Unexpected credential fixture state.' );
-			}
-
-			public function repository(
-				string $full_name,
-				?string $credential_id = null,
-				float|int $timeout = 15,
-				?int $response_size = null,
-				bool $authenticate_default = false
-			): RepositoryDescriptor {
-				unset( $full_name, $credential_id, $timeout, $response_size, $authenticate_default );
-				throw $this->repository_exception ?? new LogicException( 'Unexpected repository fixture state.' );
+			public function credential_material( ?string $id = null ): ?array {
+				unset( $id );
+				return null;
 			}
 		};
-		$failure = new LogicException( self::SECRET_CANARY, $code );
+		$browser     = new RepositoryBrowser(
+			$credentials,
+			static function () use ( $failure ): void {
+				throw $failure;
+			}
+		);
 		if ( $credential ) {
-			$browser->credential_exception = $failure;
-			$results                       = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( $provider_input ) );
-			$result                        = $results[0];
+			$results = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( $provider_input ) );
+			$result  = $results[0];
 		} else {
-			$browser->repository_exception = $failure;
-			$results                       = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( null, $provider_input ) );
-			$result                        = $results[1];
+			$results = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( null, $provider_input ) );
+			$result  = $results[1];
 		}
 		self::assertSame( $failure, $result->failure );
 		$service = ( new ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor();

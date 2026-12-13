@@ -94,7 +94,7 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 				'release_version_mismatch',
 				'archive_php_requirement_incompatible',
 			),
-			$found['rejections']
+			$found['rejections'] ?? null
 		);
 
 		// Legacy stored record without a `rejections` key reads back cleanly with an empty list.

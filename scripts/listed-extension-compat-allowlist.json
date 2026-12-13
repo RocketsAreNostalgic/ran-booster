@@ -1,5 +1,18 @@
 {
   "schema": "ran-booster-listed-extension-compat-allowlist",
   "schema_version": 1,
-  "entries": []
+  "entries": [
+    {
+      "id": "ran-booster-bitbucket",
+      "api_constant": "RAN_BOOSTER_PROVIDER_API_VERSION",
+      "expected_pinned_version": 15,
+      "tracking_issue": "https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/issues/149"
+    },
+    {
+      "id": "ran-booster-bitbucket",
+      "api_constant": "RAN_BOOSTER_ADDON_API_VERSION",
+      "expected_pinned_version": 17,
+      "tracking_issue": "https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/issues/149"
+    }
+  ]
 }

@@ -81,7 +81,7 @@ if ( is_string( $ran_booster_copy ) && 'before' === $ran_booster_order ) {
 	if ( ! is_object( $ran_booster_first_registrar ) ) {
 		throw new RuntimeException( 'The first physical copy must return its registrar.' );
 	}
-	$ran_booster_first_protocol = 'conflict' === ( $argv[3] ?? '' ) ? 8 : 11;
+	$ran_booster_first_protocol = 'conflict' === ( $argv[3] ?? '' ) ? 8 : 12;
 	$ran_booster_first_probe    = $ran_booster_live_probe( $ran_booster_first_registrar, $ran_booster_first_protocol );
 }
 
@@ -91,7 +91,7 @@ $ran_booster_registrar = RAN\WordPress\ReleaseUpdaterBootstrap::register();
 $ran_booster_broker    = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
 
 if ( is_string( $ran_booster_copy ) && 'after' === $ran_booster_order ) {
-	$ran_booster_first_probe = $ran_booster_live_probe( $ran_booster_registrar, 11 );
+	$ran_booster_first_probe = $ran_booster_live_probe( $ran_booster_registrar, 12 );
 	require $ran_booster_copy . '/bootstrap.php';
 }
 if ( is_string( $ran_booster_copy ) ) {
@@ -115,7 +115,7 @@ if ( is_string( $ran_booster_copy ) ) {
 
 $ran_booster_assert( is_object( $ran_booster_broker ), 'The release updater broker must register before plugins_loaded.' );
 $ran_booster_assert( is_object( $ran_booster_registrar ), 'The release updater must return its public registrar.' ); // @phpstan-ignore function.alreadyNarrowedType (Runtime acceptance proof retains the observed loaded value check rather than relying on analyzer assumptions.)
-$ran_booster_assert( 11 === $ran_booster_broker->protocol_version(), 'The public registrar must use Protocol 11.' );
+$ran_booster_assert( 12 === $ran_booster_broker->protocol_version(), 'The public registrar must use Protocol 12.' );
 
 $ran_booster_core_updater = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $ran_booster_registrar ) )->plugin(
 	'github',
@@ -166,7 +166,7 @@ try {
 			);
 			if ( 'conflict' === $ran_booster_kind && isset( $ran_booster_protocol_files[ $ran_booster_relative ] ) ) {
 				// A coherent synthetic protocol-8 family, not qualification of a published older runtime.
-				$ran_booster_mutated = preg_replace( '/\b11\b/', '8', $ran_booster_bytes, -1, $ran_booster_replacements );
+				$ran_booster_mutated = preg_replace( '/\b12\b/', '8', $ran_booster_bytes, -1, $ran_booster_replacements );
 				$ran_booster_assert( is_string( $ran_booster_mutated ) && $ran_booster_protocol_files[ $ran_booster_relative ] === $ran_booster_replacements, 'Every protocol literal must be accounted for in the synthetic family.' );
 				$ran_booster_bytes = (string) $ran_booster_mutated;
 			}

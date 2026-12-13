@@ -6574,7 +6574,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 						return $this->inner->authorize_webhook( $verification, $repository_authority_id, $repository ); }
 					public function repository_target_matches( string $target, string $repository_locator ): bool {
 						return $this->inner->repository_target_matches( $target, $repository_locator ); }
-					public function repository_webhook_settings_url( string $locator ): ?string {
+					public function repository_webhook_settings_url( string $locator ): string {
 						return 'https://example.test/' . trim( $locator, '/' ) . '/settings/hooks'; }
 				};
 			}

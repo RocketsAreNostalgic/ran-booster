@@ -74,6 +74,8 @@ const RELEASE_V1_SHA = 'c'.repeat(40);
 
 const J14_SLUG_PATTERN = '/\\Ae2e-j14-[a-z0-9-]+\\z/';
 const SNAPSHOTTED_OPTIONS = [
+	'ran_booster_general_settings',
+	'ran_booster_overview_presentation',
 	'ran_booster_repository_branch_check_evidence',
 	'ran_booster_switch_to_releases_check',
 ];
@@ -124,6 +126,18 @@ const THEME_CUSTODY_HELPERS_PHP = `
 			}
 		}
 		return $real_dir;
+	};
+	$assert_theme_fixture_absent = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $active_stylesheet, $active_template ): void {
+		if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
+			throw new RuntimeException( 'Refusing theme fixture check for disallowed slug: ' . $slug );
+		}
+		if ( $slug === $active_stylesheet || $slug === $active_template ) {
+			throw new RuntimeException( 'Refusing theme fixture setup targeting active WordPress theme.' );
+		}
+		$dir = $theme_root . DIRECTORY_SEPARATOR . $slug;
+		if ( file_exists( $dir ) || is_link( $dir ) ) {
+			throw new RuntimeException( 'Refusing theme fixture setup: pre-existing path already exists on disk for slug: ' . $slug );
+		}
 	};
 	$remove_verified_theme_fixture_dir = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $assert_theme_fixture_tree_safe ): void {
 		$dir      = $theme_root . DIRECTORY_SEPARATOR . $slug;
@@ -264,6 +278,37 @@ function readMaxDeploymentAttemptId(runtime) {
 	);
 }
 
+function assertNoPreExistingJ14Collisions(runtime) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		${THEME_CUSTODY_HELPERS_PHP}
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
+		$table        = ran_booster_table_name();
+		$slug_pattern = '${J14_SLUG_PATTERN}';
+		$slug         = (string) getenv( 'E2E_J14_SLUG' );
+
+		$assert_theme_fixture_absent( $slug, $slug_pattern );
+		$existing_rows = $wpdb_select_rows(
+			$wpdb->prepare(
+				"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+				$slug
+			),
+			'Failed to check for pre-existing J14 managed theme row'
+		);
+		if ( array() !== $existing_rows ) {
+			throw new RuntimeException( 'Refusing J14 setup: pre-existing managed theme row found for slug: ' . $slug );
+		}
+		`,
+		{
+			...custodyEnv,
+			E2E_J14_SLUG: THEME_SLUG,
+		},
+		{ runtime }
+	);
+}
+
 function seedJ14Fixtures(runtime) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const releaseV2ZipPath = assertOwnedFixtureFilePath(
@@ -296,7 +341,18 @@ function seedJ14Fixtures(runtime) {
 		$repo_id      = (string) getenv( 'E2E_J14_REPO_ID' );
 		$update_uri   = (string) getenv( 'E2E_J14_UPDATE_URI' );
 
-		$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+		$assert_theme_fixture_absent( $slug, $slug_pattern );
+		$existing_rows = $wpdb_select_rows(
+			$wpdb->prepare(
+				"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+				$slug
+			),
+			'Failed to verify absence of pre-existing J14 managed theme row'
+		);
+		if ( array() !== $existing_rows ) {
+			throw new RuntimeException( 'Refusing J14 setup: pre-existing managed theme row found for slug: ' . $slug );
+		}
+
 		$dir = $theme_root . DIRECTORY_SEPARATOR . $slug;
 		wp_mkdir_p( $dir );
 		$real_dir = $assert_theme_fixture_tree_safe( $dir, $slug, $slug_pattern );
@@ -314,14 +370,6 @@ function seedJ14Fixtures(runtime) {
 		file_put_contents( $real_dir . DIRECTORY_SEPARATOR . 'style.css', $build_style( '1.0.0', 'Seeded J14 branch theme' ) );
 		file_put_contents( $real_dir . DIRECTORY_SEPARATOR . 'index.php', chr( 60 ) . "?php\\n" );
 
-		$wpdb_delete_rows(
-			$table,
-			array(
-				'package'      => $slug,
-				'package_type' => 2,
-			),
-			'Failed to clear pre-existing J14 managed theme row'
-		);
 		$wpdb_insert_row(
 			$table,
 			array(
@@ -483,52 +531,97 @@ function cleanupJ14Fixtures(runtime, minPackageId, minAttemptId) {
 		fs.rmSync(zipPath, { force: true });
 	}
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${THEME_CUSTODY_HELPERS_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table          = ran_booster_table_name();
-		$slug_pattern   = '${J14_SLUG_PATTERN}';
-		$slug           = (string) getenv( 'E2E_J14_SLUG' );
-		$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J14_MIN_PACKAGE_ID', 'cleanupJ14Fixtures' );
-		$min_attempt_id = $parse_non_negative_env_int( 'E2E_J14_MIN_ATTEMPT_ID', 'cleanupJ14Fixtures' );
+	const verification = JSON.parse(
+		wpEval(
+			`
+			${OWNED_SITE_CUSTODY_GUARD_PHP}
+			${THEME_CUSTODY_HELPERS_PHP}
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
+			$table          = ran_booster_table_name();
+			$slug_pattern   = '${J14_SLUG_PATTERN}';
+			$slug           = (string) getenv( 'E2E_J14_SLUG' );
+			$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J14_MIN_PACKAGE_ID', 'cleanupJ14Fixtures' );
+			$min_attempt_id = $parse_non_negative_env_int( 'E2E_J14_MIN_ATTEMPT_ID', 'cleanupJ14Fixtures' );
 
-		$wpdb_exec_mutation(
-			$wpdb->prepare(
-				"DELETE FROM {$table} WHERE id > %d AND package_type = 2 AND package = %s AND provider = %s",
-				$min_pkg_id,
-				$slug,
-				'gh'
-			),
-			'Failed to delete J14 managed theme row'
-		);
-		$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
-
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J14 teardown' ) ) {
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
-					$min_attempt_id,
+					"DELETE FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package = %s",
+					$min_pkg_id,
+					'gh',
 					$slug
 				),
-				'Failed to delete J14 deployment attempt rows'
+				'Failed to delete J14 managed theme row'
 			);
-		}
-		delete_transient( 'ran_booster_check_off_' . md5( 'theme' . "\\0" . $slug ) );
-		delete_transient( 'ran_booster_switch_check_' . md5( 'theme' . "\\0" . $slug . "\\0" . 'stable' ) );
-		delete_transient( 'ran_booster_switch_check_' . md5( 'theme' . "\\0" . $slug . "\\0" . 'prerelease' ) );
-		wp_clean_themes_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J14_SLUG: THEME_SLUG,
-			E2E_J14_MIN_PACKAGE_ID: String(minPackageId),
-			E2E_J14_MIN_ATTEMPT_ID: String(minAttemptId),
-		},
-		{ runtime }
+			$remaining_packages = $wpdb_select_rows(
+				$wpdb->prepare(
+					"SELECT id, provider, package_type, package FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package = %s ORDER BY id ASC",
+					$min_pkg_id,
+					'gh',
+					$slug
+				),
+				'Failed to verify post-teardown J14 managed theme rows'
+			);
+
+			$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+
+			$attempts_table     = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$remaining_attempts = array();
+			if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J14 teardown' ) ) {
+				$wpdb_exec_mutation(
+					$wpdb->prepare(
+						"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
+						$min_attempt_id,
+						'gh',
+						'theme',
+						$slug
+					),
+					'Failed to delete J14 deployment attempt rows'
+				);
+				$remaining_attempts = $wpdb_select_rows(
+					$wpdb->prepare(
+						"SELECT id, provider, package_type, package_slug FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s ORDER BY id ASC",
+						$min_attempt_id,
+						'gh',
+						'theme',
+						$slug
+					),
+					'Failed to verify post-teardown J14 deployment attempt rows'
+				);
+			}
+			delete_transient( 'ran_booster_check_off_' . md5( 'theme' . "\\0" . $slug ) );
+			delete_transient( 'ran_booster_switch_check_' . md5( 'theme' . "\\0" . $slug . "\\0" . 'stable' ) );
+			delete_transient( 'ran_booster_switch_check_' . md5( 'theme' . "\\0" . $slug . "\\0" . 'prerelease' ) );
+			wp_clean_themes_cache( true );
+			echo wp_json_encode( array(
+				'remainingPackages' => $remaining_packages,
+				'remainingAttempts' => $remaining_attempts,
+			) );
+			`,
+			{
+				...custodyEnv,
+				E2E_J14_SLUG: THEME_SLUG,
+				E2E_J14_MIN_PACKAGE_ID: String(minPackageId),
+				E2E_J14_MIN_ATTEMPT_ID: String(minAttemptId),
+			},
+			{ runtime }
+		)
 	);
+	const leftoverErrors = [];
+	if (verification.remainingPackages.length > 0) {
+		leftoverErrors.push(
+			`stray J14 package rows: ${JSON.stringify(verification.remainingPackages)}`
+		);
+	}
+	if (verification.remainingAttempts.length > 0) {
+		leftoverErrors.push(
+			`stray J14 deployment attempt rows: ${JSON.stringify(verification.remainingAttempts)}`
+		);
+	}
+	if (leftoverErrors.length > 0) {
+		throw new Error(
+			`Expected zero stray J14 rows after teardown, found ${leftoverErrors.join('; ')}`
+		);
+	}
 }
 
 function cleanupJ14ActivityRows(runtime, minActivityId) {
@@ -546,22 +639,23 @@ function cleanupJ14ActivityRows(runtime, minActivityId) {
 			}
 			$min_id = $parse_non_negative_env_int( 'E2E_J14_MIN_ACTIVITY_ID', 'cleanupJ14ActivityRows' );
 			$slug   = (string) getenv( 'E2E_J14_SLUG' );
-			$repo   = (string) getenv( 'E2E_J14_REPO' );
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s)",
+					"DELETE FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity = %s",
 					$min_id,
-					$slug,
-					$repo
+					'gh',
+					'theme',
+					$slug
 				),
 				'Failed to delete J14 Activity rows'
 			);
 			$leftover = $wpdb_select_rows(
 				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s) ORDER BY id ASC",
+					"SELECT id, operation, provider, subject_type, subject_identity FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity = %s ORDER BY id ASC",
 					$min_id,
-					$slug,
-					$repo
+					'gh',
+					'theme',
+					$slug
 				),
 				'Failed to verify post-teardown J14 Activity rows'
 			);
@@ -571,7 +665,6 @@ function cleanupJ14ActivityRows(runtime, minActivityId) {
 				...custodyEnv,
 				E2E_J14_MIN_ACTIVITY_ID: String(minActivityId),
 				E2E_J14_SLUG: THEME_SLUG,
-				E2E_J14_REPO: THEME_REPO,
 			},
 			{ runtime }
 		)
@@ -623,6 +716,7 @@ function readJ14ThemeState(runtime) {
 }
 
 function prepareJ14TestState(runtime, teardownSteps) {
+	assertNoPreExistingJ14Collisions(runtime);
 	resetE2eLogs(runtime);
 
 	const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, { runtime });
@@ -1142,9 +1236,19 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			await expect(
 				page.locator('summary', { hasText: 'Switch to branch' })
 			).toBeVisible({ timeout: 20_000 });
+
+			// Reload and verify Releases state persists on page=ran-booster-themes without JS.
+			await page.reload({ waitUntil: 'domcontentloaded' });
 			expect(new URL(page.url()).searchParams.get('page')).toBe(
 				'ran-booster-themes'
 			);
+			expect(new URL(page.url()).searchParams.get('package')).toBe(
+				THEME_SLUG
+			);
+			await expect(
+				page.locator('summary', { hasText: 'Switch to branch' })
+			).toBeVisible();
+			await expect(page.getByText('Releases').first()).toBeVisible();
 			await expect(
 				page.getByText('v2.0.0 installed').first()
 			).toBeVisible();
@@ -1207,11 +1311,27 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			await expect(
 				page.locator('summary', { hasText: 'Switch to releases' })
 			).toBeVisible({ timeout: 20_000 });
+
+			// Reload and verify Branch state + v2.1.0 persist on page=ran-booster-themes without JS.
+			await page.reload({ waitUntil: 'domcontentloaded' });
 			expect(new URL(page.url()).searchParams.get('page')).toBe(
 				'ran-booster-themes'
 			);
+			expect(new URL(page.url()).searchParams.get('package')).toBe(
+				THEME_SLUG
+			);
+			await expect(
+				page.locator('summary', { hasText: 'Switch to releases' })
+			).toBeVisible();
 			await expect(
 				page.getByText('v2.1.0 installed').first()
+			).toBeVisible();
+			await expect(
+				page
+					.getByRole('complementary', { name: 'Package summary' })
+					.getByText(`Branch · ${TARGET_RETURN_BRANCH}`, {
+						exact: true,
+					})
 			).toBeVisible();
 
 			const afterBranchState = readJ14ThemeState(runtime);
@@ -1233,6 +1353,26 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 				page,
 				'J14 no-JS post-switch-to-branch mobile'
 			);
+			await page.setViewportSize(VIEWPORTS.desktop);
+
+			// Return via Breadcrumbs to Managed Themes and verify routing and branch display without JS.
+			await page
+				.getByRole('navigation', { name: 'Breadcrumbs' })
+				.getByRole('link', { name: 'Themes', exact: true })
+				.click();
+			expect(new URL(page.url()).searchParams.get('page')).toBe(
+				'ran-booster-themes'
+			);
+			await expect(
+				page.getByRole('heading', { name: 'Managed Themes', level: 2 })
+			).toBeVisible();
+			const nojsThemeRow = page
+				.getByRole('table', { name: 'Managed Themes' })
+				.getByRole('row')
+				.filter({ hasText: THEME_NAME })
+				.first();
+			await expect(nojsThemeRow).toBeVisible();
+			await expect(nojsThemeRow).toContainText(TARGET_RETURN_BRANCH);
 
 			const logs = assertZeroBlockedOutbound(runtime);
 			expect(

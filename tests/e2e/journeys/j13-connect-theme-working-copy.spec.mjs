@@ -127,7 +127,11 @@ const WC_REMOTE_STYLE_CSS = [
 ].join('\n');
 
 const J13_SLUG_PATTERN = '/\\Ae2e-j13-[a-z0-9-]+\\z/';
-const SNAPSHOTTED_OPTIONS = ['ran_booster_repository_branch_check_evidence'];
+const SNAPSHOTTED_OPTIONS = [
+	'ran_booster_general_settings',
+	'ran_booster_overview_presentation',
+	'ran_booster_repository_branch_check_evidence',
+];
 
 const THEME_CUSTODY_HELPERS_PHP = `
 	$theme_raw  = rtrim( (string) get_theme_root(), '/\\\\' );
@@ -175,6 +179,18 @@ const THEME_CUSTODY_HELPERS_PHP = `
 			}
 		}
 		return $real_dir;
+	};
+	$assert_theme_fixture_absent = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $active_stylesheet, $active_template ): void {
+		if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
+			throw new RuntimeException( 'Refusing theme fixture check for disallowed slug: ' . $slug );
+		}
+		if ( $slug === $active_stylesheet || $slug === $active_template ) {
+			throw new RuntimeException( 'Refusing theme fixture setup targeting active WordPress theme.' );
+		}
+		$dir = $theme_root . DIRECTORY_SEPARATOR . $slug;
+		if ( file_exists( $dir ) || is_link( $dir ) ) {
+			throw new RuntimeException( 'Refusing theme fixture setup: pre-existing path already exists on disk for slug: ' . $slug );
+		}
 	};
 	$remove_verified_theme_fixture_dir = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $assert_theme_fixture_tree_safe ): void {
 		$dir      = $theme_root . DIRECTORY_SEPARATOR . $slug;
@@ -309,6 +325,42 @@ function readMaxDeploymentAttemptId(runtime) {
 	);
 }
 
+function assertNoPreExistingJ13Collisions(runtime) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		${THEME_CUSTODY_HELPERS_PHP}
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
+		$table        = ran_booster_table_name();
+		$slug_pattern = '${J13_SLUG_PATTERN}';
+		$slugs        = array(
+			(string) getenv( 'E2E_J13_REPLACE_SLUG' ),
+			(string) getenv( 'E2E_J13_WC_SLUG' ),
+		);
+		foreach ( $slugs as $slug ) {
+			$assert_theme_fixture_absent( $slug, $slug_pattern );
+			$existing_rows = $wpdb_select_rows(
+				$wpdb->prepare(
+					"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+					$slug
+				),
+				'Failed to check for pre-existing J13 managed theme row'
+			);
+			if ( array() !== $existing_rows ) {
+				throw new RuntimeException( 'Refusing J13 setup: pre-existing managed theme row found for slug: ' . $slug );
+			}
+		}
+		`,
+		{
+			...custodyEnv,
+			E2E_J13_REPLACE_SLUG: REPLACE_SLUG,
+			E2E_J13_WC_SLUG: WC_SLUG,
+		},
+		{ runtime }
+	);
+}
+
 function seedJ13Fixtures(runtime) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const replaceZipPath = assertOwnedFixtureFilePath(
@@ -324,9 +376,28 @@ function seedJ13Fixtures(runtime) {
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		${THEME_CUSTODY_HELPERS_PHP}
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
+		$table        = ran_booster_table_name();
 		$slug_pattern = '${J13_SLUG_PATTERN}';
-		$seed_theme = static function ( string $slug, string $style_css, bool $with_git, string $git_head ) use ( $theme_root, $slug_pattern, $remove_verified_theme_fixture_dir, $assert_theme_fixture_tree_safe ): void {
-			$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+		$replace_slug = (string) getenv( 'E2E_J13_REPLACE_SLUG' );
+		$wc_slug      = (string) getenv( 'E2E_J13_WC_SLUG' );
+
+		foreach ( array( $replace_slug, $wc_slug ) as $slug ) {
+			$assert_theme_fixture_absent( $slug, $slug_pattern );
+			$existing_rows = $wpdb_select_rows(
+				$wpdb->prepare(
+					"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+					$slug
+				),
+				'Failed to verify absence of pre-existing J13 managed theme row'
+			);
+			if ( array() !== $existing_rows ) {
+				throw new RuntimeException( 'Refusing J13 setup: pre-existing managed theme row found for slug: ' . $slug );
+			}
+		}
+
+		$seed_theme = static function ( string $slug, string $style_css, bool $with_git, string $git_head ) use ( $theme_root, $slug_pattern, $assert_theme_fixture_absent, $assert_theme_fixture_tree_safe ): void {
+			$assert_theme_fixture_absent( $slug, $slug_pattern );
 			$dir = $theme_root . DIRECTORY_SEPARATOR . $slug;
 			wp_mkdir_p( $dir );
 			$real_dir = $assert_theme_fixture_tree_safe( $dir, $slug, $slug_pattern );
@@ -342,13 +413,13 @@ function seedJ13Fixtures(runtime) {
 		};
 
 		$seed_theme(
-			(string) getenv( 'E2E_J13_REPLACE_SLUG' ),
+			$replace_slug,
 			(string) getenv( 'E2E_J13_REPLACE_LOCAL_CSS' ),
 			false,
 			''
 		);
 		$seed_theme(
-			(string) getenv( 'E2E_J13_WC_SLUG' ),
+			$wc_slug,
 			(string) getenv( 'E2E_J13_WC_LOCAL_CSS' ),
 			true,
 			(string) getenv( 'E2E_J13_WC_GIT_HEAD' )
@@ -459,58 +530,102 @@ function cleanupJ13Fixtures(runtime, minPackageId, minAttemptId) {
 	fs.rmSync(replaceZipPath, { force: true });
 	fs.rmSync(wcZipPath, { force: true });
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${THEME_CUSTODY_HELPERS_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table          = ran_booster_table_name();
-		$slug_pattern   = '${J13_SLUG_PATTERN}';
-		$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J13_MIN_PACKAGE_ID', 'cleanupJ13Fixtures' );
-		$min_attempt_id = $parse_non_negative_env_int( 'E2E_J13_MIN_ATTEMPT_ID', 'cleanupJ13Fixtures' );
-		$slugs          = array(
-			(string) getenv( 'E2E_J13_REPLACE_SLUG' ),
-			(string) getenv( 'E2E_J13_WC_SLUG' ),
-		);
+	const verification = JSON.parse(
+		wpEval(
+			`
+			${OWNED_SITE_CUSTODY_GUARD_PHP}
+			${THEME_CUSTODY_HELPERS_PHP}
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
+			$table          = ran_booster_table_name();
+			$slug_pattern   = '${J13_SLUG_PATTERN}';
+			$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J13_MIN_PACKAGE_ID', 'cleanupJ13Fixtures' );
+			$min_attempt_id = $parse_non_negative_env_int( 'E2E_J13_MIN_ATTEMPT_ID', 'cleanupJ13Fixtures' );
+			$replace_slug   = (string) getenv( 'E2E_J13_REPLACE_SLUG' );
+			$wc_slug        = (string) getenv( 'E2E_J13_WC_SLUG' );
 
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		$has_attempts   = $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J13 teardown' );
-		foreach ( $slugs as $slug ) {
-			if ( '' === $slug ) {
-				continue;
-			}
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$table} WHERE id > %d AND package_type = 2 AND package = %s AND provider = %s",
+					"DELETE FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package IN (%s, %s)",
 					$min_pkg_id,
-					$slug,
-					'gh'
+					'gh',
+					$replace_slug,
+					$wc_slug
 				),
-				'Failed to delete J13 managed theme row'
+				'Failed to delete J13 managed theme rows'
 			);
-			$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
-			if ( $has_attempts ) {
+			$remaining_packages = $wpdb_select_rows(
+				$wpdb->prepare(
+					"SELECT id, provider, package_type, package FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package IN (%s, %s) ORDER BY id ASC",
+					$min_pkg_id,
+					'gh',
+					$replace_slug,
+					$wc_slug
+				),
+				'Failed to verify post-teardown J13 managed theme rows'
+			);
+
+			foreach ( array( $replace_slug, $wc_slug ) as $slug ) {
+				$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+			}
+
+			$attempts_table     = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$remaining_attempts = array();
+			if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J13 teardown' ) ) {
 				$wpdb_exec_mutation(
 					$wpdb->prepare(
-						"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
+						"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug IN (%s, %s)",
 						$min_attempt_id,
-						$slug
+						'gh',
+						'theme',
+						$replace_slug,
+						$wc_slug
 					),
 					'Failed to delete J13 deployment attempt rows'
 				);
+				$remaining_attempts = $wpdb_select_rows(
+					$wpdb->prepare(
+						"SELECT id, provider, package_type, package_slug FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug IN (%s, %s) ORDER BY id ASC",
+						$min_attempt_id,
+						'gh',
+						'theme',
+						$replace_slug,
+						$wc_slug
+					),
+					'Failed to verify post-teardown J13 deployment attempt rows'
+				);
 			}
-		}
-		wp_clean_themes_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J13_REPLACE_SLUG: REPLACE_SLUG,
-			E2E_J13_WC_SLUG: WC_SLUG,
-			E2E_J13_MIN_PACKAGE_ID: String(minPackageId),
-			E2E_J13_MIN_ATTEMPT_ID: String(minAttemptId),
-		},
-		{ runtime }
+			wp_clean_themes_cache( true );
+			echo wp_json_encode( array(
+				'remainingPackages' => $remaining_packages,
+				'remainingAttempts' => $remaining_attempts,
+			) );
+			`,
+			{
+				...custodyEnv,
+				E2E_J13_REPLACE_SLUG: REPLACE_SLUG,
+				E2E_J13_WC_SLUG: WC_SLUG,
+				E2E_J13_MIN_PACKAGE_ID: String(minPackageId),
+				E2E_J13_MIN_ATTEMPT_ID: String(minAttemptId),
+			},
+			{ runtime }
+		)
 	);
+	const leftoverErrors = [];
+	if (verification.remainingPackages.length > 0) {
+		leftoverErrors.push(
+			`stray J13 package rows: ${JSON.stringify(verification.remainingPackages)}`
+		);
+	}
+	if (verification.remainingAttempts.length > 0) {
+		leftoverErrors.push(
+			`stray J13 deployment attempt rows: ${JSON.stringify(verification.remainingAttempts)}`
+		);
+	}
+	if (leftoverErrors.length > 0) {
+		throw new Error(
+			`Expected zero stray J13 rows after teardown, found ${leftoverErrors.join('; ')}`
+		);
+	}
 }
 
 function cleanupJ13ActivityRows(runtime, minActivityId) {
@@ -528,28 +643,26 @@ function cleanupJ13ActivityRows(runtime, minActivityId) {
 			}
 			$min_id       = $parse_non_negative_env_int( 'E2E_J13_MIN_ACTIVITY_ID', 'cleanupJ13ActivityRows' );
 			$replace_slug = (string) getenv( 'E2E_J13_REPLACE_SLUG' );
-			$replace_repo = (string) getenv( 'E2E_J13_REPLACE_REPO' );
 			$wc_slug      = (string) getenv( 'E2E_J13_WC_SLUG' );
-			$wc_repo      = (string) getenv( 'E2E_J13_WC_REPO' );
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s, %s, %s)",
+					"DELETE FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity IN (%s, %s)",
 					$min_id,
+					'gh',
+					'theme',
 					$replace_slug,
-					$replace_repo,
-					$wc_slug,
-					$wc_repo
+					$wc_slug
 				),
 				'Failed to delete J13 Activity rows'
 			);
 			$leftover = $wpdb_select_rows(
 				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s, %s, %s) ORDER BY id ASC",
+					"SELECT id, operation, provider, subject_type, subject_identity FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity IN (%s, %s) ORDER BY id ASC",
 					$min_id,
+					'gh',
+					'theme',
 					$replace_slug,
-					$replace_repo,
-					$wc_slug,
-					$wc_repo
+					$wc_slug
 				),
 				'Failed to verify post-teardown J13 Activity rows'
 			);
@@ -559,9 +672,7 @@ function cleanupJ13ActivityRows(runtime, minActivityId) {
 				...custodyEnv,
 				E2E_J13_MIN_ACTIVITY_ID: String(minActivityId),
 				E2E_J13_REPLACE_SLUG: REPLACE_SLUG,
-				E2E_J13_REPLACE_REPO: REPLACE_REPO,
 				E2E_J13_WC_SLUG: WC_SLUG,
-				E2E_J13_WC_REPO: WC_REPO,
 			},
 			{ runtime }
 		)
@@ -618,6 +729,7 @@ function readJ13ThemeState(runtime, slug) {
 }
 
 function prepareJ13TestState(runtime, teardownSteps) {
+	assertNoPreExistingJ13Collisions(runtime);
 	resetE2eLogs(runtime);
 
 	const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, { runtime });
@@ -1023,7 +1135,8 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 			expect(
 				logs.stub.some(
 					(entry) =>
-						entry.endpoint === 'zipball' &&
+						(entry.endpoint === 'zipball' ||
+							entry.endpoint === 'zipball_not_found') &&
 						entry.fixture === WC_REPO
 				)
 			).toBe(false);
@@ -1086,7 +1199,46 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				name: 'I understand this will replace the installed files.',
 			});
 			await expect(inlineConsent).toBeVisible();
-			await inlineConsent.check();
+			await expect(inlineConsent).not.toBeChecked();
+
+			// Submitting Model 2 replacement without checking consent must be refused cleanly.
+			await page
+				.getByRole('button', {
+					name: 'Replace files and connect',
+					exact: true,
+				})
+				.click();
+			await expect(
+				page
+					.getByText(
+						'Confirm that Booster should replace the installed files. No files were changed.'
+					)
+					.first()
+			).toBeVisible();
+			expect(new URL(page.url()).searchParams.get('page')).toBe(
+				'ran-booster-themes-create'
+			);
+			const refusedState = readJ13ThemeState(runtime, REPLACE_SLUG);
+			expect(refusedState.managedRow).toBeNull();
+			expect(refusedState.headers.Version).toBe('1.0.0');
+			expect(refusedState.styleContent).toBe(REPLACE_LOCAL_STYLE_CSS);
+			// Intentional HTTP 400 refusal on the unchecked native POST may emit one browser network console log.
+			expect(
+				errors.consoleErrors.filter(
+					(msg) =>
+						msg !==
+						'Failed to load resource: the server responded with a status of 400 (Bad Request)'
+				)
+			).toEqual([]);
+			expect(errors.consoleErrors.length).toBeLessThanOrEqual(1);
+			const expected400ConsoleErrorCount = errors.consoleErrors.length;
+
+			// Now check consent, submit, and verify reload persistence.
+			const retryConsent = page.getByRole('checkbox', {
+				name: 'I understand this will replace the installed files.',
+			});
+			await expect(retryConsent).toBeVisible();
+			await retryConsent.check();
 			await page
 				.getByRole('button', {
 					name: 'Replace files and connect',
@@ -1104,6 +1256,20 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				page.getByText('v2.0.0 installed').first()
 			).toBeVisible();
 
+			await page.reload({ waitUntil: 'domcontentloaded' });
+			expect(new URL(page.url()).searchParams.get('page')).toBe(
+				'ran-booster-themes'
+			);
+			await expect(
+				page.getByRole('heading', {
+					name: `Edit ${REPLACE_NAME}`,
+					level: 2,
+				})
+			).toBeVisible();
+			await expect(
+				page.getByText('v2.0.0 installed').first()
+			).toBeVisible();
+
 			const replacedState = readJ13ThemeState(runtime, REPLACE_SLUG);
 			expect(Number(replacedState.managedRow?.id)).toBeGreaterThan(
 				priorMaxPackageId
@@ -1111,6 +1277,9 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 			expect(replacedState.headers.Version).toBe('2.0.0');
 			expect(replacedState.styleContent).toContain(
 				'E2E-J13-REMOTE-V2-SENTINEL'
+			);
+			expect(replacedState.styleContent).not.toContain(
+				'E2E-J13-LOCAL-V1-SENTINEL'
 			);
 
 			// 2. Link-only .git working-copy connect via native PRG.
@@ -1168,6 +1337,32 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 
 			await navigateToBoosterSection(page, 'Themes');
 			await page.reload({ waitUntil: 'domcontentloaded' });
+			expect(new URL(page.url()).searchParams.get('page')).toBe(
+				'ran-booster-themes'
+			);
+			await expect(
+				page.getByRole('heading', { name: 'Managed Themes', level: 2 })
+			).toBeVisible();
+			const nojsThemesTable = page.getByRole('table', {
+				name: 'Managed Themes',
+			});
+			const nojsReplaceRow = nojsThemesTable
+				.getByRole('row')
+				.filter({ hasText: REPLACE_NAME })
+				.first();
+			const nojsWcRow = nojsThemesTable
+				.getByRole('row')
+				.filter({ hasText: WC_NAME })
+				.first();
+			await expect(nojsReplaceRow).toBeVisible();
+			await expect(nojsReplaceRow).toContainText(REPLACE_REPO);
+			await expect(nojsReplaceRow).toContainText('Branch');
+			await expect(nojsReplaceRow).toContainText('Manual');
+			await expect(nojsWcRow).toBeVisible();
+			await expect(nojsWcRow).toContainText(WC_REPO);
+			await expect(nojsWcRow).toContainText('Working copy');
+			await expect(nojsWcRow).toContainText('Disabled');
+
 			await assertNoHorizontalOverflow(
 				page,
 				'J13 no-JS managed themes desktop'
@@ -1190,7 +1385,8 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 			expect(
 				logs.stub.some(
 					(entry) =>
-						entry.endpoint === 'zipball' &&
+						(entry.endpoint === 'zipball' ||
+							entry.endpoint === 'zipball_not_found') &&
 						entry.fixture === WC_REPO
 				)
 			).toBe(false);
@@ -1199,7 +1395,14 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				logOffset: phpLogOffset,
 				runtime,
 			});
-			errors.assertClean();
+			expect(
+				errors.pageErrors,
+				`Unexpected uncaught page errors: ${errors.pageErrors.join(' | ')}`
+			).toEqual([]);
+			expect(
+				errors.consoleErrors.slice(expected400ConsoleErrorCount),
+				`Unexpected console errors after intentional 400 consent refusal: ${errors.consoleErrors.slice(expected400ConsoleErrorCount).join(' | ')}`
+			).toEqual([]);
 		} finally {
 			runTeardownSteps([...teardownSteps].reverse());
 		}

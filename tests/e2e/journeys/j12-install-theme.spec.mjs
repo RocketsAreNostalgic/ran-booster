@@ -73,6 +73,8 @@ const RELEASE_SHA = '2'.repeat(40);
 
 const J12_SLUG_PATTERN = '/\\Ae2e-j12-[a-z0-9-]+\\z/';
 const SNAPSHOTTED_OPTIONS = [
+	'ran_booster_general_settings',
+	'ran_booster_overview_presentation',
 	'ran_booster_repository_branch_check_evidence',
 	'ran_booster_switch_to_releases_check',
 ];
@@ -123,6 +125,18 @@ const THEME_CUSTODY_HELPERS_PHP = `
 			}
 		}
 		return $real_dir;
+	};
+	$assert_theme_fixture_absent = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $active_stylesheet, $active_template ): void {
+		if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
+			throw new RuntimeException( 'Refusing theme fixture check for disallowed slug: ' . $slug );
+		}
+		if ( $slug === $active_stylesheet || $slug === $active_template ) {
+			throw new RuntimeException( 'Refusing theme fixture setup targeting active WordPress theme.' );
+		}
+		$dir = $theme_root . DIRECTORY_SEPARATOR . $slug;
+		if ( file_exists( $dir ) || is_link( $dir ) ) {
+			throw new RuntimeException( 'Refusing theme fixture setup: pre-existing path already exists on disk for slug: ' . $slug );
+		}
 	};
 	$remove_verified_theme_fixture_dir = static function ( string $slug, string $slug_pattern ) use ( $theme_root, $assert_theme_fixture_tree_safe ): void {
 		$dir      = $theme_root . DIRECTORY_SEPARATOR . $slug;
@@ -263,6 +277,37 @@ function readMaxDeploymentAttemptId(runtime) {
 	);
 }
 
+function assertNoPreExistingJ12Collisions(runtime) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		${THEME_CUSTODY_HELPERS_PHP}
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
+		$table        = ran_booster_table_name();
+		$slug_pattern = '${J12_SLUG_PATTERN}';
+		$slug         = (string) getenv( 'E2E_J12_SLUG' );
+
+		$assert_theme_fixture_absent( $slug, $slug_pattern );
+		$existing_rows = $wpdb_select_rows(
+			$wpdb->prepare(
+				"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+				$slug
+			),
+			'Failed to check for pre-existing J12 managed theme row'
+		);
+		if ( array() !== $existing_rows ) {
+			throw new RuntimeException( 'Refusing J12 setup: pre-existing managed theme row found for slug: ' . $slug );
+		}
+		`,
+		{
+			...custodyEnv,
+			E2E_J12_SLUG: THEME_SLUG,
+		},
+		{ runtime }
+	);
+}
+
 function seedJ12Fixtures(runtime) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const releaseZipPath = assertOwnedFixtureFilePath(
@@ -278,6 +323,8 @@ function seedJ12Fixtures(runtime) {
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		${THEME_CUSTODY_HELPERS_PHP}
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
+		$table        = ran_booster_table_name();
 		$slug_pattern = '${J12_SLUG_PATTERN}';
 		$slug         = (string) getenv( 'E2E_J12_SLUG' );
 		$name         = (string) getenv( 'E2E_J12_NAME' );
@@ -285,7 +332,17 @@ function seedJ12Fixtures(runtime) {
 		$rel_version  = (string) getenv( 'E2E_J12_REL_VERSION' );
 		$br_version   = (string) getenv( 'E2E_J12_BR_VERSION' );
 
-		$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+		$assert_theme_fixture_absent( $slug, $slug_pattern );
+		$existing_rows = $wpdb_select_rows(
+			$wpdb->prepare(
+				"SELECT id, provider, package FROM {$table} WHERE package_type = 2 AND package = %s",
+				$slug
+			),
+			'Failed to verify absence of pre-existing J12 managed theme row'
+		);
+		if ( array() !== $existing_rows ) {
+			throw new RuntimeException( 'Refusing J12 setup: pre-existing managed theme row found for slug: ' . $slug );
+		}
 
 		$make_theme_zip = static function ( string $zip_path, string $root_dir, string $version, string $desc ) use ( $name, $update_uri ): void {
 			if ( is_link( $zip_path ) ) {
@@ -404,49 +461,94 @@ function cleanupJ12Fixtures(runtime, minPackageId, minAttemptId) {
 	fs.rmSync(releaseZipPath, { force: true });
 	fs.rmSync(branchZipPath, { force: true });
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${THEME_CUSTODY_HELPERS_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table          = ran_booster_table_name();
-		$slug_pattern   = '${J12_SLUG_PATTERN}';
-		$slug           = (string) getenv( 'E2E_J12_SLUG' );
-		$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J12_MIN_PACKAGE_ID', 'cleanupJ12Fixtures' );
-		$min_attempt_id = $parse_non_negative_env_int( 'E2E_J12_MIN_ATTEMPT_ID', 'cleanupJ12Fixtures' );
+	const verification = JSON.parse(
+		wpEval(
+			`
+			${OWNED_SITE_CUSTODY_GUARD_PHP}
+			${THEME_CUSTODY_HELPERS_PHP}
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
+			$table          = ran_booster_table_name();
+			$slug_pattern   = '${J12_SLUG_PATTERN}';
+			$slug           = (string) getenv( 'E2E_J12_SLUG' );
+			$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J12_MIN_PACKAGE_ID', 'cleanupJ12Fixtures' );
+			$min_attempt_id = $parse_non_negative_env_int( 'E2E_J12_MIN_ATTEMPT_ID', 'cleanupJ12Fixtures' );
 
-		$wpdb_exec_mutation(
-			$wpdb->prepare(
-				"DELETE FROM {$table} WHERE id > %d AND package_type = 2 AND package = %s AND provider = %s",
-				$min_pkg_id,
-				$slug,
-				'gh'
-			),
-			'Failed to delete J12 managed theme row'
-		);
-		$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
-
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J12 teardown' ) ) {
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
-					$min_attempt_id,
+					"DELETE FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package = %s",
+					$min_pkg_id,
+					'gh',
 					$slug
 				),
-				'Failed to delete J12 deployment attempt rows'
+				'Failed to delete J12 managed theme row'
 			);
-		}
-		wp_clean_themes_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J12_SLUG: THEME_SLUG,
-			E2E_J12_MIN_PACKAGE_ID: String(minPackageId),
-			E2E_J12_MIN_ATTEMPT_ID: String(minAttemptId),
-		},
-		{ runtime }
+			$remaining_packages = $wpdb_select_rows(
+				$wpdb->prepare(
+					"SELECT id, provider, package_type, package FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package = %s ORDER BY id ASC",
+					$min_pkg_id,
+					'gh',
+					$slug
+				),
+				'Failed to verify post-teardown J12 managed theme rows'
+			);
+
+			$remove_verified_theme_fixture_dir( $slug, $slug_pattern );
+
+			$attempts_table     = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$remaining_attempts = array();
+			if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J12 teardown' ) ) {
+				$wpdb_exec_mutation(
+					$wpdb->prepare(
+						"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
+						$min_attempt_id,
+						'gh',
+						'theme',
+						$slug
+					),
+					'Failed to delete J12 deployment attempt rows'
+				);
+				$remaining_attempts = $wpdb_select_rows(
+					$wpdb->prepare(
+						"SELECT id, provider, package_type, package_slug FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s ORDER BY id ASC",
+						$min_attempt_id,
+						'gh',
+						'theme',
+						$slug
+					),
+					'Failed to verify post-teardown J12 deployment attempt rows'
+				);
+			}
+			wp_clean_themes_cache( true );
+			echo wp_json_encode( array(
+				'remainingPackages' => $remaining_packages,
+				'remainingAttempts' => $remaining_attempts,
+			) );
+			`,
+			{
+				...custodyEnv,
+				E2E_J12_SLUG: THEME_SLUG,
+				E2E_J12_MIN_PACKAGE_ID: String(minPackageId),
+				E2E_J12_MIN_ATTEMPT_ID: String(minAttemptId),
+			},
+			{ runtime }
+		)
 	);
+	const leftoverErrors = [];
+	if (verification.remainingPackages.length > 0) {
+		leftoverErrors.push(
+			`stray J12 package rows: ${JSON.stringify(verification.remainingPackages)}`
+		);
+	}
+	if (verification.remainingAttempts.length > 0) {
+		leftoverErrors.push(
+			`stray J12 deployment attempt rows: ${JSON.stringify(verification.remainingAttempts)}`
+		);
+	}
+	if (leftoverErrors.length > 0) {
+		throw new Error(
+			`Expected zero stray J12 rows after teardown, found ${leftoverErrors.join('; ')}`
+		);
+	}
 }
 
 function cleanupJ12ActivityRows(runtime, minActivityId) {
@@ -464,22 +566,23 @@ function cleanupJ12ActivityRows(runtime, minActivityId) {
 			}
 			$min_id = $parse_non_negative_env_int( 'E2E_J12_MIN_ACTIVITY_ID', 'cleanupJ12ActivityRows' );
 			$slug   = (string) getenv( 'E2E_J12_SLUG' );
-			$repo   = (string) getenv( 'E2E_J12_REPO' );
 			$wpdb_exec_mutation(
 				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s)",
+					"DELETE FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity = %s",
 					$min_id,
-					$slug,
-					$repo
+					'gh',
+					'theme',
+					$slug
 				),
 				'Failed to delete J12 Activity rows'
 			);
 			$leftover = $wpdb_select_rows(
 				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s) ORDER BY id ASC",
+					"SELECT id, operation, provider, subject_type, subject_identity FROM {$activity_table} WHERE id > %d AND provider = %s AND subject_type = %s AND subject_identity = %s ORDER BY id ASC",
 					$min_id,
-					$slug,
-					$repo
+					'gh',
+					'theme',
+					$slug
 				),
 				'Failed to verify post-teardown J12 Activity rows'
 			);
@@ -489,7 +592,6 @@ function cleanupJ12ActivityRows(runtime, minActivityId) {
 				...custodyEnv,
 				E2E_J12_MIN_ACTIVITY_ID: String(minActivityId),
 				E2E_J12_SLUG: THEME_SLUG,
-				E2E_J12_REPO: THEME_REPO,
 			},
 			{ runtime }
 		)
@@ -554,6 +656,7 @@ function readJ12ThemeState(runtime) {
 }
 
 function prepareJ12TestState(runtime, teardownSteps) {
+	assertNoPreExistingJ12Collisions(runtime);
 	resetE2eLogs(runtime);
 
 	const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, { runtime });
@@ -698,6 +801,9 @@ test.describe('J12: Install a Theme', () => {
 			await expect(repoInput).toHaveAttribute('aria-invalid', 'true', {
 				timeout: 15_000,
 			});
+			await expect(repoInput).toHaveAccessibleDescription(
+				/Not found, or private\./i
+			);
 			await expect(
 				page.getByText(/Not found, or private\./i).first()
 			).toBeVisible();
@@ -924,9 +1030,14 @@ test.describe('J12: Install a Theme', () => {
 				.getByRole('button', { name: 'Look up', exact: true })
 				.click();
 
-			await expect(
-				page.getByLabel('Theme repository (required)', { exact: true })
-			).toHaveAttribute('aria-invalid', 'true');
+			const nojsRepoInput = page.getByLabel(
+				'Theme repository (required)',
+				{ exact: true }
+			);
+			await expect(nojsRepoInput).toHaveAttribute('aria-invalid', 'true');
+			await expect(nojsRepoInput).toHaveAccessibleDescription(
+				/Not found, or private\./i
+			);
 			await expect(
 				page.getByText(/Not found, or private\./i).first()
 			).toBeVisible();

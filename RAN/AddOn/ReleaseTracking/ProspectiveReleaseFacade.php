@@ -11,8 +11,6 @@ use RAN\Deployment\DeploymentPolicy;
  */
 interface ProspectiveReleaseFacade {
 
-	public const API_VERSION = 11;
-
 	public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL ): string;
 
 	/**

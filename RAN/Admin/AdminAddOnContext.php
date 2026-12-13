@@ -85,15 +85,6 @@ final readonly class AdminAddOnContext {
 		return current_user_can( self::required_capability( $this->scope ) );
 	}
 
-	/**
-	 * Render the canonical managed-repository table.
-	 *
-	 * @param list<array<string, mixed>> $rows Display-safe repository rows.
-	 */
-	public function render_repository_table( string $labelled_by, array $rows ): void {
-		( new Component\RepositoryTableRenderer() )->render( $labelled_by, $rows );
-	}
-
 	private static function required_capability( string $scope ): string {
 		return 'network' === $scope ? 'manage_network_options' : 'manage_options';
 	}

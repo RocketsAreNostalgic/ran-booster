@@ -23,7 +23,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\PreparedArtifact;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
@@ -39,6 +38,7 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
@@ -53,6 +53,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
+use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
@@ -980,7 +981,7 @@ final class OneShotReleaseArtifact implements RepositoryReleaseArtifact {
 		return $this->discarded;
 	}
 
-	public function handoff_to_core(): PreparedArtifact {
+	public function handoff_to_core(): RepositoryReleaseArtifactCustody {
 		if ( $this->handed_off || $this->discarded ) {
 			throw new RuntimeException( 'The release artifact is unavailable.' );
 		}
@@ -988,24 +989,9 @@ final class OneShotReleaseArtifact implements RepositoryReleaseArtifact {
 		if ( null !== $this->on_handoff ) {
 			( $this->on_handoff )();
 		}
-		$identity = PreparedArtifact::regular_file_identity( $this->path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Test-only immutable artifact evidence.
-		$digest = hash_file( 'sha256', $this->path );
-		if ( null === $identity || ! is_string( $digest ) ) {
-			throw new RuntimeException( 'The release artifact could not be prepared.' );
-		}
+		$custody          = TestReleaseArtifactCustody::from_path( $this->path, $this->commit, $this->release_version );
 		$this->handed_off = true;
-		return new PreparedArtifact(
-			$this->path,
-			$this->commit,
-			$this->release_version,
-			$digest,
-			$identity['device'],
-			$identity['inode'],
-			$identity['size'],
-			$identity['permissions'],
-			$identity['links']
-		);
+		return $custody;
 	}
 
 	public function version(): string {

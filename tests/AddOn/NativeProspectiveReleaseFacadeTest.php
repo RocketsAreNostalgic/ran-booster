@@ -28,14 +28,14 @@ namespace RAN\Tests\AddOn;
 	use PHPUnit\Framework\TestCase;
 	use RAN\Activity\ActivityStore;
 	use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-	use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 	use RAN\Admin\PackageRepositoryRequestResolver;
 	use RAN\Deployment\DeploymentPolicy;
-	use RAN\Deployment\PreparedArtifact;
-use RAN\Deployment\ReleaseArtifactCleanupFailure;
+	use RAN\Deployment\ReleaseArtifactCleanupFailure;
+	use RAN\Deployment\ReleaseArtifactCustodian;
 	use RAN\PackageSource;
 	use RAN\Plugin;
 	use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
+	use RAN\Tests\Support\TestReleaseArtifactCustody;
 	use RAN\RepositoryProvider\ArchiveRequest;
 	use RAN\RepositoryProvider\PreparedArchive;
 	use RAN\RepositoryProvider\ProviderCode;
@@ -50,6 +50,7 @@ use RAN\Deployment\ReleaseArtifactCleanupFailure;
 	use RAN\RepositoryProvider\RepositoryProvider;
 	use RAN\RepositoryProvider\RepositoryReference;
 	use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+	use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 	use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 	use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 	use RAN\RepositoryProvider\RepositoryReleaseInspection;
@@ -86,10 +87,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	private ?string $artifact_path                                 = null;
 	private ?ProspectiveRepositoryReleaseArtifact $acquisition     = null;
 	private ?ProspectiveSourceGuardDatabase $source_guard_database = null;
-
-	public function test_prospective_facade_api_version_tracks_the_opaque_release_id_contract(): void {
-		self::assertSame( 11, ProspectiveReleaseFacade::API_VERSION );
-	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -133,12 +130,11 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$path    = (string) $this->artifact_path;
 		$release = new \RAN_Booster_ReleaseCapabilityFixture\FixtureReleaseArtifact( $path, 'example', 'example.php' );
 
-		$artifact = $release->handoff_to_core();
-		self::assertSame( $path, $artifact->get_path() );
-		self::assertSame( '2.0.0', $artifact->get_expected_version() );
+		$custody = $release->handoff_to_core();
+		self::assertSame( '2.0.0', $custody->version() );
 		self::assertSame(
 			hash( 'sha256', 'verified-release-archive' ),
-			$artifact->inspect(
+			$custody->inspect(
 				static function ( string $owned_path ): string {
 					$digest = hash_file( 'sha256', $owned_path );
 					self::assertIsString( $digest );
@@ -148,8 +144,11 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		);
 		self::assertTrue( $release->discard() );
 		self::assertFileExists( $path );
-		$artifact->cleanup();
+		$artifact = ReleaseArtifactCustodian::claim( $custody );
 		self::assertFileDoesNotExist( $path );
+		self::assertSame( '2.0.0', $artifact->get_expected_version() );
+		$artifact->cleanup();
+		self::assertFileDoesNotExist( $artifact->get_path() );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'The fixture artifact was already handed off.' );
@@ -4441,7 +4440,7 @@ final class ProspectiveRepositoryReleaseArtifact implements RepositoryReleaseArt
 		return $this->discarded;
 	}
 
-	public function handoff_to_core(): PreparedArtifact {
+	public function handoff_to_core(): RepositoryReleaseArtifactCustody {
 		if ( $this->handed_off || $this->discarded ) {
 			throw new RuntimeException( 'The release artifact is unavailable.' );
 		}
@@ -4452,25 +4451,10 @@ final class ProspectiveRepositoryReleaseArtifact implements RepositoryReleaseArt
 		if ( null !== $this->handoff_failure ) {
 			throw $this->handoff_failure;
 		}
-		$identity = PreparedArtifact::regular_file_identity( $this->path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Test-only immutable artifact evidence.
-		$digest = hash_file( 'sha256', $this->path );
-		if ( null === $identity || ! is_string( $digest ) ) {
-			throw new RuntimeException( 'The release artifact could not be prepared.' );
-		}
+		$custody          = TestReleaseArtifactCustody::from_path( $this->path, $this->commit, $this->release_version );
 		$this->handed_off = true;
 
-		return new PreparedArtifact(
-			$this->path,
-			$this->commit,
-			$this->release_version,
-			$digest,
-			$identity['device'],
-			$identity['inode'],
-			$identity['size'],
-			$identity['permissions'],
-			$identity['links']
-		);
+		return $custody;
 	}
 
 	public function version(): string {

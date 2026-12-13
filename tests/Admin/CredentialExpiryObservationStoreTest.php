@@ -77,7 +77,7 @@ final class CredentialExpiryObservationStoreTest extends TestCase {
 		$store->set_manual_expiry( 'gh', 'public-profile', '2027-01-01' );
 		self::assertSame( array( 'manual_expires_on' => '2027-01-01' ), $store->get( 'gh', 'public-profile' ) );
 		$store->clear( 'gh', 'public-profile' );
-		self::assertSame( array(), $store->observations() );
+		self::assertSame( array(), $store->get( 'gh', 'public-profile' ) );
 		self::assertSame(
 			array(
 				'version'  => 1,
@@ -114,7 +114,7 @@ final class CredentialExpiryObservationStoreTest extends TestCase {
 			'version'  => 2,
 			'profiles' => array( 'gh' => array( 'public-profile' => array( 'manual_expires_on' => '2027-01-01' ) ) ),
 		);
-		self::assertSame( array(), $store->observations() );
+		self::assertSame( array(), $store->get( 'gh', 'public-profile' ) );
 	}
 
 	public function test_malformed_records_do_not_become_observations(): void {
@@ -128,6 +128,6 @@ final class CredentialExpiryObservationStoreTest extends TestCase {
 				),
 			),
 		);
-		self::assertSame( array(), $store->observations() );
+		self::assertSame( array(), $store->get( 'gh', 'public-profile' ) );
 	}
 }

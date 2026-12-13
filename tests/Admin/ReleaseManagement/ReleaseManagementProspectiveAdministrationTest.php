@@ -988,25 +988,10 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 						return $this->discarded;
 					}
 
-					public function handoff_to_core(): \RAN\Deployment\PreparedArtifact {
+					public function handoff_to_core(): \RAN\RepositoryProvider\RepositoryReleaseArtifactCustody {
 						$this->handed_off = true;
-						$identity         = \RAN\Deployment\PreparedArtifact::regular_file_identity( $this->path );
-						$digest           = hash_file( 'sha256', $this->path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Test-only immutable artifact evidence.
-						if ( null === $identity || ! is_string( $digest ) ) {
-							throw new RuntimeException( 'Test artifact identity unavailable.' );
-						}
 
-						return new \RAN\Deployment\PreparedArtifact(
-							$this->path,
-							str_repeat( 'a', 40 ),
-							'1.2.3',
-							$digest,
-							$identity['device'],
-							$identity['inode'],
-							$identity['size'],
-							$identity['permissions'],
-							$identity['links']
-						);
+						return \RAN\Tests\Support\TestReleaseArtifactCustody::from_path( $this->path, str_repeat( 'a', 40 ), '1.2.3' );
 					}
 
 					public function version(): string {

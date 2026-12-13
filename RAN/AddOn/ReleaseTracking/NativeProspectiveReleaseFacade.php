@@ -155,9 +155,10 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?callable $connect_facts = null,
 		?callable $update_record = null,
 		private ?string $maintenance_path = null,
-		private ?ActivityStore $activity = null
+		private ?ActivityStore $activity = null,
+		?ProspectiveReleaseCandidateReader $candidate_reader = null
 	) {
-		$this->candidate_reader = new ProspectiveReleaseCandidateReader( $repositories, $providers );
+		$this->candidate_reader = $candidate_reader ?? new ProspectiveReleaseCandidateReader( $repositories, $providers );
 
 		$this->source_guard = $source_guard ?? new RepositorySourceGuard();
 

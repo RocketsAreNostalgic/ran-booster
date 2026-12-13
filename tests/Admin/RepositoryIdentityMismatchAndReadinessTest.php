@@ -22,7 +22,6 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations;
-use RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
@@ -84,7 +83,7 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$facade     = $this->facade_for_inspect_exception( $exception );
 			$nonce      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
 			$preflight  = $facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $nonce );
-			$operations = new ManagedReleaseBrowserOperations( new NativeManagedReleaseBrowser( $facade ), $facade );
+			$operations = new ManagedReleaseBrowserOperations( $facade, $facade );
 			$browser    = $operations->inspect( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $nonce, $nonce );
 
 			self::assertInstanceOf( ReleaseTrackingPreflight::class, $preflight, $label );

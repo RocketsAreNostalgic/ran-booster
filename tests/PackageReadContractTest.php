@@ -58,7 +58,6 @@ final class PackageReadContractTest extends TestCase {
 			self::assertSame( $identifier, $package->get_identifier(), $label );
 			self::assertSame( $slug, $package->get_slug(), $label );
 			self::assertNull( $package->get_subdirectory(), $label );
-			self::assertFalse( $package->has_subdirectory(), $label );
 			self::assertNull( $package->get_branch(), $label );
 			self::assertNull( $package->is_private(), $label );
 			self::assertNull( $package->get_private(), $label );
@@ -69,7 +68,6 @@ final class PackageReadContractTest extends TestCase {
 
 			$package->set_subdirectory( 'packages/app/' );
 			self::assertSame( 'packages/app', $package->get_subdirectory(), $label );
-			self::assertTrue( $package->has_subdirectory(), $label );
 
 			try {
 				$package->get_repository();

@@ -24,7 +24,6 @@ abstract class AbstractPackage implements Package {
 	private ?string $adoption_token               = null;
 	/** @var string|null Normalized relative path, or no subdirectory. */
 	protected $subdirectory;
-	protected ?string $deployment_ref = null;
 
 	public function get_adoption_token(): ?string {
 		return $this->adoption_token;
@@ -62,12 +61,6 @@ abstract class AbstractPackage implements Package {
 
 	public function get_subdirectory(): ?string {
 		return $this->subdirectory;
-	}
-
-	public function has_subdirectory(): bool {
-		$subdirectory = $this->get_subdirectory();
-
-		return null !== $subdirectory && '' !== $subdirectory;
 	}
 
 	public function set_subdirectory( mixed $subdirectory ): void {
@@ -121,14 +114,6 @@ abstract class AbstractPackage implements Package {
 		return $this->repository?->branch;
 	}
 
-	public function get_deployment_ref(): ?string {
-		return $this->deployment_ref;
-	}
-
-	public function set_deployment_ref( ?string $deployment_ref ): void {
-		$this->deployment_ref = $deployment_ref;
-	}
-
 	public function get_credential_id(): string {
 		return $this->repository->reference->credential_id ?? '';
 	}
@@ -154,7 +139,6 @@ abstract class AbstractPackage implements Package {
 			'branch'               => 'get_branch',
 			'credentialid'         => 'get_credential_id',
 			'deploymentpolicy'     => 'get_deployment_policy',
-			'deploymentref'        => 'get_deployment_ref',
 			'displayname'          => 'get_display_name',
 			'identifier'           => 'get_identifier',
 			'private'              => 'get_private',

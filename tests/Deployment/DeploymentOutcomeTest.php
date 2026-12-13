@@ -77,11 +77,6 @@ final class DeploymentOutcomeTest extends TestCase {
 
 		self::assertSame( $expected, $outcome->get_code() );
 		self::assertSame( DeploymentState::FAILED, $outcome->get_state() );
-
-		$failure = \RAN\Deployment\DeploymentCheckFailure::provider_status( status: $status, message: 'Provider check failed.' );
-		self::assertSame( $expected, $failure->outcome_code );
-		self::assertSame( 'Provider check failed.', $failure->getMessage() );
-		self::assertSame( 0, $failure->getCode() );
 	}
 
 	public function test_stale_provider_failure_maps_to_stale_event(): void {

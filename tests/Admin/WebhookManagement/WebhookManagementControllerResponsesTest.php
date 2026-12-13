@@ -127,16 +127,10 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 	}
 
 	public function test_remediation_never_enters_redirect_url_and_is_claimed_once_behind_signed_marker_and_capability(): void {
-		$provider   = new ControllerTestLifecycleProvider(
+		$provider = new ControllerTestLifecycleProvider(
 			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
 		);
-		$can_manage = true;
-		$harness    = $this->harness(
-			$provider,
-			can_manage: static function () use ( &$can_manage ): bool {
-				return $can_manage;
-			}
-		);
+		$harness  = $this->harness( $provider );
 
 		$redirect = $harness['controller']->handle_admin_post(
 			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
@@ -149,15 +143,18 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		self::assertMatchesRegularExpression( '/\A[a-f0-9]{32}\z/', $query['webhook_management_marker'] ?? '' );
 
 		// Spoofed URL remediation is ignored and missing capability cannot claim the held row.
-		$_GET       = array_merge( $query, array( 'webhook_management_remediation' => 'Spoofed text.' ) );
-		$can_manage = false;
-		$refused    = $harness['controller']->panel_context( 'gh', '101' );
+		$_GET                                     = array_merge( $query, array( 'webhook_management_remediation' => 'Spoofed text.' ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
+		$refused                                  = $harness['controller']->panel_context( 'gh', '101' );
 		self::assertNull( $refused['result'] );
 		self::assertNull( $refused['remediation'] );
 
 		// Authorized read claims the held remediation once and deletes it on read.
-		$can_manage = true;
-		$first      = $harness['controller']->panel_context( 'gh', '101' );
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+		$first = $harness['controller']->panel_context( 'gh', '101' );
 		self::assertSame( 'custom_provider_code', $first['result'] );
 		self::assertSame( 'Check webhook delivery logs on GitHub.', $first['remediation'] );
 
@@ -180,7 +177,7 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		$provider = new ControllerTestLifecycleProvider(
 			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
 		);
-		$harness  = $this->harness( $provider, native_nonce: true );
+		$harness  = $this->harness( $provider );
 		$native   = static fn ( string $action ): string => 'nonce-for-' . hash( 'sha256', $action );
 
 		// Mutation.

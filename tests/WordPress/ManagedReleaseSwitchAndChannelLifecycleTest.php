@@ -34,7 +34,6 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\WordPress\ManagedReleaseConfiguration;
-use RAN\WordPress\ManagedReleaseRepositorySourceUnavailable;
 use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
@@ -817,7 +816,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertCount( 1, $store->channel_changes );
 		$store->channel_change_failure = null;
 
-		$store->channel_change_failure = new ManagedReleaseRepositorySourceUnavailable();
+		$store->channel_change_failure = new \RuntimeException( 'The repository source relationship is unavailable.' );
 		$unavailable                   = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
 		self::assertFalse( $unavailable->successful() );
 		self::assertSame( 'release_unavailable', $unavailable->code() );

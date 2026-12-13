@@ -22,6 +22,7 @@ use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
 use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -66,7 +67,7 @@ use Throwable;
  *
  * @phpstan-import-type StoredSwitchCheckRecord from SwitchToReleasesCheckStore
  */
-final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
+final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, ManagedReleaseBrowser {
 	/**
 	 * Provider-supplied rejection reasons Core has specific copy for. A reason without copy would show the
 	 * generic text, which is less helpful than the listing-derived reason, so it is not accepted yet.

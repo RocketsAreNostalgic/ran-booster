@@ -29,15 +29,6 @@ final class WebhookManagementController {
 
 	private const NONCE_ACTION_PREFIX = 'ran_booster_repository_webhook_';
 
-	/** @var \Closure(): bool */
-	private \Closure $can_manage;
-
-	/** @var \Closure(string, string): bool */
-	private \Closure $verify_nonce;
-
-	/** @var \Closure(string): string */
-	private \Closure $create_nonce;
-
 	/** @var \Closure(string, string): void */
 	private \Closure $hold_remediation;
 
@@ -51,22 +42,9 @@ final class WebhookManagementController {
 		private readonly WebhookDisplayModel $display,
 		private readonly ProviderRegistry $providers,
 		private readonly ManagedPackageWebhookAuthorityResolver $package_authorities,
-		?callable $can_manage = null,
-		?callable $verify_nonce = null,
-		?callable $create_nonce = null,
 		?callable $hold_remediation = null,
 		?callable $claim_remediation = null
 	) {
-		// Webhook operations read signing secrets and authenticate with saved credentials.
-		$this->can_manage        = null === $can_manage
-			? static fn (): bool => CredentialAuthority::held()
-			: \Closure::fromCallable( $can_manage );
-		$this->verify_nonce      = null === $verify_nonce
-			? static fn ( string $nonce, string $action ): bool => false !== wp_verify_nonce( $nonce, $action )
-			: \Closure::fromCallable( $verify_nonce );
-		$this->create_nonce      = null === $create_nonce
-			? static fn ( string $action ): string => wp_create_nonce( $action )
-			: \Closure::fromCallable( $create_nonce );
 		$this->hold_remediation  = null === $hold_remediation
 			? static function ( string $action, string $message ): void {
 				SignedAdminInteractionFlow::hold_message( $action, $message );
@@ -107,7 +85,7 @@ final class WebhookManagementController {
 			'listen_since'     => null,
 		);
 
-		if ( ! ( $this->can_manage )() ) {
+		if ( ! CredentialAuthority::held() ) {
 			$result['code'] = 'forbidden';
 		} elseif ( ( 'remove' === $operation || ( 'upsert' === $operation && self::CREATE_REPOSITORY_SECRET === $profile_id ) )
 			&& PackageMutationGuard::file_mods_disabled() ) {
@@ -122,7 +100,7 @@ final class WebhookManagementController {
 			$result['code'] = 'forbidden';
 		} elseif ( '' !== $repository_id && $metadata instanceof ProviderMetadata
 			&& in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
-			&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
+			&& false !== wp_verify_nonce( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
 			if ( '' === $credential_id ) {
 				$result['code'] = 'invalid_token';
 			} elseif ( 'upsert' === $operation && '' === $profile_id ) {
@@ -151,7 +129,7 @@ final class WebhookManagementController {
 					'ran_booster_confirm'        => 'remove-webhook',
 					'confirm_credential'         => $credential_id,
 					'confirm_return'             => $return_url,
-					'_ran_booster_confirm_nonce' => ( $this->create_nonce )( $confirm_nonce_action ),
+					'_ran_booster_confirm_nonce' => wp_create_nonce( $confirm_nonce_action ),
 				);
 
 				return add_query_arg( array_map( 'rawurlencode', $confirm_args ), $confirm_base );
@@ -220,7 +198,7 @@ final class WebhookManagementController {
 				( $this->hold_remediation )( $nonce_action, $encoded );
 			}
 		}
-		$args['_ran_booster_webhook_result_nonce'] = ( $this->create_nonce )( $nonce_action );
+		$args['_ran_booster_webhook_result_nonce'] = wp_create_nonce( $nonce_action );
 
 		return add_query_arg( array_map( 'rawurlencode', $args ), $return_url );
 	}
@@ -235,11 +213,11 @@ final class WebhookManagementController {
 		$provider_code = $this->string_value( $query, 'provider_code' );
 		$repository_id = AdminRoutes::repository_id( $query['repository_id'] ?? null );
 		$since         = $this->string_value( $query, 'since' );
-		if ( ! ( $this->can_manage )()
+		if ( ! CredentialAuthority::held()
 			|| '' === $repository_id
 			|| ! $this->provider_metadata( $provider_code ) instanceof ProviderMetadata
 			|| ! $this->valid_timestamp( $since )
-			|| ! ( $this->verify_nonce )( $this->string_value( $query, '_wpnonce' ), self::delivery_nonce_action( $provider_code, $repository_id, $since ) ) ) {
+			|| false === wp_verify_nonce( $this->string_value( $query, '_wpnonce' ), self::delivery_nonce_action( $provider_code, $repository_id, $since ) ) ) {
 			return null;
 		}
 
@@ -279,7 +257,7 @@ final class WebhookManagementController {
 			'remediation'      => null,
 			'ping_remediation' => null,
 		);
-		if ( ! ( $this->can_manage )() ) {
+		if ( ! CredentialAuthority::held() ) {
 			return $empty;
 		}
 		$get   = $GLOBALS['_GET'] ?? null;
@@ -331,7 +309,7 @@ final class WebhookManagementController {
 
 		$nonce_action = self::result_nonce_action( $provider_code, $repository_id, $code, $operation, $state, $signed_ping, $signed_ping_st, $signed_since, $signed_marker );
 		$result_nonce = $this->string_value( $query, '_ran_booster_webhook_result_nonce' );
-		if ( '' === $result_nonce || ! ( $this->verify_nonce )( $result_nonce, $nonce_action ) ) {
+		if ( '' === $result_nonce || false === wp_verify_nonce( $result_nonce, $nonce_action ) ) {
 			return $empty;
 		}
 
@@ -373,7 +351,7 @@ final class WebhookManagementController {
 	 * @return array{provider_code: string, provider_label: string, repository_id: string, credential_id: string, return_url: string}|null
 	 */
 	public function confirm_remove_context( string $provider_code, string $repository_id ): ?array {
-		if ( '' === $repository_id || ! ( $this->can_manage )() || PackageMutationGuard::file_mods_disabled() ) {
+		if ( '' === $repository_id || ! CredentialAuthority::held() || PackageMutationGuard::file_mods_disabled() ) {
 			return null;
 		}
 		$metadata = $this->provider_metadata( $provider_code );
@@ -390,7 +368,7 @@ final class WebhookManagementController {
 		$return_url    = $this->safe_return_url( $raw_return, $provider_code, $repository_id );
 		$nonce         = $this->string_value( $query, '_ran_booster_confirm_nonce' );
 		if ( '' === $nonce
-			|| ! ( $this->verify_nonce )( $nonce, self::confirm_remove_nonce_action( $provider_code, $repository_id, $credential_id, $return_url ) ) ) {
+			|| false === wp_verify_nonce( $nonce, self::confirm_remove_nonce_action( $provider_code, $repository_id, $credential_id, $return_url ) ) ) {
 			return null;
 		}
 

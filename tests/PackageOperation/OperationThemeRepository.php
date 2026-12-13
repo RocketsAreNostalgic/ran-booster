@@ -57,11 +57,6 @@ final class OperationThemeRepository extends ThemeRepository {
 			: $this->package;
 	}
 
-	public function store( Theme $theme ): PackageMutationResult {
-		$this->stored = $theme;
-		return PackageMutationResult::changed( PackageStorageOperation::INSERT );
-	}
-
 	public function adopt( Theme $theme ): PackageMutationResult {
 		$this->stored = $theme;
 		return PackageMutationResult::changed( PackageStorageOperation::INSERT );

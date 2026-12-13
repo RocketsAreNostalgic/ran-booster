@@ -63,7 +63,7 @@ final readonly class DeploymentOutcome {
 	public const CODE_PACKAGE_IDENTITY_MISMATCH         = 'package_identity_mismatch';
 	public const CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED   = 'package_single_file_unsupported';
 	public const CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING  = 'deployment_zip_extension_missing';
-	public const CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED  = 'deployment_multisite_unsupported';
+	public const CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED  = 'deployment_multisite_unsupported'; // Retained as multisite refusal groundwork (#573).
 	public const CODE_DEPLOYMENT_FILE_MODS_DISABLED     = 'deployment_file_mods_disabled';
 	public const CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED = 'deployment_filesystem_unsupported';
 	public const CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE   = 'deployment_directory_unwritable';

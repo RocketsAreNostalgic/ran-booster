@@ -50,6 +50,11 @@ function esc_html__( string $text, string $domain = 'default' ): string {
 	return $text;
 }
 
+/** Returns the deterministic test nonce matching wp_verify_nonce(). */
+function wp_create_nonce( string $action ): string {
+	return 'nonce-for-' . hash( 'sha256', $action );
+}
+
 /** Returns the configured WordPress tick (1 current, 2 previous) for a valid nonce. */
 function wp_verify_nonce( string $nonce, string $action ): int|false {
 	return hash_equals( 'nonce-for-' . hash( 'sha256', $action ), $nonce ) ? ( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] ?? 1 ) : false;

@@ -39,7 +39,12 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$_GET = array();
-		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] );
+		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'], $GLOBALS['ran_booster_test_capabilities'] );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'], $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
 	public static function op_result(
@@ -69,7 +74,6 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param (callable(): string)|null           $clock
-	 * @param (callable(): bool)|null             $can_manage
 	 * @return array{
 	 *   controller: WebhookManagementController,
 	 *   display: WebhookDisplayModel,
@@ -81,10 +85,8 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 		ControllerTestLifecycleProvider $provider,
 		array $state_rows = array(),
 		?callable $clock = null,
-		?callable $can_manage = null,
 		?ActivityStore $activity = null,
 		string $repository_id = '101',
-		bool $native_nonce = false,
 		PackageSource $source = PackageSource::BRANCH
 	): array {
 		$package = $this->createMock( Package::class );
@@ -147,9 +149,6 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 			$display,
 			$registry,
 			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
-			$can_manage ?? static fn (): bool => true,
-			$native_nonce ? null : static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
-			$native_nonce ? static fn ( string $action ): string => 'nonce-for-' . hash( 'sha256', $action ) : static fn ( string $action ): string => 'nonce:' . $action,
 			static function ( string $action, string $payload ) use ( &$held_remediation ): void {
 				$held_remediation = array( $action => $payload );
 			},
@@ -186,7 +185,11 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 	}
 
 	protected function nonce( string $operation ): string {
-		return 'nonce:ran_booster_repository_webhook_' . $operation . '_gh_101';
+		return $this->nonce_for_action( 'ran_booster_repository_webhook_' . $operation . '_gh_101' );
+	}
+
+	protected function nonce_for_action( string $action ): string {
+		return 'nonce-for-' . hash( 'sha256', $action );
 	}
 
 	/** @return array<string, string> */

@@ -78,10 +78,6 @@ class ThemeRepository extends AbstractPackageRepository {
 		return $this->package_from_installation( $stylesheet );
 	}
 
-	public function store( Theme $theme ): PackageMutationResult {
-		return $this->store_package( $theme );
-	}
-
 	public function adopt( Theme $theme ): PackageMutationResult {
 		return $this->adopt_package( $theme );
 	}

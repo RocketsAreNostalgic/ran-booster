@@ -19,7 +19,6 @@ use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\PreparedArtifact;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
@@ -30,6 +29,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
@@ -45,6 +45,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Admin\ReleaseManagement\Support\UnreadSecretCanary;
+use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -813,25 +814,10 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				return str_repeat( 'c', 40 );
 			}
 
-			public function handoff_to_core(): PreparedArtifact {
+			public function handoff_to_core(): RepositoryReleaseArtifactCustody {
 				$this->handed_off = true;
-				$identity         = PreparedArtifact::regular_file_identity( $this->path );
-				$digest           = hash_file( 'sha256', $this->path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Test artifact digest.
-				if ( null === $identity || ! is_string( $digest ) ) {
-					throw new \RuntimeException( 'Test artifact identity unavailable.' );
-				}
 
-				return new PreparedArtifact(
-					$this->path,
-					str_repeat( 'c', 40 ),
-					$this->version,
-					$digest,
-					$identity['device'],
-					$identity['inode'],
-					$identity['size'],
-					$identity['permissions'],
-					$identity['links']
-				);
+				return TestReleaseArtifactCustody::from_path( $this->path, str_repeat( 'c', 40 ), $this->version );
 			}
 
 			public function discard(): bool {

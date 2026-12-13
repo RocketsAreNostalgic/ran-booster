@@ -95,10 +95,6 @@ class PluginRepository extends AbstractPackageRepository {
 		return $this->package_from_installation( $file );
 	}
 
-	public function store( Plugin $plugin ): PackageMutationResult {
-		return $this->store_package( $plugin );
-	}
-
 	public function adopt( Plugin $plugin ): PackageMutationResult {
 		return $this->adopt_package( $plugin );
 	}

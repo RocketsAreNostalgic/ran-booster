@@ -1204,8 +1204,17 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				`			file_put_contents( $this->logPath, $sql . "\\n", FILE_APPEND );`,
 				`			if ( str_starts_with( $sql, 'SHOW TABLES LIKE ' ) ) {`,
 				`				$spec = $this->plan['probe'] ?? array();`,
-				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
-				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				$this->last_error = (string) ( $spec['error'] ?? '' );`,
+				`				$rows             = $spec['rows'] ?? array();`,
+				`				if ( ! empty( $spec['asObjects'] ) && is_array( $rows ) ) {`,
+				`					$rows = array_map(`,
+				`						static function ( $row ) {`,
+				`							return is_array( $row ) ? (object) $row : $row;`,
+				`						},`,
+				`						$rows`,
+				`					);`,
+				`				}`,
+				`				$this->last_result = $rows;`,
 				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`			}`,
 				`			if ( str_starts_with( $sql, 'SELECT COALESCE(MAX(id), 0)' ) ) {`,
@@ -1300,7 +1309,7 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 		assert.equal(
 			withWpdbPlan(
 				{
-					probe: tableExistsProbe,
+					probe: { ...tableExistsProbe, asObjects: true },
 					maxId: { return: 1, rows: [{ max_id: '73' }], error: '' },
 				},
 				() => readMaxActivityId({ runtime: validRuntime })
@@ -1308,12 +1317,51 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			73
 		);
 
-		// 2. Failed table probe (false or null with empty last_error, or non-empty last_error) fails closed and never returns 0.
+		// 2. Failed, malformed, or unexpected table probe fails closed and never returns 0 or false.
 		for (const faultyProbe of [
 			{ return: false, rows: [], error: '' },
 			{ return: null, rows: [], error: '' },
 			{ return: 0, rows: [], error: 'Lost connection to MySQL server' },
 			{ return: 1, rows: [], error: '' },
+			{ return: 1, rows: [{ Tables_in_test: null }], error: '' },
+			{
+				return: 1,
+				rows: [{ Tables_in_test: null }],
+				asObjects: true,
+				error: '',
+			},
+			{ return: 1, rows: [{ Tables_in_test: '' }], error: '' },
+			{ return: 1, rows: ['malformed-row'], error: '' },
+			{ return: 1, rows: [null], error: '' },
+			{ return: 1, rows: [[]], error: '' },
+			{ return: 1, rows: [{}], asObjects: true, error: '' },
+			{
+				return: 1,
+				rows: [{ Tables_in_test: 'wp_other_table' }],
+				error: '',
+			},
+			{
+				return: 1,
+				rows: [{ Tables_in_test: 'wp_other_table' }],
+				asObjects: true,
+				error: '',
+			},
+			{
+				return: 2,
+				rows: [
+					{ Tables_in_test: 'wp_ran_booster_activity' },
+					{ Tables_in_test: 'wp_other_table' },
+				],
+				error: '',
+			},
+			{
+				return: 2,
+				rows: [
+					{ Tables_in_test: 'wp_ran_booster_activity' },
+					'malformed-row',
+				],
+				error: '',
+			},
 		]) {
 			assert.throws(
 				() =>

@@ -379,14 +379,21 @@ export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
 			throw new RuntimeException( $context . ': table probe returned inconsistent result set.' );
 		}
 		foreach ( $wpdb->last_result as $row ) {
-			$values = is_object( $row )
-				? array_values( get_object_vars( $row ) )
-				: ( is_array( $row ) ? array_values( $row ) : array() );
-			if ( isset( $values[0] ) && $values[0] === $table ) {
-				return true;
+			if ( is_object( $row ) ) {
+				$values = array_values( get_object_vars( $row ) );
+			} elseif ( is_array( $row ) ) {
+				$values = array_values( $row );
+			} else {
+				throw new RuntimeException( $context . ': table probe returned malformed row.' );
+			}
+			if ( array() === $values || ! is_string( $values[0] ) || '' === $values[0] ) {
+				throw new RuntimeException( $context . ': table probe returned malformed table name cell.' );
+			}
+			if ( $values[0] !== $table ) {
+				throw new RuntimeException( $context . ': table probe returned unexpected table name.' );
 			}
 		}
-		return false;
+		return true;
 	};
 	$wpdb_select_rows = static function ( $sql, string $context ) use ( $wpdb ): array {
 		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {

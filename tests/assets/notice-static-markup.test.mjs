@@ -178,21 +178,27 @@ test('static notices hand their frame to the layer and are never a fallback', ()
 		baseView,
 		/id="ran-booster-package-mutation-error"[^>]*><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><\/p><\/div><div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden><\/div><\?php \\RAN\\Admin\\Component\\NoticeIcon::print_intent\( 'error' \); \?><\/div>/
 	);
-	for (const sheet of [
+	const primitivesCss = fs.readFileSync(
 		'assets/ran-booster/25-admin-primitives.css',
-		'assets/ran-booster-notice-compat.css',
-	]) {
-		const css = fs.readFileSync(sheet, 'utf8');
-		assert.doesNotMatch(
-			css,
-			/:not\(\[data-ran-booster-ui-mounted\]\)/,
-			`${sheet}: a fallback rule would style a static notice`
-		);
-		assert.match(
-			css,
-			/:not\(\[data-ran-booster-ui-mounted\], \.ran-wp-ui-notice\)/
-		);
-	}
+		'utf8'
+	);
+	assert.doesNotMatch(
+		primitivesCss,
+		/:not\(\[data-ran-booster-ui-mounted\]\)/,
+		'assets/ran-booster/25-admin-primitives.css: a fallback rule would style a static notice'
+	);
+	assert.match(
+		primitivesCss,
+		/:not\(\[data-ran-booster-ui-mounted\], \.ran-wp-ui-notice\)/
+	);
+	assert.match(
+		primitivesCss,
+		/\.ran-wp-ui-notice__description\)\s+p\s+\+\s+p\s*\{[^}]*margin-block-start:\s*var\(\s*--ran-booster-space-8,\s*var\(--wpds-dimension-gap-sm\)\s*\)/
+	);
+	assert.match(
+		primitivesCss,
+		/\.notice\.ran-wp-ui-notice\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
+	);
 });
 
 /*

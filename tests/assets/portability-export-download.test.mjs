@@ -136,6 +136,9 @@ function fixture(fetch) {
 		}
 	};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		wp: {
 			a11y: {
 				speak(text, level) {

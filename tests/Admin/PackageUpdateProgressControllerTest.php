@@ -231,6 +231,17 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		self::assertSame( array(), $result['data']['items'] );
 	}
 
+	public function test_mismatched_package_type_does_not_disclose_the_attempt(): void {
+		$attempt               = $this->queued_attempt();
+		$_POST                 = $this->request_for( $attempt );
+		$_POST['package_type'] = 'theme';
+
+		$result = $this->controller()->handle();
+
+		self::assertTrue( $result['success'] );
+		self::assertSame( array(), $result['data']['items'] );
+	}
+
 	public function test_authorization_and_nonce_failures_perform_no_reads(): void {
 		$attempt = $this->queued_attempt();
 		$_POST   = $this->request_for( $attempt );

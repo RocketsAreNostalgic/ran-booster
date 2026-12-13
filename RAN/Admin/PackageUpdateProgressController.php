@@ -80,7 +80,7 @@ final readonly class PackageUpdateProgressController {
 		$items     = array();
 		$providers = null;
 		foreach ( $found as $id => $attempt ) {
-			if ( ! hash_equals( $references[ $id ], $attempt->get_correlation_id() ) ) {
+			if ( ! hash_equals( $references[ $id ], $attempt->get_correlation_id() ) || $attempt->safe_data()['package_type'] !== $package_type ) {
 				continue;
 			}
 			$item = array(

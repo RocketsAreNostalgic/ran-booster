@@ -457,6 +457,9 @@ function createHarness({
 	};
 
 	const window = new EventTarget();
+	window.CSS = {
+		escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+	};
 	window.location = {
 		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
 		search: '',

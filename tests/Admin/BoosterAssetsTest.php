@@ -439,7 +439,7 @@ final class BoosterAssetsTest extends TestCase {
 	}
 
 	#[DataProvider( 'notice_theme_availability_provider' )]
-	public function test_notice_compatibility_style_requires_absent_theme_for_admin_and_global_hosts( bool $theme_registered, string $hook ): void {
+	public function test_notice_styles_rely_on_design_tokens_without_legacy_compat_sheet( bool $theme_registered, string $hook ): void {
 		$GLOBALS['ran_booster_asset_test_theme_registered'] = $theme_registered;
 		$this->booster( true )->load_scripts( $hook );
 		$registered = $GLOBALS['ran_booster_asset_test_registered_styles'];
@@ -451,12 +451,8 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertStringEndsWith( '/assets/lib/ran-booster-wpds-tokens.css', $registered['ran-booster-wpds-tokens']['source'] );
 			self::assertSame( array(), $registered['ran-booster-wpds-tokens']['dependencies'] );
 		}
-		self::assertSame( ! $theme_registered, isset( $registered['ran-booster-notice-compat'] ) );
-		self::assertSame( ! $theme_registered, in_array( 'ran-booster-notice-compat', $enqueued, true ) );
-		if ( ! $theme_registered ) {
-			self::assertSame( array( 'ran-booster-25-admin-primitives' ), $registered['ran-booster-notice-compat']['dependencies'] );
-			self::assertStringEndsWith( '/assets/ran-booster-notice-compat.css', $registered['ran-booster-notice-compat']['source'] );
-		}
+		self::assertArrayNotHasKey( 'ran-booster-notice-compat', $registered );
+		self::assertNotContains( 'ran-booster-notice-compat', $enqueued );
 		if ( 'plugins.php' === $hook ) {
 			self::assertSame( array( $tokens, 'ran-booster-wp-ui-static' ), $registered['ran-booster-25-admin-primitives']['dependencies'] );
 			self::assertStringEndsWith( '/assets/lib/ran-booster-wp-ui-static.css', $registered['ran-booster-wp-ui-static']['source'] );

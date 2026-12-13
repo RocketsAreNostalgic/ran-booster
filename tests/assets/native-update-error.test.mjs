@@ -83,6 +83,9 @@ test('native Plugin-table failure callback replaces only the WordPress default a
 	const speaks = [];
 	const defaultError = () => {};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		pagenow: 'plugins',
 		wp: {
 			a11y: { speak: (...args) => speaks.push(args) },
@@ -225,6 +228,9 @@ test('native failure callback uses the WordPress slug fallback and ignores an ab
 	const harness = jqueryHarness();
 	const defaultError = () => {};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		pagenow: 'plugins',
 		wp: {
 			a11y: { speak() {} },
@@ -256,6 +262,76 @@ test('native failure callback uses the WordPress slug fallback and ignores an ab
 		const missingDefault = {};
 		harness.handlers.get('wp-plugin-updating')({}, missingDefault);
 		assert.equal(missingDefault.error, undefined);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.jQuery;
+		delete globalThis.window;
+	}
+});
+
+test('native failure callback escapes special selector values and guards missing row identifiers', () => {
+	const harness = jqueryHarness();
+	const speaks = [];
+	const defaultError = () => {};
+	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
+		pagenow: 'plugins',
+		wp: {
+			a11y: { speak: (...args) => speaks.push(args) },
+			i18n: {
+				__: (text) => text,
+				_x: (text) => text,
+				sprintf: (text, value) => text.replace('%s', value),
+			},
+			updates: {
+				isValidResponse: () => true,
+				maybeHandleCredentialError: () => false,
+				updatePluginError: defaultError,
+			},
+		},
+	};
+	globalThis.document = {};
+	globalThis.jQuery = harness.$;
+
+	try {
+		vm.runInNewContext(source, {
+			document: globalThis.document,
+			jQuery: globalThis.jQuery,
+			window: globalThis.window,
+		});
+		const args = { error: defaultError };
+		harness.handlers.get('wp-plugin-updating')({}, args);
+
+		// Escapes plugin and slug values via window.CSS.escape.
+		args.error({
+			errorMessage: 'Quoted failure.',
+			plugin: 'bad"plugin/file.php',
+		});
+		args.error({
+			errorMessage: 'Slug failure.',
+			slug: 'bad"slug\\name',
+		});
+		assert.deepEqual(harness.rowSelectors, [
+			'tr[data-plugin="bad\\"plugin\\/file\\.php"]',
+			'tr[data-slug="bad\\"slug\\\\name"]',
+		]);
+
+		// Missing both plugin and slug avoids querying tr[data-slug="undefined"] while preserving cleanup/a11y.
+		const selectorCountBefore = harness.rowSelectors.length;
+		const callsBefore = harness.calls.length;
+		const bareResponse = { errorMessage: 'Missing row id.' };
+		args.error(bareResponse);
+		assert.equal(harness.rowSelectors.length, selectorCountBefore);
+		assert.deepEqual(harness.calls.slice(callsBefore), [
+			['#wp-admin-bar-updates.removeClass', 'spin'],
+			['trigger', 'wp-plugin-update-error', bareResponse],
+		]);
+		assert.deepEqual(speaks.at(-1), [
+			'Update failed: Missing row id.',
+			'assertive',
+		]);
 	} finally {
 		delete globalThis.document;
 		delete globalThis.jQuery;

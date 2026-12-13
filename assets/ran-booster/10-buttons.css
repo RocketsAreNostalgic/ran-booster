@@ -286,11 +286,6 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	background-color: var(--ran-booster-surface-subtle);
 }
 
-.ran-booster-admin .ran-booster-green {
-	border-color: var(--ran-booster-success);
-	color: var(--ran-booster-text-success);
-}
-
 .ran-booster-admin .ran-booster-repository-field {
 	display: flex;
 	align-items: center;

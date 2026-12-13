@@ -219,7 +219,7 @@
 			const id = control?.getAttribute?.('data-error-target');
 			const indicator =
 				(id && document.getElementById?.(id)) ||
-				(id && form.querySelector?.('#' + id)) ||
+				(id && form.querySelector?.('#' + window.CSS.escape(id))) ||
 				null;
 			if (!control || !indicator) {
 				return false;
@@ -473,7 +473,7 @@
 			if (id) {
 				const byId =
 					document.getElementById?.(id) ||
-					form.querySelector?.('#' + id) ||
+					form.querySelector?.('#' + window.CSS.escape(id)) ||
 					null;
 				if (byId) {
 					return byId;
@@ -1011,10 +1011,10 @@
 						'data-portability-lookup-ordinal'
 					);
 					const decision = lookups.get(ordinal);
-					const choice = decision
+					const choice = decision?.action
 						? card.querySelector(
 								'[data-portability-lookup-action][value="' +
-									decision.action +
+									window.CSS.escape(decision.action) +
 									'"]'
 							)
 						: null;
@@ -1210,21 +1210,29 @@
 				prepareCredentialRefresh();
 				reviewConfirmed = true;
 				restoreSelections();
-				if (focus) {
+				if (
+					focus &&
+					focus.ordinal !== null &&
+					focus.ordinal !== undefined &&
+					focus.ordinal !== ''
+				) {
 					const group = review.querySelector(
 						'[data-portability-credential-ordinal="' +
-							focus.ordinal +
+							window.CSS.escape(focus.ordinal) +
 							'"]'
 					);
-					const control = focus.target
-						? group?.querySelector(
-								'[data-portability-credential-target]'
-							)
-						: group?.querySelector(
-								'[data-portability-credential-action][value="' +
-									focus.action +
-									'"]'
-							);
+					let control = null;
+					if (focus.target) {
+						control = group?.querySelector(
+							'[data-portability-credential-target]'
+						);
+					} else if (focus.action) {
+						control = group?.querySelector(
+							'[data-portability-credential-action][value="' +
+								window.CSS.escape(focus.action) +
+								'"]'
+						);
+					}
 					try {
 						control?.focus({ preventScroll: true });
 					} catch {
@@ -1611,7 +1619,9 @@
 						break;
 					}
 					const card = review.querySelector(
-						'[data-portability-lookup-ordinal="' + ordinal + '"]'
+						'[data-portability-lookup-ordinal="' +
+							window.CSS.escape(ordinal) +
+							'"]'
 					);
 					const rendered = renderResult(
 						{

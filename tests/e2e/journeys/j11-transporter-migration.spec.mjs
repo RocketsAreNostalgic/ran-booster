@@ -757,16 +757,20 @@ function cleanupJ11Fixtures(runtime, preTestMaxPackageId, priorMaxAttemptId) {
 				if ( $attempts_exist ) {
 					$wpdb_exec_mutation(
 						$wpdb->prepare(
-							"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
+							"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
 							$min_attempt_id,
+							'gh',
+							'plugin',
 							$slug
 						),
 						'Failed to delete J11 deployment attempt rows'
 					);
 					$att_check = $wpdb_select_rows(
 						$wpdb->prepare(
-							"SELECT id, package_slug FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
+							"SELECT id, package_slug FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
 							$min_attempt_id,
+							'gh',
+							'plugin',
 							$slug
 						),
 						'Failed to verify post-teardown J11 deployment attempt rows'
@@ -931,6 +935,57 @@ async function assertViewportAndAxeClean(
 	});
 	await page.setViewportSize(VIEWPORTS.desktop);
 }
+
+/**
+ * Re-mask and clear all password/secret inputs in the browser DOM before
+ * Playwright can capture any failure accessibility snapshot or error-context
+ * artifact.
+ *
+ * @param {import('@playwright/test').Page} page Active Playwright page.
+ * @return {Promise<void>} Resolves once secret inputs are masked and cleared.
+ */
+async function sanitizeSecretInputs(page) {
+	await page
+		.evaluate(() => {
+			const toggle = document.querySelector(
+				'[data-portability-password-visibility]'
+			);
+			const passwordInput = document.querySelector(
+				'[data-portability-password]'
+			);
+			if (
+				passwordInput instanceof window.HTMLInputElement &&
+				passwordInput.type !== 'password' &&
+				toggle instanceof window.HTMLButtonElement
+			) {
+				toggle.click();
+			}
+			for (const selector of [
+				'[data-portability-password]',
+				'[data-portability-password-confirmation]',
+				'#ran-booster-portability-import-password',
+				'input[type="password"]',
+			]) {
+				for (const input of document.querySelectorAll(selector)) {
+					if (input instanceof window.HTMLInputElement) {
+						input.type = 'password';
+						input.value = '';
+					}
+				}
+			}
+			if (
+				toggle instanceof window.HTMLButtonElement &&
+				toggle.getAttribute('aria-pressed') === 'true'
+			) {
+				toggle.setAttribute('aria-pressed', 'false');
+			}
+		})
+		.catch(() => {});
+}
+
+// Secret-bearing journey: suppress failure screenshots/traces/video so revealed
+// synthetic passphrases or credentials can never be written to failure artifacts.
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
 
 test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 	test('exports sanitized and sealed Blueprints, verifies preview diff & zero-secret transfer, applies migration, and persists across Overview and Plugins', async ({
@@ -1287,27 +1342,62 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			).toBeVisible();
 
 			// Exercise Generate password & Show password visibility toggle (stable accessible name + aria-pressed).
-			await generatePasswordButton.click();
-			await expect(
-				exportSection.getByText(
-					'A secure 32-character password was generated.'
-				)
-			).toBeVisible();
-			await passwordVisibilityButton.click();
-			await expect(passwordVisibilityButton).toHaveAttribute(
-				'aria-pressed',
-				'true'
-			);
-			await expect(exportPasswordInput).toHaveAttribute('type', 'text');
-			await passwordVisibilityButton.click();
-			await expect(passwordVisibilityButton).toHaveAttribute(
-				'aria-pressed',
-				'false'
-			);
-			await expect(exportPasswordInput).toHaveAttribute(
-				'type',
-				'password'
-			);
+			// Wrap the reveal step in try/finally so secret inputs are always re-masked and cleared
+			// before Playwright can capture any failure accessibility snapshot / error-context artifact.
+			try {
+				await generatePasswordButton.click();
+				await expect(
+					exportSection.getByText(
+						'A secure 32-character password was generated.'
+					)
+				).toBeVisible();
+				const generatedPasswordCheck = await page.evaluate(() => {
+					const password = document.querySelector(
+						'[data-portability-password]'
+					);
+					const confirmation = document.querySelector(
+						'[data-portability-password-confirmation]'
+					);
+					if (
+						!(password instanceof window.HTMLInputElement) ||
+						!(confirmation instanceof window.HTMLInputElement)
+					) {
+						return { equal: false, length: 0, nonEmpty: false };
+					}
+					const value = password.value;
+					return {
+						equal: value === confirmation.value,
+						length: Array.from(value).length,
+						nonEmpty: value.length > 0,
+					};
+				});
+				expect(generatedPasswordCheck).toEqual({
+					equal: true,
+					length: 32,
+					nonEmpty: true,
+				});
+
+				await passwordVisibilityButton.click();
+				await expect(passwordVisibilityButton).toHaveAttribute(
+					'aria-pressed',
+					'true'
+				);
+				await expect(exportPasswordInput).toHaveAttribute(
+					'type',
+					'text'
+				);
+				await passwordVisibilityButton.click();
+				await expect(passwordVisibilityButton).toHaveAttribute(
+					'aria-pressed',
+					'false'
+				);
+				await expect(exportPasswordInput).toHaveAttribute(
+					'type',
+					'password'
+				);
+			} finally {
+				await sanitizeSecretInputs(page);
+			}
 
 			// Fill deterministic strong passphrase via fillSecretInput and scan Export desktop + mobile.
 			await fillSecretInput(exportPasswordInput, SYNTHETIC_PASSPHRASE);
@@ -1391,21 +1481,51 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			errors.assertClean();
 			await fileInput.setInputFiles(sealedZipPath);
 			await fillSecretInput(importPasswordInput, WRONG_PASSPHRASE);
+			const wrongPassphraseMessage =
+				'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.';
+			const expectedOrigin = new URL(page.url()).origin;
 			const wrongPassphraseResponsePromise = page.waitForResponse(
-				(response) =>
-					response.url().includes('/wp-admin/admin-ajax.php') &&
-					response.request().method() === 'POST'
+				(response) => {
+					if (
+						response.request().method() !== 'POST' ||
+						response.status() !== 400
+					) {
+						return false;
+					}
+					try {
+						return (
+							new URL(response.url()).origin === expectedOrigin
+						);
+					} catch {
+						return false;
+					}
+				}
 			);
 			await reviewButton.click();
 			const wrongPassphraseResponse =
 				await wrongPassphraseResponsePromise;
 			expect(wrongPassphraseResponse.status()).toBe(400);
 
+			const wrongPassphraseNotice = importSection
+				.locator('[data-ran-booster-ui-notice]')
+				.filter({ hasText: wrongPassphraseMessage })
+				.first();
+			await expect(wrongPassphraseNotice).toBeVisible({
+				timeout: 15_000,
+			});
+			await expect(wrongPassphraseNotice).toHaveAttribute(
+				'data-ran-booster-ui-notice-intent',
+				'error'
+			);
+			await expect(wrongPassphraseNotice).toMatchAriaSnapshot(
+				`- paragraph: ${wrongPassphraseMessage}`
+			);
 			await expect(
-				importSection.getByText(
-					'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.'
-				)
-			).toBeVisible({ timeout: 15_000 });
+				page
+					.locator('[role="alert"], [aria-live="assertive"]')
+					.filter({ hasText: wrongPassphraseMessage })
+					.first()
+			).toContainText(wrongPassphraseMessage);
 			await expect(applyButton).toBeDisabled();
 			// Account strictly for Chromium's single expected console entry from the intentional 400 refusal.
 			expect(errors.pageErrors).toEqual([]);
@@ -1426,22 +1546,67 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			await expect(
 				importSection.getByText('Blueprint reviewed.')
 			).toBeVisible({ timeout: 15_000 });
+			const credentialReviewSection = importSection.getByRole('region', {
+				name: 'Repository credentials',
+			});
 			await expect(
-				importSection.getByRole('heading', {
+				credentialReviewSection.getByRole('heading', {
 					name: 'Repository credentials',
 					level: 5,
 				})
 			).toBeVisible();
 			await expect(
-				importSection.getByRole('radio', {
+				credentialReviewSection.getByRole('radio', {
 					name: /Import this credential/i,
 				})
 			).not.toBeChecked();
+			const savedCredentialRadio = credentialReviewSection.getByRole(
+				'radio',
+				{
+					name: /Use a saved credential/i,
+				}
+			);
+			await expect(savedCredentialRadio).toBeDisabled();
+			await expect(savedCredentialRadio).not.toBeChecked();
 			await expect(
-				importSection.getByRole('radio', {
+				credentialReviewSection.getByText(
+					'No saved credentials are available for this Git provider.'
+				)
+			).toBeVisible();
+			await expect(
+				credentialReviewSection.getByRole('combobox', {
+					name: 'Saved credential',
+				})
+			).toHaveCount(0);
+			await expect(
+				credentialReviewSection.getByRole('radio', {
 					name: /Leave these packages unchanged/i,
 				})
 			).not.toBeChecked();
+
+			// Before any explicit credential decision, the private package remains blocked and
+			// unselectable while credential import count stays zero (independent public packages
+			// remain eligible, so Apply is not assumed globally disabled).
+			const reviewTable = importSection.getByRole('table', {
+				name: 'Packages in this import review',
+			});
+			await expect(reviewTable).toBeVisible();
+			const sealedPrivateRow = reviewTable
+				.getByRole('row')
+				.filter({ hasText: PRIVATE_PLUGIN_NAME })
+				.first();
+			await expect(sealedPrivateRow).toContainText('Blocked');
+			await expect(sealedPrivateRow).toContainText(
+				'Repository access needs a target credential.'
+			);
+			await expect(sealedPrivateRow).toContainText('Cannot apply');
+			await expect(sealedPrivateRow.getByRole('checkbox')).toHaveCount(0);
+			await expect(
+				importSection.getByText('Credentials to import: 0')
+			).toBeVisible();
+			await expect(
+				importSection.getByText('Saved credentials to use: 0')
+			).toBeVisible();
 			expect(readSavedGitHubCredentialProfiles(runtime)).toHaveLength(0);
 
 			// 4c. Upload the package-only Blueprint (zero secrets) and inspect Migration Preview.
@@ -1452,9 +1617,6 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 				importSection.getByText('Blueprint reviewed.')
 			).toBeVisible({ timeout: 15_000 });
 
-			const reviewTable = importSection.getByRole('table', {
-				name: 'Packages in this import review',
-			});
 			await expect(reviewTable).toBeVisible();
 
 			// Fresh plugin -> Ready to install + Install package checked.
@@ -1695,6 +1857,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			});
 			errors.assertClean();
 		} finally {
+			await sanitizeSecretInputs(page);
 			runTeardownSteps(teardownSteps);
 		}
 	});

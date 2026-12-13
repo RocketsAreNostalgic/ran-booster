@@ -518,7 +518,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 			$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 
-			$lookup_store = new class( $default_lookup_credential_id ) extends \RAN\Admin\PublicRepositoryLookupProfileStore {
+			$lookup_store = new class( $default_lookup_credential_id ) extends \RAN\Settings\PublicRepositoryLookupProfileStore {
 				public function __construct( private ?string $profile_id ) {
 				}
 
@@ -574,7 +574,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 				$container->bind( \RAN\Storage\Database::class, $database );
 				$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, new \RAN\Deployment\DeploymentAttemptRepository( $GLOBALS['wpdb'], database_lifecycle: $database ) );
 				$container->bind( \RAN\Storage\PluginRepository::class, $plugins );
-				$container->bind( \RAN\Admin\PublicRepositoryLookupProfileStore::class, $lookup_store );
+				$container->bind( \RAN\Settings\PublicRepositoryLookupProfileStore::class, $lookup_store );
 				$registry = \RAN\Tests\Admin\Support\GitHubSupplierState::apply(
 					new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) ),
 					\RAN\RepositoryProvider\ProviderRegistry::GITHUB_BUNDLED

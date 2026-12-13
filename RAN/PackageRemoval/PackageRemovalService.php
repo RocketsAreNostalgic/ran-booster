@@ -21,6 +21,7 @@ use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -36,7 +37,7 @@ final readonly class PackageRemovalService {
 		private ?DeploymentAttemptRepository $attempts,
 		private WordPressUpdaterLock $updater_lock,
 		private ?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		private ?object $switch_to_releases_checks = null
+		private ?SwitchToReleasesCheckStore $switch_to_releases_checks = null
 	) {
 	}
 
@@ -187,15 +188,7 @@ final readonly class PackageRemovalService {
 	private function clear_observations( string $type, string $identifier, string $token ): void {
 		foreach ( array(
 			'branch_evidence'          => fn () => $this->branch_check_evidence?->clear_identity( $type, $identifier, $token ),
-			'switch_to_releases_check' => function () use ( $type, $identifier, $token ): void {
-				if ( null === $this->switch_to_releases_checks ) {
-					return;
-				}
-				$clear = array( $this->switch_to_releases_checks, 'clear_identity' );
-				if ( is_callable( $clear ) ) {
-					$clear( $type, $identifier, $token );
-				}
-			},
+			'switch_to_releases_check' => fn () => $this->switch_to_releases_checks?->clear_identity( $type, $identifier, $token ),
 			'native_cache'             => fn () => $this->wordpress->invalidate_native_target( $type, $identifier ),
 		) as $step => $cleanup ) {
 			try {

@@ -8,7 +8,8 @@ require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.ph
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\CredentialAuthority;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Secrets\CredentialAuthority;
 
 /**
  * @phpstan-import-type PackageProviderSettings from \RAN\Admin\ProviderSettingsPresenter
@@ -33,17 +34,17 @@ final class CredentialAuthorityTest extends TestCase {
 		$settings = $this->settings();
 
 		// Strict sameness compares every key, value, type and order.
-		self::assertSame( $settings, CredentialAuthority::package_choices( $settings, 'gh', 'credential_1' ) );
-		self::assertSame( $settings, CredentialAuthority::package_choices( $settings ) );
+		self::assertSame( $settings, ProviderSettingsPresenter::package_choices( $settings, 'gh', 'credential_1' ) );
+		self::assertSame( $settings, ProviderSettingsPresenter::package_choices( $settings ) );
 	}
 
 	public function test_a_package_only_user_keeps_only_the_exact_own_credential_on_its_stored_provider(): void {
 		$this->capabilities( true, false );
 		$settings = $this->settings();
 
-		$create = CredentialAuthority::package_choices( $settings );
-		$edit   = CredentialAuthority::package_choices( $settings, 'gh', 'credential_2' );
-		$gap    = CredentialAuthority::package_choices( $settings, 'gh', 'credential_2 ' );
+		$create = ProviderSettingsPresenter::package_choices( $settings );
+		$edit   = ProviderSettingsPresenter::package_choices( $settings, 'gh', 'credential_2' );
+		$gap    = ProviderSettingsPresenter::package_choices( $settings, 'gh', 'credential_2 ' );
 
 		foreach ( array( $create, $edit, $gap ) as $choices ) {
 			self::assertSame( array( 'default_provider', 'providers', 'restore_args' ), array_keys( $choices ) );

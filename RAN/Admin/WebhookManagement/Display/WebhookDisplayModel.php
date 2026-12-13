@@ -14,7 +14,7 @@ use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\PackageMutationGuard;
 
 /**

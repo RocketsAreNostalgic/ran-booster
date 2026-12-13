@@ -772,7 +772,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		);
 
 		// Case 1: Reopening the signed save-and-check URL after a newer passing branch check suppresses the stale warning notice.
-		$stored_evidence = $this->createStub( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+		$stored_evidence = $this->createStub( \RAN\Deployment\RepositoryBranchCheckEvidenceStore::class );
 		$stored_evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
 		$stored_evidence->method( 'find' )->willReturn(
 			array(
@@ -807,7 +807,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		self::assertFalse( $data['package_source']['advanced_open'] );
 
 		// Case 2: Reopening the signed save-and-check URL after a newer passing update attempt also suppresses the stale warning notice.
-		$failed_evidence = $this->createStub( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+		$failed_evidence = $this->createStub( \RAN\Deployment\RepositoryBranchCheckEvidenceStore::class );
 		$failed_evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
 		$failed_evidence->method( 'current_generation' )->willReturn( 0 );
 		$failed_evidence->method( 'find' )->willReturn(

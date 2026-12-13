@@ -150,7 +150,7 @@ final class ContainerTest extends RANBoosterTestCase {
 		$providers          = new \RAN\RepositoryProvider\ProviderRegistry();
 		$secrets            = new \RAN\Secrets\SecretsFile( path: '' );
 		$credential_usage   = new \RAN\Storage\CredentialUsageReader( null, 'wp_ran_booster_packages', $database );
-		$public_profiles    = new \RAN\Admin\PublicRepositoryLookupProfileStore();
+		$public_profiles    = new \RAN\Settings\PublicRepositoryLookupProfileStore();
 		$expiry_obs         = new \RAN\Admin\CredentialExpiryObservationStore();
 		$updater_lock       = new \RAN\WordPress\WordPressUpdaterLock();
 		$attempts           = new \RAN\Deployment\DeploymentAttemptRepository( new \stdClass(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $database );
@@ -185,7 +185,7 @@ final class ContainerTest extends RANBoosterTestCase {
 			new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets, $attempts, database: $database ),
 			$providers
 		);
-		$request_resolver   = new \RAN\Admin\PackageRepositoryRequestResolver( $providers );
+		$request_resolver   = new \RAN\PackageRepositoryRequestResolver( $providers );
 		$bulk_actions       = new \RAN\Admin\BulkPackageActionService( $plugins, $themes, $providers, $secrets, $coordinator, $updater_lock );
 		$webhook_authority  = new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
 		$debug_capture      = new \RAN\Logging\TemporaryDebugCapture( null );
@@ -199,7 +199,7 @@ final class ContainerTest extends RANBoosterTestCase {
 		$container->bind( \RAN\RepositoryProvider\ProviderRegistry::class, $providers );
 		$container->bind( \RAN\Secrets\SecretsFile::class, $secrets );
 		$container->bind( \RAN\Storage\CredentialUsageReader::class, $credential_usage );
-		$container->bind( \RAN\Admin\PublicRepositoryLookupProfileStore::class, $public_profiles );
+		$container->bind( \RAN\Settings\PublicRepositoryLookupProfileStore::class, $public_profiles );
 		$container->bind( \RAN\Admin\CredentialExpiryObservationStore::class, $expiry_obs );
 		$container->bind( \RAN\WordPress\WordPressUpdaterLock::class, $updater_lock );
 		$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, $attempts );
@@ -211,7 +211,7 @@ final class ContainerTest extends RANBoosterTestCase {
 		$container->bind( \RAN\PackageOperationService::class, $package_operations );
 		$container->bind( \RAN\Admin\ProviderSettingsPresenter::class, $provider_settings );
 		$container->bind( \RAN\Troubleshooting\TroubleshootingService::class, $troubleshooting );
-		$container->bind( \RAN\Admin\PackageRepositoryRequestResolver::class, $request_resolver );
+		$container->bind( \RAN\PackageRepositoryRequestResolver::class, $request_resolver );
 		$container->bind( \RAN\Admin\BulkPackageActionService::class, $bulk_actions );
 		$container->bind( \RAN\Admin\ManagedPackageWebhookAuthorityResolver::class, $webhook_authority );
 		$container->bind( \RAN\Logging\TemporaryDebugCapture::class, $debug_capture );
@@ -249,14 +249,14 @@ final class ContainerTest extends RANBoosterTestCase {
 			\RAN\Admin\PackageAdminController::class,
 			static fn ( CoreContainer $c ): \RAN\Admin\PackageAdminController => new \RAN\Admin\PackageAdminController(
 				$c->make( \RAN\PackageOperationService::class ),
-				$c->make( \RAN\Admin\PackageRepositoryRequestResolver::class ),
+				$c->make( \RAN\PackageRepositoryRequestResolver::class ),
 				$c->make( \RAN\Storage\PluginRepository::class ),
 				$c->make( \RAN\Storage\ThemeRepository::class ),
 				$c->make( \RAN\RepositoryProvider\ProviderRegistry::class ),
 				$c->make( \RAN\Admin\DeploymentAdminPresenter::class ),
 				$c->make( \RAN\Admin\BulkPackageActionService::class ),
 				$c->make( \RAN\PackageRemoval\PackageRemovalService::class ),
-				$c->make( \RAN\Admin\PublicRepositoryLookupProfileStore::class )
+				$c->make( \RAN\Settings\PublicRepositoryLookupProfileStore::class )
 			),
 			shared: true
 		);

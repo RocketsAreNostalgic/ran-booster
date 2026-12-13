@@ -434,7 +434,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 					$providers,
 					$secrets,
 					new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
-					new \RAN\Admin\PackageAdminController( repositories: new \RAN\Admin\PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers ),
+					new \RAN\Admin\PackageAdminController( repositories: new \RAN\PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers ),
 					$this->createStub( \RAN\WordPress\WordPressUpdaterLock::class )
 				)
 			);

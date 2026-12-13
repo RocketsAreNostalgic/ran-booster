@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Support;
 
-use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 
 final class InMemoryPublicRepositoryLookupProfileStore extends PublicRepositoryLookupProfileStore {
 

@@ -17,12 +17,12 @@ use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
-use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\WordPress\SwitchToReleasesCheckStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
@@ -206,9 +206,9 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			'purpose'          => 'branch.check',
 			'provenance'       => 'core',
 		);
-		$evidence = $this->createMock( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+		$evidence = $this->createMock( \RAN\Deployment\RepositoryBranchCheckEvidenceStore::class );
 		$evidence->expects( self::once() )->method( 'activity_context' )->with( 'plugin', $package, 'branch.check' )->willReturn( $context );
-		$container->bind( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class, $evidence );
+		$container->bind( \RAN\Deployment\RepositoryBranchCheckEvidenceStore::class, $evidence );
 		self::assertSame( $context, $capture( new \RAN\Activity\ActivityRequest( 'gh.inspect', $repository, 'plugin', 'example/example.php' ) ) );
 		self::assertNull( $capture( new \RAN\Activity\ActivityRequest( 'gh.inspect', new \RAN\RepositoryProvider\RepositoryReference( 'owner/other', '124', false, null ), 'plugin', 'example/example.php' ) ) );
 	}

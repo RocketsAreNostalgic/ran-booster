@@ -334,7 +334,7 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		?array $expected_context = null
 	): void {
 		$this->calls[]           = array( 'save_switch_check', $type, $identifier, $expected_source_revision, $expected_context );
-		$normalized              = \RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore::normalize_record( $record );
+		$normalized              = \RAN\WordPress\SwitchToReleasesCheckStore::normalize_record( $record );
 		$this->kept_switch_check = $normalized;
 	}
 

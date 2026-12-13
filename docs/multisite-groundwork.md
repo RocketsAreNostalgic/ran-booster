@@ -55,7 +55,7 @@ The relevant implementations are [bootstrap package naming](../ran-booster.php),
 [GitHub supply](../RAN/RepositoryProvider/ProviderRegistry.php),
 [key storage](../RAN/Secrets/SiteKeyStore.php),
 [secrets custody](../RAN/Secrets/SecretsFile.php),
-[webhook verification state](../RAN/Admin/WebhookManagement/WebhookStateStore.php),
+[webhook verification state](../RAN/Webhook/WebhookStateStore.php),
 [webhook operation coordination](../RAN/Admin/WebhookManagement/Operation/WebhookOperationCoordinator.php),
 [worker wakeup](../RAN/Deployment/WordPressWorkerWakeup.php),
 [notice preferences](../RAN/Admin/NoticePreference.php), and

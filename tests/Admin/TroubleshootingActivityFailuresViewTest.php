@@ -45,7 +45,7 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		self::assertSame( 'The saved branch could not be found. Check the branch name on the provider.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', 'ref_not_found' ) );
 		self::assertSame( 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
 		self::assertStringContainsString( 'Review the package settings', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'unable_to_check' ) );
-		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'provider_unavailable' ), \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ) );
+		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'provider_unavailable' ), \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ) );
 	}
 
 	public function test_blueprint_export_counts_show_in_the_details_even_when_zero_and_only_inside_their_bounds(): void {

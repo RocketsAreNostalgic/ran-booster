@@ -6,7 +6,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 

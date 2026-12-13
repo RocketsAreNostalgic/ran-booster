@@ -641,7 +641,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 	public function test_sidebar_derives_verification_from_last_verified_at_not_historical_verified_push_at(): void {
 		$stored   = array();
 		$exists   = false;
-		$store    = new \RAN\Admin\WebhookManagement\WebhookStateStore(
+		$store    = new \RAN\Webhook\WebhookStateStore(
 			static function ( string $option, mixed $expected, mixed $replacement, bool $already_exists ) use ( &$stored, &$exists ): bool {
 				unset( $option, $expected, $already_exists );
 				$stored = is_array( $replacement ) ? $replacement : array();
@@ -658,8 +658,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		$secret_1 = 'wh_' . str_repeat( 'a', 24 );
 		$secret_2 = 'wh_' . str_repeat( 'b', 24 );
 		// Initial verified delivery followed by upsert that clears last_verified_at.
-		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-08-20T01:02:03Z', $secret_1 ) );
-		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '101', $secret_2, 1 ) );
+		self::assertSame( \RAN\Webhook\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-08-20T01:02:03Z', $secret_1 ) );
+		self::assertSame( \RAN\Webhook\WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '101', $secret_2, 1 ) );
 		$record = $store->find( 'gh', '101' );
 		self::assertIsArray( $record );
 		self::assertNull( $record['last_verified_at'] );
@@ -698,7 +698,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', $after_upsert_html );
 
 		// Subsequent Validate ping records a newer last_verified_at; sidebar advances to it.
-		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-09-01T09:10:11Z', $secret_2 ) );
+		self::assertSame( \RAN\Webhook\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-09-01T09:10:11Z', $secret_2 ) );
 		$reverified_record = $store->find( 'gh', '101' );
 		self::assertIsArray( $reverified_record );
 		$row_after_ping            = $base_row;

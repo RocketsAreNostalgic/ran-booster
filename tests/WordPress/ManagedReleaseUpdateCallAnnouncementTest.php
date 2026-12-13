@@ -61,7 +61,7 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 	}
 
 	private function latest_check_row( \RAN\Activity\ActivityStore $activity, Package $package ): string {
-		$context = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( 'plugin', $package, 'release.check' );
+		$context = ( new \RAN\Deployment\RepositoryBranchCheckEvidenceStore() )->activity_context( 'plugin', $package, 'release.check' );
 		self::assertNotNull( $context['adoption_token'] );
 		$latest = $activity->summary( 'plugin', $context['subject_identity'], $context['adoption_token'], $context['context'], 'release.check' )['latest'];
 

@@ -12,7 +12,7 @@ namespace RAN\Tests\AddOn\ProspectiveRelease;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;

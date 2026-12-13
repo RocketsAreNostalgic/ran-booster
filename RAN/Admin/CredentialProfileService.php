@@ -10,10 +10,11 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Activity\{ActivityRequest, ActivityStore};
-use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialValidationResult, CredentialValidator, ProviderCode, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability};
-use RAN\Secrets\SecretsFile;
+use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 
@@ -34,7 +35,7 @@ final readonly class CredentialProfileService {
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles,
 		private CredentialExpiryObservationStore $expiry_observations,
 		private RepositoryBranchCheckEvidenceStore $branch_check_evidence,
-		private CredentialStorageBootstrapper $storage_bootstrapper,
+		private ?SecretsStorageProvisioner $secrets_storage = null,
 		private ?ActivityStore $activity = null
 	) {}
 
@@ -91,7 +92,7 @@ final readonly class CredentialProfileService {
 		mixed $raw_expires_on = null,
 		bool $self_destruct = false
 	): array {
-		$admin         = $this->provider_admin( $provider );
+		$admin         = self::require_provider_admin( $this->providers, $provider );
 		$kind_metadata = $admin->get_credential_kind( $kind );
 		if ( null === $kind_metadata ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
@@ -197,7 +198,8 @@ final readonly class CredentialProfileService {
 				if ( $access_changed && null !== $id ) {
 					$this->branch_check_evidence->bump_profile_generation( $provider->value, $id );
 				}
-				$saved           = $this->storage_bootstrapper->save_with_bootstrap(
+				$saved           = SecretsStorageProvisioner::save_with_auto_provision(
+					$this->secrets,
 					fn (): string => $this->secrets->save_credential(
 						$provider,
 						$id,
@@ -211,7 +213,9 @@ final readonly class CredentialProfileService {
 						$secret,
 						true,
 						$require_secret
-					)
+					),
+					$this->secrets_storage,
+					on_failure: CredentialRequestException::storage_setup_failed( ... )
 				);
 				$saved_id        = $saved['id'];
 				$storage_created = $saved['storage_created'];
@@ -769,9 +773,15 @@ final readonly class CredentialProfileService {
 		}
 	}
 
-	private function provider_admin( ProviderCode $provider ): ProviderAdminMetadata {
+	/**
+	 * Resolve a supported provider's admin metadata or throw an administrator-facing validation error.
+	 *
+	 * @internal Shared between credential and webhook profile services.
+	 * @throws CredentialRequestException When the provider is unknown or exposes no admin settings metadata.
+	 */
+	public static function require_provider_admin( ProviderRegistry $providers, ProviderCode $provider ): ProviderAdminMetadata {
 		try {
-			$admin = $this->providers->get( $provider )->get_metadata()->admin;
+			$admin = $providers->get( $provider )->get_metadata()->admin;
 		} catch ( \Throwable ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Choose a supported Git provider.', 'ran-booster' ) );

@@ -15,7 +15,7 @@ use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Deployment\DeploymentPolicy;

@@ -23,7 +23,7 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Storage\Database;

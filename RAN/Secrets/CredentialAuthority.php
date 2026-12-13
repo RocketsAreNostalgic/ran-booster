@@ -14,7 +14,7 @@ namespace RAN\Secrets;
  *
  * @internal Core credential authority policy.
  */
-class CredentialAuthority {
+final class CredentialAuthority {
 
 	/** Whether the current user may use a saved credential: both capabilities, as for secure storage. */
 	public static function held(): bool {

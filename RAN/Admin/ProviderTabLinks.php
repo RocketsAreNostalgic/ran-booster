@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Secrets\CredentialAuthority;
 use Closure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\RepositoryProvider\InvalidProviderCode;

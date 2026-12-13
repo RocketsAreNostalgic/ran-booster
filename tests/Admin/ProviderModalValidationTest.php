@@ -1746,10 +1746,10 @@ final class ProviderModalValidationTest extends TestCase {
 			new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
 			new \RAN\WordPress\WordPressUpdaterLock(),
 			new \RAN\Storage\CredentialUsageReader(),
-			new \RAN\Admin\PublicRepositoryLookupProfileStore(),
+			new \RAN\Settings\PublicRepositoryLookupProfileStore(),
 			new \RAN\Admin\CredentialExpiryObservationStore(),
 			null,
-			new \RAN\Admin\RepositoryBranchCheckEvidenceStore()
+			new \RAN\Deployment\RepositoryBranchCheckEvidenceStore()
 		);
 		$previous_method           = $_SERVER['REQUEST_METHOD'] ?? null;
 		$_SERVER['REQUEST_METHOD'] = 'POST';

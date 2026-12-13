@@ -73,7 +73,7 @@ if ( $has_credential_error && $credential_error_editable && '' !== $credential_e
 			$replace_args['return_page'] = rawurlencode( $package_view->get_create_page_slug() );
 		}
 		$current_repo = isset( $repository_value ) && is_string( $repository_value ) ? trim( $repository_value ) : '';
-		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
+		if ( '' !== $current_repo && \RAN\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$replace_args['return_repository'] = rawurlencode( $current_repo );
 		}
 		if ( isset( $recovery_identifier ) && is_string( $recovery_identifier ) && '' !== $recovery_identifier ) {

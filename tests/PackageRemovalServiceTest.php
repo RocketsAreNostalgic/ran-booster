@@ -14,7 +14,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
@@ -29,6 +29,7 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
 
@@ -806,6 +807,58 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertSame( 'Extension a été désactivée dans Booster, mais WordPress n’a pas pu la supprimer.', $dashboard->messages[0]['message'] );
 	}
 
+	public function test_unlink_clears_switch_to_releases_check_for_departed_identity_and_ignores_cleanup_failure(): void {
+		$fixture      = $this->fixture();
+		$switch_store = new RemovalSwitchToReleasesCheckStore();
+		$service      = new PackageRemovalService(
+			$fixture->plugins,
+			$fixture->themes,
+			$fixture->gateway,
+			$this->attempts(),
+			new RemovalUpdaterLock(),
+			null,
+			$switch_store
+		);
+
+		$result = $service->execute(
+			PackageOperation::from_input( 'unlink-plugin', $this->input() )
+		);
+
+		self::assertSame( 'unlinked', $result->status );
+		self::assertTrue( $fixture->plugins->unlinked );
+		self::assertSame(
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+					'token'      => 'gh:R_example:11111111-1111-4111-8111-111111111111',
+				),
+			),
+			$switch_store->cleared
+		);
+
+		// A throwing SwitchToReleasesCheckStore cleanup must never block recovery/unlink.
+		$failing_fixture             = $this->fixture();
+		$failing_switch_store        = new RemovalSwitchToReleasesCheckStore();
+		$failing_switch_store->fails = true;
+		$failing_service             = new PackageRemovalService(
+			$failing_fixture->plugins,
+			$failing_fixture->themes,
+			$failing_fixture->gateway,
+			$this->attempts(),
+			new RemovalUpdaterLock(),
+			null,
+			$failing_switch_store
+		);
+
+		$failing_result = $failing_service->execute(
+			PackageOperation::from_input( 'unlink-plugin', $this->input() )
+		);
+
+		self::assertSame( 'unlinked', $failing_result->status );
+		self::assertTrue( $failing_fixture->plugins->unlinked );
+	}
+
 	/**
 	 * @param array<string, string> $overrides
 	 * @return array<string, string>
@@ -1071,6 +1124,25 @@ final class RemovalBranchCheckEvidenceStore extends RepositoryBranchCheckEvidenc
 		}
 		$this->records = $records;
 		return true;
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
+final class RemovalSwitchToReleasesCheckStore extends SwitchToReleasesCheckStore {
+	/** @var list<array{type: string, identifier: string, token: string}> */
+	public array $cleared = array();
+	public bool $fails    = false;
+
+	public function clear_identity( string $type, string $identifier, string $token ): void {
+		if ( $this->fails ) {
+			throw new \RuntimeException( 'Fixture switch-to-releases check clear failed.' );
+		}
+
+		$this->cleared[] = array(
+			'type'       => $type,
+			'identifier' => $identifier,
+			'token'      => $token,
+		);
 	}
 }
 

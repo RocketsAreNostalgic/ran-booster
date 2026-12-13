@@ -8,7 +8,7 @@ require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;

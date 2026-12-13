@@ -12,7 +12,8 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\{CredentialProfileService, CredentialRequestException, CredentialStorageBootstrapper, ManagedPackageWebhookAuthorityResolver, RepositoryBranchCheckEvidenceStore, WebhookProfileService};
+use RAN\Admin\{CredentialProfileService, CredentialRequestException, ManagedPackageWebhookAuthorityResolver, WebhookProfileService};
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PublicRepositoryBrowseMetadata, RepositoryBrowser, RepositoryBrowseRequest, RepositoryBrowseResult, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
 use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, WebhookScopeMetadata};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
@@ -28,8 +29,11 @@ final class ProviderProfileServicesTest extends TestCase {
 		$provisioner->expects( self::never() )->method( 'provision' );
 		$secrets->expects( self::never() )->method( 'bind_provisioned_path' );
 
-		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
-		$result       = $bootstrapper->save_with_bootstrap( static fn (): string => 'cred_123' );
+		$result = SecretsStorageProvisioner::save_with_auto_provision(
+			$secrets,
+			static fn (): string => 'cred_123',
+			$provisioner
+		);
 
 		self::assertSame(
 			array(
@@ -53,9 +57,9 @@ final class ProviderProfileServicesTest extends TestCase {
 			->method( 'bind_provisioned_path' )
 			->with( '/private/ran-secrets.php' );
 
-		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
-		$attempts     = 0;
-		$result       = $bootstrapper->save_with_bootstrap(
+		$attempts = 0;
+		$result   = SecretsStorageProvisioner::save_with_auto_provision(
+			$secrets,
 			static function () use ( &$attempts ): string {
 				++$attempts;
 				if ( 1 === $attempts ) {
@@ -63,7 +67,8 @@ final class ProviderProfileServicesTest extends TestCase {
 				}
 
 				return 'cred_bootstrapped';
-			}
+			},
+			$provisioner
 		);
 
 		self::assertSame( 2, $attempts );
@@ -81,13 +86,13 @@ final class ProviderProfileServicesTest extends TestCase {
 		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
 		$provisioner->expects( self::never() )->method( 'status' );
 
-		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
-
 		$this->expectException( SecretsStorageUnavailable::class );
-		$bootstrapper->save_with_bootstrap(
+		SecretsStorageProvisioner::save_with_auto_provision(
+			$secrets,
 			static function (): string {
 				throw new SecretsStorageUnavailable( 'Auth failed.', SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED );
-			}
+			},
+			$provisioner
 		);
 	}
 
@@ -99,14 +104,15 @@ final class ProviderProfileServicesTest extends TestCase {
 			->willReturn( SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'Not writable.' ) );
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
-
 		$this->expectException( CredentialRequestException::class );
 		$this->expectExceptionMessage( 'Nothing was saved. wp-config.php is not writable' );
-		$bootstrapper->save_with_bootstrap(
+		SecretsStorageProvisioner::save_with_auto_provision(
+			$secrets,
 			static function (): string {
 				throw new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
-			}
+			},
+			$provisioner,
+			on_failure: CredentialRequestException::storage_setup_failed( ... )
 		);
 	}
 
@@ -150,8 +156,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			new ManagedPackageWebhookAuthorityResolver(
 				$this->createStub( PluginRepository::class ),
 				$this->createStub( ThemeRepository::class )
-			),
-			new CredentialStorageBootstrapper( $secrets )
+			)
 		);
 
 		$saved = $service->save( $provider, null, 'Owner hook', 'owner', 'acme', str_repeat( 's', 32 ) );
@@ -194,8 +199,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			new CredentialUsageReader(),
 			$lookup_store,
 			new InMemoryCredentialExpiryObservationStore(),
-			$evidence,
-			new CredentialStorageBootstrapper( $secrets )
+			$evidence
 		);
 
 		self::assertSame( 'Default public repository lookup profile saved.', $service->save_public_lookup_profile( $provider, 'cred_active' ) );
@@ -357,8 +361,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			new CredentialUsageReader(),
 			new InMemoryPublicRepositoryLookupProfileStore(),
 			new InMemoryCredentialExpiryObservationStore(),
-			$this->createStub( RepositoryBranchCheckEvidenceStore::class ),
-			new CredentialStorageBootstrapper( $secrets )
+			$this->createStub( RepositoryBranchCheckEvidenceStore::class )
 		);
 	}
 

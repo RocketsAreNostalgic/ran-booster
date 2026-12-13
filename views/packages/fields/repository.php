@@ -104,7 +104,7 @@ if ( ! $repository_read_only && isset( $selected_provider_option ) && is_array( 
 			'return_page'    => rawurlencode( $package_view->get_create_page_slug() ),
 		);
 		$current_repo     = trim( $repository_value );
-		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
+		if ( '' !== $current_repo && \RAN\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$add_args['return_repository'] = rawurlencode( $current_repo );
 		}
 		$return_connect = isset( $selected_connect ) && is_string( $selected_connect ) ? $selected_connect : '';

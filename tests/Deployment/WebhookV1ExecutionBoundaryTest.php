@@ -121,7 +121,7 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 			new SignedWebhookVerifier( new WebhookV1BoundarySecretsFile( $this->operations ) )
 		);
 		// Constructing the store reads nothing; the receiver writes only after a verified delivery.
-		$container->bind( \RAN\Admin\WebhookManagement\WebhookStateStore::class, new \RAN\Admin\WebhookManagement\WebhookStateStore() );
+		$container->bind( \RAN\Webhook\WebhookStateStore::class, new \RAN\Webhook\WebhookStateStore() );
 
 		return new Booster( $container );
 	}

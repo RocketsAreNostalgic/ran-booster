@@ -9,9 +9,10 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
+use RAN\Webhook\WebhookStateStore;
 use Closure;
 use RAN\Admin\AdminRoutes;
-use RAN\Admin\CredentialAuthority;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\PackageSource;

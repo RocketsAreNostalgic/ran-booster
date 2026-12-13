@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
@@ -596,9 +597,9 @@ final class ReleaseManagementDisplay {
 		if ( $has_kept ) {
 			$gates        = $kept_switch_check['gates'];
 			$is_ready     = $kept_switch_check['is_ready'];
-			$summary_text = SwitchToReleasesCheckStore::format_closed_summary( $kept_switch_check );
+			$summary_text = self::format_closed_summary( $kept_switch_check );
 			$checked_html = $this->checked_time_html( $kept_switch_check['checked_at'] );
-			$release_line = SwitchToReleasesCheckStore::format_release_line( $kept_switch_check );
+			$release_line = self::format_release_line( $kept_switch_check );
 		} else {
 			$initial      = PackageStatusProjection::release_readiness(
 				'switch_panel',
@@ -808,6 +809,40 @@ final class ReleaseManagementDisplay {
 			</details>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Format the closed Switch to releases disclosure heading summary using WordPress's site date format.
+	 *
+	 * @param StoredSwitchCheckRecord $record
+	 */
+	public static function format_closed_summary( array $record ): string {
+		$timestamp   = $record['checked_at'];
+		$date_format = get_option( 'date_format', 'M j, Y' );
+		$format      = is_string( $date_format ) && '' !== trim( $date_format ) ? $date_format : 'M j, Y';
+		$date_text   = (string) wp_date( $format, $timestamp );
+
+		return sprintf(
+			/* translators: 1: number of passing release readiness gates, 2: total number of gates (8), 3: site-formatted check date. */
+			__( '%1$d of %2$d ready · checked %3$s', 'ran-booster' ),
+			$record['passed_count'],
+			$record['total_count'],
+			$date_text
+		);
+	}
+
+	/**
+	 * Format the checked release tag or version label for a Switch to releases check record.
+	 *
+	 * @param StoredSwitchCheckRecord $record
+	 */
+	public static function format_release_line( array $record ): string {
+		$release_ref = '' !== $record['release_tag'] ? $record['release_tag'] : $record['release_version'];
+
+		return '' !== $release_ref
+			/* translators: %s: release tag or version checked, for example v1.2.0. */
+			? sprintf( __( 'Checked release %s', 'ran-booster' ), $release_ref )
+			: '';
 	}
 
 	private function checked_time_html( ?int $timestamp ): string {

@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 
 final class DashboardBranchCheckEvidenceStore extends RepositoryBranchCheckEvidenceStore {
 	public \RAN\Tests\Support\BranchActivityConnection $database;

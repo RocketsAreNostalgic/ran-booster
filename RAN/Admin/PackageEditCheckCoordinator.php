@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use InvalidArgumentException;
 use LogicException;
 use RAN\Activity\ActivityStore;

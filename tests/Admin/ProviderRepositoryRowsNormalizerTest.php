@@ -16,7 +16,7 @@ use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;

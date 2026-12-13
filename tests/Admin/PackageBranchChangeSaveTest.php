@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Dashboard;

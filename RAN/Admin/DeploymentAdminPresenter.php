@@ -11,7 +11,7 @@ namespace RAN\Admin;
 
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\AdminNotice;
-use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
+use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
@@ -59,7 +59,7 @@ final class DeploymentAdminPresenter {
 			return false;
 		}
 
-		return null !== DeploymentOutcomeMessage::rate_limit_facts(
+		return null !== DeploymentOutcome::rate_limit_facts(
 			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
 			$this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] )
 		);
@@ -366,7 +366,7 @@ final class DeploymentAdminPresenter {
 			'item'             => array(
 				'id'                  => $attempt_id,
 				'correlation_id'      => $reference,
-				'state'               => DeploymentOutcomeMessage::display_state( $state, $outcome ),
+				'state'               => DeploymentOutcome::display_state( $state, $outcome ),
 				'source'              => $source,
 				'delivery_id'         => null,
 				'package_type'        => (string) ( $record['subject_type'] ?? '' ),
@@ -464,7 +464,7 @@ final class DeploymentAdminPresenter {
 				$mutation    = is_array( $facts ) && is_string( $facts['deployment_mutation_started_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_mutation_started_at'] ) ? $facts['deployment_mutation_started_at'] : null;
 				$finished    = is_array( $facts ) && is_string( $facts['deployment_finished_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_finished_at'] ) ? $facts['deployment_finished_at'] : ( $record['completed_at'] ?? null );
 				$outcome     = is_array( $facts ) && is_string( $facts['deployment_outcome'] ?? null ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $facts['deployment_outcome'] ) ? $facts['deployment_outcome'] : ( $record['reason'] ?? null );
-				$state       = DeploymentOutcomeMessage::display_state( (string) $state, is_string( $outcome ) ? $outcome : null );
+				$state       = DeploymentOutcome::display_state( (string) $state, is_string( $outcome ) ? $outcome : null );
 				$resolved_at = is_array( $facts ) && is_string( $facts['deployment_resolved_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_resolved_at'] ) ? $facts['deployment_resolved_at'] : null;
 				$resolved_by = is_array( $facts ) && is_int( $facts['deployment_resolved_by'] ?? null ) && $facts['deployment_resolved_by'] > 0 ? $facts['deployment_resolved_by'] : null;
 				$rows[]      = array_merge(

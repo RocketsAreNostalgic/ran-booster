@@ -29,7 +29,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$manual_credential_authority = \RAN\Admin\CredentialAuthority::held();
+$manual_credential_authority = \RAN\Secrets\CredentialAuthority::held();
 $manual_provider_code        = $manual_setup['provider_code'];
 $manual_provider_label       = $manual_setup['provider_label'];
 $manual_repository           = $manual_setup['repository'];

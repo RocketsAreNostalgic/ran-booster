@@ -9,11 +9,12 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
+use RAN\Webhook\WebhookStateStore;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
-use RAN\Admin\CredentialAuthority;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;

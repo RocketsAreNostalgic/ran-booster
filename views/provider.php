@@ -89,7 +89,7 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
-$credential_authority_held      = \RAN\Admin\CredentialAuthority::held();
+$credential_authority_held      = \RAN\Secrets\CredentialAuthority::held();
 $credential_replacement_options = isset( $delete_replacement_credentials ) && is_array( $delete_replacement_credentials )
 	? $delete_replacement_credentials
 	: array();

@@ -12,7 +12,7 @@ require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 	use PHPUnit\Framework\Attributes\DataProvider;
 	use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 	use PHPUnit\Framework\TestCase;
-	use RAN\Admin\PackageRepositoryRequestResolver;
+	use RAN\PackageRepositoryRequestResolver;
 	use RAN\Admin\ProviderSettingsPresenter;
 	use RAN\RepositoryProvider\ArchiveRequest;
 	use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;

@@ -16,6 +16,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\AdoptionIdentity;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\PackageSource;
@@ -156,7 +157,7 @@ final readonly class OnboardingPresenter {
 				foreach ( $history['records'] as $record ) {
 					$operation       = is_string( $record['operation'] ?? null ) ? $record['operation'] : '';
 					$reason          = is_string( $record['reason'] ?? null ) ? $record['reason'] : null;
-					$status          = DeploymentOutcomeMessage::display_state( (string) ( $record['status'] ?? '' ), $reason );
+					$status          = DeploymentOutcome::display_state( (string) ( $record['status'] ?? '' ), $reason );
 					$sort_at         = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
 					$formatted_time  = self::format_site_datetime( $sort_at );
 					$package_context = self::activity_package_context( $record, $package_lookup );

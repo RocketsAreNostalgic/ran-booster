@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\PackageConnectionEligibility;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Secrets\CredentialAuthority;
 use InvalidArgumentException;
 use RAN\Internal\AnonymousLookupCooldown;
 use RAN\Logging\BoosterLogger;

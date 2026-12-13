@@ -11,10 +11,12 @@ namespace RAN\Admin;
 
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
 use RAN\Dashboard;
-use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
+use RAN\PackageConnectionEligibility;
 use RAN\RepositoryProvider\{InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry};
-use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
+use RAN\Secrets\{CredentialAuthority, SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 
@@ -28,7 +30,6 @@ class ProviderProfileAdminController {
 	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
 	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
-	public const DEFAULT_PUBLIC_REPLACEMENT    = CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT;
 	public const MANUAL_WEBHOOK_ERROR_REGION   = 'ran-booster-manual-webhook-profile-error';
 	private const string PROFILE_ID_PATTERN    = '/\A[A-Za-z0-9_-]{3,64}\z/D';
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
@@ -71,24 +72,15 @@ class ProviderProfileAdminController {
 	}
 
 	/**
-	 * Validate a non-empty HTTP(S) credential field URL without percent-stripping sanitize_text_field().
-	 *
-	 * @internal Shared between controller validation, native error drafts, and profile projections.
-	 */
-	public static function is_valid_credential_url( string $value ): bool {
-		return CredentialProfileService::is_valid_credential_url( $value );
-	}
-
-	/**
 	 * Sanitize a submitted credential URL for native error-draft echo without stripping percent-escapes,
-	 * preserving only URLs accepted by is_valid_credential_url().
+	 * preserving only URLs accepted by CredentialProfileService::is_valid_credential_url().
 	 *
 	 * @internal
 	 */
 	public static function sanitize_draft_url_field( string $value ): string {
 		$trimmed = trim( $value, ' ' );
 
-		return self::is_valid_credential_url( $trimmed ) ? $trimmed : '';
+		return CredentialProfileService::is_valid_credential_url( $trimmed ) ? $trimmed : '';
 	}
 
 	/** @return array{kind: string, id: string}|null */
@@ -134,7 +126,6 @@ class ProviderProfileAdminController {
 		?SecretsStorageProvisioner $secrets_storage = null
 	) {
 		$this->expiry_observations->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
-		$storage_bootstrapper      = new CredentialStorageBootstrapper( $this->secrets, $secrets_storage );
 		$this->credential_profiles = new CredentialProfileService(
 			$this->providers,
 			$this->secrets,
@@ -143,10 +134,10 @@ class ProviderProfileAdminController {
 			$public_lookup_profiles,
 			$this->expiry_observations,
 			$branch_check_evidence ?? new RepositoryBranchCheckEvidenceStore(),
-			$storage_bootstrapper,
+			$secrets_storage,
 			$activity
 		);
-		$this->webhook_profiles    = new WebhookProfileService( $this->providers, $this->secrets, $webhook_authorities, $storage_bootstrapper );
+		$this->webhook_profiles    = new WebhookProfileService( $this->providers, $this->secrets, $webhook_authorities, $secrets_storage );
 	}
 
 	/**
@@ -541,7 +532,7 @@ class ProviderProfileAdminController {
 		if ( '' === $value ) {
 			return null;
 		}
-		if ( ( $allow_default && self::DEFAULT_PUBLIC_REPLACEMENT === $value ) || 1 === preg_match( self::PROFILE_ID_PATTERN, $value ) ) {
+		if ( ( $allow_default && CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT === $value ) || 1 === preg_match( self::PROFILE_ID_PATTERN, $value ) ) {
 			return $value;
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.

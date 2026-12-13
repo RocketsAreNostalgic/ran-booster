@@ -13,7 +13,7 @@ require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageSourceGate;
 use RAN\ManagedRepository;
@@ -1123,7 +1123,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
 			}
 		};
-		$lookup_store = new class() extends \RAN\Admin\PublicRepositoryLookupProfileStore {
+		$lookup_store = new class() extends \RAN\Settings\PublicRepositoryLookupProfileStore {
 			public function get( string $provider_code ): ?string {
 				return 'gh' === $provider_code ? 'public-lookup-9' : null;
 			}

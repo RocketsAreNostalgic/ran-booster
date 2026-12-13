@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ButtonClasses;
+use RAN\Admin\CredentialProfileService;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\ProviderSettingsPresenter;
 use ReflectionClass;
@@ -119,7 +120,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame(
 			array(
 				array(
-					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'id'    => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT,
 					'label' => 'Default / public repository',
 				),
 			),
@@ -130,7 +131,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[contains(@class, "ran-booster-delete-credential-packages") and @aria-labelledby])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Acme Plugin', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 
 		$unverifiable = $this->project_confirm_action(
 			'credentials',
@@ -223,7 +224,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame(
 			array(
 				array(
-					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'id'    => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT,
 					'label' => 'Default / public repository',
 				),
 				array(
@@ -239,7 +240,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		$xpath                        = $this->xpath( $html );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Choose a replacement', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[1])' ) ) );
-		self::assertSame( ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT, $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2]/@value)' ) );
+		self::assertSame( CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT, $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2]/@value)' ) );
 		self::assertSame( 'Default / public repository', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_backup"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_in_use"])' ) );
@@ -363,7 +364,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( ButtonClasses::primary(), $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit]/@class)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_new"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_old"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@checked])' ) );
 
 		// Swap confirmation is unavailable when only 1 configured credential exists.
@@ -378,7 +379,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		$public_only      = $this->project_confirm_action( 'credentials', $rows );
 		self::assertNotNull( $public_only );
 		$public_xpath = $this->xpath( $this->render_confirm( $public_only, false, true ) );
-		self::assertSame( 0.0, $public_xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
+		self::assertSame( 0.0, $public_xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 		self::assertSame( '1', $public_xpath->evaluate( 'string(//input[@type="hidden"][@name="ran_booster[transfer_public_lookup]"]/@value)' ) );
 
 		// Unauthorized users never get a swap confirmation step.

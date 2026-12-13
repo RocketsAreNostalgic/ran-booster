@@ -11,8 +11,8 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
-use RAN\Admin\CredentialAuthority;
 use RAN\Admin\PackagePagePresenter;
+use RAN\Admin\ProviderSettingsPresenter;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 
@@ -1153,7 +1153,7 @@ final class RepeatPackageViewTest extends TestCase {
 			$package_view                             = PackagePagePresenter::plugin();
 			$package                                  = $this->package( $package_view );
 			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'provider-id', 'main', true, $own ) );
-			$package_provider_settings = CredentialAuthority::package_choices(
+			$package_provider_settings = ProviderSettingsPresenter::package_choices(
 				array(
 					'default_provider' => 'gh',
 					'providers'        => array(

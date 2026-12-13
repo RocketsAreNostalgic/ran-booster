@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;

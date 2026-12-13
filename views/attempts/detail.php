@@ -8,6 +8,7 @@
  */
 
 use RAN\Admin\DeploymentOutcomeMessage;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentAttempt;
 
 if ( ! defined( 'WPINC' ) ) {
@@ -22,7 +23,7 @@ $back_url               = $troubleshooting_base . '&panel=activity';
 
 if ( $attempt instanceof DeploymentAttempt ) {
 	$item          = $attempt->safe_data();
-	$item['state'] = DeploymentOutcomeMessage::display_state( $item['state'], $item['outcome_code'] );
+	$item['state'] = DeploymentOutcome::display_state( $item['state'], $item['outcome_code'] );
 } elseif ( null !== $detail_record ) {
 	$item = $detail_record;
 } else {

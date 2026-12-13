@@ -72,7 +72,7 @@ $delete_replacement_options = isset( $delete_replacement_credentials ) && is_arr
 $is_webhook_modal_only    = ! empty( $webhook_modal_only );
 $render_credential_modals = ! $is_webhook_modal_only;
 
-if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only && \RAN\Admin\CredentialAuthority::held() ) {
+if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only && \RAN\Secrets\CredentialAuthority::held() ) {
 	$provider_trust_notice        = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 	$credential_field_errors      = is_array( $credential_form['field_errors'] ?? null ) ? $credential_form['field_errors'] : array();
 	$has_top_credential_error     = isset( $credential_form_error ) && '' !== $credential_form_error
@@ -316,7 +316,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<label for="ran-booster-delete-access-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
 					<select id="ran-booster-delete-access-replacement" name="ran_booster[replacement_id]" data-delete-credential-replacement data-error-target="ran-booster-delete-access-replacement-error" aria-describedby="ran-booster-delete-access-replacement-help" disabled>
 						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
-						<option value="<?php echo esc_attr( \RAN\Admin\ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT ); ?>"><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
+						<option value="<?php echo esc_attr( \RAN\Admin\CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT ); ?>"><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
 						<?php foreach ( $delete_replacement_options as $replacement_option ) { ?>
 							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
 						<?php } ?>
@@ -384,7 +384,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	<?php
 }
 
-if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Admin\CredentialAuthority::held() ) {
+if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\CredentialAuthority::held() ) {
 	$configured_webhook_targets = array();
 	foreach ( $webhook_profiles as $webhook_profile ) {
 		$scope      = is_string( $webhook_profile['scope'] ?? null ) ? $webhook_profile['scope'] : '';

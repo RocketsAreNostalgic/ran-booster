@@ -37,7 +37,7 @@ use RuntimeException;
  *     public_picker: bool
  * }
  */
-readonly class PackageRepositoryRequestResolver {
+final readonly class PackageRepositoryRequestResolver {
 	public const CODE_REPOSITORY_IDENTITY_MISMATCH = 1;
 
 	public function __construct( private ProviderRegistry $providers ) {

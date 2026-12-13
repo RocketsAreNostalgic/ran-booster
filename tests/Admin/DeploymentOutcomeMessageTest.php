@@ -20,11 +20,11 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 final class DeploymentOutcomeMessageTest extends TestCase {
 
 	public function test_only_a_failed_run_the_pause_refused_displays_as_skipped(): void {
-		self::assertSame( 'skipped', DeploymentOutcomeMessage::display_state( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
-		self::assertSame( 'failed', DeploymentOutcomeMessage::display_state( 'failed', DeploymentOutcome::CODE_POLICY_BLOCKED ) );
-		self::assertSame( 'failed', DeploymentOutcomeMessage::display_state( 'failed', null ) );
-		self::assertSame( 'needs_attention', DeploymentOutcomeMessage::display_state( 'needs_attention', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
-		self::assertSame( 'queued', DeploymentOutcomeMessage::display_state( 'queued', null ) );
+		self::assertSame( 'skipped', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
+		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_POLICY_BLOCKED ) );
+		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', null ) );
+		self::assertSame( 'needs_attention', DeploymentOutcome::display_state( 'needs_attention', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
+		self::assertSame( 'queued', DeploymentOutcome::display_state( 'queued', null ) );
 	}
 
 	public function test_only_a_terminal_pre_fence_working_copy_fact_refines_policy_copy(): void {
@@ -37,9 +37,9 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'deployment_mutation_started_at' => null,
 		);
 		$copy  = 'This package is a version-controlled working copy, so the update was blocked; update it through its version-control workflow.';
-		self::assertSame( $copy, DeploymentOutcomeMessage::for_code( 'policy_blocked', wp_json_encode( $facts ) ) );
-		self::assertSame( $copy, DeploymentOutcomeMessage::for_code( 'target_is_working_copy' ) );
-		$generic = DeploymentOutcomeMessage::for_code( 'policy_blocked' );
+		self::assertSame( $copy, DeploymentOutcome::message_for_code( 'policy_blocked', wp_json_encode( $facts ) ) );
+		self::assertSame( $copy, DeploymentOutcome::message_for_code( 'target_is_working_copy' ) );
+		$generic = DeploymentOutcome::message_for_code( 'policy_blocked' );
 		foreach ( array(
 			array( 'branch_refusal' => 'future_reason' ),
 			array( 'branch_refusal' => true ),
@@ -52,13 +52,13 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			array( 'deployment_settled_by' => 'runner_throw' ),
 			array( 'deployment_resolved_by' => 7 ),
 		) as $invalid ) {
-			self::assertSame( $generic, DeploymentOutcomeMessage::for_code( 'policy_blocked', wp_json_encode( array_replace( $facts, $invalid ) ) ) );
+			self::assertSame( $generic, DeploymentOutcome::message_for_code( 'policy_blocked', wp_json_encode( array_replace( $facts, $invalid ) ) ) );
 		}
 		unset( $facts['deployment_mutation_started_at'] );
 		foreach ( array( wp_json_encode( $facts ), null, false, array(), '{invalid', '[]', str_repeat( 'x', 4097 ) ) as $invalid ) {
-			self::assertSame( $generic, DeploymentOutcomeMessage::for_code( 'policy_blocked', $invalid ) );
+			self::assertSame( $generic, DeploymentOutcome::message_for_code( 'policy_blocked', $invalid ) );
 		}
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'deployed' ), DeploymentOutcomeMessage::for_code( 'deployed', wp_json_encode( $facts ) ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'deployed' ), DeploymentOutcome::message_for_code( 'deployed', wp_json_encode( $facts ) ) );
 	}
 
 	public function test_a_rate_limited_release_check_reads_as_the_check_releases_notice(): void {
@@ -83,12 +83,12 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_branch_check_provider_failure_activity_reasons_reuse_actionable_outcome_messages(): void {
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_credential_rejected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_rejected' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'provider_credential_rejected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_rejected' ) );
 		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' ) );
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'credential_store_unavailable' ) );
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'credential_store_unavailable' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
 		self::assertSame(
 			'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.',
 			DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' )
@@ -132,13 +132,13 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_uncertain_outcomes_do_not_claim_unrecorded_results(): void {
-		self::assertStringNotContainsString( 'completed the update', DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ) );
-		self::assertStringNotContainsString( 'restore the plugin activation state', DeploymentOutcomeMessage::for_code( 'activation_failed' ) );
-		self::assertStringContainsString( 'maintenance file', DeploymentOutcomeMessage::for_code( 'deployment_maintenance_active' ) );
+		self::assertStringNotContainsString( 'completed the update', DeploymentOutcome::message_for_code( 'restoration_uncertain' ) );
+		self::assertStringNotContainsString( 'restore the plugin activation state', DeploymentOutcome::message_for_code( 'activation_failed' ) );
+		self::assertStringContainsString( 'maintenance file', DeploymentOutcome::message_for_code( 'deployment_maintenance_active' ) );
 	}
 
 	public function test_rate_limit_message_is_actionable_and_contains_no_provider_evidence(): void {
-		$message = DeploymentOutcomeMessage::for_code( 'provider_rate_limited' );
+		$message = DeploymentOutcome::message_for_code( 'provider_rate_limited' );
 
 		self::assertStringContainsString( 'rate limit', $message );
 		self::assertStringContainsString( 'quota to reset', $message );
@@ -159,7 +159,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		$base     = 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.';
 
 		// Future retry_at: plain text stays plain text; HTML uses ProviderFailure::rate_limit_html() without double-escaping.
-		$plain = DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $encoded, 'GitHub', $now );
+		$plain = DeploymentOutcome::message_for_code( 'provider_rate_limited', $encoded, 'GitHub', $now );
 		self::assertSame( 'GitHub is limiting lookups from this site. Try again in about 10 minutes.', $plain );
 		self::assertStringNotContainsString( '<time', $plain );
 
@@ -185,22 +185,22 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			array( 'deployment_outcome' => 'provider_failed' ),
 		) as $override ) {
 			$case = wp_json_encode( array_replace( $facts, $override ) );
-			self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $case, 'GitHub', $now ) );
+			self::assertSame( $base, DeploymentOutcome::message_for_code( 'provider_rate_limited', $case, 'GitHub', $now ) );
 			self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $case, 'GitHub', $now ) );
 		}
 		unset( $facts['retry_at'] );
-		self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
+		self::assertSame( $base, DeploymentOutcome::message_for_code( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
 		self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
 		self::assertSame(
-			DeploymentOutcomeMessage::for_code( 'provider_unavailable' ),
-			DeploymentOutcomeMessage::for_code( 'provider_unavailable', $encoded, 'GitHub', $now )
+			DeploymentOutcome::message_for_code( 'provider_unavailable' ),
+			DeploymentOutcome::message_for_code( 'provider_unavailable', $encoded, 'GitHub', $now )
 		);
 	}
 
 	public function test_unknown_outcome_uses_safe_fallback_copy(): void {
 		self::assertSame(
 			'Booster recorded an unavailable deployment outcome. Verify the package state before retrying. If it repeats, turn on Troubleshooting logging and retry to capture the cause.',
-			DeploymentOutcomeMessage::for_code( 'provider said Authorization: Bearer secret-canary' )
+			DeploymentOutcome::message_for_code( 'provider said Authorization: Bearer secret-canary' )
 		);
 	}
 
@@ -301,20 +301,20 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( $expected_codes, $defined_failed_codes );
 
 		foreach ( $expected_remediation as $code => $fragment ) {
-			self::assertStringContainsString( $fragment, DeploymentOutcomeMessage::for_code( $code ), $code );
+			self::assertStringContainsString( $fragment, DeploymentOutcome::message_for_code( $code ), $code );
 		}
 	}
 
 	public function test_new_preflight_codes_describe_the_specific_problem(): void {
-		self::assertStringContainsString( 'Version: 0.1.0', DeploymentOutcomeMessage::for_code( 'package_version_missing' ) );
-		self::assertStringContainsString( 'subdirectory is missing', DeploymentOutcomeMessage::for_code( 'package_subdirectory_missing' ) );
-		self::assertStringContainsString( 'newer PHP version', DeploymentOutcomeMessage::for_code( 'package_requires_newer_php' ) );
-		self::assertStringContainsString( 'contents', DeploymentOutcomeMessage::for_code( 'archive_integrity_failed' ) );
+		self::assertStringContainsString( 'Version: 0.1.0', DeploymentOutcome::message_for_code( 'package_version_missing' ) );
+		self::assertStringContainsString( 'subdirectory is missing', DeploymentOutcome::message_for_code( 'package_subdirectory_missing' ) );
+		self::assertStringContainsString( 'newer PHP version', DeploymentOutcome::message_for_code( 'package_requires_newer_php' ) );
+		self::assertStringContainsString( 'contents', DeploymentOutcome::message_for_code( 'archive_integrity_failed' ) );
 	}
 
 	public function test_generic_failures_escalate_without_leaking_input(): void {
-		$preflight = DeploymentOutcomeMessage::for_code( 'preflight_failed' );
-		$unknown   = DeploymentOutcomeMessage::for_code( 'Authorization: Bearer secret-canary' );
+		$preflight = DeploymentOutcome::message_for_code( 'preflight_failed' );
+		$unknown   = DeploymentOutcome::message_for_code( 'Authorization: Bearer secret-canary' );
 
 		self::assertStringContainsString( 'no exact failed check was recorded', $preflight );
 		self::assertStringContainsString( 'Troubleshooting logging', $preflight );
@@ -337,13 +337,13 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			$html = DeploymentOutcomeMessage::for_code_html( $code );
 			self::assertSame( 1, substr_count( $html, '<a ' ), $code );
 			self::assertStringContainsString( 'review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>;', $html, $code );
-			self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( $code ) );
+			self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( $code ) );
 		}
 		$storage_html = DeploymentOutcomeMessage::for_code_html( 'provider_credential_unavailable' );
 		self::assertSame( 1, substr_count( $storage_html, '<a ' ) );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage in Settings</a>', $storage_html );
-		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ) );
-		self::assertStringNotContainsString( 'Try again later', DeploymentOutcomeMessage::for_code( 'provider_unavailable' ) );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ) );
+		self::assertStringNotContainsString( 'Try again later', DeploymentOutcome::message_for_code( 'provider_unavailable' ) );
 
 		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 
@@ -387,7 +387,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> for a pending recovery',
 			$lock_html
 		);
-		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'lock_unavailable' ) );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'lock_unavailable' ) );
 
 		$persistence_html = DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true );
 		self::assertStringContainsString(
@@ -397,9 +397,9 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_archive_limit_messages_explain_the_target_local_remedy(): void {
-		$compressed = DeploymentOutcomeMessage::for_code( 'archive_compressed_too_large' );
-		$expanded   = DeploymentOutcomeMessage::for_code( 'archive_expanded_too_large' );
-		$invalid    = DeploymentOutcomeMessage::for_code( 'archive_limit_invalid' );
+		$compressed = DeploymentOutcome::message_for_code( 'archive_compressed_too_large' );
+		$expanded   = DeploymentOutcome::message_for_code( 'archive_expanded_too_large' );
+		$invalid    = DeploymentOutcome::message_for_code( 'archive_limit_invalid' );
 
 		self::assertStringContainsString( 'repository ZIP', $compressed );
 		self::assertStringContainsString( 'Download limits in Booster Settings', $compressed );
@@ -411,13 +411,13 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_postcondition_messages_explain_the_specific_safe_failure(): void {
-		self::assertStringContainsString( 'maintenance mode', DeploymentOutcomeMessage::for_code( 'maintenance_remaining' ) );
-		self::assertStringContainsString( 'version', DeploymentOutcomeMessage::for_code( 'installed_version_mismatch' ) );
-		self::assertStringContainsString( 'activation state', DeploymentOutcomeMessage::for_code( 'activation_state_changed' ) );
+		self::assertStringContainsString( 'maintenance mode', DeploymentOutcome::message_for_code( 'maintenance_remaining' ) );
+		self::assertStringContainsString( 'version', DeploymentOutcome::message_for_code( 'installed_version_mismatch' ) );
+		self::assertStringContainsString( 'activation state', DeploymentOutcome::message_for_code( 'activation_state_changed' ) );
 	}
 
 	public function test_persistence_uncertain_message_directs_the_operator_to_both_recovery_surfaces(): void {
-		$message = DeploymentOutcomeMessage::for_code( 'persistence_uncertain' );
+		$message = DeploymentOutcome::message_for_code( 'persistence_uncertain' );
 
 		self::assertStringContainsString( 'activity', $message );
 		self::assertStringContainsString( 'existing package settings', $message );
@@ -425,7 +425,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_already_managed_outcome_does_not_claim_the_requested_bytes_were_installed(): void {
-		$message = DeploymentOutcomeMessage::for_code( 'already_managed' );
+		$message = DeploymentOutcome::message_for_code( 'already_managed' );
 
 		self::assertStringContainsString( 'already manages', $message );
 		self::assertStringNotContainsString( 'requested package bytes', $message );

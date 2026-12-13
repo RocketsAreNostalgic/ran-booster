@@ -13,7 +13,7 @@ require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
-use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
+use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;

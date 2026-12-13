@@ -7,6 +7,7 @@ namespace RAN\Admin;
 use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentFailureNotifier;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentState;
 use RAN\Logging\BoosterLogger;
 use RAN\Settings\GeneralPreferenceStore;
@@ -82,7 +83,7 @@ class BackgroundDeploymentFailureEmail implements DeploymentFailureNotifier {
 					(string) $data['package_type'],
 					strtoupper( (string) $data['provider'] )
 				),
-				DeploymentOutcomeMessage::for_code( (string) $data['outcome_code'] ),
+				DeploymentOutcome::message_for_code( (string) $data['outcome_code'] ),
 				sprintf(
 					/* translators: %s is a random reference. */
 					__( 'Reference: %s', 'ran-booster' ),

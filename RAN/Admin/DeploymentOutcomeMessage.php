@@ -16,13 +16,6 @@ use RAN\RepositoryProvider\ProviderFailure;
 final class DeploymentOutcomeMessage {
 
 	/**
-	 * The state to show for a stored deployment state. A run the source pause itself refused is stored as failed but is not a failure, so it reads as skipped.
-	 */
-	public static function display_state( string $state, ?string $outcome_code ): string {
-		return DeploymentOutcome::display_state( $state, $outcome_code );
-	}
-
-	/**
 	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
 	 */
 	public static function for_activity( string $status, string $reason, string $message = '' ): string {
@@ -67,15 +60,15 @@ final class DeploymentOutcomeMessage {
 			'subdirectory_unverified' => __( 'The configured repository subdirectory could not be verified.', 'ran-booster' ),
 			'ref_not_found' => __( 'The saved branch could not be found. Check the branch name on the provider.', 'ran-booster' ),
 			'redirect_blocked' => __( 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ),
-			'credential_rejected' => self::for_code( 'provider_credential_rejected' ),
+			'credential_rejected' => DeploymentOutcome::message_for_code( 'provider_credential_rejected' ),
 			'credential_expired' => __( 'The selected credential has expired. Replace or update it.', 'ran-booster' ),
-			'credential_store_unavailable', 'credential_unavailable' => self::for_code( 'provider_credential_unavailable' ),
-			'permission_denied', 'access_denied' => self::for_code( 'provider_access_denied' ),
-			'repository_not_found_or_no_access', 'not_found_or_no_access' => self::for_code( 'provider_repository_missing' ),
-			'repository_identity_changed', 'repository_changed' => self::for_code( 'provider_repository_changed' ),
+			'credential_store_unavailable', 'credential_unavailable' => DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ),
+			'permission_denied', 'access_denied' => DeploymentOutcome::message_for_code( 'provider_access_denied' ),
+			'repository_not_found_or_no_access', 'not_found_or_no_access' => DeploymentOutcome::message_for_code( 'provider_repository_missing' ),
+			'repository_identity_changed', 'repository_changed' => DeploymentOutcome::message_for_code( 'provider_repository_changed' ),
 			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.', 'ran-booster' ),
 			'unable_to_check' => __( 'The branch check could not complete. Review the package settings and try again.', 'ran-booster' ),
-			'provider_unavailable' => self::for_code( 'provider_unavailable' ),
+			'provider_unavailable' => DeploymentOutcome::message_for_code( 'provider_unavailable' ),
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),
 			'update_available' => __( 'A newer release is available.', 'ran-booster' ),
 			'newer_release_observed' => __( 'A newer release was found. It was not offered.', 'ran-booster' ),
@@ -169,19 +162,6 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
-	 * Usable future rate-limit facts for a rate-limited deployment outcome, or null once passed or absent (#853).
-	 *
-	 * @return array{provider:string,retry_at:int}|null
-	 */
-	public static function rate_limit_facts( string $code, mixed $encoded_facts, string $provider_label = '', ?int $now = null ): ?array {
-		return DeploymentOutcome::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
-	}
-
-	public static function for_code( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
-		return DeploymentOutcome::message_for_code( $code, $encoded_facts, $provider_label, $now );
-	}
-
-	/**
 	 * Field-level install error copy for missing subfolders or missing plugin/theme headers (#928).
 	 *
 	 * Returns plain text; HTML surfaces escape the returned message before output.
@@ -269,12 +249,12 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
-	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits,
-	 * Secure credential storage in Settings, and — when explicitly requested by a non-Activity HTML
-	 * surface — Activity.
+	 * The same copy as DeploymentOutcome::message_for_code() as escaped HTML, linking Troubleshooting
+	 * logging, Download limits, Secure credential storage in Settings, and — when explicitly requested
+	 * by a non-Activity HTML surface — Activity.
 	 *
-	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who lacks
-	 * authority gets the phrase unlinked.
+	 * Only HTML surfaces call this. Plain-text surfaces keep DeploymentOutcome::message_for_code(),
+	 * and a reader who lacks authority gets the phrase unlinked.
 	 */
 	public static function for_code_html(
 		string $code,
@@ -283,11 +263,11 @@ final class DeploymentOutcomeMessage {
 		?int $now = null,
 		bool $link_activity = false
 	): string {
-		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
+		$rate_limit = DeploymentOutcome::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
 		if ( null !== $rate_limit ) {
 			return ProviderFailure::rate_limit_html( $rate_limit, $now );
 		}
-		$text = esc_html( self::for_code( $code, $encoded_facts, $provider_label, $now ) );
+		$text = esc_html( DeploymentOutcome::message_for_code( $code, $encoded_facts, $provider_label, $now ) );
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}

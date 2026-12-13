@@ -13,6 +13,7 @@ use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Package;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
@@ -27,9 +28,11 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -88,6 +91,33 @@ final readonly class ProviderSettingsPresenter {
 		);
 		$this->branch_check_evidence  = $branch_check_evidence ?? new RepositoryBranchCheckEvidenceStore();
 		$this->branch_check_lock      = $branch_check_lock ?? new WordPressUpdaterLock();
+	}
+
+	/**
+	 * Filter package form and picker choices to what the current user can save (#1350).
+	 *
+	 * With credential authority the settings are unchanged; without it each provider keeps only
+	 * the package's exact own credential on its stored provider, and no default or lookup profile.
+	 *
+	 * @internal Shared between package forms, repository picker bootstrap, and view tests.
+	 *
+	 * @param PackageProviderSettings $settings
+	 * @return PackageProviderSettings
+	 */
+	public static function package_choices( array $settings, string $own_provider = '', string $own_credential_id = '' ): array {
+		if ( CredentialAuthority::held() ) {
+			return $settings;
+		}
+		foreach ( $settings['providers'] as $index => $provider ) {
+			$own                               = '' !== $own_credential_id && $provider['code'] === $own_provider;
+			$provider['credential_profiles']   = array_values( array_filter( $provider['credential_profiles'], static fn ( array $profile ): bool => $own && $profile['id'] === $own_credential_id ) );
+			$provider['default_credential_id'] = '';
+			$provider['public_lookup']         = null;
+			$provider['credentials_url']       = '';
+			$settings['providers'][ $index ]   = $provider;
+		}
+
+		return $settings;
 	}
 
 	public function provider_label( string $provider_code ): string {
@@ -760,7 +790,7 @@ final readonly class ProviderSettingsPresenter {
 				foreach ( $kind->fields as $field ) {
 					$value = $profile['configuration'][ $field->key ] ?? '';
 					if ( ! is_string( $value )
-						|| ( 'url' === $field->type && ! ProviderProfileAdminController::is_valid_credential_url( $value ) ) ) {
+						|| ( 'url' === $field->type && ! CredentialProfileService::is_valid_credential_url( $value ) ) ) {
 						$configuration[ $field->key ] = '';
 					} else {
 						$configuration[ $field->key ] = $value;

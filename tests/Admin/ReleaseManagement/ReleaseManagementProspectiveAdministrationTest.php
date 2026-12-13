@@ -879,7 +879,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		);
 		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
 		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
-		$resolver = new \RAN\Admin\PackageRepositoryRequestResolver( $registry );
+		$resolver = new \RAN\PackageRepositoryRequestResolver( $registry );
 		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry );
 		$facade   = new \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade(
 			$resolver,
@@ -1089,7 +1089,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$source_guard    = new \RAN\Storage\RepositorySourceGuard( $source_guard_db, $this->createStub( \RAN\Storage\Database::class ) );
 
 			$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
-			$resolver = new \RAN\Admin\PackageRepositoryRequestResolver( $registry );
+			$resolver = new \RAN\PackageRepositoryRequestResolver( $registry );
 			$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry );
 			$facade   = new \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade(
 				$resolver,

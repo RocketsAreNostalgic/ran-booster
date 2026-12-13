@@ -19,7 +19,7 @@ use RAN\Admin\PackageRepositoryBranchCheckService;
 use RAN\Admin\ProviderProfileListPresenter;
 use RAN\Admin\ProviderRepositoryInventoryPresenter;
 use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\SettingsAdminController;
 use RAN\Admin\TroubleshootingAdminController;
 use RAN\Dashboard;

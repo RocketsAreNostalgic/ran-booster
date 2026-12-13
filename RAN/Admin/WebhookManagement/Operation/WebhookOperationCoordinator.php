@@ -12,7 +12,7 @@ namespace RAN\Admin\WebhookManagement\Operation;
 use Closure;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -502,16 +502,18 @@ final class WebhookOperationCoordinator {
 			$secret
 		);
 
-		try {
-			return $save_webhook();
-		} catch ( SecretsStorageUnavailable $failure ) {
-			if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
-				throw $failure;
+		return SecretsStorageProvisioner::save_with_auto_provision(
+			$this->secrets,
+			$save_webhook,
+			$this->secrets_storage,
+			'webhook_upsert',
+			array( 'provider' => $provider_code ),
+			static function (): void {
+				if ( PackageMutationGuard::file_mods_disabled() ) {
+					throw new SecretsStorageUnavailable( 'File modifications are disabled for this site.' );
+				}
 			}
-			$this->bootstrap_storage_for_save( $provider_code );
-
-			return $save_webhook();
-		}
+		)['id'];
 	}
 
 	private function generate_webhook_secret( RepositoryWebhookLifecycle $provider ): string {
@@ -527,45 +529,6 @@ final class WebhookOperationCoordinator {
 		}
 
 		return bin2hex( $bytes );
-	}
-
-	/**
-	 * Provision default encrypted storage on first assisted secret save and bind its path for the retry write.
-	 */
-	private function bootstrap_storage_for_save( string $provider_code ): void {
-		if ( PackageMutationGuard::file_mods_disabled() ) {
-			throw new SecretsStorageUnavailable( 'File modifications are disabled for this site.' );
-		}
-		$provisioner = $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
-		$status      = $provisioner->status();
-		if ( ! $status->can_provision_automatically() ) {
-			BoosterLogger::log(
-				'Webhook storage setup refused.',
-				array(
-					'operation'    => 'webhook_upsert',
-					'provider'     => $provider_code,
-					'outcome_code' => $status->code(),
-					'step'         => 'storage_setup',
-				)
-			);
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-			throw new SecretsStorageUnavailable( 'Encrypted secrets storage cannot be provisioned automatically.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
-		}
-		$result    = $provisioner->provision();
-		$candidate = $result->candidate_path();
-		if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
-			BoosterLogger::log(
-				'Webhook storage setup did not complete.',
-				array(
-					'operation'    => 'webhook_upsert',
-					'provider'     => $provider_code,
-					'outcome_code' => $result->code(),
-					'step'         => 'storage_setup',
-				)
-			);
-			throw new SecretsStorageUnavailable( 'Encrypted secrets storage setup did not complete.' );
-		}
-		$this->secrets->bind_provisioned_path( $candidate );
 	}
 
 	/**

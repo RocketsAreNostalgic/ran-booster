@@ -35,7 +35,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
 		self::assertNotNull( $registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
-		$context = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( 'plugin', $package, 'release.check' );
+		$context = ( new \RAN\Deployment\RepositoryBranchCheckEvidenceStore() )->activity_context( 'plugin', $package, 'release.check' );
 		self::assertNotNull( $context['adoption_token'] );
 		$started = array(
 			'check_id'            => str_repeat( 'a', 32 ),

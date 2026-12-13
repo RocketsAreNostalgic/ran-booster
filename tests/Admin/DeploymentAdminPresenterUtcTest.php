@@ -89,7 +89,7 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 		$packages        = array();
 		$attempt_db      = new AttemptRepositoryDatabase();
 		$activity_conn   = new ActivityConnection();
-		$evidence        = new \RAN\Admin\RepositoryBranchCheckEvidenceStore();
+		$evidence        = new \RAN\Deployment\RepositoryBranchCheckEvidenceStore();
 		$chunk1_latest   = array();
 		$chunk1_observed = array();
 		$chunk1_estab    = array();
@@ -200,7 +200,7 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 
 	public function test_package_activity_preserves_healthy_chunks_when_a_later_activity_chunk_fails(): void {
 		$packages = array();
-		$evidence = new \RAN\Admin\RepositoryBranchCheckEvidenceStore();
+		$evidence = new \RAN\Deployment\RepositoryBranchCheckEvidenceStore();
 		$captures = array();
 		for ( $index = 1; $index <= 51; ++$index ) {
 			$slug       = 'chunk-pkg-' . $index;

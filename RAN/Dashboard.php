@@ -19,7 +19,7 @@ use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
-use RAN\Admin\CredentialAuthority;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\DevelopmentEnvironmentDetector;
@@ -28,7 +28,7 @@ use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\GitHubVisibility;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackageConnectionEligibility;
+use RAN\PackageConnectionEligibility;
 use RAN\Admin\PackageEditCheckCoordinator;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
@@ -39,7 +39,7 @@ use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\RepositoryPickerController;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
@@ -762,7 +762,7 @@ class Dashboard {
 						&& $this->provider_settings->inventory()->has_repository_identity_conflict( $package );
 					$repository_branch_check_outcome  = $this->requested_package_repository_branch_check( $package, $type, $has_repository_identity_conflict );
 					$repository_branch_check_evidence = $this->provider_settings->branch_checks()->evidence( $type, $package );
-					$package_provider_settings        = CredentialAuthority::package_choices(
+					$package_provider_settings        = ProviderSettingsPresenter::package_choices(
 						$this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ),
 						(string) ( $package->get_provider_code() ?? '' ),
 						$package->get_credential_id()
@@ -1013,7 +1013,7 @@ class Dashboard {
 			array_merge(
 				$create_extras,
 				$package_view->create(
-					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $provider ) ),
+					ProviderSettingsPresenter::package_choices( $this->provider_settings->build_package_form( $provider ) ),
 					( null !== $requested && '' !== $requested ) || isset( $connection['connect_provider'] ),
 					$this->requested_open_picker(),
 					self::requested_package_source_view(),
@@ -1244,7 +1244,7 @@ class Dashboard {
 		return $this->render(
 			'packages/create',
 			$package_view->unavailable_create(
-				CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $requested ) ),
+				ProviderSettingsPresenter::package_choices( $this->provider_settings->build_package_form( $requested ) ),
 				null !== $requested && '' !== $requested
 			)
 		);

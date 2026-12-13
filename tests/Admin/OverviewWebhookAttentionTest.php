@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Dashboard;

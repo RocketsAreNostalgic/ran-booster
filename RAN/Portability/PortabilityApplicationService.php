@@ -910,16 +910,12 @@ final readonly class PortabilityApplicationService {
 		return null;
 	}
 
-	private function secrets_storage(): SecretsStorageProvisioner {
-		return $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
-	}
-
 	private function can_auto_provision_storage(): bool {
 		if ( PackageMutationGuard::file_mods_disabled() ) {
 			return false;
 		}
 		try {
-			return $this->secrets_storage()->status()->can_provision_automatically();
+			return ( $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets ) )->status()->can_provision_automatically();
 		} catch ( Throwable ) {
 			return false;
 		}
@@ -972,49 +968,16 @@ final readonly class PortabilityApplicationService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
 			throw LocalSecretStoreUnavailable::for_portability( $cause );
 		}
-		$provisioner = $this->secrets_storage();
-		$step_error  = 'storage_status_failed';
-		try {
-			$status = $provisioner->status();
-			if ( ! $status->can_provision_automatically() ) {
-				$this->log_storage_setup_failure( 'Blueprint storage setup refused.', $status->code() );
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
-				throw LocalSecretStoreUnavailable::for_portability( $cause );
-			}
-			$step_error = 'provisioning_failed';
-			$result     = $provisioner->provision();
-			$candidate  = $result->candidate_path();
-			if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
-				$this->log_storage_setup_failure( 'Blueprint storage setup did not complete.', $result->code() );
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
-				throw LocalSecretStoreUnavailable::for_portability( $cause );
-			}
-			$this->secrets->bind_provisioned_path( $candidate );
-			$this->secrets->assert_managed_storage_ready();
-		} catch ( LocalSecretStoreUnavailable $failure ) {
-			throw $failure;
-		} catch ( Throwable $failure ) {
-			$this->log_storage_setup_failure(
-				'storage_status_failed' === $step_error ? 'Blueprint storage setup status check failed.' : 'Blueprint storage setup failed.',
-				$step_error,
-				$failure
-			);
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
-			throw LocalSecretStoreUnavailable::for_portability( $failure );
-		}
-	}
-
-	private function log_storage_setup_failure( string $message, string $outcome_code, ?Throwable $failure = null ): void {
-		$context = array(
-			'operation'    => 'portability_apply',
-			'outcome_code' => $outcome_code,
-			'step'         => 'storage_setup',
+		$failed = SecretsStorageProvisioner::provision_for_write(
+			$this->secrets,
+			$this->secrets_storage,
+			'portability_apply',
+			verify_ready: true
 		);
-		if ( null !== $failure ) {
-			BoosterLogger::log_exception( $message, $failure, $context );
-			return;
+		if ( null !== $failed ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+			throw LocalSecretStoreUnavailable::for_portability( $failed['cause'] ?? $cause );
 		}
-		BoosterLogger::log( $message, $context );
 	}
 
 	private function is_actionable( BlueprintPlanItem $item ): bool {

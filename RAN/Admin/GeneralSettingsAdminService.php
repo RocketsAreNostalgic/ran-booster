@@ -30,8 +30,7 @@ use Throwable;
  */
 final readonly class GeneralSettingsAdminService {
 	/** @var list<string> */
-	private const array ALLOWED_SCOPES = array(
-		'all',
+	public const array SCOPED_SAVE_TARGETS = array(
 		'hide_github',
 		'self_update_discovery',
 		'numeric',
@@ -142,14 +141,7 @@ final readonly class GeneralSettingsAdminService {
 				}
 			}
 		} catch ( PackageStorageFailure | InvalidArgumentException $failure ) {
-			BoosterLogger::log_exception(
-				'Paused package count unavailable.',
-				$failure,
-				array(
-					'operation'    => 'paused_counts',
-					'outcome_code' => 'packages_unavailable',
-				)
-			);
+			$this->log_admin_exception( 'Paused package count unavailable.', $failure, 'paused_counts', null, 'packages_unavailable' );
 			return $empty; // No partial count.
 		}
 
@@ -178,17 +170,10 @@ final readonly class GeneralSettingsAdminService {
 		$attempted    = array();
 		$errors       = array();
 
-		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, self::ALLOWED_SCOPES, true ) || null === $this->github_visibility ) {
+		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ( 'all' !== $scope && ! in_array( $scope, self::SCOPED_SAVE_TARGETS, true ) ) || null === $this->github_visibility ) {
 			$this->log_general_save( 'save_settings', 'invalid_request' );
 
-			return array(
-				'saved'            => false,
-				'attempted'        => $attempted,
-				'errors'           => $errors,
-				'failed_scope'     => $failed_scope,
-				'save_level_error' => true,
-				'feedback'         => __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' ),
-			);
+			return $this->save_outcome( false, $attempted, $errors, $failed_scope, true, __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' ) );
 		}
 
 		$fields = $preferences->projection();
@@ -213,63 +198,60 @@ final readonly class GeneralSettingsAdminService {
 
 		if ( $saved ) {
 			// The live descriptor admission fence remains authoritative even if local offer removal fails.
-			if ( false === $discovery ) {
+			if ( false === $discovery || $paused ) {
 				try {
 					delete_site_transient( 'update_plugins' );
+					if ( $paused ) {
+						// Paused downloads stay blocked regardless; this only removes offers made before the pause.
+						delete_site_transient( 'update_themes' );
+					}
 				} catch ( Throwable $exception ) {
 					$this->log_general_save( 'save_' . $scope, $result, $state, $exception );
 
-					return array(
-						'saved'            => false,
-						'attempted'        => $attempted,
-						'errors'           => $errors,
-						'failed_scope'     => $failed_scope,
-						'save_level_error' => true,
-						'feedback'         => __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' ),
-					);
-				}
-			}
-			if ( $paused ) {
-				// Paused downloads stay blocked regardless; this only removes offers made before the pause.
-				try {
-					delete_site_transient( 'update_plugins' );
-					delete_site_transient( 'update_themes' );
-				} catch ( Throwable $exception ) {
-					$this->log_general_save( 'save_' . $scope, $result, $state, $exception );
-
-					return array(
-						'saved'            => false,
-						'attempted'        => $attempted,
-						'errors'           => $errors,
-						'failed_scope'     => $failed_scope,
-						'save_level_error' => true,
-						'feedback'         => __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' ),
+					return $this->save_outcome(
+						false,
+						$attempted,
+						$errors,
+						$failed_scope,
+						true,
+						$paused
+							? __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' )
+							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' )
 					);
 				}
 			}
 			$this->log_general_save( 'save_' . $scope, $result, $state );
 
-			return array(
-				'saved'            => true,
-				'attempted'        => array(),
-				'errors'           => $errors,
-				'failed_scope'     => null,
-				'save_level_error' => false,
-				'feedback'         => null,
-			);
+			return $this->save_outcome( true, array(), $errors, null, false, null );
 		}
 
 		$this->log_general_save( 'save_' . $scope, $result, $state );
 
+		return $this->save_outcome(
+			false,
+			$attempted,
+			$errors,
+			$failed_scope,
+			'invalid' !== $result || array() === $errors,
+			'stale' === $result
+				? __( 'Settings changed or GitHub eligibility changed. Review the current values and save again.', 'ran-booster' )
+				: __( 'Settings were not saved. Check the fields or reload the page and try again.', 'ran-booster' )
+		);
+	}
+
+	/**
+	 * @param array<string, string> $attempted
+	 * @param array<string, string> $errors
+	 * @return array{saved: bool, attempted: array<string, string>, errors: array<string, string>, failed_scope: ?string, save_level_error: bool, feedback: ?string}
+	 */
+	private function save_outcome( bool $saved, array $attempted, array $errors, ?string $failed_scope, bool $save_level_error, ?string $feedback ): array {
 		return array(
-			'saved'            => false,
+			'saved'            => $saved,
 			'attempted'        => $attempted,
 			'errors'           => $errors,
 			'failed_scope'     => $failed_scope,
-			'save_level_error' => 'invalid' !== $result || array() === $errors,
-			'feedback'         => 'stale' === $result
-				? __( 'Settings changed or GitHub eligibility changed. Review the current values and save again.', 'ran-booster' )
-				: __( 'Settings were not saved. Check the fields or reload the page and try again.', 'ran-booster' ),
+			'save_level_error' => $save_level_error,
+			'feedback'         => $feedback,
 		);
 	}
 
@@ -445,7 +427,7 @@ final readonly class GeneralSettingsAdminService {
 		BoosterLogger::log_exception( 'General Settings save finished.', $clear_failure, $context + array( 'step' => 'clear_update_offers' ) );
 	}
 
-	private function log_admin_exception( string $message, Throwable $failure, string $operation, string $step, ?string $outcome_code = null ): void {
+	private function log_admin_exception( string $message, Throwable $failure, string $operation, ?string $step, ?string $outcome_code = null ): void {
 		BoosterLogger::log_exception(
 			$message,
 			$failure,

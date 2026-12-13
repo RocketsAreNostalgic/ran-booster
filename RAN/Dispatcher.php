@@ -69,8 +69,6 @@ class Dispatcher {
 	private string $general_scope = 'all';
 	private int $general_status   = 200;
 
-	private Dashboard $dashboard;
-	private PackageAdminController $package_admin;
 	private ProviderProfileAdminController $provider_profiles;
 	private DeploymentAdminController $deployment_admin;
 	private SettingsAdminController $settings_admin;
@@ -88,11 +86,11 @@ class Dispatcher {
 	 * @param TemporaryDebugCapture|null             $debug_capture          Bounded Booster-only event capture.
 	 */
 	public function __construct(
-		Dashboard $dashboard,
+		private Dashboard $dashboard,
 		ProviderRegistry $providers,
 		SecretsFile $secrets,
 		ManagedPackageWebhookAuthorityResolver $webhook_authorities,
-		PackageAdminController $package_admin,
+		private PackageAdminController $package_admin,
 		WordPressUpdaterLock $updater_lock,
 		?DeploymentCoordinator $deployment_coordinator = null,
 		?CredentialUsageReader $credential_usage = null,
@@ -105,8 +103,6 @@ class Dispatcher {
 		?ActivityStore $activity = null,
 		?DeploymentAdminController $deployment_admin = null
 	) {
-		$this->dashboard             = $dashboard;
-		$this->package_admin         = $package_admin;
 		$this->provider_profiles     = $provider_profile_interaction ?? new ProviderProfileAdminController(
 			$dashboard,
 			$providers,
@@ -167,51 +163,30 @@ class Dispatcher {
 			$this->settings_admin->handle( $action, $request, $is_post, $is_htmx );
 			return;
 		}
-
 		if ( in_array( $action, TroubleshootingAdminController::ACTIONS, true ) ) {
 			$this->troubleshooting_admin->handle( $action, $request, $is_post, $is_htmx );
 			return;
 		}
-
-		if ( 'save-public-lookup-profile' === $action ) {
-			if ( $is_post ) {
-				$this->provider_profiles->manage_public_lookup_profile( $request, $is_htmx );
+		if ( 'save-public-lookup-profile' === $action || 'validate-access-profile' === $action || in_array( $action, self::CREDENTIAL_ACTIONS, true ) ) {
+			if ( ! $is_post ) {
+				return;
 			}
+			match ( $action ) {
+				'save-public-lookup-profile' => $this->provider_profiles->manage_public_lookup_profile( $request, $is_htmx ),
+				'validate-access-profile'    => $this->provider_profiles->manage_credential_validation( $request, $is_htmx ),
+				default                      => $this->provider_profiles->manage_credential_profiles( $request ),
+			};
 			return;
 		}
-
-		if ( 'validate-access-profile' === $action ) {
-			if ( $is_post ) {
-				$this->provider_profiles->manage_credential_validation( $request, $is_htmx );
-			}
-			return;
-		}
-
-		if ( in_array( $action, self::CREDENTIAL_ACTIONS, true ) ) {
-			if ( $is_post ) {
-				$this->provider_profiles->manage_credential_profiles( $request );
-			}
-			return;
-		}
-
 		if ( in_array( $action, self::DEPLOYMENT_ACTIONS, true ) ) {
 			$this->deployment_admin->manage_deployment_attempt( $action, $request, $is_post );
 			return;
 		}
-
-		if ( in_array( $action, array( 'bulk-plugin', 'bulk-theme' ), true ) ) {
-			$redirect = $this->package_admin->manage_bulk( $this->dashboard, $action, $request, $is_post );
-			if ( is_string( $redirect ) ) {
-				$this->redirect_to( $redirect );
-			}
-			return;
-		}
-
-		if ( ! in_array( $action, self::PACKAGE_ACTIONS, true ) ) {
-			return;
-		}
-
-		$redirect = $this->package_admin->manage( $this->dashboard, $action, $request, $is_post );
+		$redirect = match ( true ) {
+			in_array( $action, array( 'bulk-plugin', 'bulk-theme' ), true ) => $this->package_admin->manage_bulk( $this->dashboard, $action, $request, $is_post ),
+			in_array( $action, self::PACKAGE_ACTIONS, true )               => $this->package_admin->manage( $this->dashboard, $action, $request, $is_post ),
+			default                                                        => null,
+		};
 		if ( is_string( $redirect ) ) {
 			$this->redirect_to( $redirect );
 		}
@@ -260,7 +235,9 @@ class Dispatcher {
 		}
 		$scope = $this->general_scope;
 		if ( $saved ) {
-			header( 'HX-Trigger-After-Swap: ' . wp_json_encode( array( 'ran-booster:admin-mutation-success' => array( 'message' => 'numeric' === $scope ? __( 'Numeric settings saved.', 'ran-booster' ) : ( 'all' === $scope ? __( 'Settings saved.', 'ran-booster' ) : __( 'Setting saved.', 'ran-booster' ) ) ) ) ) );
+			$this->send_htmx_success_trigger(
+				'numeric' === $scope ? __( 'Numeric settings saved.', 'ran-booster' ) : ( 'all' === $scope ? __( 'Settings saved.', 'ran-booster' ) : __( 'Setting saved.', 'ran-booster' ) )
+			);
 		}
 		echo $this->dashboard->render_general_settings_region( $saved, $scope ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned escaped view fragment.
 		exit;
@@ -292,15 +269,7 @@ class Dispatcher {
 	protected function respond_to_htmx_debug_capture( ?string $message, ?string $error, int $status ): never {
 		status_header( $status );
 		if ( null !== $message ) {
-			header(
-				'HX-Trigger-After-Swap: ' . wp_json_encode(
-					array(
-						'ran-booster:admin-mutation-success' => array(
-							'message' => $message,
-						),
-					)
-				)
-			);
+			$this->send_htmx_success_trigger( $message );
 		}
 
 		echo $this->dashboard->render_debug_capture_region( $error ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned, escaped view fragment.
@@ -314,18 +283,14 @@ class Dispatcher {
 	protected function respond_to_htmx_diagnostics( bool $succeeded ): never {
 		ActivityStore::announce_held();
 		if ( $succeeded ) {
-			header(
-				'HX-Trigger-After-Swap: ' . wp_json_encode(
-					array(
-						'ran-booster:admin-mutation-success' => array(
-							'message' => __( 'Diagnostics completed successfully.', 'ran-booster' ),
-						),
-					)
-				)
-			);
+			$this->send_htmx_success_trigger( __( 'Diagnostics completed successfully.', 'ran-booster' ) );
 		}
 
 		echo $this->dashboard->render_troubleshooting_diagnostics_region(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned, escaped view fragment.
 		exit;
+	}
+
+	private function send_htmx_success_trigger( string $message ): void {
+		header( 'HX-Trigger-After-Swap: ' . wp_json_encode( array( 'ran-booster:admin-mutation-success' => array( 'message' => $message ) ) ) );
 	}
 }

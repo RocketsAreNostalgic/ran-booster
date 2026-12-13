@@ -490,19 +490,21 @@ final readonly class ProviderSettingsPresenter {
 			$credentials = array();
 			foreach ( $profile_ids as $id ) {
 				$profile       = $profiles[ $id ] ?? null;
+				$has_profile   = is_array( $profile );
+				$record        = $has_profile ? $profile : array();
 				$packages      = $candidates[ $id ] ?? array();
-				$kind          = is_array( $profile ) ? $admin->get_credential_kind( (string) ( $profile['kind'] ?? '' ) ) : null;
-				$source        = is_array( $profile ) && is_string( $profile['source'] ?? null ) ? $profile['source'] : '';
-				$self_destruct = is_array( $profile ) && ! empty( $profile['self_destruct'] );
-				$lookup        = is_array( $profile ) && (string) $id === $lookup_id;
-				$reason        = ! is_array( $profile ) ? 'missing' : ( 'file' !== $source ? 'configuration' : ( $self_destruct ? 'self_destruct' : ( array() === $packages && ! $lookup ? 'unassociated' : '' ) ) );
+				$kind          = $has_profile ? $admin->get_credential_kind( (string) ( $record['kind'] ?? '' ) ) : null;
+				$source        = is_string( $record['source'] ?? null ) ? $record['source'] : '';
+				$self_destruct = ! empty( $record['self_destruct'] );
+				$lookup        = $has_profile && (string) $id === $lookup_id;
+				$reason        = ! $has_profile ? 'missing' : ( 'file' !== $source ? 'configuration' : ( $self_destruct ? 'self_destruct' : ( array() === $packages && ! $lookup ? 'unassociated' : '' ) ) );
 				$credentials[] = array(
-					'id'            => is_array( $profile ) ? $id : '',
-					'label'         => is_array( $profile ) && is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-					'kind_label'    => null !== $kind ? $kind->short_label : ( is_array( $profile ) ? (string) ( $profile['kind'] ?? '' ) : '' ),
-					'available'     => '' === $reason && ! empty( $profile['configured'] ),
+					'id'            => $has_profile ? $id : '',
+					'label'         => is_string( $record['label'] ?? null ) ? $record['label'] : '',
+					'kind_label'    => null !== $kind ? $kind->short_label : ( $has_profile ? (string) ( $record['kind'] ?? '' ) : '' ),
+					'available'     => '' === $reason && ! empty( $record['configured'] ),
 					'reason'        => $reason,
-					'destroy_on'    => is_array( $profile ) && is_string( $profile['destroy_on'] ?? null ) ? $profile['destroy_on'] : null,
+					'destroy_on'    => is_string( $record['destroy_on'] ?? null ) ? $record['destroy_on'] : null,
 					'packages'      => $packages,
 					'public_lookup' => $lookup,
 				);
@@ -533,7 +535,7 @@ final readonly class ProviderSettingsPresenter {
 			$this->public_lookup_profiles,
 			$this->branch_check_evidence,
 			$this->branch_check_lock,
-			isset( $this->deployment_attempts ) ? $this->deployment_attempts : null
+			$this->deployment_attempts ?? null
 		);
 	}
 
@@ -541,16 +543,14 @@ final readonly class ProviderSettingsPresenter {
 		return new ProviderRepositoryInventoryPresenter(
 			$this->providers,
 			$this->secrets,
-			isset( $this->plugins ) ? $this->plugins : null,
-			isset( $this->themes ) ? $this->themes : null,
-			isset( $this->webhook_assistance ) ? $this->webhook_assistance : null
+			$this->plugins ?? null,
+			$this->themes ?? null,
+			$this->webhook_assistance ?? null
 		);
 	}
 
 	private function profile_list(): ProviderProfileListPresenter {
-		return new ProviderProfileListPresenter(
-			isset( $this->interaction ) ? $this->interaction : null
-		);
+		return new ProviderProfileListPresenter( $this->interaction ?? null );
 	}
 
 	/**
@@ -606,48 +606,44 @@ final readonly class ProviderSettingsPresenter {
 				}
 			}
 
+			$example     = $admin?->setup?->credential_example;
+			$hint        = $admin?->setup?->credential_permission_hint;
 			$providers[] = array(
-				'code'                                   => $code,
-				'label'                                  => $metadata->label,
-				'owner_label'                            => $metadata->owner_label,
-				'repository_url_base'                    => $metadata->repository_url_base,
-				'credentials_url'                        => null !== $admin && array() !== $admin->credential_kinds
+				'code'                       => $code,
+				'label'                      => $metadata->label,
+				'owner_label'                => $metadata->owner_label,
+				'repository_url_base'        => $metadata->repository_url_base,
+				'credentials_url'            => null !== $admin && array() !== $admin->credential_kinds
 					? 'admin.php?page=ran-booster&tab=' . rawurlencode( $code ) . '&view=credentials'
 					: '',
-				'available'                              => true,
-				'browse'                                 => $provider instanceof RepositoryBrowser,
-				'list_branches'                          => $provider instanceof RepositoryBranchLister,
-				'credentialed_public_browse'             => $provider instanceof RepositoryBrowser
-					&& null !== $provider->get_public_repository_browse_metadata(),
-				'provider_default_public_lookup_profile' => $provider instanceof RepositoryBrowser
-					&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile,
-				'deploy'                                 => true,
-				'webhooks'                               => $provider instanceof WebhookNormalizer,
-				'default_credential_id'                  => $this->default_credential_id( $credentials ),
-				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
-				'credential_example'                     => $this->credential_example( $admin ),
-				'credential_permission_hint'             => $this->credential_permission_hint( $admin ),
-				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
-				'credential_profiles'                    => $credentials,
-				'public_lookup'                          => $this->package_public_lookup( $provider, $code, $credentials ),
-			);
+				'available'                  => true,
+				'deploy'                     => true,
+				'default_credential_id'      => $this->default_credential_id( $credentials ),
+				'credential_kind_labels'     => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
+				'credential_example'         => is_string( $example ) && '' !== $example ? $example : __( 'an access token', 'ran-booster' ),
+				'credential_permission_hint' => is_string( $hint ) ? $hint : '',
+				'trust_notice'               => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
+				'credential_profiles'        => $credentials,
+				'public_lookup'              => $this->package_public_lookup( $provider, $code, $credentials ),
+			) + $this->provider_capabilities( $provider );
 		}
 
 		return $providers;
 	}
 
-	private function credential_example( ?ProviderAdminMetadata $admin ): string {
-		$example = null !== $admin && null !== $admin->setup ? $admin->setup->credential_example : null;
+	/**
+	 * @return array{browse: bool, list_branches: bool, credentialed_public_browse: bool, provider_default_public_lookup_profile: bool, webhooks: bool}
+	 */
+	private function provider_capabilities( RepositoryProvider $provider ): array {
+		$browse_metadata = $provider instanceof RepositoryBrowser ? $provider->get_public_repository_browse_metadata() : null;
 
-		return is_string( $example ) && '' !== $example
-			? $example
-			: __( 'an access token', 'ran-booster' );
-	}
-
-	private function credential_permission_hint( ?ProviderAdminMetadata $admin ): string {
-		$hint = null !== $admin && null !== $admin->setup ? $admin->setup->credential_permission_hint : null;
-
-		return is_string( $hint ) ? $hint : '';
+		return array(
+			'browse'                                 => $provider instanceof RepositoryBrowser,
+			'list_branches'                          => $provider instanceof RepositoryBranchLister,
+			'credentialed_public_browse'             => null !== $browse_metadata,
+			'provider_default_public_lookup_profile' => true === $browse_metadata?->supports_provider_default_profile,
+			'webhooks'                               => $provider instanceof WebhookNormalizer,
+		);
 	}
 
 	/**
@@ -757,37 +753,25 @@ final readonly class ProviderSettingsPresenter {
 				'delivery_documentation_url' => $setup->delivery_documentation_url,
 			),
 			'webhook_verification_scheme' => $this->webhook_verification_scheme( $provider ),
-			'capabilities'                => array(
-				'browse'                                 => $provider instanceof RepositoryBrowser,
-				'list_branches'                          => $provider instanceof RepositoryBranchLister,
-				'credentialed_public_browse'             => $provider instanceof RepositoryBrowser
-					&& null !== $provider->get_public_repository_browse_metadata(),
-				'provider_default_public_lookup_profile' => $provider instanceof RepositoryBrowser
-					&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile,
-				'archive'                                => true,
-				'webhooks'                               => $provider instanceof WebhookNormalizer,
-				'webhook_lifecycle'                      => $provider instanceof RepositoryWebhookLifecycle,
-				'package'                                => true,
-				'credentials'                            => $provider instanceof CredentialValidator,
+			'capabilities'                => $this->provider_capabilities( $provider ) + array(
+				'archive'           => true,
+				'webhook_lifecycle' => $provider instanceof RepositoryWebhookLifecycle,
+				'package'           => true,
+				'credentials'       => $provider instanceof CredentialValidator,
 			),
 		);
 	}
 
 	private function webhook_verification_scheme( RepositoryProvider $provider ): string {
-		if ( ! $provider instanceof WebhookNormalizer ) {
-			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
-		}
-
-		try {
-			$policy = $provider->get_webhook_policy();
-			if ( $policy instanceof WebhookVerificationSchemePolicy ) {
-				$scheme = $policy->get_verification_scheme();
+		if ( $provider instanceof WebhookNormalizer ) {
+			try {
+				$policy = $provider->get_webhook_policy();
+				$scheme = $policy instanceof WebhookVerificationSchemePolicy ? $policy->get_verification_scheme() : '';
 				if ( in_array( $scheme, WebhookVerificationSchemePolicy::SCHEMES, true ) ) {
 					return $scheme;
 				}
+			} catch ( Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fall back to default HMAC scheme when policy lookup fails.
 			}
-		} catch ( Throwable ) {
-			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
 		}
 
 		return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;

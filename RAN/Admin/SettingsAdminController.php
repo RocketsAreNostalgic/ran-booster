@@ -35,15 +35,6 @@ final readonly class SettingsAdminController {
 		'reset-empty-storage',
 	);
 
-	/** @var list<string> */
-	private const array ALLOWED_GENERAL_SCOPES = array(
-		'hide_github',
-		'self_update_discovery',
-		'numeric',
-		'branch_sources',
-		'deployment_failure_emails',
-	);
-
 	/**
 	 * @param Closure(string): never                 $redirect
 	 * @param Closure(string, ?string): void         $assert_htmx_nonce
@@ -107,6 +98,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'create_secure_storage',
 				'step'             => 'provision',
 				'failure_text'     => __( 'Automatic secure storage setup could not be completed.', 'ran-booster' ),
+				'fields'           => array( 'action' ),
 			),
 			'adopt-secure-storage' => array(
 				'denied'           => __( 'You do not have sufficient permissions to recover Booster storage.', 'ran-booster' ),
@@ -118,6 +110,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'adopt_secure_storage',
 				'step'             => 'adopt',
 				'failure_text'     => __( 'Automatic storage recovery could not be completed.', 'ran-booster' ),
+				'fields'           => array( 'action', 'recovery_token' ),
 			),
 			'reset-empty-storage' => array(
 				'denied'           => __( 'You do not have sufficient permissions to reset Booster storage.', 'ran-booster' ),
@@ -129,6 +122,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'reset_empty_storage',
 				'step'             => 'reset',
 				'failure_text'     => __( 'Empty credential storage could not be reset safely.', 'ran-booster' ),
+				'fields'           => array( 'action', 'reset_confirmation' ),
 			),
 			default => null,
 		};
@@ -147,7 +141,7 @@ final readonly class SettingsAdminController {
 
 		( $this->assert_htmx_nonce )( $config['nonce'], 'ran-booster-package-mutation-error' );
 		check_admin_referer( $config['nonce'] );
-		if ( ! $this->storage_route_is_current( $request ) ) {
+		if ( ! $this->storage_route_is_current( $request, $config['fields'] ) ) {
 			return;
 		}
 		$unslashed = wp_unslash( $request );
@@ -198,9 +192,10 @@ final readonly class SettingsAdminController {
 		if ( ! current_user_can( 'manage_options' ) || ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) ) ) {
 			wp_die( esc_html__( 'You cannot perform this Settings action.', 'ran-booster' ) );
 		}
-		$nonce_action = 'save-general-settings' === $action ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
-		if ( 'save-general-settings' === $action ) {
-			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], self::ALLOWED_GENERAL_SCOPES, true )
+		$is_save      = 'save-general-settings' === $action;
+		$nonce_action = $is_save ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
+		if ( $is_save ) {
+			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], GeneralSettingsAdminService::SCOPED_SAVE_TARGETS, true )
 				? $request['scope']
 				: 'all';
 			NonceField::assert_htmx_nonce(
@@ -216,9 +211,9 @@ final readonly class SettingsAdminController {
 			( $this->assert_htmx_nonce )( $nonce_action, 'ran-booster-package-mutation-error' );
 		}
 		check_admin_referer( $nonce_action );
-		$keys = 'save-general-settings' === $action ? array( 'action', 'token', 'preferences' ) : array( 'action' );
-		if ( 'save-general-settings' === $action && array_key_exists( 'scope', $request ) ) {
-			if ( ! is_string( $request['scope'] ) || ! in_array( $request['scope'], self::ALLOWED_GENERAL_SCOPES, true ) ) {
+		$keys = $is_save ? array( 'action', 'token', 'preferences' ) : array( 'action' );
+		if ( $is_save && array_key_exists( 'scope', $request ) ) {
+			if ( ! is_string( $request['scope'] ) || ! in_array( $request['scope'], GeneralSettingsAdminService::SCOPED_SAVE_TARGETS, true ) ) {
 				wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
 			}
 			$keys[] = 'scope';
@@ -227,7 +222,7 @@ final readonly class SettingsAdminController {
 		if ( 'ran-booster-settings' !== ( $_GET['page'] ?? null ) || array() !== array_diff( array_keys( $request ), $keys ) || count( $request ) !== count( $keys ) ) {
 			wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
 		}
-		if ( 'check-core-updates' === $action ) {
+		if ( ! $is_save ) {
 			$this->dashboard->post_check_core_updates();
 			return;
 		}
@@ -241,18 +236,13 @@ final readonly class SettingsAdminController {
 		}
 	}
 
-	/** @param array<string, mixed> $request */
-	private function storage_route_is_current( array $request ): bool {
+	/**
+	 * @param array<string, mixed> $request
+	 * @param list<string>         $fields
+	 */
+	private function storage_route_is_current( array $request, array $fields ): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Each storage action verified its purpose nonce before this route/payload check.
-		$page   = $_GET['page'] ?? null;
-		$action = $request['action'] ?? null;
-		$fields = match ( $action ) {
-			'create-secure-storage' => array( 'action' ),
-			'adopt-secure-storage' => array( 'action', 'recovery_token' ),
-			'reset-empty-storage' => array( 'action', 'reset_confirmation' ),
-			default => array(),
-		};
-		if ( 'ran-booster-settings' === $page && array() !== $fields
+		if ( 'ran-booster-settings' === ( $_GET['page'] ?? null )
 			&& array() === array_diff( array_keys( $request ), $fields )
 			&& count( $request ) === count( array_filter( $request, 'is_string' ) ) ) {
 			return true;

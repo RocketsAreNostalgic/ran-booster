@@ -78,7 +78,7 @@ final readonly class ProviderProfileListPresenter {
 		$summaries             = $this->profile_summaries(
 			$storage_unavailable,
 			$credential_projection['rows'],
-			$this->needs_attention( $webhook_rows ),
+			array() !== array_filter( $webhook_rows, static fn ( array $row ): bool => 'attention' === ( $row['status_key'] ?? null ) ),
 			count( $webhook_rows ),
 			(int) ( $data['automaticPackageCount'] ?? 0 ),
 			$stored_webhooks > $webhook_limit ? $webhook_limit : 0
@@ -112,19 +112,8 @@ final readonly class ProviderProfileListPresenter {
 		}
 		$delete_replacement_credentials = array();
 		if ( array() !== $eligible_replacement_ids ) {
-			foreach ( $credential_projection['rows'] as $credential_row ) {
-				$candidate_id = is_string( $credential_row['id'] ?? null ) ? $credential_row['id'] : '';
-				if ( '' === $candidate_id || empty( $credential_row['configured'] ) ) {
-					continue;
-				}
-				$delete_replacement_credentials[] = array(
-					'id'    => $candidate_id,
-					'label' => is_string( $credential_row['label'] ?? null ) && '' !== trim( $credential_row['label'] )
-						? $credential_row['label']
-						: $candidate_id,
-				);
-			}
-			$has_distinct_replacement = false;
+			$delete_replacement_credentials = $this->other_configured_credentials( $credential_projection['rows'], '' );
+			$has_distinct_replacement       = false;
 			foreach ( $eligible_replacement_ids as $source_id ) {
 				foreach ( $delete_replacement_credentials as $candidate ) {
 					if ( $candidate['id'] !== $source_id ) {
@@ -196,7 +185,9 @@ final readonly class ProviderProfileListPresenter {
 			'webhook_sort_urls'                 => $urls['secrets']['sort'],
 			'credential_pagination'             => $urls['credentials']['pagination'],
 			'webhook_pagination'                => $urls['secrets']['pagination'],
-		) + $this->profile_copy( $provider_label );
+			'credential_management_description' => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage saved credentials used for %s repository access.', 'ran-booster' ), $provider_label ),
+			'secret_management_description'     => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage the webhook secrets that verify %s webhook deliveries.', 'ran-booster' ), $provider_label ),
+		);
 	}
 
 	/**
@@ -230,25 +221,14 @@ final readonly class ProviderProfileListPresenter {
 		if ( $file_mods_disabled || ! CredentialAuthority::held() ) {
 			return $form;
 		}
-		$form['open']           = ! empty( $request['open'] );
-		$form['draft']          = ! empty( $request['draft'] );
-		$form['require_secret'] = ! empty( $request['require_secret'] );
-		if ( is_string( $request['return_page'] ?? null )
-			&& in_array( $request['return_page'], array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
-			$form['return_page'] = $request['return_page'];
-		}
-		if ( is_string( $request['return_repository'] ?? null )
-			&& PackageConnectionEligibility::is_supported_repository( $request['return_repository'] ) ) {
-			$form['return_repository'] = $request['return_repository'];
-		}
-		$return_target_type = 'ran-booster-themes-create' === $form['return_page'] ? 'theme' : 'plugin';
-		if ( '' !== $form['return_page'] && is_string( $request['return_relink'] ?? null )
-			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_relink'] ) ) {
-			$form['return_relink'] = $request['return_relink'];
-		} elseif ( '' !== $form['return_page'] && is_string( $request['return_connect'] ?? null )
-			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_connect'] ) ) {
-			$form['return_connect'] = $request['return_connect'];
-		}
+		$form['open']              = ! empty( $request['open'] );
+		$form['draft']             = ! empty( $request['draft'] );
+		$form['require_secret']    = ! empty( $request['require_secret'] );
+		$form['return_page']       = is_string( $request['return_page'] ?? null ) && in_array( $request['return_page'], array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $request['return_page'] : '';
+		$form['return_repository'] = is_string( $request['return_repository'] ?? null ) && PackageConnectionEligibility::is_supported_repository( $request['return_repository'] ) ? $request['return_repository'] : '';
+		$return_target_type        = 'ran-booster-themes-create' === $form['return_page'] ? 'theme' : 'plugin';
+		$form['return_relink']     = '' !== $form['return_page'] && is_string( $request['return_relink'] ?? null ) && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_relink'] ) ? $request['return_relink'] : '';
+		$form['return_connect']    = '' !== $form['return_page'] && '' === $form['return_relink'] && is_string( $request['return_connect'] ?? null ) && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_connect'] ) ? $request['return_connect'] : '';
 		if ( $form['draft'] ) {
 			$provider_code        = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';
 			$form['field_errors'] = is_array( $request['field_errors'] ?? null )
@@ -322,94 +302,112 @@ final readonly class ProviderProfileListPresenter {
 		if ( $storage_unavailable || $file_mods_disabled || ! CredentialAuthority::held() ) {
 			return null;
 		}
-		$kind = $pending['kind'] ?? '';
-		$id   = $pending['id'] ?? '';
+		$kind       = $pending['kind'] ?? '';
+		$id         = $pending['id'] ?? '';
+		$view_kinds = array(
+			'delete-credential'     => 'credentials',
+			'swap-credential'       => 'credentials',
+			'delete-webhook-secret' => 'signing-secrets',
+		);
 		if ( '' === $kind || '' === $id ) {
 			$source    = $query ?? ( is_array( $GLOBALS['_GET'] ?? null ) ? $GLOBALS['_GET'] : array() ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only confirmation prompt; destructive POST requires a nonce.
 			$unslashed = wp_unslash( $source );
 			$requested = is_string( $unslashed['ran_booster_confirm'] ?? null ) ? sanitize_key( $unslashed['ran_booster_confirm'] ) : '';
 			$target_id = is_string( $unslashed['confirm_id'] ?? null ) ? trim( $unslashed['confirm_id'] ) : '';
-			if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $target_id ) ) {
+			if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $target_id ) || ( $view_kinds[ $requested ] ?? null ) !== $provider_view ) {
 				return null;
 			}
-			if ( 'delete-credential' === $requested && 'credentials' === $provider_view ) {
-				$kind = 'delete-credential';
-				$id   = $target_id;
-			} elseif ( 'swap-credential' === $requested && 'credentials' === $provider_view ) {
-				$kind = 'swap-credential';
-				$id   = $target_id;
-			} elseif ( 'delete-webhook-secret' === $requested && 'signing-secrets' === $provider_view ) {
-				$kind = 'delete-webhook-secret';
-				$id   = $target_id;
-			} else {
-				return null;
-			}
+			$kind = $requested;
+			$id   = $target_id;
 		}
 
-		if ( 'delete-credential' === $kind ) {
-			$matches = array_values( array_filter( $credential_rows, static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id && ! empty( $row['editable'] ) ) );
+		if ( 'delete-credential' === $kind || 'swap-credential' === $kind ) {
+			$is_swap = 'swap-credential' === $kind;
+			$matches = array_values(
+				array_filter(
+					$credential_rows,
+					static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id && ( $is_swap || ! empty( $row['editable'] ) )
+				)
+			);
 			if ( array() === $matches ) {
 				return null;
 			}
-			$row          = $matches[0];
-			$label        = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' );
-			$quoted_label = sprintf(
-				/* translators: %s: credential label. */
-				__( '“%s”', 'ran-booster' ),
-				$label
-			);
+			$row                 = $matches[0];
+			$label               = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' );
+			$quoted_label        = sprintf( /* translators: %s: credential label. */ __( '“%s”', 'ran-booster' ), $label );
 			$usage               = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
 			$usage_available     = ! empty( $usage['available'] );
 			$usage_total         = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
 			$in_use              = $usage_available && $usage_total > 0;
+			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
 			$other_credentials   = $this->other_configured_credentials( $credential_rows, $id );
-			$replacement_options = array();
-			if ( $in_use ) {
-				$replacement_options[] = array(
-					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
-					'label' => __( 'Default / public repository', 'ran-booster' ),
-				);
-				$replacement_options   = array_merge( $replacement_options, $other_credentials );
+			if ( $is_swap && ( array() === $other_credentials || ( $usage_available && ! $in_use && ! $holds_public_lookup ) ) ) {
+				return null;
 			}
-			$replacement_error = null !== $pending && '' !== $provider_code
-				? ( ProviderProfileAdminController::take_field_errors( $provider_code )['replacement_id'] ?? '' )
-				: '';
-			$descriptions      = array(
-				sprintf(
-					/* translators: 1: credential label. */
-					__( 'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.', 'ran-booster' ),
-					$quoted_label
-				),
+			$field_errors        = null !== $pending && '' !== $provider_code
+				? ProviderProfileAdminController::take_field_errors( $provider_code )
+				: array();
+			$replacement_error   = $field_errors['replacement_id'] ?? '';
+			$replacement_options = $is_swap
+				? $other_credentials
+				: ( $in_use
+					? array_merge(
+						array(
+							array(
+								'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+								'label' => __( 'Default / public repository', 'ran-booster' ),
+							),
+						),
+						$other_credentials
+					)
+					: array() );
+			$descriptions        = array(
+				$is_swap
+					? ( $in_use
+						? sprintf( /* translators: 1: credential label. */ __( 'Swap connected packages from %1$s to another credential. %1$s stays saved so you can verify access before removing it.', 'ran-booster' ), $quoted_label )
+						: sprintf( /* translators: 1: provider label, 2: credential label. */ __( 'Transfer %1$s default public repository lookup from %2$s to another saved credential. %2$s stays saved until you remove it.', 'ran-booster' ), $provider_label, $quoted_label ) )
+					: sprintf( /* translators: 1: credential label. */ __( 'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.', 'ran-booster' ), $quoted_label ),
 			);
 			if ( ! $usage_available ) {
-				$descriptions[] = __( 'Booster could not verify whether any managed package uses this credential. Deleting it is disabled until usage can be verified.', 'ran-booster' );
+				$descriptions[] = $is_swap
+					? __( 'Booster could not verify which managed packages use this credential. Swapping consumers is disabled until usage can be verified.', 'ran-booster' )
+					: __( 'Booster could not verify whether any managed package uses this credential. Deleting it is disabled until usage can be verified.', 'ran-booster' );
 			} elseif ( $in_use ) {
 				$descriptions[] = sprintf(
 					/* translators: %d: number of managed packages using this credential. */
-					_n(
-						'This credential is used by %d managed package.',
-						'This credential is used by %d managed packages.',
-						$usage_total,
-						'ran-booster'
-					),
+					_n( 'This credential is used by %d managed package.', 'This credential is used by %d managed packages.', $usage_total, 'ran-booster' ),
 					$usage_total
 				);
-			} else {
+			} elseif ( ! $is_swap ) {
 				$descriptions[] = __( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' );
 			}
-			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
-			$transfer_control    = null;
+			$action_name      = $is_swap ? 'swap-access-profile' : 'delete-access-profile';
+			$hidden_fields    = array(
+				'ran_booster[action]'    => $action_name,
+				'ran_booster[provider]'  => $provider_code,
+				'ran_booster[id]'        => $id,
+				'ran_booster[confirmed]' => '1',
+			);
+			$transfer_control = null;
 			if ( $holds_public_lookup ) {
-				if ( $in_use && array() !== $other_credentials ) {
+				if ( $in_use && ( $is_swap || array() !== $other_credentials ) ) {
 					$transfer_control = array(
 						'label'   => __( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ),
 						'help'    => sprintf(
-							/* translators: 1: provider label. */
-							__( 'Applies when you choose another saved credential above. Uncheck or choose Default / public repository to return %1$s public lookup to Anonymous.', 'ran-booster' ),
+							$is_swap
+								/* translators: 1: provider label. */
+								? __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' )
+								/* translators: 1: provider label. */
+								: __( 'Applies when you choose another saved credential above. Uncheck or choose Default / public repository to return %1$s public lookup to Anonymous.', 'ran-booster' ),
 							$provider_label
 						),
 						'checked' => true,
 					);
+					if ( $is_swap && '' !== ( $field_errors['transfer_public_lookup'] ?? '' ) ) {
+						$transfer_control['error'] = $field_errors['transfer_public_lookup'];
+					}
+				} elseif ( $is_swap ) {
+					$hidden_fields['ran_booster[transfer_public_lookup]'] = '1';
 				} else {
 					$descriptions[] = sprintf(
 						/* translators: 1: provider label. */
@@ -418,134 +416,31 @@ final readonly class ProviderProfileListPresenter {
 					);
 				}
 			}
-			$packages = $in_use ? $this->confirm_packages( $usage ) : array();
-			$result   = array(
-				'kind'                => 'delete-credential',
-				/* translators: %s: item label. */
-				'heading'             => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
-				'descriptions'        => $descriptions,
-				'packages'            => $packages,
-				'replacement_options' => $replacement_options,
-				'replacement_error'   => $replacement_error,
-				'can_confirm'         => $usage_available,
-				'confirm_label'       => __( 'Delete', 'ran-booster' ),
-				'cancel_url'          => $credential_return_url,
-				'form_action'         => $credential_return_url,
-				'nonce_action'        => ProviderProfileAdminController::nonce_action( 'delete-access-profile', $provider_code, $id ),
-				'hidden_fields'       => array(
-					'ran_booster[action]'    => 'delete-access-profile',
-					'ran_booster[provider]'  => $provider_code,
-					'ran_booster[id]'        => $id,
-					'ran_booster[confirmed]' => '1',
-				),
-			);
-			if ( null !== $transfer_control ) {
-				$result['transfer_public_lookup'] = $transfer_control;
-			}
-
-			return $result;
-		}
-
-		if ( 'swap-credential' === $kind ) {
-			$matches = array_values( array_filter( $credential_rows, static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id ) );
-			if ( array() === $matches ) {
-				return null;
-			}
-			$row          = $matches[0];
-			$label        = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' );
-			$quoted_label = sprintf(
-				/* translators: %s: credential label. */
-				__( '“%s”', 'ran-booster' ),
-				$label
-			);
-			$usage               = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
-			$usage_available     = ! empty( $usage['available'] );
-			$usage_total         = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
-			$in_use              = $usage_available && $usage_total > 0;
-			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
-			$other_credentials   = $this->other_configured_credentials( $credential_rows, $id );
-			if ( array() === $other_credentials || ( $usage_available && ! $in_use && ! $holds_public_lookup ) ) {
-				return null;
-			}
-			$replacement_options = $other_credentials;
-			$field_errors        = null !== $pending && '' !== $provider_code
-				? ProviderProfileAdminController::take_field_errors( $provider_code )
-				: array();
-			$replacement_error   = $field_errors['replacement_id'] ?? '';
-			$transfer_error      = $field_errors['transfer_public_lookup'] ?? '';
-			$descriptions        = array(
-				$in_use
-					? sprintf(
-						/* translators: 1: credential label. */
-						__( 'Swap connected packages from %1$s to another credential. %1$s stays saved so you can verify access before removing it.', 'ran-booster' ),
-						$quoted_label
-					)
-					: sprintf(
-						/* translators: 1: provider label, 2: credential label. */
-						__( 'Transfer %1$s default public repository lookup from %2$s to another saved credential. %2$s stays saved until you remove it.', 'ran-booster' ),
-						$provider_label,
-						$quoted_label
-					),
-			);
-			if ( ! $usage_available ) {
-				$descriptions[] = __( 'Booster could not verify which managed packages use this credential. Swapping consumers is disabled until usage can be verified.', 'ran-booster' );
-			} elseif ( $in_use ) {
-				$descriptions[] = sprintf(
-					/* translators: %d: number of managed packages using this credential. */
-					_n(
-						'This credential is used by %d managed package.',
-						'This credential is used by %d managed packages.',
-						$usage_total,
-						'ran-booster'
-					),
-					$usage_total
-				);
-			}
-			$hidden_fields    = array(
-				'ran_booster[action]'    => 'swap-access-profile',
-				'ran_booster[provider]'  => $provider_code,
-				'ran_booster[id]'        => $id,
-				'ran_booster[confirmed]' => '1',
-			);
-			$transfer_control = null;
-			if ( $holds_public_lookup ) {
-				if ( $in_use ) {
-					$transfer_control = array(
-						'label'   => __( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ),
-						'help'    => sprintf(
-							/* translators: 1: provider label. */
-							__( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ),
-							$provider_label
-						),
-						'checked' => true,
-					);
-					if ( '' !== $transfer_error ) {
-						$transfer_control['error'] = $transfer_error;
-					}
-				} else {
-					$hidden_fields['ran_booster[transfer_public_lookup]'] = '1';
-				}
-			}
 			$result = array(
-				'kind'                => 'swap-credential',
-				/* translators: %s: item label. */
-				'heading'             => sprintf( __( 'Swap consumers for %s', 'ran-booster' ), $label ),
+				'kind'                => $kind,
+				'heading'             => sprintf(
+					/* translators: %s: item label. */
+					$is_swap ? __( 'Swap consumers for %s', 'ran-booster' ) : __( 'Delete %s?', 'ran-booster' ),
+					$label
+				),
 				'descriptions'        => $descriptions,
 				'packages'            => $in_use ? $this->confirm_packages( $usage ) : array(),
 				'replacement_options' => $replacement_options,
 				'replacement_error'   => $replacement_error,
-				'replacement_label'   => __( 'Target credential (required)', 'ran-booster' ),
-				'replacement_help'    => $in_use
-					? __( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' )
-					: __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ),
-				'confirm_intent'      => 'primary',
 				'can_confirm'         => $usage_available,
-				'confirm_label'       => __( 'Swap consumers', 'ran-booster' ),
+				'confirm_label'       => $is_swap ? __( 'Swap consumers', 'ran-booster' ) : __( 'Delete', 'ran-booster' ),
 				'cancel_url'          => $credential_return_url,
 				'form_action'         => $credential_return_url,
-				'nonce_action'        => ProviderProfileAdminController::nonce_action( 'swap-access-profile', $provider_code, $id ),
+				'nonce_action'        => ProviderProfileAdminController::nonce_action( $action_name, $provider_code, $id ),
 				'hidden_fields'       => $hidden_fields,
 			);
+			if ( $is_swap ) {
+				$result['replacement_label'] = __( 'Target credential (required)', 'ran-booster' );
+				$result['replacement_help']  = $in_use
+					? __( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' )
+					: __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' );
+				$result['confirm_intent']    = 'primary';
+			}
 			if ( null !== $transfer_control ) {
 				$result['transfer_public_lookup'] = $transfer_control;
 			}
@@ -590,20 +485,37 @@ final readonly class ProviderProfileListPresenter {
 	 */
 	private function list_return_url( callable $provider_url, string $view, array $state, int $current_page ): string {
 		return $provider_url(
-			array_filter(
+			$this->view_query_params(
+				$view,
+				$state,
 				array(
-					'view'     => $view,
-					's'        => $state['search'],
-					'kind'     => 'credentials' === $view ? $state['kind'] : '',
-					'scope'    => $state['scope'],
-					'status'   => 'signing-secrets' === $view ? $state['status'] : '',
-					'orderby'  => $state['orderby'],
-					'order'    => $state['order'],
 					'per_page' => $state['per_page'],
 					'paged'    => $current_page > 1 ? $current_page : '',
 				),
-				static fn ( mixed $value ): bool => '' !== $value
+				true
 			)
+		);
+	}
+
+	/**
+	 * Build filtered non-empty list query parameters for a provider view.
+	 *
+	 * @param array<string, mixed> $state
+	 * @param array<string, mixed> $extra
+	 * @return array<string, mixed>
+	 */
+	private function view_query_params( string $view, array $state, array $extra = array(), bool $scoped_filters = false ): array {
+		return array_filter(
+			array(
+				'view'    => $view,
+				's'       => $state['search'],
+				'kind'    => ! $scoped_filters || 'credentials' === $view ? $state['kind'] : '',
+				'scope'   => $state['scope'],
+				'status'  => ! $scoped_filters || 'signing-secrets' === $view ? $state['status'] : '',
+				'orderby' => $state['orderby'],
+				'order'   => $state['order'],
+			) + $extra,
+			static fn ( mixed $value ): bool => '' !== $value
 		);
 	}
 
@@ -632,18 +544,18 @@ final readonly class ProviderProfileListPresenter {
 	}
 
 	/**
-	 * Normalize display-safe connected package entries for server-rendered confirmation screens.
+	 * Normalize display-safe connected package entries for server-rendered confirmation screens and expiry summaries.
 	 *
 	 * @param array<string, mixed> $usage
 	 * @return list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>
 	 */
-	private function confirm_packages( array $usage ): array {
+	private function confirm_packages( array $usage, bool $require_type = false ): array {
 		$packages = array();
 		if ( ! is_array( $usage['packages'] ?? null ) ) {
 			return $packages;
 		}
 		foreach ( $usage['packages'] as $package ) {
-			if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) ) {
+			if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) || ( $require_type && ! is_string( $package['type'] ?? null ) ) ) {
 				continue;
 			}
 			$display_name = is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
@@ -659,6 +571,24 @@ final readonly class ProviderProfileListPresenter {
 		}
 
 		return $packages;
+	}
+
+	private function usage_label( bool $available, int $total ): string {
+		return $available
+			? sprintf( /* translators: %d: number of packages using the credential. */ _nx( '%d package', '%d packages', $total, 'Packages using a credential', 'ran-booster' ), $total )
+			: /* translators: Label shown when package usage cannot be determined. */ __( 'Usage unavailable', 'ran-booster' );
+	}
+
+	/** @return list<mixed>|null */
+	private function available_readiness_repositories( mixed $readiness ): ?array {
+		if ( ! is_array( $readiness ) || ! is_array( $readiness['repositories'] ?? null ) ) {
+			return null;
+		}
+		$reasons = is_array( $readiness['site']['reason_codes'] ?? null ) ? $readiness['site']['reason_codes'] : array();
+
+		return array() === array_intersect( $reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) )
+			? array_values( $readiness['repositories'] )
+			: null;
 	}
 
 	/**
@@ -696,9 +626,7 @@ final readonly class ProviderProfileListPresenter {
 				'packages'  => array(),
 			);
 			$usage_total          = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
-			$usage_label          = ! empty( $usage['available'] )
-				? sprintf( /* translators: %d: number of packages using the credential. */ _nx( '%d package', '%d packages', $usage_total, 'Packages using a credential', 'ran-booster' ), $usage_total )
-				: /* translators: Label shown when package usage cannot be determined. */ __( 'Usage unavailable', 'ran-booster' );
+			$usage_label          = $this->usage_label( ! empty( $usage['available'] ), $usage_total );
 			$health_label         = ! empty( $profile['configured'] )
 				? (string) ( $profile['expiry_status']['badge_label'] ?? __( 'Stored · Validity checked on use', 'ran-booster' ) )
 				: __( 'Not configured', 'ran-booster' );
@@ -747,7 +675,7 @@ final readonly class ProviderProfileListPresenter {
 				'repositories' => array(),
 			);
 			$usage_total         = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
-			$usage_label         = ! empty( $usage['available'] ) ? sprintf( /* translators: %d: number of packages using the credential. */ _nx( '%d package', '%d packages', $usage_total, 'Packages using a credential', 'ran-booster' ), $usage_total ) : /* translators: Label shown when package usage cannot be determined. */ __( 'Usage unavailable', 'ran-booster' );
+			$usage_label         = $this->usage_label( ! empty( $usage['available'] ), $usage_total );
 			$scope               = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			$label               = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$target              = is_string( $profile['target'] ?? null ) ? $profile['target'] : '';
@@ -781,15 +709,11 @@ final readonly class ProviderProfileListPresenter {
 	 * @return list<array<string,mixed>>
 	 */
 	private function with_push_repositories( array $rows, array $data, bool $managed ): array {
-		$readiness_projection = $data['webhook_assistance_readiness'] ?? null;
-		$readiness_reasons    = is_array( $readiness_projection ) && is_array( $readiness_projection['site']['reason_codes'] ?? null )
-			? $readiness_projection['site']['reason_codes']
-			: array();
-		$coverage_available   = is_array( $readiness_projection )
-			&& is_array( $readiness_projection['repositories'] ?? null )
-			&& array() === array_intersect( $readiness_reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) );
-		$readiness            = $coverage_available ? $readiness_projection['repositories'] : array();
-		$live                 = array();
+		$readiness_projection   = $data['webhook_assistance_readiness'] ?? null;
+		$available_repositories = $this->available_readiness_repositories( $readiness_projection );
+		$coverage_available     = null !== $available_repositories;
+		$readiness              = $available_repositories ?? array();
+		$live                   = array();
 		foreach ( is_array( $data['repository_table_rows'] ?? null ) ? $data['repository_table_rows'] : array() as $repository ) {
 			if ( is_array( $repository ) && is_string( $repository['detail_url'] ?? null ) && '' !== $repository['detail_url'] && empty( $repository['historical'] ) ) {
 				$live[ WebhookReadiness::repository_key( (string) ( $repository['repository'] ?? '' ) ) ][] = $repository;
@@ -844,9 +768,8 @@ final readonly class ProviderProfileListPresenter {
 		if ( null === $row ) {
 			return null;
 		}
-		$readiness = $data['webhook_assistance_readiness'] ?? null;
-		$reasons   = is_array( $readiness ) && is_array( $readiness['site']['reason_codes'] ?? null ) ? $readiness['site']['reason_codes'] : array();
-		if ( ! is_array( $readiness ) || ! is_array( $readiness['repositories'] ?? null ) || array() !== array_intersect( $reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) ) ) {
+		$readiness_repositories = $this->available_readiness_repositories( $data['webhook_assistance_readiness'] ?? null );
+		if ( null === $readiness_repositories ) {
 			return array(
 				'sections' => array(
 					array(
@@ -864,7 +787,7 @@ final readonly class ProviderProfileListPresenter {
 		}
 		$definite = array();
 		$possible = array();
-		foreach ( $readiness['repositories'] as $entry ) {
+		foreach ( $readiness_repositories as $entry ) {
 			if ( ! is_array( $entry ) || array() === WebhookReadiness::covered_repositories( array( $entry ), $row ) ) {
 				continue;
 			}
@@ -977,11 +900,6 @@ final readonly class ProviderProfileListPresenter {
 		);
 	}
 
-	/** @param list<array<string,mixed>> $rows */
-	private function needs_attention( array $rows ): bool {
-		return array() !== array_filter( $rows, static fn ( array $row ): bool => 'attention' === ( $row['status_key'] ?? null ) );
-	}
-
 	/**
 	 * @param list<array<string,mixed>> $credential_rows
 	 * @param int                       $exceeded_limit The signing-secret limit when saved secrets exceed it, so intake refuses every delivery; 0 otherwise.
@@ -1026,27 +944,13 @@ final readonly class ProviderProfileListPresenter {
 	 * }
 	 */
 	private function credential_expiry_summary( bool $storage_unavailable, array $credential_rows ): array {
-		$empty_affected = array(
-			'affected_packages'         => array(),
-			'affected_packages_omitted' => 0,
-		);
 		if ( $storage_unavailable ) {
-			return array(
-				'tone'        => 'attention',
-				'status'      => __( 'Needs attention', 'ran-booster' ),
-				'heading'     => __( 'Repository access needs attention', 'ran-booster' ),
-				'description' => __( 'Restore encrypted credential storage before reviewing or changing saved repository access.', 'ran-booster' ),
-			) + $empty_affected;
+			return $this->expiry_summary_card( 'attention', __( 'Needs attention', 'ran-booster' ), __( 'Repository access needs attention', 'ran-booster' ), __( 'Restore encrypted credential storage before reviewing or changing saved repository access.', 'ran-booster' ) );
 		}
 
 		$credential_count = count( $credential_rows );
 		if ( 0 === $credential_count ) {
-			return array(
-				'tone'        => 'pending',
-				'status'      => __( 'Not set up', 'ran-booster' ),
-				'heading'     => __( 'No credential saved', 'ran-booster' ),
-				'description' => __( 'Add a credential when repository access requires one.', 'ran-booster' ),
-			) + $empty_affected;
+			return $this->expiry_summary_card( 'pending', __( 'Not set up', 'ran-booster' ), __( 'No credential saved', 'ran-booster' ), __( 'Add a credential when repository access requires one.', 'ran-booster' ) );
 		}
 
 		$expired      = array();
@@ -1084,23 +988,11 @@ final readonly class ProviderProfileListPresenter {
 					$usage_unavailable = true;
 					continue;
 				}
-				$row_packages = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
-				$row_keys     = array();
-				foreach ( $row_packages as $package ) {
-					if ( ! is_array( $package ) || ! is_string( $package['type'] ?? null ) || ! is_string( $package['identifier'] ?? null ) ) {
-						continue;
-					}
+				$row_keys = array();
+				foreach ( $this->confirm_packages( $usage, true ) as $package ) {
 					$key              = $package['type'] . ':' . $package['identifier'];
 					$row_keys[ $key ] = true;
-					$packages[ $key ] = array(
-						'type'         => $package['type'],
-						'identifier'   => $package['identifier'],
-						'display_name' => is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
-							? trim( $package['display_name'] )
-							: $package['identifier'],
-						'installed'    => ! empty( $package['installed'] ),
-						'edit_url'     => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
-					);
+					$packages[ $key ] = $package;
 				}
 				// Each managed package row holds one credential_id, so distinct credentials partition overflow beyond the per-credential display limit.
 				$extra_unlisted += max( 0, (int) ( $usage['total'] ?? 0 ) - count( $row_keys ) );
@@ -1113,58 +1005,49 @@ final readonly class ProviderProfileListPresenter {
 			$expired_count  = count( $expired );
 			$expiring_count = count( $expiring );
 			$heading        = match ( true ) {
-				0 < $expired_count && 0 < $expiring_count => sprintf(
-					/* translators: 1: number of expired credentials, 2: number of credentials expiring within 30 days. */
-					__( '%1$d expired, %2$d expiring within 30 days', 'ran-booster' ),
-					$expired_count,
-					$expiring_count
-				),
-				0 < $expired_count => sprintf(
-					/* translators: %d is the number of expired credentials. */
-					_n( '%d credential expired', '%d credentials expired', $expired_count, 'ran-booster' ),
-					$expired_count
-				),
-				default => sprintf(
-					/* translators: %d is the number of credentials expiring within 30 days. */
-					_n( '%d credential expiring within 30 days', '%d credentials expiring within 30 days', $expiring_count, 'ran-booster' ),
-					$expiring_count
-				),
+				0 < $expired_count && 0 < $expiring_count => sprintf( /* translators: 1: number of expired credentials, 2: number of credentials expiring within 30 days. */ __( '%1$d expired, %2$d expiring within 30 days', 'ran-booster' ), $expired_count, $expiring_count ),
+				0 < $expired_count => sprintf( /* translators: %d is the number of expired credentials. */ _n( '%d credential expired', '%d credentials expired', $expired_count, 'ran-booster' ), $expired_count ),
+				default => sprintf( /* translators: %d is the number of credentials expiring within 30 days. */ _n( '%d credential expiring within 30 days', '%d credentials expiring within 30 days', $expiring_count, 'ran-booster' ), $expiring_count ),
 			};
 			$description = 0 < $affected_total
-				? sprintf(
-					/* translators: %d is the number of managed packages using expired or expiring credentials. */
-					_n( '%d managed package affected.', '%d managed packages affected.', $affected_total, 'ran-booster' ),
-					$affected_total
-				)
-				: ( $usage_unavailable
-					? __( 'Affected packages could not be verified.', 'ran-booster' )
-					: __( 'No managed packages currently use these credentials.', 'ran-booster' ) );
+				? sprintf( /* translators: %d is the number of managed packages using expired or expiring credentials. */ _n( '%d managed package affected.', '%d managed packages affected.', $affected_total, 'ran-booster' ), $affected_total )
+				: ( $usage_unavailable ? __( 'Affected packages could not be verified.', 'ran-booster' ) : __( 'No managed packages currently use these credentials.', 'ran-booster' ) );
 
-			return array(
-				'tone'                      => 'attention',
-				'status'                    => 0 < $expired_count ? __( 'Expired', 'ran-booster' ) : __( 'Expiring soon', 'ran-booster' ),
-				'heading'                   => $heading,
-				'description'               => $description,
-				'affected_packages'         => $shown_packages,
-				'affected_packages_omitted' => $omitted,
-			);
+			return $this->expiry_summary_card( 'attention', 0 < $expired_count ? __( 'Expired', 'ran-booster' ) : __( 'Expiring soon', 'ran-booster' ), $heading, $description, $shown_packages, $omitted );
 		}
 
 		if ( array() !== $unconfigured ) {
-			return array(
-				'tone'        => 'attention',
-				'status'      => __( 'Needs attention', 'ran-booster' ),
-				'heading'     => __( 'Repository access needs attention', 'ran-booster' ),
-				'description' => __( 'Review saved credentials that are not configured.', 'ran-booster' ),
-			) + $empty_affected;
+			return $this->expiry_summary_card( 'attention', __( 'Needs attention', 'ran-booster' ), __( 'Repository access needs attention', 'ran-booster' ), __( 'Review saved credentials that are not configured.', 'ran-booster' ) );
 		}
 
+		return $this->expiry_summary_card(
+			'neutral',
+			__( 'No expiry alerts', 'ran-booster' ),
+			sprintf( /* translators: %d is the number of saved credentials. */ _n( '%d credential saved', '%d credentials saved', $credential_count, 'ran-booster' ), $credential_count ),
+			__( 'No saved credentials are expired or expiring within 30 days.', 'ran-booster' )
+		);
+	}
+
+	/**
+	 * @param list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}> $affected_packages
+	 * @return array{
+	 *   tone: string,
+	 *   status: string,
+	 *   heading: string,
+	 *   description: string,
+	 *   affected_packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
+	 *   affected_packages_omitted: int
+	 * }
+	 */
+	private function expiry_summary_card( string $tone, string $status, string $heading, string $description, array $affected_packages = array(), int $omitted = 0 ): array {
 		return array(
-			'tone'        => 'neutral',
-			'status'      => __( 'No expiry alerts', 'ran-booster' ),
-			'heading'     => sprintf( /* translators: %d is the number of saved credentials. */ _n( '%d credential saved', '%d credentials saved', $credential_count, 'ran-booster' ), $credential_count ),
-			'description' => __( 'No saved credentials are expired or expiring within 30 days.', 'ran-booster' ),
-		) + $empty_affected;
+			'tone'                      => $tone,
+			'status'                    => $status,
+			'heading'                   => $heading,
+			'description'               => $description,
+			'affected_packages'         => $affected_packages,
+			'affected_packages_omitted' => $omitted,
+		);
 	}
 
 	/**
@@ -1175,44 +1058,35 @@ final readonly class ProviderProfileListPresenter {
 	 * @return array<string,array<string,mixed>>
 	 */
 	private function list_urls( callable $provider_url, string $provider_code, array $state, array $credentials, array $secrets ): array {
-		$result = array();
+		$result     = array();
+		$action_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		foreach ( array(
 			'credentials' => $credentials,
 			'secrets'     => $secrets,
 		) as $view => $list ) {
-			$sort = array();
+			$route_view = 'secrets' === $view ? 'signing-secrets' : $view;
+			$sort       = array();
 			foreach ( array( 'name', 'kind', 'scope', 'usage', 'health' ) as $orderby ) {
 				$order            = $state['orderby'] === $orderby && 'asc' === $state['order'] ? 'desc' : 'asc';
 				$sort[ $orderby ] = $provider_url(
-					array_filter(
+					$this->view_query_params(
+						$route_view,
 						array(
-							'view'     => 'secrets' === $view ? 'signing-secrets' : $view,
-							's'        => $state['search'],
-							'kind'     => $state['kind'],
-							'scope'    => $state['scope'],
-							'status'   => $state['status'],
-							'orderby'  => $orderby,
-							'order'    => $order,
-							'per_page' => $state['per_page'],
-						),
-						static fn ( mixed $value ): bool => '' !== $value
+							'orderby' => $orderby,
+							'order'   => $order,
+						) + $state,
+						array( 'per_page' => $state['per_page'] )
 					)
 				);
 			}
-			$page_url        = static fn ( int $page ): string => $provider_url(
-				array_filter(
+			$page_url        = fn ( int $page ): string => $provider_url(
+				$this->view_query_params(
+					$route_view,
+					$state,
 					array(
-						'view'     => 'secrets' === $view ? 'signing-secrets' : $view,
-						's'        => $state['search'],
-						'kind'     => $state['kind'],
-						'scope'    => $state['scope'],
-						'status'   => $state['status'],
-						'orderby'  => $state['orderby'],
-						'order'    => $state['order'],
 						'per_page' => $state['per_page'],
 						'paged'    => max( 1, $page ),
-					),
-					static fn ( mixed $value ): bool => '' !== $value
+					)
 				)
 			);
 			$result[ $view ] = array(
@@ -1223,21 +1097,11 @@ final readonly class ProviderProfileListPresenter {
 					'current'          => $list['current'],
 					'pages'            => $list['pages'],
 					'per_page'         => $state['per_page'],
-					'action_url'       => is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ),
-					'hidden_fields'    => array_filter(
-						array(
-							'page'    => 'ran-booster',
-							'tab'     => $provider_code,
-							'view'    => 'secrets' === $view ? 'signing-secrets' : $view,
-							's'       => $state['search'],
-							'kind'    => 'credentials' === $view ? $state['kind'] : '',
-							'scope'   => $state['scope'],
-							'status'  => 'secrets' === $view ? $state['status'] : '',
-							'orderby' => $state['orderby'],
-							'order'   => $state['order'],
-						),
-						static fn ( mixed $value ): bool => '' !== $value
-					),
+					'action_url'       => $action_url,
+					'hidden_fields'    => array(
+						'page' => 'ran-booster',
+						'tab'  => $provider_code,
+					) + $this->view_query_params( $route_view, $state, array(), true ),
 					'previous_url'     => $page_url( $list['current'] - 1 ),
 					'next_url'         => $page_url( $list['current'] + 1 ),
 				),
@@ -1245,13 +1109,5 @@ final readonly class ProviderProfileListPresenter {
 		}
 
 		return $result;
-	}
-
-	/** @return array<string,string> */
-	private function profile_copy( string $label ): array {
-		return array(
-			'credential_management_description' => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage saved credentials used for %s repository access.', 'ran-booster' ), $label ),
-			'secret_management_description'     => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage the webhook secrets that verify %s webhook deliveries.', 'ran-booster' ), $label ),
-		);
 	}
 }

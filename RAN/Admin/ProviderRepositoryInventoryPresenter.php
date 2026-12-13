@@ -479,15 +479,13 @@ final readonly class ProviderRepositoryInventoryPresenter {
 	 * @return array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}
 	 */
 	public function package_usage_link( array $package, array $display_names = array() ): array {
-		$page       = 'plugin' === $package['type'] ? 'ran-booster-plugins' : 'ran-booster-themes';
-		$admin_base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		$key        = $package['type'] . "\0" . $package['identifier'];
-		$name       = trim( $display_names[ $key ] ?? '' );
+		$key  = $package['type'] . "\0" . $package['identifier'];
+		$name = trim( $display_names[ $key ] ?? '' );
 
 		return $package + array(
 			'display_name' => '' !== $name ? $name : $package['identifier'],
 			'edit_url'     => $package['installed'] && $this->can_open_package( $package['type'] )
-				? $admin_base . '?page=' . rawurlencode( $page ) . '&package=' . rawurlencode( $package['identifier'] )
+				? $this->package_edit_url( $package['type'], $package['identifier'] )
 				: null,
 		);
 	}
@@ -519,22 +517,25 @@ final readonly class ProviderRepositoryInventoryPresenter {
 	/** @return array{type:string,identifier:string,display_name:string,settings_url:string,source:string,source_revision:int,branch:string,subdirectory:string,deployment_policy:string} */
 	public function package_summary( Package $package, PackageSource $source, string $type ): array {
 		$identifier = (string) $package->get_identifier();
-		$page       = 'theme' === $type ? 'ran-booster-themes' : 'ran-booster-plugins';
 
 		return array(
 			'type'              => $type,
 			'identifier'        => $identifier,
 			'display_name'      => $package->get_display_name(),
-			'settings_url'      => $this->can_open_package( $type )
-				? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
-					. '?page=' . $page . '&package=' . rawurlencode( $identifier )
-				: '',
+			'settings_url'      => $this->can_open_package( $type ) ? $this->package_edit_url( $type, $identifier ) : '',
 			'source'            => $source->value,
 			'source_revision'   => $package->get_source_revision(),
 			'branch'            => (string) $package->get_branch(),
 			'subdirectory'      => (string) $package->get_subdirectory(),
 			'deployment_policy' => $package->get_deployment_policy()->value,
 		);
+	}
+
+	private function package_edit_url( string $type, string $identifier ): string {
+		$page = 'theme' === $type ? 'ran-booster-themes' : 'ran-booster-plugins';
+
+		return ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+			. '?page=' . $page . '&package=' . rawurlencode( $identifier );
 	}
 
 	private function can_open_package( string $type ): bool {

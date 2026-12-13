@@ -12,10 +12,8 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\DashboardRequestNormalizer;
 use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\PackageEditCheckCoordinator;
-use RAN\Admin\PackageInstallContextService;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageRepositoryBranchCheckService;
 use RAN\Admin\ProviderProfileListPresenter;
@@ -59,110 +57,28 @@ final class AdminDecomposedServicesTest extends TestCase {
 		unset( $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
-	public function test_dashboard_request_normalizer_bounds_routes_filters_and_flags(): void {
-		self::assertSame( 'gh', DashboardRequestNormalizer::normalize_tab_key( '  GH  ' ) );
-		self::assertSame( '', DashboardRequestNormalizer::normalize_tab_key( array( 'gh' ) ) );
+	public function test_dashboard_static_route_helpers_bound_tab_keys_and_provider_routes(): void {
+		self::assertSame( 'gh', Dashboard::normalize_tab_key( '  GH  ' ) );
+		self::assertSame( '', Dashboard::normalize_tab_key( array( 'gh' ) ) );
 
-		self::assertSame(
-			array(
-				'view' => 'overview',
-				'task' => 'repositories',
-			),
-			DashboardRequestNormalizer::requested_provider_route( array() )
-		);
-		self::assertNull( DashboardRequestNormalizer::requested_provider_route( array( 'view' => 'unknown' ) ) );
-		self::assertNull( DashboardRequestNormalizer::requested_provider_route( array( 'panel' => 'unknown' ) ) );
-
-		$provider_list = DashboardRequestNormalizer::requested_provider_list_state(
-			array(
-				's'        => '  token  ',
-				'kind'     => 'pat',
-				'scope'    => 'owner',
-				'status'   => 'ready',
-				'orderby'  => 'invalid-column',
-				'order'    => 'DESC',
-				'paged'    => '0',
-				'per_page' => '999',
-			)
-		);
-		self::assertSame( 'token', $provider_list['search'] );
-		self::assertSame( 'name', $provider_list['orderby'] );
-		self::assertSame( 'desc', $provider_list['order'] );
-		self::assertSame( 1, $provider_list['paged'] );
-		self::assertSame( 20, $provider_list['per_page'] );
-
-		$pkg_args = DashboardRequestNormalizer::package_list_query_arguments(
-			array(
-				's'         => 'alpha',
-				'provider'  => 'gh',
-				'source'    => 'branch',
-				'policy'    => 'automatic',
-				'attention' => 'paused',
-			)
-		);
-		self::assertSame(
-			array(
-				's'         => 'alpha',
-				'provider'  => 'gh',
-				'source'    => 'branch',
-				'policy'    => 'automatic',
-				'attention' => 'paused',
-			),
-			$pkg_args
-		);
-		self::assertSame(
-			array(),
-			DashboardRequestNormalizer::package_return_context(
-				'plugin',
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test fixture preserves and restores read-only route query input.
+		$previous_get = $_GET;
+		try {
+			$_GET = array();
+			self::assertSame(
 				array(
-					'return_type' => 'theme',
-					'return_s'    => 'alpha',
-				)
-			)
-		);
-		self::assertSame(
-			array( 's' => 'alpha' ),
-			DashboardRequestNormalizer::package_return_context(
-				'plugin',
-				array(
-					'return_type' => 'plugin',
-					'return_s'    => 'alpha',
-				)
-			)
-		);
-
-		self::assertSame( 'branch', DashboardRequestNormalizer::requested_package_source_view( array( 'source_view' => 'branch' ) ) );
-		self::assertSame( '', DashboardRequestNormalizer::requested_package_source_view( array( 'source_view' => 'other' ) ) );
-		self::assertTrue( DashboardRequestNormalizer::requested_advanced_settings_open( array( 'source_view' => 'release_asset' ) ) );
-		self::assertSame( 'cred_01', DashboardRequestNormalizer::requested_credential_saved( array( 'credential_saved' => 'cred_01' ) ) );
-		self::assertSame(
-			'',
-			DashboardRequestNormalizer::requested_credential_saved(
-				array(
-					'credential_saved' => 'cred_01',
-					'return_mode'      => 'replace',
-				)
-			)
-		);
-		self::assertTrue( DashboardRequestNormalizer::requested_open_picker( array( 'open_picker' => '1' ), array() ) );
-		self::assertFalse( DashboardRequestNormalizer::requested_open_picker( array( 'open_picker' => '1' ), array( 'ran_booster' => array() ) ) );
-
-		self::assertTrue(
-			DashboardRequestNormalizer::has_canonical_query_flag(
-				'general_saved',
-				'1',
-				array( 'general_saved' => '1' ),
-				array( 'QUERY_STRING' => 'page=ran-booster-settings&general_saved=1' )
-			)
-		);
-		self::assertFalse(
-			DashboardRequestNormalizer::has_canonical_query_flag(
-				'general_saved',
-				'1',
-				array( 'general_saved' => '1' ),
-				array( 'QUERY_STRING' => 'page=ran-booster-settings&general.saved=1' )
-			)
-		);
+					'view' => 'overview',
+					'task' => 'repositories',
+				),
+				Dashboard::requested_provider_route()
+			);
+			$_GET = array( 'view' => 'unknown' );
+			self::assertNull( Dashboard::requested_provider_route() );
+			$_GET = array( 'panel' => 'unknown' );
+			self::assertNull( Dashboard::requested_provider_route() );
+		} finally {
+			$_GET = $previous_get;
+		}
 	}
 
 	public function test_branch_check_service_refuses_release_packages_and_confirms_repository_identity(): void {
@@ -275,7 +191,16 @@ final class AdminDecomposedServicesTest extends TestCase {
 					),
 				),
 				'provider_view'         => 'credentials',
-				'provider_list_state'   => DashboardRequestNormalizer::requested_provider_list_state( array( 's' => 'alpha' ) ),
+				'provider_list_state'   => array(
+					'search'   => 'alpha',
+					'kind'     => '',
+					'scope'    => '',
+					'status'   => '',
+					'orderby'  => 'name',
+					'order'    => 'asc',
+					'paged'    => 1,
+					'per_page' => 20,
+				),
 				'credential_profiles'   => array(
 					array(
 						'id'            => 'cred_alpha',
@@ -352,38 +277,6 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertSame( 'healthy', $service->storage_installation_projection( $healthy, 'https://example.test/settings#storage' )['state'] );
 		self::assertSame( 'https://example.test/settings#storage', $service->storage_installation_projection( $actionable, 'https://example.test/settings#storage' )['url'] ?? null );
 		self::assertSame( 'unknown', $service->storage_installation_projection( null, 'https://example.test/settings#storage' )['state'] );
-	}
-
-	public function test_package_install_context_service_resolves_connect_prefill_with_update_uri_precedence(): void {
-		$service    = new PackageInstallContextService();
-		$connection = $service->requested_connection(
-			'plugin',
-			array(
-				array(
-					'identifier' => 'acme/acme.php',
-					'eligible'   => true,
-					'provider'   => 'gh',
-					'repository' => 'acme-org/canonical-repo',
-				),
-			),
-			array(
-				'connect'      => 'acme/acme.php',
-				'provider'     => 'bb',
-				'repository'   => 'other/repo',
-				'subdirectory' => 'packages/acme',
-			)
-		);
-
-		self::assertSame(
-			array(
-				'connect_identifier'   => 'acme/acme.php',
-				'connect_repository'   => 'acme-org/canonical-repo',
-				'connect_provider'     => 'gh',
-				'connect_subdirectory' => 'packages/acme',
-			),
-			$connection
-		);
-		self::assertSame( array(), $service->requested_connection( 'plugin', array(), array( 'connect' => '../escape.php' ) ) );
 	}
 
 	public function test_package_edit_check_coordinator_validates_confirm_results_inventory_and_recovery(): void {

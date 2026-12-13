@@ -86,6 +86,21 @@ final readonly class PackageEditCheckCoordinator {
 	}
 
 	/**
+	 * Prefix package list return query arguments with return_type and return_*.
+	 *
+	 * @param array<string, string> $context
+	 * @return array<string, string>
+	 */
+	public static function prefix_return_args( string $type, array $context ): array {
+		$args = array( 'return_type' => $type );
+		foreach ( $context as $key => $value ) {
+			$args[ 'return_' . $key ] = $value;
+		}
+
+		return $args;
+	}
+
+	/**
 	 * Execute or replay a nonce-verified one-time package repository branch check.
 	 *
 	 * @param array<string, mixed>|null $query Optional query parameters; falls back to $_GET.
@@ -99,61 +114,42 @@ final readonly class PackageEditCheckCoordinator {
 	 */
 	public function branch_check( Package $package, string $type, bool $has_identity_conflict = false, ?array $query = null ): array {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bound into the action-specific nonce verified immediately below.
-		$query ??= $_GET;
-		$empty   = array(
+		$query  ??= $_GET;
+		$empty    = array(
 			'outcome'           => null,
 			'replayed'          => false,
 			'replayed_at'       => null,
 			'confirm'           => null,
 			'lock_owner_holder' => null,
 		);
-		if ( ! isset( $query['ran_booster_repository_branch_check'] )
-			|| ! is_string( $query['ran_booster_repository_branch_check'] )
-			|| 1 !== preg_match( '/^[a-f0-9]{1,16}$/D', $query['ran_booster_repository_branch_check'] )
-			|| ! current_user_can( 'manage_options' )
-			|| ! isset( $query['_ran_booster_repository_branch_nonce'] )
-			|| ! is_string( $query['_ran_booster_repository_branch_nonce'] )
-		) {
-			return $empty;
-		}
-		$token  = $query['ran_booster_repository_branch_check'];
-		$action = PackageAdminController::repository_branch_check_action( $package, $type );
-		$nonce  = wp_unslash( $query['_ran_booster_repository_branch_nonce'] );
-		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+		$verified = $this->verified_check_nonce(
+			$query,
+			'ran_booster_repository_branch_check',
+			'_ran_booster_repository_branch_nonce',
+			'/^[a-f0-9]{1,16}$/D',
+			static fn (): string => PackageAdminController::repository_branch_check_action( $package, $type )
+		);
+		if ( null === $verified ) {
 			return $empty;
 		}
 		// The request's one-time value keys the result, so a reload reuses it and a new request asks again.
-		$marker         = 'ran_booster_branch_check_' . hash(
-			'sha256',
-			get_current_user_id() . "\0" . $action . "\0" . $nonce . "\0" . $token . "\0"
-			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
-		);
+		$marker         = $this->check_cache_key( 'ran_booster_branch_check_', $verified['action'], $verified['nonce'], $package, $verified['token'] );
 		$completed      = get_transient( $marker );
-		$cached_outcome = null;
-		$cached_at      = null;
-		$cached_confirm = null;
-		if ( is_array( $completed )
-			&& is_string( $completed['outcome'] ?? null )
-			&& ( 'subdirectory_deferred' === $completed['outcome'] || in_array( $completed['outcome'], RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
-			$cached_outcome = $completed['outcome'];
-			$cached_at      = is_string( $completed['checked_at'] ?? null )
-				&& null !== RepositoryBranchCheckEvidenceStore::utc_timestamp( $completed['checked_at'] )
-				? $completed['checked_at']
-				: null;
-			$cached_confirm = self::validated_confirm_result( $completed['confirm'] ?? null );
-		} elseif ( is_string( $completed ) && ( 'subdirectory_deferred' === $completed || in_array( $completed, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
-			$cached_outcome = $completed;
-		}
-		if ( null !== $cached_outcome ) {
-			if ( ! in_array( $cached_outcome, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) {
-				return array(
-					'outcome'           => $cached_outcome,
-					'replayed'          => true,
-					'replayed_at'       => $cached_at,
-					'confirm'           => $cached_confirm,
-					'lock_owner_holder' => null,
-				);
-			}
+		$raw_outcome    = is_array( $completed ) ? ( $completed['outcome'] ?? null ) : $completed;
+		$cached_outcome = is_string( $raw_outcome ) && ( 'subdirectory_deferred' === $raw_outcome || in_array( $raw_outcome, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) )
+			? $raw_outcome
+			: null;
+		if ( null !== $cached_outcome
+			&& ( ! in_array( $cached_outcome, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) ) {
+			$raw_at = is_array( $completed ) && is_string( $completed['checked_at'] ?? null ) ? $completed['checked_at'] : null;
+
+			return array(
+				'outcome'           => $cached_outcome,
+				'replayed'          => true,
+				'replayed_at'       => null !== $raw_at && null !== RepositoryBranchCheckEvidenceStore::utc_timestamp( $raw_at ) ? $raw_at : null,
+				'confirm'           => is_array( $completed ) ? self::validated_confirm_result( $completed['confirm'] ?? null ) : null,
+				'lock_owner_holder' => null,
+			);
 		}
 
 		// A ran_booster_activity_recorded listener runs once the one-time result is saved and logged.
@@ -173,23 +169,9 @@ final readonly class PackageEditCheckCoordinator {
 				$cached_payload = array(
 					'outcome'    => $outcome,
 					'checked_at' => $checked_at ?? gmdate( 'Y-m-d\\TH:i:s\\Z' ),
-				);
-				if ( null !== $confirm ) {
-					$cached_payload['confirm'] = $confirm;
-				}
+				) + ( null !== $confirm ? array( 'confirm' => $confirm ) : array() );
 				set_transient( $marker, $cached_payload, 3600 );
-				BoosterLogger::log(
-					'repository branch check completed',
-					array(
-						'event'        => 'repository_branch_checked',
-						'operation'    => 'repository_branch_check',
-						'outcome_code' => $outcome,
-						'package_slug' => (string) $package->get_slug(),
-						'provider'     => (string) $package->get_provider_code(),
-						'source'       => $package->get_source()->value,
-						'step'         => 'package_branch_check',
-					)
-				);
+				$this->log_check_completed( 'repository branch check completed', 'repository_branch_checked', 'repository_branch_check', $outcome, $package, 'package_branch_check' );
 
 				return array(
 					'outcome'           => $outcome,
@@ -213,32 +195,26 @@ final readonly class PackageEditCheckCoordinator {
 		$query ??= $_GET;
 		if ( ! $has_identity_conflict
 			|| PackageSource::RELEASE_ASSET !== $package->get_source()
-			|| '' === AdminRoutes::repository_id( $package->get_provider_repository_id() )
-			|| ! isset( $query['ran_booster_release_identity_check'], $query['_ran_booster_release_identity_nonce'] )
-			|| ! is_string( $query['ran_booster_release_identity_check'] )
-			|| ! is_string( $query['_ran_booster_release_identity_nonce'] )
-			|| 1 !== preg_match( '/^[a-f0-9]{1,16}$/D', $query['ran_booster_release_identity_check'] )
-			|| ! current_user_can( 'manage_options' )
-		) {
+			|| '' === AdminRoutes::repository_id( $package->get_provider_repository_id() ) ) {
 			return null;
 		}
-		$token  = $query['ran_booster_release_identity_check'];
-		$nonce  = wp_unslash( $query['_ran_booster_release_identity_nonce'] );
-		$action = ReleaseManagementControls::release_identity_check_nonce_action(
-			$type,
-			(string) $package->get_identifier(),
-			$package->get_source_revision(),
-			$token
+		$verified = $this->verified_check_nonce(
+			$query,
+			'ran_booster_release_identity_check',
+			'_ran_booster_release_identity_nonce',
+			'/^[a-f0-9]{1,16}$/D',
+			static fn ( string $token ): string => ReleaseManagementControls::release_identity_check_nonce_action(
+				$type,
+				(string) $package->get_identifier(),
+				$package->get_source_revision(),
+				$token
+			)
 		);
-		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+		if ( null === $verified ) {
 			return null;
 		}
 
-		$marker = 'ran_booster_release_confirm_' . hash(
-			'sha256',
-			get_current_user_id() . "\0" . $action . "\0" . $nonce . "\0"
-			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
-		);
+		$marker = $this->check_cache_key( 'ran_booster_release_confirm_', $verified['action'], $verified['nonce'], $package );
 		$cached = self::validated_confirm_result( get_transient( $marker ) );
 		if ( null !== $cached ) {
 			return $cached;
@@ -266,54 +242,41 @@ final readonly class PackageEditCheckCoordinator {
 			'code'    => null,
 			'confirm' => null,
 		);
-		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
-			|| ! isset( $query['ran_booster_release_save_check'] )
-			|| ! is_string( $query['ran_booster_release_save_check'] )
-			|| 1 !== preg_match( '/^(?:failed|[a-f0-9]{16})$/D', $query['ran_booster_release_save_check'] )
-			|| ! current_user_can( 'manage_options' )
-			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
-			|| ! isset( $query['_ran_booster_release_save_nonce'] )
-			|| ! is_string( $query['_ran_booster_release_save_nonce'] )
-		) {
+		if ( PackageSource::RELEASE_ASSET !== $package->get_source() ) {
 			return $empty;
 		}
-		$token  = $query['ran_booster_release_save_check'];
-		$action = PackageAdminController::release_check_action( $package, $type, $token );
-		$nonce  = wp_unslash( $query['_ran_booster_release_save_nonce'] );
-		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+		$verified = $this->verified_check_nonce(
+			$query,
+			'ran_booster_release_save_check',
+			'_ran_booster_release_save_nonce',
+			'/^(?:failed|[a-f0-9]{16})$/D',
+			static fn ( string $token ): string => PackageAdminController::release_check_action( $package, $type, $token ),
+			'plugin' === $type ? 'update_plugins' : 'update_themes'
+		);
+		if ( null === $verified ) {
 			return $empty;
 		}
-		if ( 'failed' === $token ) {
+		if ( 'failed' === $verified['token'] ) {
 			return array(
 				'code'    => 'refresh_failed',
 				'confirm' => null,
 			);
 		}
-		$user_id   = get_current_user_id();
-		$marker    = 'ran_booster_rsc_r_' . hash(
-			'sha256',
-			$user_id . "\0" . $action . "\0" . $nonce . "\0"
-			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
-		);
-		$completed = get_transient( $marker );
-		if ( is_array( $completed )
-			&& is_string( $completed['code'] ?? null )
-			&& 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $completed['code'] ) ) {
+		$user_id     = get_current_user_id();
+		$marker      = $this->check_cache_key( 'ran_booster_rsc_r_', $verified['action'], $verified['nonce'], $package );
+		$completed   = get_transient( $marker );
+		$cached_code = is_array( $completed ) ? ( $completed['code'] ?? null ) : $completed;
+		$is_code     = static fn ( mixed $value ): bool => is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $value );
+		if ( $is_code( $cached_code ) ) {
 			return array(
-				'code'    => $completed['code'],
-				'confirm' => self::validated_confirm_result( $completed['confirm'] ?? null ),
-			);
-		}
-		if ( is_string( $completed ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $completed ) ) {
-			return array(
-				'code'    => $completed,
-				'confirm' => null,
+				'code'    => $cached_code,
+				'confirm' => is_array( $completed ) ? self::validated_confirm_result( $completed['confirm'] ?? null ) : null,
 			);
 		}
 
 		// Claim the issued save ticket atomically before invoking the provider so concurrent
 		// loads and reloads after the result cache expires cannot repeat the refresh.
-		$ticket = PackageAdminController::release_check_ticket_key( $user_id, $action );
+		$ticket = PackageAdminController::release_check_ticket_key( $user_id, $verified['action'] );
 		if ( 'pending' !== get_transient( $ticket ) || ! delete_transient( $ticket ) ) {
 			return array(
 				'code'    => 'refresh_unchecked',
@@ -323,7 +286,7 @@ final readonly class PackageEditCheckCoordinator {
 
 		// A ran_booster_activity_recorded listener runs once the one-time result is saved and logged.
 		return ActivityStore::announce_after(
-			function () use ( $type, $package, $marker, $has_identity_conflict, $empty ): array {
+			function () use ( $type, $package, $marker, $has_identity_conflict, $empty, $is_code ): array {
 				$outcome = apply_filters(
 					'ran_booster_admin_package_save_release_check',
 					null,
@@ -331,7 +294,7 @@ final readonly class PackageEditCheckCoordinator {
 					(string) $package->get_identifier(),
 					$package->get_source_revision()
 				);
-				if ( ! is_array( $outcome ) || ! is_string( $outcome['code'] ?? null ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome['code'] ) ) {
+				if ( ! is_array( $outcome ) || ! $is_code( $outcome['code'] ?? null ) ) {
 					return $empty;
 				}
 
@@ -350,18 +313,7 @@ final readonly class PackageEditCheckCoordinator {
 					) : $code,
 					3600
 				);
-				BoosterLogger::log(
-					'release save check completed',
-					array(
-						'event'        => 'release_save_checked',
-						'operation'    => 'release_save_check',
-						'outcome_code' => $code,
-						'package_slug' => (string) $package->get_slug(),
-						'provider'     => (string) $package->get_provider_code(),
-						'source'       => $package->get_source()->value,
-						'step'         => 'package_release_check',
-					)
-				);
+				$this->log_check_completed( 'release save check completed', 'release_save_checked', 'release_save_check', $code, $package, 'package_release_check' );
 
 				return array(
 					'code'    => $code,
@@ -395,37 +347,12 @@ final readonly class PackageEditCheckCoordinator {
 	 *
 	 * @param PackageProviderSettings                                                                                        $package_provider_settings
 	 * @param array{update_label: ?string, branch_check_label: ?string, update_uses_credential: bool, branch_check_uses_credential: bool, provider_unavailable: bool} $branch_check_context
-	 * @param array<string, mixed>|null                                                                                      $branch_check_evidence_projection
-	 * @param array<string, mixed>|null                                                                                      $repository_branch_check_evidence
 	 * @param array<string, string>                                                                                          $return_context
 	 * @param array<string, mixed>|null                                                                                      $query
 	 * @return array{type: string, code: string, feedback: string, message: string}|null
 	 */
-	public function branch_check_save_notice(
-		PackagePagePresenter $package_view,
-		Package $package,
-		string $identifier,
-		string $type,
-		?string $outcome,
-		array $package_provider_settings,
-		array $branch_check_context,
-		?array $branch_check_evidence_projection,
-		?array $repository_branch_check_evidence,
-		bool $replayed,
-		?string $replayed_at,
-		array $return_context,
-		?array $query = null
-	): ?array {
-		$save_check_superseded = null !== $branch_check_evidence_projection
-			? (bool) $branch_check_evidence_projection['replay_superseded']
-			: ( $replayed
-				&& RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded(
-					$outcome,
-					$replayed_at,
-					$repository_branch_check_evidence,
-					$branch_check_context['provider_unavailable']
-				) );
-		if ( $save_check_superseded ) {
+	public function branch_check_save_notice( PackagePagePresenter $package_view, Package $package, string $identifier, ?string $outcome, array $package_provider_settings, array $branch_check_context, bool $superseded, array $return_context, ?array $query = null ): ?array {
+		if ( $superseded ) {
 			return null;
 		}
 		$save_check_sentences = PackageAdminController::repository_branch_check_sentences(
@@ -438,24 +365,16 @@ final readonly class PackageEditCheckCoordinator {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified with its nonce by branch_check() above.
-		$query     ??= $_GET;
-		$return_args = array( 'return_type' => $type );
-		foreach ( $return_context as $key => $value ) {
-			$return_args[ 'return_' . $key ] = $value;
-		}
-		$card_url          = add_query_arg(
-			array_map(
-				'rawurlencode',
-				array(
-					'page'                                 => $package_view->get_page_slug(),
-					'package'                              => $identifier,
-					'source_view'                          => 'branch',
-					'ran_booster_open_advanced'            => '1',
-					'ran_booster_repository_branch_check'  => sanitize_key( wp_unslash( is_string( $query['ran_booster_repository_branch_check'] ?? null ) ? $query['ran_booster_repository_branch_check'] : '' ) ),
-					'_ran_booster_repository_branch_nonce' => sanitize_key( wp_unslash( is_string( $query['_ran_booster_repository_branch_nonce'] ?? null ) ? $query['_ran_booster_repository_branch_nonce'] : '' ) ),
-				) + $return_args
-			),
-			$package_view->get_admin_url()
+		$query           ??= $_GET;
+		$card_url          = $this->advanced_card_url(
+			$package_view,
+			$identifier,
+			'branch',
+			$return_context,
+			array(
+				'ran_booster_repository_branch_check'  => sanitize_key( wp_unslash( is_string( $query['ran_booster_repository_branch_check'] ?? null ) ? $query['ran_booster_repository_branch_check'] : '' ) ),
+				'_ran_booster_repository_branch_nonce' => sanitize_key( wp_unslash( is_string( $query['_ran_booster_repository_branch_nonce'] ?? null ) ? $query['_ran_booster_repository_branch_nonce'] : '' ) ),
+			)
 		);
 		$save_check_lead   = (string) array_shift( $save_check_sentences );
 		$save_check_tail   = implode( ' ', $save_check_sentences );
@@ -479,14 +398,8 @@ final readonly class PackageEditCheckCoordinator {
 	 * @param array<string, string> $return_context
 	 * @return array{type: string, code: string, feedback: string, message: string, title?: string}|null
 	 */
-	public function release_save_check_notice(
-		PackagePagePresenter $package_view,
-		Package $package,
-		string $identifier,
-		string $type,
-		string $release_save_check_code,
-		array $return_context
-	): ?array {
+	public function release_save_check_notice( PackagePagePresenter $package_view, Package $package, string $identifier, string $release_save_check_code, array $return_context ): ?array {
+		$type                 = $package_view->get_type();
 		$release_check_notice = FeedbackFlash::check_result( $release_save_check_code );
 		$release_notice_type  = null;
 		$release_notice_lead  = '';
@@ -504,22 +417,7 @@ final readonly class PackageEditCheckCoordinator {
 		if ( null === $release_notice_type ) {
 			return null;
 		}
-		$return_args = array( 'return_type' => $type );
-		foreach ( $return_context as $key => $value ) {
-			$return_args[ 'return_' . $key ] = $value;
-		}
-		$card_url          = add_query_arg(
-			array_map(
-				'rawurlencode',
-				array(
-					'page'                      => $package_view->get_page_slug(),
-					'package'                   => $identifier,
-					'source_view'               => 'release_asset',
-					'ran_booster_open_advanced' => '1',
-				) + $return_args
-			),
-			$package_view->get_admin_url()
-		);
+		$card_url          = $this->advanced_card_url( $package_view, $identifier, 'release_asset', $return_context );
 		$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>';
 		$release_tail_html = '' !== $release_notice_tail
 			? FeedbackFlash::check_result_detail_html(
@@ -610,21 +508,19 @@ final readonly class PackageEditCheckCoordinator {
 	 * @return array{available: bool, received_at: ?string}
 	 */
 	public function package_verified_push_delivery( Package $package, array $branch_readiness ): array {
+		$unavailable = array(
+			'available'   => false,
+			'received_at' => null,
+		);
 		if ( null === $this->deployment_attempts
 			|| ! is_array( $branch_readiness['site'] ?? null )
 			|| 'ready' !== ( $branch_readiness['site']['status'] ?? null ) ) {
-			return array(
-				'available'   => false,
-				'received_at' => null,
-			);
+			return $unavailable;
 		}
 		try {
 			$provider = ProviderCode::parse( (string) ( $package->get_provider_code() ?? '' ) );
 		} catch ( Throwable ) {
-			return array(
-				'available'   => false,
-				'received_at' => null,
-			);
+			return $unavailable;
 		}
 		$repository    = is_array( $branch_readiness['repository'] ?? null ) ? $branch_readiness['repository'] : array();
 		$reasons       = is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array();
@@ -636,10 +532,7 @@ final readonly class PackageEditCheckCoordinator {
 				: '' );
 		$deliveries    = $this->verified_repository_pushes( $provider, '' === $repository_id ? array() : array( $repository_id ) );
 		if ( null === $deliveries ) {
-			return array(
-				'available'   => false,
-				'received_at' => null,
-			);
+			return $unavailable;
 		}
 
 		return array(
@@ -720,12 +613,7 @@ final readonly class PackageEditCheckCoordinator {
 	 *   recovery_confirmation: array<string, mixed>|null
 	 * }
 	 */
-	public function recovery_view_data(
-		PackagePagePresenter $package_view,
-		string $identifier,
-		?Throwable $failure = null,
-		bool $unregistered = false
-	): array {
+	public function recovery_view_data( PackagePagePresenter $package_view, string $identifier, ?Throwable $failure = null, bool $unregistered = false ): array {
 		$type         = $package_view->get_type();
 		$name         = $identifier;
 		$state        = 'unknown';
@@ -771,9 +659,7 @@ final readonly class PackageEditCheckCoordinator {
 						$confirmation = $removals->unregistered_recovery_confirmation( $type, $identifier );
 						$state        = 'unregistered';
 					} catch ( Throwable $unsafe ) {
-						$blocker = 'Unresolved deployment work prevents recovery.' === $unsafe->getMessage()
-							? __( 'Queued, running or unresolved deployment work prevents disconnection. Review the package’s deployment activity before trying again.', 'ran-booster' )
-							: __( 'Booster cannot verify the exact management record or operation state needed for safe disconnection. Resolve this uncertainty before trying again.', 'ran-booster' );
+						$blocker = $this->recovery_blocker_message( $unsafe, false );
 					}
 				} elseif ( null === $failure && $package instanceof Package ) {
 					$state  = 'healthy';
@@ -792,9 +678,7 @@ final readonly class PackageEditCheckCoordinator {
 							$confirmation = $removals->recovery_confirmation( $type, $identifier );
 							$state        = 'damaged';
 						} catch ( Throwable $unsafe ) {
-							$blocker = 'Unresolved deployment work prevents recovery.' === $unsafe->getMessage()
-								? __( 'Queued, running or unresolved deployment work prevents disconnection. Review the package’s deployment activity before trying again.', 'ran-booster' )
-								: __( 'Booster cannot verify the exact management record, installed files or operation state needed for safe disconnection. Resolve this uncertainty before trying again.', 'ran-booster' );
+							$blocker = $this->recovery_blocker_message( $unsafe, true );
 						}
 					}
 				}
@@ -847,6 +731,16 @@ final readonly class PackageEditCheckCoordinator {
 		return '' === $tail_html ? $link_html : $tail_html . ' ' . $link_html;
 	}
 
+	private function recovery_blocker_message( Throwable $unsafe, bool $include_installed_files ): string {
+		if ( 'Unresolved deployment work prevents recovery.' === $unsafe->getMessage() ) {
+			return __( 'Queued, running or unresolved deployment work prevents disconnection. Review the package’s deployment activity before trying again.', 'ran-booster' );
+		}
+
+		return $include_installed_files
+			? __( 'Booster cannot verify the exact management record, installed files or operation state needed for safe disconnection. Resolve this uncertainty before trying again.', 'ran-booster' )
+			: __( 'Booster cannot verify the exact management record or operation state needed for safe disconnection. Resolve this uncertainty before trying again.', 'ran-booster' );
+	}
+
 	private function package_settings_failure_reason( Throwable $failure ): string {
 		if ( $failure instanceof PackageStorageFailure ) {
 			return $failure->getMessage();
@@ -860,5 +754,74 @@ final readonly class PackageEditCheckCoordinator {
 			'The repository privacy setting is invalid.' => __( 'Booster’s saved repository privacy setting is invalid.', 'ran-booster' ),
 			default => __( 'Booster’s saved management configuration for this package is invalid and cannot be opened safely.', 'ran-booster' ),
 		};
+	}
+
+	/**
+	 * @param array<string, mixed>      $query
+	 * @param callable(string): string  $action_for
+	 * @return array{token: string, action: string, nonce: string}|null
+	 */
+	private function verified_check_nonce( array $query, string $token_key, string $nonce_key, string $pattern, callable $action_for, ?string $extra_capability = null ): ?array {
+		$token = $query[ $token_key ] ?? null;
+		$raw   = $query[ $nonce_key ] ?? null;
+		if ( ! is_string( $token ) || 1 !== preg_match( $pattern, $token ) || ! is_string( $raw )
+			|| ! current_user_can( 'manage_options' )
+			|| ( null !== $extra_capability && ! current_user_can( $extra_capability ) ) ) {
+			return null;
+		}
+		$action = $action_for( $token );
+		$nonce  = wp_unslash( $raw );
+		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+			return null;
+		}
+
+		return array(
+			'token'  => $token,
+			'action' => $action,
+			'nonce'  => $nonce,
+		);
+	}
+
+	private function check_cache_key( string $prefix, string $action, string $nonce, Package $package, ?string $token = null ): string {
+		$parts = array_filter(
+			array( (string) get_current_user_id(), $action, $nonce, $token, $this->provider_settings->package_repository_branch_check_access_fingerprint( $package ) ),
+			static fn ( ?string $part ): bool => null !== $part
+		);
+
+		return $prefix . hash( 'sha256', implode( "\0", $parts ) );
+	}
+
+	private function log_check_completed( string $message, string $event, string $operation, string $outcome_code, Package $package, string $step ): void {
+		BoosterLogger::log(
+			$message,
+			array(
+				'event'        => $event,
+				'operation'    => $operation,
+				'outcome_code' => $outcome_code,
+				'package_slug' => (string) $package->get_slug(),
+				'provider'     => (string) $package->get_provider_code(),
+				'source'       => $package->get_source()->value,
+				'step'         => $step,
+			)
+		);
+	}
+
+	/**
+	 * @param array<string, string> $return_context
+	 * @param array<string, string> $extra
+	 */
+	private function advanced_card_url( PackagePagePresenter $package_view, string $identifier, string $source_view, array $return_context, array $extra = array() ): string {
+		return add_query_arg(
+			array_map(
+				'rawurlencode',
+				array(
+					'page'                      => $package_view->get_page_slug(),
+					'package'                   => $identifier,
+					'source_view'               => $source_view,
+					'ran_booster_open_advanced' => '1',
+				) + $extra + self::prefix_return_args( $package_view->get_type(), $return_context )
+			),
+			$package_view->get_admin_url()
+		);
 	}
 }

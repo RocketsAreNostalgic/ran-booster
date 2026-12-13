@@ -93,6 +93,7 @@ final readonly class TroubleshootingAdminController {
 				'delete' => $this->debug_capture->delete(),
 			};
 		} catch ( Throwable $failure ) {
+			$error_message = __( 'Booster could not update the temporary logging capture. No deployment was interrupted.', 'ran-booster' );
 			if ( $htmx_request ) {
 				BoosterLogger::log_exception(
 					'debug capture update failed',
@@ -105,18 +106,11 @@ final readonly class TroubleshootingAdminController {
 						'step'          => 'debug_capture',
 					)
 				);
-				( $this->respond_debug_capture )(
-					null,
-					__( 'Booster could not update the temporary logging capture. No deployment was interrupted.', 'ran-booster' ),
-					500
-				);
+				( $this->respond_debug_capture )( null, $error_message, 500 );
 			}
 
 			$this->dashboard->add_failure_message(
-				new WP_Error(
-					'ran_booster_debug_capture_unavailable',
-					__( 'Booster could not update the temporary logging capture. No deployment was interrupted.', 'ran-booster' )
-				),
+				new WP_Error( 'ran_booster_debug_capture_unavailable', $error_message ),
 				$failure,
 				array(
 					'operation' => $operation,

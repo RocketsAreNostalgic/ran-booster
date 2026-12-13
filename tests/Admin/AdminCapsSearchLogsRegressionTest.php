@@ -368,6 +368,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			provider_profile_interaction: $controller
 		);
 
+		$_SERVER['REQUEST_METHOD']                 = 'POST';
 		$_POST                                     = array(
 			'_wpnonce'    => wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) ),
 			'ran_booster' => array(
@@ -1245,13 +1246,15 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		// 2. ProviderProfileAdminController::respond_to_htmx_credential_validation expiry badge catch logs.
 		$failing_secrets = $this->createStub( SecretsFile::class );
 		$failing_secrets->method( 'credential_profiles' )->willThrowException( new RuntimeException( 'secrets read failed' ) );
-		$validating_provider = $this->validating_provider( 'gh' );
-		$profile_controller  = $this->profile_controller_for_activity_flush(
+		$validating_provider       = $this->validating_provider( 'gh' );
+		$profile_controller        = $this->profile_controller_for_activity_flush(
 			null,
 			$failing_secrets,
 			new ProviderRegistry( array( $validating_provider ) )
 		);
-		$_POST['_wpnonce']   = 'valid';
+		$previous_method           = $_SERVER['REQUEST_METHOD'] ?? null;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST['_wpnonce']         = 'valid';
 		ob_start();
 		try {
 			$profile_controller->manage_credential_validation(
@@ -1265,6 +1268,11 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			self::assertSame( 'terminated', $terminated->getMessage() );
 		} finally {
 			ob_end_clean();
+			if ( null === $previous_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $previous_method;
+			}
 		}
 
 		// 3. Dashboard: general_settings_data view_snapshot catch & storage_status catch log.

@@ -1739,7 +1739,7 @@ final class ProviderModalValidationTest extends TestCase {
 		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
-		$controller = new \RAN\Admin\ProviderProfileAdminController(
+		$controller                = new \RAN\Admin\ProviderProfileAdminController(
 			$this->createStub( \RAN\Dashboard::class ),
 			new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) ),
 			new \RAN\Secrets\SecretsFile( '/unused/modal-validation-secrets.php', array() ),
@@ -1751,7 +1751,17 @@ final class ProviderModalValidationTest extends TestCase {
 			null,
 			new \RAN\Admin\RepositoryBranchCheckEvidenceStore()
 		);
-		$controller->manage_credential_profiles( $request );
+		$previous_method           = $_SERVER['REQUEST_METHOD'] ?? null;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		try {
+			$controller->manage_credential_profiles( $request );
+		} finally {
+			if ( null === $previous_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $previous_method;
+			}
+		}
 	}
 
 	public function test_provider_modals_render_url_credential_fields_and_host_determining_metadata(): void {

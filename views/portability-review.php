@@ -294,6 +294,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 		$selected_lookup_target_id = (string) ( $lookup['target_id'] ?? '' );
 		$target_choices            = is_array( $lookup['target_choices'] ?? null ) ? $lookup['target_choices'] : array();
 		$target_id                 = 'ran-booster-portability-credential-lookup-target-' . $ordinal;
+		$ajax_lookup_review_nonce  = ! empty( $lookup['decision_required'] ) && is_string( $lookup['lookup_review_nonce'] ?? null )
+			? $lookup['lookup_review_nonce']
+			: '';
 		// The target keeps its lookup setting unless the reviewer chooses otherwise.
 		$lookup_actions = '' === $current_id
 			? array(
@@ -308,7 +311,11 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				'target' => __( 'Replace with a saved credential', 'ran-booster' ),
 			);
 		?>
-		<fieldset id="ran-booster-portability-credentials-lookup-<?php echo esc_attr( (string) $ordinal ); ?>" class="ran-booster-portability__credential-row ran-booster-portability__credential-card" data-portability-lookup data-portability-lookup-ordinal="<?php echo esc_attr( (string) $ordinal ); ?>" data-portability-lookup-current="<?php echo esc_attr( $current_id ); ?>" data-portability-credential-provider="<?php echo esc_attr( (string) ( $lookup['provider'] ?? '' ) ); ?>" data-portability-package-type="<?php esc_attr_e( 'Public repository lookup', 'ran-booster' ); ?>" data-portability-package-name="<?php echo esc_attr( (string) ( $lookup['label'] ?? '' ) ); ?>">
+		<fieldset id="ran-booster-portability-credentials-lookup-<?php echo esc_attr( (string) $ordinal ); ?>" class="ran-booster-portability__credential-row ran-booster-portability__credential-card" data-portability-lookup data-portability-lookup-ordinal="<?php echo esc_attr( (string) $ordinal ); ?>" data-portability-lookup-current="<?php echo esc_attr( $current_id ); ?>" data-portability-credential-provider="<?php echo esc_attr( (string) ( $lookup['provider'] ?? '' ) ); ?>" data-portability-package-type="<?php esc_attr_e( 'Public repository lookup', 'ran-booster' ); ?>" data-portability-package-name="<?php echo esc_attr( (string) ( $lookup['label'] ?? '' ) ); ?>"
+		<?php
+		if ( '' !== $ajax_lookup_review_nonce ) :
+			?>
+			data-portability-lookup-review-nonce="<?php echo esc_attr( $ajax_lookup_review_nonce ); ?>"<?php endif; ?>>
 			<legend class="screen-reader-text"><?php echo esc_html( (string) ( $lookup['provider_label'] ?? '' ) ); ?> — <?php esc_html_e( 'Public repository lookup', 'ran-booster' ); ?></legend>
 			<div class="ran-booster-portability__credential-heading">
 				<h6 class="ran-booster-portability__credential-name"><?php esc_html_e( 'Public repository lookup', 'ran-booster' ); ?></h6>

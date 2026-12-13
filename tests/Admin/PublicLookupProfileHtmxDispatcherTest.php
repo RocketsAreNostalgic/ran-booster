@@ -63,7 +63,7 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 			}
 		};
 		$_POST                     = array(
-			'_wpnonce' => wp_create_nonce( 'ran-booster-save-public-lookup-profile' ),
+			'_wpnonce' => wp_create_nonce( ProviderProfileAdminController::public_lookup_nonce_action( 'fixture' ) ),
 		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks'] = array();
@@ -107,7 +107,7 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		self::assertSame( 1, $this->evidence->records['generation'] );
 		self::assertNull( $this->controller->response );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( 'ran-booster-save-public-lookup-profile' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame( array( 'ran-booster-save-public-lookup-profile|fixture' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	public function test_htmx_post_returns_the_named_region_and_safe_success_message(): void {
@@ -175,6 +175,7 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dispatcher                 = $this->dispatcher( $dashboard, $store );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( ProviderProfileAdminController::public_lookup_nonce_action( 'unknown' ) );
 		$_POST['ran_booster']       = array(
 			'action'     => 'save-public-lookup-profile',
 			'provider'   => 'unknown',
@@ -227,8 +228,139 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		self::assertSame( array(), $this->evidence->records );
 	}
 
-	private function dispatcher( Dashboard $dashboard, InMemoryPublicRepositoryLookupProfileStore $store ): Dispatcher {
-		$providers = new ProviderRegistry( array( $this->provider() ) );
+	public function test_rendered_public_lookup_form_emits_provider_bound_nonce(): void {
+		$render = static function ( string $provider_code ): string {
+			$provider                    = array( 'code' => $provider_code );
+			$credential_profiles         = array();
+			$public_lookup_profile       = array(
+				'configured_id' => '',
+				'stale'         => false,
+			);
+			$public_lookup_profile_error = null;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider-public-lookup-profile.php';
+
+			return (string) ob_get_clean();
+		};
+
+		$gh_html = $render( 'gh' );
+		$bb_html = $render( 'bb' );
+
+		self::assertStringContainsString(
+			'<input type="hidden" name="_wpnonce" value="ran-booster-save-public-lookup-profile|gh">',
+			$gh_html
+		);
+		self::assertStringContainsString(
+			'<input type="hidden" name="_wpnonce" value="ran-booster-save-public-lookup-profile|bb">',
+			$bb_html
+		);
+		self::assertNotSame(
+			wp_create_nonce( 'ran-booster-save-public-lookup-profile|gh' ),
+			wp_create_nonce( 'ran-booster-save-public-lookup-profile|bb' )
+		);
+	}
+
+	public function test_cross_provider_public_lookup_nonce_is_refused_while_same_provider_post_succeeds(): void {
+		$store                = new InMemoryPublicRepositoryLookupProfileStore();
+		$store->profiles      = array(
+			'fixture' => 'saved-fixture',
+			'other'   => 'saved-other',
+		);
+		$dashboard            = $this->createMock( Dashboard::class );
+		$dispatcher           = $this->dispatcher( $dashboard, $store, array( $this->provider( 'fixture' ), $this->provider( 'other' ) ) );
+		$_POST['_wpnonce']    = wp_create_nonce( ProviderProfileAdminController::public_lookup_nonce_action( 'fixture' ) );
+		$_POST['ran_booster'] = array(
+			'action'     => 'save-public-lookup-profile',
+			'provider'   => 'other',
+			'profile_id' => '',
+		);
+
+		// 1. Cross-provider HTMX POST fails closed at nonce verification with zero writes.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		ob_start();
+		try {
+			$dispatcher->dispatch_post_requests();
+			self::fail( 'A cross-provider public lookup nonce must be refused.' );
+		} catch ( HtmxPublicLookupErrorTerminated ) {
+			$output = (string) ob_get_clean();
+		} catch ( \Throwable $unexpected ) {
+			ob_end_clean();
+			throw $unexpected;
+		}
+		self::assertSame( 422, $this->controller->error_status );
+		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $output );
+		self::assertSame(
+			array(
+				'fixture' => 'saved-fixture',
+				'other'   => 'saved-other',
+			),
+			$store->profiles
+		);
+		self::assertSame( array(), $this->evidence->records );
+
+		// 2. Cross-provider native POST checks the target provider's bound nonce action.
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		$GLOBALS['ran_booster_test_nonce_checks'] = array();
+		$GLOBALS['ran_booster_test_nonce_valid']  = false;
+		try {
+			$dispatcher->dispatch_post_requests();
+			self::fail( 'A cross-provider native public lookup nonce must be refused.' );
+		} catch ( \RuntimeException $failure ) {
+			self::assertSame( 'Invalid nonce.', $failure->getMessage() );
+		}
+		self::assertSame( array( 'ran-booster-save-public-lookup-profile|other' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array(
+				'fixture' => 'saved-fixture',
+				'other'   => 'saved-other',
+			),
+			$store->profiles
+		);
+
+		// 3. Same-provider POST with its matching provider-bound nonce succeeds.
+		$GLOBALS['ran_booster_test_nonce_valid'] = true;
+		$_POST['_wpnonce']                       = wp_create_nonce( ProviderProfileAdminController::public_lookup_nonce_action( 'other' ) );
+		$dashboard->expects( self::once() )
+			->method( 'add_message' )
+			->with( 'Public repository lookup will use anonymous access.' );
+		$dispatcher->dispatch_post_requests();
+		self::assertSame( array( 'fixture' => 'saved-fixture' ), $store->profiles );
+		self::assertSame( 1, $this->evidence->records['generation'] );
+	}
+
+	public function test_get_request_is_refused_for_public_lookup_profile_save(): void {
+		$store           = new InMemoryPublicRepositoryLookupProfileStore();
+		$store->profiles = array( 'fixture' => 'saved-fixture' );
+		$dashboard       = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dispatcher                = $this->dispatcher( $dashboard, $store );
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$payload                   = array(
+			'action'     => 'save-public-lookup-profile',
+			'provider'   => 'fixture',
+			'profile_id' => '',
+		);
+		$_POST['ran_booster']      = $payload;
+
+		$dispatcher->dispatch_post_requests();
+		self::assertSame( array( 'fixture' => 'saved-fixture' ), $store->profiles );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+		try {
+			$this->controller->manage_public_lookup_profile( $payload, false );
+			self::fail( 'Direct non-POST call to manage_public_lookup_profile() must fail closed.' );
+		} catch ( \RuntimeException $failure ) {
+			self::assertSame( 'Invalid request method.', $failure->getMessage() );
+		}
+		self::assertSame( array( 'fixture' => 'saved-fixture' ), $store->profiles );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	/** @param list<RepositoryProvider>|null $provider_instances */
+	private function dispatcher( Dashboard $dashboard, InMemoryPublicRepositoryLookupProfileStore $store, ?array $provider_instances = null ): Dispatcher {
+		$providers = new ProviderRegistry( $provider_instances ?? array( $this->provider() ) );
 		$plugins   = new class() extends PluginRepository { public function __construct() {} };
 		$themes    = new class() extends ThemeRepository { public function __construct() {} };
 		$lock      = $this->createMock( WordPressUpdaterLock::class );
@@ -260,13 +392,15 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	private function provider(): RepositoryProvider&RepositoryBrowser {
-		return new class() implements RepositoryProvider, RepositoryBrowser {
+	private function provider( string $code = 'fixture' ): RepositoryProvider&RepositoryBrowser {
+		return new class( $code ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
+			public function __construct( private readonly string $code ) {}
+
 			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner' );
+				return new ProviderMetadata( ProviderCode::parse( $this->code ), ucfirst( $this->code ), 'https://example.test/', 'Owner' );
 			}
 
 			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {

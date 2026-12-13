@@ -10,9 +10,13 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
+	assertNonNegativeSafeInt,
 	assertSecretInputEmpty,
 	buildOwnedSiteCustodyEnv,
 	cleanupActivityRows,
+	FAIL_CLOSED_WPDB_HELPERS_PHP,
+	parseNonNegativeSafeInt,
+	readMaxActivityId,
 	restoreDeploymentWakeupCron,
 	restoreOptions,
 	restoreVerifiedWpConfigBackup,
@@ -1097,6 +1101,401 @@ test('restoreDeploymentWakeupCron sorts restored earlier timestamps ahead of lat
 		assert.equal(inspection.hasTemp, false);
 		assert.equal(inspection.readyHasDue, true);
 		assert.deepEqual(inspection.readyKeys, [earlierDueTs]);
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test('assertNonNegativeSafeInt and parseNonNegativeSafeInt reject invalid baselines without coercing to 0', () => {
+	assert.equal(assertNonNegativeSafeInt(0, 'baseline'), 0);
+	assert.equal(assertNonNegativeSafeInt(42, 'baseline'), 42);
+	assert.equal(
+		assertNonNegativeSafeInt(Number.MAX_SAFE_INTEGER, 'baseline'),
+		Number.MAX_SAFE_INTEGER
+	);
+	for (const bad of [
+		-1,
+		1.5,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		Number.MAX_SAFE_INTEGER + 1,
+		'0',
+		null,
+		undefined,
+		false,
+	]) {
+		assert.throws(
+			() => assertNonNegativeSafeInt(bad, 'baseline'),
+			/invalid baseline/i
+		);
+	}
+
+	assert.equal(parseNonNegativeSafeInt('0', 'maxId'), 0);
+	assert.equal(parseNonNegativeSafeInt(' 73\n', 'maxId'), 73);
+	for (const badRaw of [
+		'',
+		'   ',
+		'-1',
+		'1.5',
+		'abc',
+		'12abc',
+		'9007199254740992',
+		null,
+		0,
+	]) {
+		assert.throws(
+			() => parseNonNegativeSafeInt(badRaw, 'maxId'),
+			/Failed to parse maxId|invalid maxId/i
+		);
+	}
+});
+
+test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reject DB faults without coercing to 0 or empty', () => {
+	const fixture = createFixtureSite();
+	try {
+		const wpContentDir = path.join(fixture.wpPath, 'wp-content');
+		const wpPluginsDir = path.join(wpContentDir, 'plugins');
+		fs.mkdirSync(wpPluginsDir, { recursive: true });
+
+		const queryLogPath = path.join(fixture.root, 'wpdb-queries.log');
+		const fakeWpCli = path.join(fixture.root, 'fake-wp-wpdb.php');
+		fs.writeFileSync(
+			fakeWpCli,
+			[
+				`${String.fromCharCode(60)}?php`,
+				`namespace RAN\\Activity {`,
+				`	final class ActivityStore {`,
+				`		public const TABLE_SUFFIX = 'ran_booster_activity';`,
+				`	}`,
+				`}`,
+				`namespace {`,
+				`	$query_log_path = ${JSON.stringify(queryLogPath)};`,
+				`	define( 'ABSPATH', ${JSON.stringify(`${fixture.wpPath}/`)} );`,
+				`	define( 'WP_CONTENT_DIR', ${JSON.stringify(wpContentDir)} );`,
+				`	define( 'WP_PLUGIN_DIR', ${JSON.stringify(wpPluginsDir)} );`,
+				`	function site_url() { return 'http://127.0.0.1:41234'; }`,
+				`	function home_url() { return 'http://127.0.0.1:41234'; }`,
+				`	final class FakeFaultWpdb {`,
+				`		public string $prefix = 'wp_';`,
+				`		public string $last_error = '';`,
+				`		public $last_result = array();`,
+				`		private string $logPath;`,
+				`		private array $plan;`,
+				`		public function __construct( string $logPath, array $plan ) {`,
+				`			$this->logPath = $logPath;`,
+				`			$this->plan    = $plan;`,
+				`		}`,
+				`		public function esc_like( string $text ): string {`,
+				`			return addcslashes( $text, '_%\\\\' );`,
+				`		}`,
+				`		public function prepare( string $query, ...$args ): string {`,
+				`			$flat = count( $args ) === 1 && is_array( $args[0] ) ? $args[0] : $args;`,
+				`			$idx  = 0;`,
+				`			return (string) preg_replace_callback(`,
+				`				'/%[ds]/',`,
+				`				static function ( array $m ) use ( $flat, &$idx ): string {`,
+				`					$val = $flat[ $idx++ ] ?? '';`,
+				`					return '%d' === $m[0] ? (string) (int) $val : "'" . str_replace( "'", "\\\\'", (string) $val ) . "'";`,
+				`				},`,
+				`				$query`,
+				`			);`,
+				`		}`,
+				`		public function query( string $sql ) {`,
+				`			file_put_contents( $this->logPath, $sql . "\\n", FILE_APPEND );`,
+				`			if ( str_starts_with( $sql, 'SHOW TABLES LIKE ' ) ) {`,
+				`				$spec = $this->plan['probe'] ?? array();`,
+				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
+				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`			}`,
+				`			if ( str_starts_with( $sql, 'SELECT COALESCE(MAX(id), 0)' ) ) {`,
+				`				$spec = $this->plan['maxId'] ?? array();`,
+				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
+				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`			}`,
+				`			if ( str_starts_with( $sql, 'SELECT ' ) ) {`,
+				`				$spec = $this->plan['select'] ?? array();`,
+				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
+				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`			}`,
+				`			if ( str_starts_with( $sql, 'DELETE ' ) ) {`,
+				`				$spec = $this->plan['deleteQuery'] ?? array();`,
+				`				$this->last_error = (string) ( $spec['error'] ?? '' );`,
+				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`			}`,
+				`			throw new RuntimeException( 'Unexpected SQL in fake wpdb: ' . $sql );`,
+				`		}`,
+				`		public function delete( string $table, array $where, ?array $where_format = null ) {`,
+				`			file_put_contents( $this->logPath, 'WPDB_DELETE ' . $table . "\\n", FILE_APPEND );`,
+				`			$spec = $this->plan['deleteMethod'] ?? array();`,
+				`			$this->last_error = (string) ( $spec['error'] ?? '' );`,
+				`			return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`		}`,
+				`	}`,
+				`	$plan_raw = getenv( 'FAKE_WPDB_PLAN' );`,
+				`	$plan     = is_string( $plan_raw ) && '' !== $plan_raw ? json_decode( $plan_raw, true ) : array();`,
+				`	$wpdb     = new FakeFaultWpdb( $query_log_path, is_array( $plan ) ? $plan : array() );`,
+				`	if ( ( $argv[1] ?? '' ) !== 'eval' || ! is_string( $argv[2] ?? null ) ) {`,
+				`		fwrite( STDERR, 'Unexpected fake wp args' );`,
+				`		exit( 2 );`,
+				`	}`,
+				`	eval( $argv[2] );`,
+				`}`,
+				``,
+			].join('\n'),
+			'utf8'
+		);
+
+		const validRuntime = {
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: true,
+			scratchDir: fixture.scratchDir,
+			wpPath: fixture.wpPath,
+			baseUrl: 'http://127.0.0.1:41234',
+			phpBin: resolvePhpBin(),
+			wpCliBin: fakeWpCli,
+		};
+
+		const withWpdbPlan = (plan, fn) => {
+			fs.rmSync(queryLogPath, { force: true });
+			const prevPlan = process.env.FAKE_WPDB_PLAN;
+			process.env.FAKE_WPDB_PLAN = JSON.stringify(plan);
+			try {
+				return fn();
+			} finally {
+				if (prevPlan === undefined) {
+					delete process.env.FAKE_WPDB_PLAN;
+				} else {
+					process.env.FAKE_WPDB_PLAN = prevPlan;
+				}
+			}
+		};
+
+		const tableExistsProbe = {
+			return: 1,
+			rows: [{ Tables_in_test: 'wp_ran_booster_activity' }],
+			error: '',
+		};
+
+		// 1. Genuine absent table, genuinely empty table ('0'), and populated table ('73') succeed.
+		assert.equal(
+			withWpdbPlan({ probe: { return: 0, rows: [], error: '' } }, () =>
+				readMaxActivityId({ runtime: validRuntime })
+			),
+			0
+		);
+		assert.equal(
+			withWpdbPlan(
+				{
+					probe: tableExistsProbe,
+					maxId: { return: 1, rows: [{ max_id: '0' }], error: '' },
+				},
+				() => readMaxActivityId({ runtime: validRuntime })
+			),
+			0
+		);
+		assert.equal(
+			withWpdbPlan(
+				{
+					probe: tableExistsProbe,
+					maxId: { return: 1, rows: [{ max_id: '73' }], error: '' },
+				},
+				() => readMaxActivityId({ runtime: validRuntime })
+			),
+			73
+		);
+
+		// 2. Failed table probe (false or null with empty last_error, or non-empty last_error) fails closed and never returns 0.
+		for (const faultyProbe of [
+			{ return: false, rows: [], error: '' },
+			{ return: null, rows: [], error: '' },
+			{ return: 0, rows: [], error: 'Lost connection to MySQL server' },
+			{ return: 1, rows: [], error: '' },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan({ probe: faultyProbe }, () =>
+						readMaxActivityId({ runtime: validRuntime })
+					),
+				/table probe/i
+			);
+			assert.throws(
+				() =>
+					withWpdbPlan(
+						{
+							probe: faultyProbe,
+							deleteQuery: { return: 0, error: '' },
+						},
+						() =>
+							cleanupActivityRows(
+								10,
+								'credential.validate',
+								'gh',
+								{ runtime: validRuntime }
+							)
+					),
+				/table probe/i
+			);
+			const logged = fs.existsSync(queryLogPath)
+				? fs.readFileSync(queryLogPath, 'utf8')
+				: '';
+			assert.equal(
+				logged.includes('DELETE '),
+				false,
+				'Failed table probe must never proceed to DELETE'
+			);
+		}
+
+		// 3. Failed Activity max-ID query (false, null, last_error, or non-integer cell) fails closed and never coerces to 0.
+		for (const faultyMaxId of [
+			{ return: false, rows: [], error: '' },
+			{ return: null, rows: [], error: '' },
+			{
+				return: 1,
+				rows: [{ max_id: '0' }],
+				error: 'Query execution was interrupted',
+			},
+			{ return: 1, rows: [{ max_id: null }], error: '' },
+			{ return: 1, rows: [{ max_id: false }], error: '' },
+			{ return: 1, rows: [{ max_id: '' }], error: '' },
+			{ return: 1, rows: [{ max_id: '-1' }], error: '' },
+			{ return: 1, rows: [{ max_id: 'not-a-number' }], error: '' },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan(
+						{ probe: tableExistsProbe, maxId: faultyMaxId },
+						() => readMaxActivityId({ runtime: validRuntime })
+					),
+				/Failed to read max Activity ID/i
+			);
+		}
+
+		// 4. Invalid JS minActivityId fails closed BEFORE invoking WP-CLI.
+		for (const badMinId of [Number.NaN, -1, 1.5, '0', null]) {
+			fs.rmSync(queryLogPath, { force: true });
+			assert.throws(
+				() =>
+					cleanupActivityRows(badMinId, 'credential.validate', 'gh', {
+						runtime: validRuntime,
+					}),
+				/invalid minActivityId/i
+			);
+			assert.equal(fs.existsSync(queryLogPath), false);
+		}
+
+		// 5. Genuine absent table in cleanupActivityRows returns cleanly without issuing DELETE.
+		withWpdbPlan({ probe: { return: 0, rows: [], error: '' } }, () =>
+			cleanupActivityRows(10, 'credential.validate', 'gh', {
+				runtime: validRuntime,
+			})
+		);
+		assert.equal(
+			fs.readFileSync(queryLogPath, 'utf8').includes('DELETE '),
+			false
+		);
+
+		// 6. Non-integer DELETE query results (null, false, -1) or non-empty last_error fail closed; integer 0 and positive ints succeed.
+		for (const faultyDelete of [
+			{ return: null, error: '' },
+			{ return: false, error: '' },
+			{ return: -1, error: '' },
+			{ return: '0', error: '' },
+			{ return: 0, error: 'Deadlock found when trying to get lock' },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan(
+						{
+							probe: tableExistsProbe,
+							deleteQuery: faultyDelete,
+						},
+						() =>
+							cleanupActivityRows(
+								10,
+								'credential.validate',
+								'gh',
+								{ runtime: validRuntime }
+							)
+					),
+				/mutation failed/i
+			);
+		}
+		for (const validCount of [0, 3]) {
+			withWpdbPlan(
+				{
+					probe: tableExistsProbe,
+					deleteQuery: { return: validCount, error: '' },
+				},
+				() =>
+					cleanupActivityRows(10, 'credential.validate', 'gh', {
+						runtime: validRuntime,
+					})
+			);
+		}
+
+		// 7. $wpdb_delete_rows rejects null, false, -1, and non-empty last_error while accepting int 0 and positive ints.
+		for (const faultyDeleteMethod of [
+			{ return: null, error: '' },
+			{ return: false, error: '' },
+			{ return: -1, error: '' },
+			{ return: 0, error: 'Lock wait timeout exceeded' },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan({ deleteMethod: faultyDeleteMethod }, () =>
+						wpEval(
+							`
+								${FAIL_CLOSED_WPDB_HELPERS_PHP}
+								$wpdb_delete_rows( 'wp_ran_booster', array( 'package' => 'a/a.php' ), 'Test delete' );
+								`,
+							{},
+							{ runtime: validRuntime }
+						)
+					),
+				/delete failed/i
+			);
+		}
+		for (const validCount of [0, 2]) {
+			const result = withWpdbPlan(
+				{ deleteMethod: { return: validCount, error: '' } },
+				() =>
+					wpEval(
+						`
+						${FAIL_CLOSED_WPDB_HELPERS_PHP}
+						echo (string) $wpdb_delete_rows( 'wp_ran_booster', array( 'package' => 'a/a.php' ), 'Test delete' );
+						`,
+						{},
+						{ runtime: validRuntime }
+					)
+			);
+			assert.equal(result, String(validCount));
+		}
+
+		// 8. $wpdb_select_rows rejects false/null even with empty last_error and never silently returns [].
+		for (const faultySelect of [
+			{ return: false, rows: [], error: '' },
+			{ return: null, rows: [], error: '' },
+			{ return: 0, rows: [], error: 'Server has gone away' },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan({ select: faultySelect }, () =>
+						wpEval(
+							`
+							${FAIL_CLOSED_WPDB_HELPERS_PHP}
+							$wpdb_select_rows( 'SELECT id FROM wp_ran_booster_activity', 'Test select' );
+							`,
+							{},
+							{ runtime: validRuntime }
+						)
+					),
+				/query failed/i
+			);
+		}
 	} finally {
 		fixture.cleanup();
 	}

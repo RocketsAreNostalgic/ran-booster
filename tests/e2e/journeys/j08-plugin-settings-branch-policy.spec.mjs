@@ -35,8 +35,11 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
+	assertNonNegativeSafeInt,
 	buildOwnedSiteCustodyEnv,
+	FAIL_CLOSED_WPDB_HELPERS_PHP,
 	OWNED_SITE_CUSTODY_GUARD_PHP,
+	parseNonNegativeSafeInt,
 	readMaxActivityId,
 	restoreDeploymentWakeupCron,
 	restoreOptions,
@@ -170,7 +173,7 @@ function seedJ08Fixtures(runtime) {
 	wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
 		$table        = ran_booster_table_name();
 		$slug_pattern = '${J08_SLUG_PATTERN}';
 		$slug         = (string) getenv( 'E2E_J08_SLUG' );
@@ -194,8 +197,12 @@ function seedJ08Fixtures(runtime) {
 			. $repo . "\\nDescription: Seeded J08 main branch fixture\\n*/\\n";
 		file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $header );
 
-		$wpdb->delete( $table, array( 'package' => $file ) );
-		$wpdb->insert(
+		$wpdb_delete_rows(
+			$table,
+			array( 'package' => $file ),
+			'Failed to clear pre-existing J08 managed package row'
+		);
+		$wpdb_insert_row(
 			$table,
 			array(
 				'package'                => $file,
@@ -210,7 +217,8 @@ function seedJ08Fixtures(runtime) {
 				'provider_repository_id' => $repo_id,
 				'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $repo_id ),
 				'private'                => 0,
-			)
+			),
+			'Failed to insert J08 managed package row'
 		);
 
 		$make_zip = static function ( string $zip_path, string $entry_path, string $version, string $desc ) use ( $name, $repo ): void {
@@ -300,25 +308,22 @@ function seedJ08Fixtures(runtime) {
 }
 
 function readMaxDeploymentAttemptId(runtime) {
-	return Number.parseInt(
+	return parseNonNegativeSafeInt(
 		wpEval(
 			`
-			global $wpdb;
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
 			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
-				echo '0';
-				return;
-			}
-			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
+			echo $wpdb_read_max_id( $table, 'Failed to read max deployment attempt ID' );
 		`,
 			{},
 			{ runtime }
 		),
-		10
+		'max deployment attempt ID'
 	);
 }
 
 function cleanupJ08Fixtures(runtime, minAttemptId) {
+	assertNonNegativeSafeInt(minAttemptId, 'minAttemptId');
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const mainZipPath = assertOwnedFixtureFilePath(
 		runtime,
@@ -334,20 +339,26 @@ function cleanupJ08Fixtures(runtime, minAttemptId) {
 	wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
 		$table        = ran_booster_table_name();
 		$slug_pattern = '${J08_SLUG_PATTERN}';
 		$slug         = (string) getenv( 'E2E_J08_SLUG' );
-		$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
+		$min_id       = $parse_non_negative_env_int( 'E2E_J08_MIN_ATTEMPT_ID', 'cleanupJ08Fixtures' );
+		$wpdb_delete_rows(
+			$table,
+			array( 'package' => $slug . '/' . $slug . '.php' ),
+			'Failed to delete J08 managed package row'
+		);
 		$remove_verified_fixture_dir( $slug, $slug_pattern );
 		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
-			$wpdb->query(
+		if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J08 teardown' ) ) {
+			$wpdb_exec_mutation(
 				$wpdb->prepare(
 					"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
-					(int) getenv( 'E2E_J08_MIN_ATTEMPT_ID' ),
+					$min_id,
 					$slug
-				)
+				),
+				'Failed to delete J08 deployment attempt rows'
 			);
 		}
 		wp_clean_plugins_cache( true );
@@ -362,35 +373,37 @@ function cleanupJ08Fixtures(runtime, minAttemptId) {
 }
 
 function cleanupJ08ActivityRows(runtime, minActivityId) {
+	assertNonNegativeSafeInt(minActivityId, 'minActivityId');
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const remaining = JSON.parse(
 		wpEval(
 			`
 			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			global $wpdb;
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
 			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+			if ( ! $wpdb_table_exists( $activity_table, 'Failed to inspect Activity table during J08 teardown' ) ) {
 				echo '[]';
 				return;
 			}
-			$min_id  = (int) getenv( 'E2E_J08_MIN_ACTIVITY_ID' );
+			$min_id  = $parse_non_negative_env_int( 'E2E_J08_MIN_ACTIVITY_ID', 'cleanupJ08ActivityRows' );
 			$subject = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
-			$wpdb->query(
+			$wpdb_exec_mutation(
 				$wpdb->prepare(
 					"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity = %s",
 					$min_id,
 					$subject
-				)
+				),
+				'Failed to delete J08 Activity rows'
 			);
-			$leftover = $wpdb->get_results(
+			$leftover = $wpdb_select_rows(
 				$wpdb->prepare(
 					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity = %s ORDER BY id ASC",
 					$min_id,
 					$subject
 				),
-				ARRAY_A
+				'Failed to verify post-teardown J08 Activity rows'
 			);
-			echo wp_json_encode( is_array( $leftover ) ? $leftover : array() );
+			echo wp_json_encode( $leftover );
 			`,
 			{
 				...custodyEnv,
@@ -411,16 +424,17 @@ function readJ08PluginState(runtime) {
 	return JSON.parse(
 		wpEval(
 			`
-			global $wpdb;
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
 			$table       = ran_booster_table_name();
 			$file        = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
-			$row         = $wpdb->get_row(
+			$rows        = $wpdb_select_rows(
 				$wpdb->prepare(
 					"SELECT package, repository, branch, subdirectory, source, deployment_policy FROM {$table} WHERE package = %s",
 					$file
 				),
-				ARRAY_A
+				'Failed to read J08 managed plugin row'
 			);
+			$row         = $rows[0] ?? null;
 			$plugin_path = WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $file;
 			$headers     = is_file( $plugin_path )
 				? get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' )
@@ -458,13 +472,19 @@ function prepareJ08TestState(runtime, teardownSteps) {
 		() => restoreStubManifest(runtime, priorManifest),
 	]);
 
-	const preTestMaxActivityId = readMaxActivityId({ runtime });
+	const preTestMaxActivityId = assertNonNegativeSafeInt(
+		readMaxActivityId({ runtime }),
+		'preTestMaxActivityId'
+	);
 	teardownSteps.push([
 		'j08-activity-cleanup',
 		() => cleanupJ08ActivityRows(runtime, preTestMaxActivityId),
 	]);
 
-	const priorMaxAttemptId = readMaxDeploymentAttemptId(runtime);
+	const priorMaxAttemptId = assertNonNegativeSafeInt(
+		readMaxDeploymentAttemptId(runtime),
+		'priorMaxAttemptId'
+	);
 	teardownSteps.push([
 		'j08-fixtures-cleanup',
 		() => cleanupJ08Fixtures(runtime, priorMaxAttemptId),

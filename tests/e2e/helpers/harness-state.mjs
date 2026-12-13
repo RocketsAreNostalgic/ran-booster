@@ -340,6 +340,191 @@ export const OWNED_SITE_CUSTODY_GUARD_PHP = `
 `;
 
 /**
+ * Shared fail-closed PHP `$wpdb` helpers for E2E table-existence probes,
+ * max-ID baseline reads, SELECT queries, and DELETE/INSERT mutations.
+ *
+ * Uses `$wpdb->query()` directly (requiring strict non-negative `int` return
+ * values, consistent `$wpdb->last_result`, and empty `$wpdb->last_error`) so
+ * DB failures with empty `$wpdb->last_error` never collapse into `null`, `0`,
+ * or empty result sets.
+ */
+export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
+	global $wpdb;
+	if ( ! is_object( $wpdb ) ) {
+		throw new RuntimeException( 'WordPress $wpdb global is unavailable.' );
+	}
+	$wpdb_table_exists = static function ( string $table, string $context ) use ( $wpdb ): bool {
+		if ( '' === $table ) {
+			throw new RuntimeException( $context . ': table name must be non-empty.' );
+		}
+		$wpdb->last_error = '';
+		$like             = method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $table ) : $table;
+		$sql              = $wpdb->prepare( 'SHOW TABLES LIKE %s', $like );
+		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
+			throw new RuntimeException( $context . ': failed to prepare table probe query.' );
+		}
+		$count = $wpdb->query( $sql );
+		if ( ! is_int( $count ) || $count < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException(
+				$context . ': table probe failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+			);
+		}
+		if ( 0 === $count ) {
+			if ( ! is_array( $wpdb->last_result ) || array() !== $wpdb->last_result ) {
+				throw new RuntimeException( $context . ': table probe returned inconsistent empty result set.' );
+			}
+			return false;
+		}
+		if ( ! is_array( $wpdb->last_result ) || count( $wpdb->last_result ) !== $count ) {
+			throw new RuntimeException( $context . ': table probe returned inconsistent result set.' );
+		}
+		foreach ( $wpdb->last_result as $row ) {
+			$values = is_object( $row )
+				? array_values( get_object_vars( $row ) )
+				: ( is_array( $row ) ? array_values( $row ) : array() );
+			if ( isset( $values[0] ) && $values[0] === $table ) {
+				return true;
+			}
+		}
+		return false;
+	};
+	$wpdb_select_rows = static function ( $sql, string $context ) use ( $wpdb ): array {
+		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
+			throw new RuntimeException( $context . ': empty or invalid SQL query.' );
+		}
+		$wpdb->last_error = '';
+		$count            = $wpdb->query( $sql );
+		if ( ! is_int( $count ) || $count < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException(
+				$context . ': query failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+			);
+		}
+		if ( ! is_array( $wpdb->last_result ) || count( $wpdb->last_result ) !== $count ) {
+			throw new RuntimeException( $context . ': query returned inconsistent result set.' );
+		}
+		$rows = array();
+		foreach ( $wpdb->last_result as $row ) {
+			if ( is_object( $row ) ) {
+				$rows[] = get_object_vars( $row );
+			} elseif ( is_array( $row ) ) {
+				$rows[] = $row;
+			} else {
+				throw new RuntimeException( $context . ': unexpected row type in result set.' );
+			}
+		}
+		return $rows;
+	};
+	$wpdb_read_max_id = static function ( string $table, string $context ) use ( $wpdb_table_exists, $wpdb_select_rows ): string {
+		if ( ! $wpdb_table_exists( $table, $context ) ) {
+			return '0';
+		}
+		$rows = $wpdb_select_rows( "SELECT COALESCE(MAX(id), 0) AS max_id FROM {$table}", $context );
+		if ( 1 !== count( $rows ) || ! array_key_exists( 'max_id', $rows[0] ) ) {
+			throw new RuntimeException( $context . ': max ID query did not return a single max_id row.' );
+		}
+		$raw_max = $rows[0]['max_id'];
+		if ( is_int( $raw_max ) ) {
+			if ( $raw_max < 0 ) {
+				throw new RuntimeException( $context . ': max ID query returned negative integer.' );
+			}
+			return (string) $raw_max;
+		}
+		if ( is_string( $raw_max ) && 1 === preg_match( '/^\\d+$/', $raw_max ) ) {
+			return $raw_max;
+		}
+		throw new RuntimeException( $context . ': max ID query returned non-integer value.' );
+	};
+	$wpdb_exec_mutation = static function ( $sql, string $context ) use ( $wpdb ): int {
+		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
+			throw new RuntimeException( $context . ': empty or invalid SQL mutation.' );
+		}
+		$wpdb->last_error = '';
+		$affected         = $wpdb->query( $sql );
+		if ( ! is_int( $affected ) || $affected < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException(
+				$context . ': mutation failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+			);
+		}
+		return $affected;
+	};
+	$wpdb_delete_rows = static function ( string $table, array $where, string $context, ?array $where_format = null ) use ( $wpdb ): int {
+		$wpdb->last_error = '';
+		$deleted          = $wpdb->delete( $table, $where, $where_format );
+		if ( ! is_int( $deleted ) || $deleted < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException(
+				$context . ': delete failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+			);
+		}
+		return $deleted;
+	};
+	$wpdb_insert_row = static function ( string $table, array $data, string $context, ?array $format = null ) use ( $wpdb ): int {
+		$wpdb->last_error = '';
+		$inserted         = $wpdb->insert( $table, $data, $format );
+		if ( ! is_int( $inserted ) || $inserted < 1 || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException(
+				$context . ': insert failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+			);
+		}
+		return $inserted;
+	};
+	$parse_non_negative_env_int = static function ( string $env_name, string $context ): int {
+		$raw = getenv( $env_name );
+		if ( ! is_string( $raw ) || 1 !== preg_match( '/^\\d+$/', $raw ) ) {
+			throw new RuntimeException( $context . ': invalid or missing non-negative integer env ' . $env_name . '.' );
+		}
+		$val = filter_var( $raw, FILTER_VALIDATE_INT );
+		if ( ! is_int( $val ) || $val < 0 ) {
+			throw new RuntimeException( $context . ': out-of-range non-negative integer env ' . $env_name . '.' );
+		}
+		return $val;
+	};
+`;
+
+/**
+ * Assert that `value` is a non-negative safe integer suitable as a DB row ID
+ * baseline or exclusive lower bound before any destructive cleanup executes.
+ *
+ * @param {unknown} value Candidate baseline value.
+ * @param {string}  label Human-readable field label for error messages.
+ * @return {number} Validated non-negative safe integer.
+ */
+export function assertNonNegativeSafeInt(value, label) {
+	if (
+		typeof value !== 'number' ||
+		!Number.isSafeInteger(value) ||
+		value < 0
+	) {
+		throw new Error(
+			`Refusing DB operation with invalid ${label}: expected non-negative safe integer.`
+		);
+	}
+	return value;
+}
+
+/**
+ * Strictly parse a non-negative safe integer returned by `wpEval` without
+ * coercing empty, non-numeric, negative, or truncated output into `0`.
+ *
+ * @param {unknown} raw   Raw stdout from `wpEval`.
+ * @param {string}  label Human-readable field label for error messages.
+ * @return {number} Validated non-negative safe integer.
+ */
+export function parseNonNegativeSafeInt(raw, label) {
+	if (typeof raw !== 'string') {
+		throw new Error(
+			`Failed to parse ${label}: expected string output from wpEval.`
+		);
+	}
+	const trimmed = raw.trim();
+	if (!/^\d+$/.test(trimmed)) {
+		throw new Error(
+			`Failed to parse ${label}: expected non-negative integer output, got ${JSON.stringify(trimmed)}.`
+		);
+	}
+	return assertNonNegativeSafeInt(Number(trimmed), label);
+}
+
+/**
  * Execute independent teardown rollback steps in isolation so a failure in one
  * step never skips subsequent rollback steps and never hides errors.
  *
@@ -786,21 +971,17 @@ export function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
  * @return {number} Current max Activity row ID, or 0 when the table is absent.
  */
 export function readMaxActivityId({ runtime = null } = {}) {
-	return Number.parseInt(
+	return parseNonNegativeSafeInt(
 		wpEval(
 			`
-			global $wpdb;
+			${FAIL_CLOSED_WPDB_HELPERS_PHP}
 			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
-				echo '0';
-				return;
-			}
-			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$activity_table}" );
+			echo $wpdb_read_max_id( $activity_table, 'Failed to read max Activity ID' );
 		`,
 			{},
 			runtime ? { runtime } : {}
 		),
-		10
+		'max Activity ID'
 	);
 }
 
@@ -824,39 +1005,47 @@ export function cleanupActivityRows(
 	subject = null,
 	{ runtime = null } = {}
 ) {
+	assertNonNegativeSafeInt(minActivityId, 'minActivityId');
+	if (typeof operation !== 'string' || operation === '') {
+		throw new Error(
+			'Refusing unfiltered Activity cleanup without an explicit operation.'
+		);
+	}
 	const targetRuntime = runtime ?? readRuntimeState();
 	const custodyEnv = buildOwnedSiteCustodyEnv(targetRuntime);
 	wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
+		${FAIL_CLOSED_WPDB_HELPERS_PHP}
 		$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+		if ( ! $wpdb_table_exists( $activity_table, 'Failed to inspect Activity table during cleanup' ) ) {
 			return;
 		}
-		$min_id    = (int) getenv( 'E2E_STATE_MIN_ACTIVITY_ID' );
+		$min_id    = $parse_non_negative_env_int( 'E2E_STATE_MIN_ACTIVITY_ID', 'Activity cleanup' );
 		$operation = (string) getenv( 'E2E_STATE_OPERATION' );
 		$subject   = (string) getenv( 'E2E_STATE_SUBJECT' );
 		if ( '' === $operation ) {
 			throw new RuntimeException( 'Refusing unfiltered Activity cleanup without an explicit operation.' );
 		}
 		if ( '' !== $subject ) {
-			$wpdb->query(
+			$wpdb_exec_mutation(
 				$wpdb->prepare(
 					"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
 					$min_id,
 					$operation,
 					$subject
-				)
+				),
+				'Failed to delete subject-scoped Activity rows'
 			);
 			return;
 		}
-		$wpdb->query(
+		$wpdb_exec_mutation(
 			$wpdb->prepare(
 				"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s",
 				$min_id,
 				$operation
-			)
+			),
+			'Failed to delete operation-scoped Activity rows'
 		);
 		`,
 		{

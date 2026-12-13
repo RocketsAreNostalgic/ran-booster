@@ -277,7 +277,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$metadata->admin->setup?->releases_documentation_url
 		);
 		self::assertInstanceOf( ExtensionMetadata::class, $metadata->extension );
-		self::assertSame( 'v1.0.0-beta.35', $metadata->extension->version );
+		self::assertSame( 'v1.0.0-beta.36', $metadata->extension->version );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider', $metadata->extension->homepage_url );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues', $metadata->extension->support_url );
 		self::assertSame( 'GitHub', $metadata->extension->short_label );

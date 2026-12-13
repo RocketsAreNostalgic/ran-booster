@@ -7,7 +7,9 @@ namespace RAN\AddOn\ReleaseTracking;
 use RAN\Deployment\DeploymentPolicy;
 
 /**
- * Versioned Core boundary for installing a not-yet-managed published release.
+ * Internal Core boundary for installing a not-yet-managed published release.
+ *
+ * @internal Not delivered to external plugins.
  */
 interface ProspectiveReleaseFacade {
 

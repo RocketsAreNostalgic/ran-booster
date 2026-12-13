@@ -16,6 +16,7 @@ use InvalidArgumentException;
  *
  * Fields marked `$host_determining` identify values that determine a provider's API host;
  * changing any such field on a saved credential refuses secret retention until a secret is re-entered.
+ * `'url'` fields default to host-determining unless explicitly set to `false`.
  */
 final readonly class CredentialFieldMetadata {
 
@@ -24,6 +25,7 @@ final readonly class CredentialFieldMetadata {
 	public string $label;
 	public string $placeholder;
 	public string $description;
+	public bool $host_determining;
 
 	public function __construct(
 		string $key,
@@ -32,7 +34,7 @@ final readonly class CredentialFieldMetadata {
 		public bool $required = false,
 		string $placeholder = '',
 		string $description = '',
-		public bool $host_determining = false
+		?bool $host_determining = null
 	) {
 		$key         = MetadataRules::identifier( $key );
 		$label       = MetadataRules::required_text( $label, MetadataRules::LABEL_LENGTH );
@@ -43,9 +45,10 @@ final readonly class CredentialFieldMetadata {
 			throw new InvalidArgumentException( 'Credential field types must be text, email or url.' );
 		}
 
-		$this->key         = $key;
-		$this->label       = $label;
-		$this->placeholder = $placeholder;
-		$this->description = $description;
+		$this->key              = $key;
+		$this->label            = $label;
+		$this->placeholder      = $placeholder;
+		$this->description      = $description;
+		$this->host_determining = $host_determining ?? ( 'url' === $this->type );
 	}
 }

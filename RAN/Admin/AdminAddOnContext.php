@@ -35,7 +35,11 @@ final readonly class AdminAddOnContext {
 		string $scope,
 		int $add_on_api_version
 	): self {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! in_array( $scope, array( 'site', 'network' ), true ) ) {
+			throw new LogicException( 'Add-on tabs require a known administration scope.' );
+		}
+
+		if ( ! current_user_can( self::required_capability( $scope ) ) ) {
 			throw new LogicException( 'Add-on tabs require the Booster administrator capability.' );
 		}
 
@@ -46,10 +50,6 @@ final readonly class AdminAddOnContext {
 			|| ! in_array( strtolower( $url_parts['scheme'] ), array( 'http', 'https' ), true )
 			|| isset( $url_parts['user'], $url_parts['pass'], $url_parts['fragment'] ) ) {
 			throw new LogicException( 'Add-on tabs require a canonical Booster URL.' );
-		}
-
-		if ( ! in_array( $scope, array( 'site', 'network' ), true ) ) {
-			throw new LogicException( 'Add-on tabs require a known administration scope.' );
 		}
 
 		if ( $add_on_api_version < 1 ) {
@@ -80,6 +80,11 @@ final readonly class AdminAddOnContext {
 		return $this->add_on_api_version;
 	}
 
+	/** Return whether the current user holds Core's required administrator capability for this scope. */
+	public function can_manage(): bool {
+		return current_user_can( self::required_capability( $this->scope ) );
+	}
+
 	/**
 	 * Render the canonical managed-repository table.
 	 *
@@ -87,5 +92,9 @@ final readonly class AdminAddOnContext {
 	 */
 	public function render_repository_table( string $labelled_by, array $rows ): void {
 		( new Component\RepositoryTableRenderer() )->render( $labelled_by, $rows );
+	}
+
+	private static function required_capability( string $scope ): string {
+		return 'network' === $scope ? 'manage_network_options' : 'manage_options';
 	}
 }

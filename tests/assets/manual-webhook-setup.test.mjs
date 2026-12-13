@@ -101,6 +101,7 @@ function setupManualSetupFixture({
 	inline = false,
 	readOnly = false,
 	serverSecretError = '',
+	secretFormat = '',
 	options = [
 		{ value: 'saved:wh_1', dataset: {} },
 		{
@@ -243,6 +244,9 @@ function setupManualSetupFixture({
 		sel === '.ran-booster-repository-webhook-section' ? section : null;
 
 	if (toolRoot) {
+		if (secretFormat) {
+			toolRoot.dataset.ranBoosterSecretFormat = secretFormat;
+		}
 		toolRoot.querySelector = (sel) => {
 			const map = {
 				'[data-webhook-secret-input]': secretInput,
@@ -726,4 +730,20 @@ test('Manual setup clears the current swapped error notice element after an HTMX
 	fixture.getDialogHandle().close();
 	assert.equal(swappedRegion.hidden, true);
 	assert.equal(swappedPrimary.textContent, '');
+});
+
+test('Manual setup auto-generates canonical whsec_ standard base64 secret for standard-webhooks providers', () => {
+	const fixture = setupManualSetupFixture({
+		inline: false,
+		initialValue: 'saved:wh_1',
+		secretFormat: 'standard-webhooks',
+	});
+
+	fixture.openButton.dispatchEvent({ type: 'click' });
+	fixture.select.value = '__replace__';
+	fixture.select.dispatchEvent({ type: 'change' });
+
+	assert.match(fixture.secretInput.value, /^whsec_[A-Za-z0-9+/]{43}=$/);
+	assert.equal(fixture.copyButton.disabled, false);
+	assert.equal(fixture.visibility.hidden, false);
 });

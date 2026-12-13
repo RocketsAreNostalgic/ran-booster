@@ -148,10 +148,15 @@ final readonly class SignedWebhookVerifier {
 		$materials      = $this->load_materials( $request->get_provider() );
 		$signed_content = $webhook_id . '.' . $timestamp['raw'] . '.' . $request->get_body();
 		$matches        = array();
+		$decoded_count  = 0;
 
 		foreach ( $materials as $id => $material ) {
 			$profile = $this->profile( $id, $material );
-			$raw_key = $this->decode_standard_webhooks_key( $profile['secret'] );
+			$raw_key = self::decode_standard_webhooks_secret( $profile['secret'] );
+			if ( null === $raw_key ) {
+				continue;
+			}
+			++$decoded_count;
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 defines signatures as base64-encoded HMAC-SHA256 digests; this is not obfuscation.
 			$expected = base64_encode( hash_hmac( 'sha256', $signed_content, $raw_key, true ) );
 
@@ -162,6 +167,10 @@ final readonly class SignedWebhookVerifier {
 					break;
 				}
 			}
+		}
+
+		if ( 0 === $decoded_count ) {
+			throw $this->authentication_failed( 'secret_invalid' );
 		}
 
 		if ( array() === $matches ) {
@@ -292,7 +301,16 @@ final readonly class SignedWebhookVerifier {
 		return $values[0];
 	}
 
-	private function decode_standard_webhooks_key( #[\SensitiveParameter] string $secret ): string {
+	/**
+	 * Decode a strict canonical Standard Webhooks v1 secret (`whsec_`-prefixed or raw standard base64, >= 24 decoded bytes).
+	 *
+	 * Returns raw key bytes on success or null when the secret is malformed, non-canonical, or outside bounds.
+	 */
+	public static function decode_standard_webhooks_secret( #[\SensitiveParameter] string $secret ): ?string {
+		if ( strlen( $secret ) > self::MAX_SECRET_BYTES ) {
+			return null;
+		}
+
 		$encoded = str_starts_with( $secret, self::STANDARD_WEBHOOKS_KEY_PREFIX )
 			? substr( $secret, strlen( self::STANDARD_WEBHOOKS_KEY_PREFIX ) )
 			: $secret;
@@ -301,14 +319,14 @@ final readonly class SignedWebhookVerifier {
 			|| 0 !== strlen( $encoded ) % 4
 			|| 1 !== preg_match( '/\A[A-Za-z0-9+\/]+={0,2}\z/D', $encoded )
 		) {
-			throw $this->authentication_failed( 'secret_invalid' );
+			return null;
 		}
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Standard Webhooks symmetric secrets are strict base64-encoded key bytes; this is not obfuscation.
 		$decoded = base64_decode( $encoded, true );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Canonical base64 verification prevents accepting malformed or non-canonical secret encodings.
 		if ( false === $decoded || strlen( $decoded ) < self::MIN_STANDARD_WEBHOOKS_KEY_BYTES || ! hash_equals( base64_encode( $decoded ), $encoded ) ) {
-			throw $this->authentication_failed( 'secret_invalid' );
+			return null;
 		}
 
 		return $decoded;

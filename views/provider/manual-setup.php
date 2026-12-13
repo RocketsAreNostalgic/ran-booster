@@ -19,7 +19,8 @@
  *   interaction_values: string,
  *   field_prefix: string,
  *   secret_error?: string,
- *   form_error?: string
+ *   form_error?: string,
+ *   webhook_verification_scheme?: string
  * } $manual_setup
  */
 
@@ -47,6 +48,10 @@ $manual_interaction_values   = $manual_setup['interaction_values'];
 $manual_prefix               = $manual_setup['field_prefix'];
 $manual_secret_error         = $manual_credential_authority && is_string( $manual_setup['secret_error'] ?? null ) ? trim( $manual_setup['secret_error'] ) : '';
 $manual_form_error           = $manual_credential_authority && is_string( $manual_setup['form_error'] ?? null ) ? trim( $manual_setup['form_error'] ) : '';
+$manual_secret_format        = is_string( $manual_setup['webhook_verification_scheme'] ?? null )
+	&& \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $manual_setup['webhook_verification_scheme']
+	? \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS
+	: '';
 
 $manual_select_id          = $manual_prefix . '-secret-select';
 $manual_secret_id          = $manual_prefix . '-secret';
@@ -149,7 +154,7 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 						<?php } ?>
 					</select>
 					<p class="description ran-booster-manual-setup__saved-hint" data-ran-booster-manual-saved-hint<?php echo $manual_initial_saved ? '' : ' hidden'; ?>><?php esc_html_e( 'Saved secrets can’t be shown again.', 'ran-booster' ); ?></p>
-					<div class="ran-booster-manual-setup__secret-field ran-booster-portability__password-primary" data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools<?php echo $manual_initial_editable ? '' : ' hidden'; ?>>
+					<div class="ran-booster-manual-setup__secret-field ran-booster-portability__password-primary" data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools<?php echo '' !== $manual_secret_format ? ' data-ran-booster-secret-format="' . esc_attr( $manual_secret_format ) . '"' : ''; ?><?php echo $manual_initial_editable ? '' : ' hidden'; ?>>
 						<label for="<?php echo esc_attr( $manual_secret_id ); ?>"><?php esc_html_e( 'Webhook secret (required)', 'ran-booster' ); ?></label>
 						<?php
 						$secret_field_id              = $manual_secret_id;
@@ -181,7 +186,7 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 						<span id="<?php echo esc_attr( $manual_secret_guidance_id ); ?>" class="description ran-booster-secret-help ran-booster-portability__password-guidance">
 							<strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Booster won’t show it again.', 'ran-booster' ); ?>
 						</span>
-						<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php esc_attr_e( 'A secure 64-character webhook secret was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Webhook secret copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a webhook secret securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The webhook secret is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show secret, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
+						<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php echo esc_attr( '' !== $manual_secret_format ? __( 'A secure webhook secret was generated.', 'ran-booster' ) : __( 'A secure 64-character webhook secret was generated.', 'ran-booster' ) ); ?>" data-copied-message="<?php esc_attr_e( 'Webhook secret copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a webhook secret securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The webhook secret is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show secret, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 						<?php if ( $manual_storage_setup ) { ?>
 							<p class="description" data-ran-booster-storage-setup-note><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>
 						<?php } ?>

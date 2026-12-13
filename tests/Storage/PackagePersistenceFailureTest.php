@@ -370,6 +370,32 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->updates );
 	}
 
+	public function test_edit_rejects_omitted_repository_key_without_php_warning_or_write(): void {
+		global $wpdb;
+
+		$input = $this->edit_input();
+		unset( $input['repository'] );
+
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning capture verifies the omitted-key guard emits zero PHP warnings.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$result = $this->storage()->edit_for_test( 'example/example.php', $input );
+		} finally {
+			restore_error_handler();
+		}
+
+		self::assertSame( array(), $warnings );
+		self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
+		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $result->get_diagnostic_id() );
+		self::assertSame( array(), $wpdb->updates );
+	}
+
 	public function test_adoption_treats_alate_management_row_as_aconflict_rather_than_overwriting_it(): void {
 		global $wpdb;
 
@@ -786,8 +812,36 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertTrue( $this->storage()->store_for_test( $this->package() )->is_successful() );
 		self::assertSame( 'automatic', $wpdb->presentation_value );
 		$wpdb->query_failure_contains = null;
-		$wpdb->rows                   = array();
-		$wpdb->options_engine         = 'MyISAM';
+
+		$previous_wpdb                     = $wpdb;
+		$throwing_wpdb                     = new class() extends StorageTestWpdb {
+
+			public int $presentation_throws = 0;
+
+			public function query( string $query ): int|false {
+				if ( str_contains( $query, 'ran_booster_overview_presentation' ) ) {
+					++$this->presentation_throws;
+					throw new RuntimeException( 'Simulated presentation update failure.' );
+				}
+
+				return parent::query( $query );
+			}
+		};
+		$throwing_wpdb->presentation_value = 'automatic';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace only the focused database double to verify catch-block token attachment.
+		$wpdb = $throwing_wpdb;
+		try {
+			$package_with_failed_pref = $this->package();
+			self::assertTrue( $this->storage()->store_for_test( $package_with_failed_pref )->is_successful() );
+			self::assertSame( 1, $throwing_wpdb->presentation_throws );
+			self::assertSame( 'automatic', $throwing_wpdb->presentation_value );
+			self::assertIsString( \RAN\AdoptionIdentity::of( $package_with_failed_pref ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the shared test database double after the throwing assertion.
+			$wpdb = $previous_wpdb;
+		}
+		$wpdb->rows           = array();
+		$wpdb->options_engine = 'MyISAM';
 		self::assertTrue( $this->storage()->store_for_test( $this->package() )->is_successful() );
 		self::assertSame( 'dashboard', $wpdb->presentation_value );
 		$wpdb->rows                          = array();

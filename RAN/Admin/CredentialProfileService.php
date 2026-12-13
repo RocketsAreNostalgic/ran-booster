@@ -107,7 +107,7 @@ final readonly class CredentialProfileService {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'Complete every required credential field.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
-			if ( 'email' === $field->type && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) ) {
+			if ( 'email' === $field->type && '' !== $configuration[ $field->key ] && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}

@@ -24,20 +24,26 @@ final class ExtensionUpdates {
 	private Closure $managed_package_exists;
 	/** @var (\Closure(): bool)|null */
 	private ?Closure $operation_allowed = null;
-	private bool $notice_registered     = false;
-	/** @param callable(string): bool $managed_package_exists
-	 *  @param callable(): list<array<string, mixed>> $catalogue
-	 *  @param (callable(): bool)|null $operation_allowed
+	/** @var (\Closure(): void)|null */
+	private ?Closure $on_unavailable = null;
+	private bool $notice_registered  = false;
+	/**
+	 * @param callable(string): bool                $managed_package_exists
+	 * @param callable(): list<array<string, mixed>> $catalogue
+	 * @param (callable(): bool)|null               $operation_allowed
+	 * @param (callable(): void)|null               $on_unavailable
 	 */
 	public function __construct(
 		private ManagedReleaseUpdaterRegistrar $registrar,
 		callable $managed_package_exists,
 		callable $catalogue,
-		?callable $operation_allowed = null
+		?callable $operation_allowed = null,
+		?callable $on_unavailable = null
 	) {
 		$this->managed_package_exists = Closure::fromCallable( $managed_package_exists );
 		$this->catalogue              = Closure::fromCallable( $catalogue );
 		$this->operation_allowed      = null === $operation_allowed ? null : Closure::fromCallable( $operation_allowed );
+		$this->on_unavailable         = null === $on_unavailable ? null : Closure::fromCallable( $on_unavailable );
 	}
 	public function register(): void {
 		foreach ( ( $this->catalogue )() as $extension ) {
@@ -179,24 +185,9 @@ final class ExtensionUpdates {
 	}
 
 	private function notice(): void {
-		if ( ! $this->notice_registered && function_exists( 'add_action' ) ) {
+		if ( ! $this->notice_registered && null !== $this->on_unavailable ) {
 			$this->notice_registered = true;
-			add_action(
-				'admin_notices',
-				static function (): void {
-					$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-					if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-extensions' ) ), true ) ) {
-						return;
-					}
-					\RAN\Admin\BoosterNoticeScope::render(
-						static function (): void {
-							// The Extensions screen always loads the static Notice CSS; Plugins keeps the mounted markup.
-							$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
-							echo '<div class="' . esc_attr( 'notice notice-warning' . ( $booster ? ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning' : '' ) ) . '" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-ui-notice-scope="global"><div' . ( $booster ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : '' ) . ' data-ran-booster-ui-notice-content><p>' . esc_html__( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' ) . '</p></div>' . ( $booster ? \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) : '' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
-						}
-					);
-				}
-			);
+			( $this->on_unavailable )();
 		}
 	}
 }

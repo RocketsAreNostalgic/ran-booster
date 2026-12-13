@@ -34,18 +34,17 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -236,7 +235,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$package  = new SwitchFacadeTestPackage();
 		$provider = new SwitchFacadeReleaseProvider(
 			list_releases: static function () use ( $failure ): never {
-				throw new RepositoryReleaseReadUnavailable( 'provider failed', 0, null, $failure );
+				throw new ProviderRequestFailed( $failure );
 			}
 		);
 		$facade   = $this->make_facade( $package, $provider );
@@ -265,7 +264,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			inspect: static function ( string $type, RepositoryReference $repo, string $release_id, string $tag ): RepositoryReleaseInspection {
 				unset( $type, $repo );
 				if ( 'rel-bad' === $release_id ) {
-					throw RepositoryReleaseInspectionRejected::incompatible( 'package_asset_missing' );
+					throw RepositoryReleaseRejected::for_reason( 'package_asset_missing' );
 				}
 
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
@@ -308,13 +307,14 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		// 2. Rejected candidate preserves granular gate reason (e.g. package_update_uri_missing).
 		$rejected_provider = new SwitchFacadeReleaseProvider(
 			inspect: static function (): never {
-				throw RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_missing' );
+				throw RepositoryReleaseRejected::for_reason( 'package_update_uri_missing' );
 			}
 		);
 		$rejected_facade   = $this->make_facade( $package, $rejected_provider );
 		$rejected          = $rejected_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
 		self::assertSame( 'checked', $rejected['code'] );
 		self::assertSame( 'package_update_uri_missing', $rejected['failure_reason'] );
+		self::assertSame( array( 'package_update_uri_missing' ), $rejected['failure_reasons'] );
 
 		// 3. Listing vs inspection identity mismatch fails closed.
 		$mismatch_provider = new SwitchFacadeReleaseProvider(
@@ -382,8 +382,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			)
 		);
 		self::assertFalse( $readiness['is_ready'] );
-		self::assertSame( 0, $readiness['passed_count'] );
+		self::assertSame( 1, $readiness['passed_count'] );
 		self::assertSame( 'is-error', $readiness['gates'][0]['state'] );
+		self::assertSame( 'is-ok', $readiness['gates'][1]['state'] );
 
 		// Case 2: Unregistered provider (UnknownProvider).
 		$unknown_facade = $this->make_facade( $package, null );
@@ -491,6 +492,43 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 	}
 
+	public function test_local_installed_identity_failure_still_runs_remote_checks_and_preserves_multi_rejections(): void {
+		$package        = new SwitchFacadeTestPackage();
+		$provider_calls = 0;
+		$provider       = new SwitchFacadeReleaseProvider(
+			list_releases: static function () use ( &$provider_calls ): RepositoryReleaseCandidateList {
+				++$provider_calls;
+
+				return new RepositoryReleaseCandidateList(
+					array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
+				);
+			},
+			inspect: static function () use ( &$provider_calls ): never {
+				++$provider_calls;
+				throw RepositoryReleaseRejected::from_failures(
+					array(
+						new ProviderFailure( 'package_update_uri_invalid' ),
+						new ProviderFailure( 'release_version_mismatch' ),
+						new ProviderFailure( 'archive_php_requirement_incompatible' ),
+					)
+				);
+			}
+		);
+		$facade         = $this->make_facade( $package, $provider, metadata_eligible: false );
+		$nonce          = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
+
+		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		self::assertTrue( $result['successful'] );
+		self::assertSame( 'checked', $result['code'] );
+		self::assertTrue( $result['checked'] );
+		self::assertSame( 2, $provider_calls, 'Local installed-identity failure must not skip remote release inspection.' );
+		self::assertSame( 'package_update_uri_invalid', $result['failure_reason'] );
+		self::assertSame(
+			array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
+			$result['failure_reasons']
+		);
+	}
+
 	private function make_facade(
 		SwitchFacadeTestPackage $package,
 		?RepositoryProvider $provider,
@@ -498,7 +536,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		?callable $public_lookup_profile = null,
 		?callable $switch_install = null,
 		?DeploymentAttemptRepository $attempts = null,
-		bool $enable_cooldown = false
+		bool $enable_cooldown = false,
+		bool $metadata_eligible = true
 	): NativeReleaseTrackingFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
@@ -519,7 +558,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			$providers,
 			can_manage: static fn (): bool => true,
 			verify_nonce: static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce-for-' . $action, $nonce ),
-			metadata_eligible: static fn (): bool => true,
+			metadata_eligible: static fn (): bool => $metadata_eligible,
 			public_lookup_profile: $public_lookup_profile,
 			source_guard: $guard,
 			check_without_offer: $enable_cooldown ? null : static fn (): null => null,
@@ -708,7 +747,7 @@ final class SwitchFacadeNonReleaseProvider implements RepositoryProvider {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeReleaseProvider implements RepositoryProvider, RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseNativeTargets {
+final class SwitchFacadeReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 	private \Closure $list_releases;
@@ -769,6 +808,29 @@ final class SwitchFacadeReleaseProvider implements RepositoryProvider, Repositor
 		string $channel
 	): RepositoryReleaseInspection {
 		return ( $this->inspect )( $package_type, $repository, $provider_release_id, $tag, $channel );
+	}
+
+	public function acquire_release(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $expected_fingerprint,
+		string $channel
+	): RepositoryReleaseArtifact {
+		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
+		throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
+	}
+
+	public function acquire_release_one_shot(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $channel
+	): RepositoryReleaseOneShotAcquisition {
+		unset( $package_type, $repository, $provider_release_id, $tag, $channel );
+		throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 	}
 
 	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {

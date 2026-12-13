@@ -7,10 +7,9 @@ namespace RAN_Booster_FixtureProvider;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
-use RAN\RepositoryProvider\SubmittedCredentialValidator;
 use RuntimeException;
 
-final readonly class CredentialPolicy implements ProviderCredentialPolicy, SubmittedCredentialValidator {
+final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 
 	public function get_provider(): ProviderCode {
 		return ProviderCode::parse( 'fixture-provider' );

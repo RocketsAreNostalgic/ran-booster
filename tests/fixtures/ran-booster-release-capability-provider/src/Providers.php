@@ -16,18 +16,15 @@ use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RuntimeException;
 
 
@@ -85,50 +82,14 @@ final class ZeroProvider extends BaseProvider implements FixturePrivateCapabilit
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.
-final class PartialProvider extends BaseProvider implements RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseNativeTargets {
+final class PartialProvider extends BaseProvider {
 	public function __construct() {
 		parent::__construct( 'p2-partial' );
-	}
-
-	public function expected_update_uri( RepositoryReference $repository ): string {
-		return 'https://p2.invalid/' . $repository->locator;
-	}
-
-	public function release_details_url( RepositoryReference $repository, string $tag ): string {
-		return $this->expected_update_uri( $repository ) . '/releases/' . rawurlencode( $tag );
-	}
-
-	public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-		unset( $package_type, $repository, $channel );
-
-		update_option( 'ran_booster_p2_partial_called', true, false );
-
-		return new RepositoryReleaseCandidateList( array() );
-	}
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		unset( $package_type, $installed_identifier );
-
-		return false;
-	}
-
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget {
-		unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-
-		throw new RuntimeException( 'The partial fixture must remain inert.' );
 	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.
-final class ReleaseProvider extends BaseProvider implements RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseAcquirer, RepositoryReleaseNativeTargets, FixturePrivateCapability {
+final class ReleaseProvider extends BaseProvider implements RepositoryReleaseSupport, FixturePrivateCapability {
 	private const FINGERPRINT = 'v2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
 	public function __construct() {
@@ -190,7 +151,7 @@ final class ReleaseProvider extends BaseProvider implements RepositoryReleaseMet
 		unset( $repository, $channel );
 
 		if ( '42' !== $provider_release_id || 'v2.0.0' !== $tag || self::FINGERPRINT !== $expected_fingerprint ) {
-			throw RepositoryReleaseAcquisitionRejected::invalid_release();
+			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 		$source = get_option( 'ran_booster_p2_' . $package_type . '_archive', '' );
 		if ( ! is_string( $source ) || ! is_file( $source ) || is_link( $source ) ) {
@@ -208,6 +169,19 @@ final class ReleaseProvider extends BaseProvider implements RepositoryReleaseMet
 			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin' : 'ran-booster-p2-fixture-theme',
 			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin.php' : 'style.css'
 		);
+	}
+
+	public function acquire_release_one_shot(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $channel
+	): RepositoryReleaseOneShotAcquisition {
+		$inspection = $this->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel );
+		$artifact   = $this->acquire_release( $package_type, $repository, $provider_release_id, $tag, $inspection->fingerprint, $channel );
+
+		return new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
 	}
 
 	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {

@@ -185,7 +185,7 @@ final class ProviderRegistrationContextTest extends TestCase {
 		$registry = $this->registry( new ProviderRegistrationContext( static fn (): int => 52_428_800 ) );
 
 		$this->expectException( InvalidProviderPolicy::class );
-		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 15 registration signature.' );
+		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 16 registration signature.' );
 
 		$registry->register_with_credential_store(
 			'bb',
@@ -204,7 +204,7 @@ final class ProviderRegistrationContextTest extends TestCase {
 		$registry = $this->registry( new ProviderRegistrationContext( static fn (): int => 52_428_800 ) );
 
 		$this->expectException( InvalidProviderPolicy::class );
-		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 15 registration signature.' );
+		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 16 registration signature.' );
 
 		$registry->register_with_credential_store(
 			'variadic',
@@ -224,7 +224,7 @@ final class ProviderRegistrationContextTest extends TestCase {
 		$registry = $this->registry( new ProviderRegistrationContext( static fn (): int => 52_428_800 ) );
 
 		$this->expectException( InvalidProviderPolicy::class );
-		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 15 registration signature.' );
+		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 16 registration signature.' );
 
 		$registry->register_with_credential_store(
 			'by-reference',
@@ -246,7 +246,7 @@ final class ProviderRegistrationContextTest extends TestCase {
 		$registry = $this->registry( new ProviderRegistrationContext( static fn (): int => 52_428_800 ) );
 
 		$this->expectException( InvalidProviderPolicy::class );
-		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 15 registration signature.' );
+		$this->expectExceptionMessage( 'The provider factory does not implement the Provider API 16 registration signature.' );
 
 		$registry->register_with_credential_store(
 			'nullable-context',
@@ -333,13 +333,14 @@ final class ProviderRegistrationContextTest extends TestCase {
 				return null;
 			}
 
-			public function has_webhook_profile(): bool {
-				return false;
-			}
 		};
 		$delivery_evidence = new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
 			public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 				return null;
+			}
+
+			public function has_webhook_profile(): bool {
+				return false;
 			}
 		};
 

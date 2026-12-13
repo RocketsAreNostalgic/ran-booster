@@ -14,7 +14,7 @@ use RAN\ManagedRepository;
 use RAN\PackageOperation;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -925,12 +925,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$provider        = $this->createMockForIntersectionOfInterfaces(
 			array(
 				RepositoryProvider::class,
-				CredentialedPublicRepositoryBrowser::class,
-				\RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
-				\RAN\RepositoryProvider\RepositoryReleaseInspector::class,
-				\RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
-				\RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
-				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+				RepositoryBrowser::class,
+				\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
 			)
 		);
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
@@ -996,11 +992,11 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( 'deploy-profile', $seen_references[1]->credential_id );
 	}
 
-	/** @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
+	/** @return RepositoryProvider&RepositoryBrowser&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
 	private function credentialed_resolving_provider(
 		RepositoryDescriptor $descriptor
-	): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class( $descriptor ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	): RepositoryProvider&RepositoryBrowser {
+		return new class( $descriptor ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

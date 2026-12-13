@@ -26,7 +26,6 @@ use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\CredentialValidator;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -38,8 +37,8 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
@@ -129,14 +128,15 @@ final readonly class ProviderSettingsPresenter {
 				'selected_provider'            => 'gh',
 				'providers'                    => $this->tabs( $available, 'gh' ),
 				'provider'                     => array(
-					'code'             => 'gh',
-					'label'            => 'GitHub',
-					'owner_label'      => 'Owner',
-					'trust_notice'     => null,
-					'credential_kinds' => array(),
-					'webhook_scopes'   => array(),
-					'webhook_setup'    => null,
-					'capabilities'     => array(),
+					'code'                        => 'gh',
+					'label'                       => 'GitHub',
+					'owner_label'                 => 'Owner',
+					'trust_notice'                => null,
+					'credential_kinds'            => array(),
+					'webhook_scopes'              => array(),
+					'webhook_setup'               => null,
+					'webhook_verification_scheme' => WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+					'capabilities'                => array(),
 				),
 				'credential_profiles'          => array(),
 				'webhook_profiles'             => array(),
@@ -601,8 +601,8 @@ final readonly class ProviderSettingsPresenter {
 		try {
 			$repository = $package->get_repository()->reference;
 			if ( ! $repository->private && null === $repository->credential_id ) {
-				$credential_id = $provider instanceof CredentialedPublicRepositoryBrowser
-					&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
+				$credential_id = $provider instanceof RepositoryBrowser
+					&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile
 						? $profile_id
 						: null;
 
@@ -714,8 +714,8 @@ final readonly class ProviderSettingsPresenter {
 		try {
 			$provider = $this->providers->get( $provider_code );
 			$profile  = $package->is_private() || '' !== $package->get_credential_id() ? null : $this->effective_branch_check_profile( $package );
-			$trusted  = null !== $profile && $provider instanceof CredentialedPublicRepositoryBrowser
-				&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
+			$trusted  = null !== $profile && $provider instanceof RepositoryBrowser
+				&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile
 				? array( 'profile_id' => $profile )
 				: null;
 			$resolved = ( new PackageRepositoryRequestResolver( $this->providers ) )->resolve( $request, $trusted );
@@ -945,10 +945,8 @@ final readonly class ProviderSettingsPresenter {
 
 		$provider_webhooks_url = '';
 		try {
-			$provider = $this->providers->get( $provider_code );
-			if ( $provider instanceof RepositoryWebhookSettingsLink ) {
-				$provider_webhooks_url = (string) ( $this->repository_webhook_settings_url( $provider, $repository ) ?? '' );
-			}
+			$provider              = $this->providers->get( $provider_code );
+			$provider_webhooks_url = (string) ( $this->repository_webhook_settings_url( $provider, $repository ) ?? '' );
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Retained local evidence remains useful while a provider is unavailable.
 		} catch ( Throwable ) {
 			// The retained local evidence remains useful while a provider is unavailable.
@@ -1105,9 +1103,10 @@ final readonly class ProviderSettingsPresenter {
 				'available'                              => true,
 				'browse'                                 => $provider instanceof RepositoryBrowser,
 				'list_branches'                          => $provider instanceof RepositoryBranchLister,
-				'credentialed_public_browse'             => $provider instanceof CredentialedPublicRepositoryBrowser,
-				'provider_default_public_lookup_profile' => $provider instanceof CredentialedPublicRepositoryBrowser
-					&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile,
+				'credentialed_public_browse'             => $provider instanceof RepositoryBrowser
+					&& null !== $provider->get_public_repository_browse_metadata(),
+				'provider_default_public_lookup_profile' => $provider instanceof RepositoryBrowser
+					&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile,
 				'deploy'                                 => true,
 				'webhooks'                               => $provider instanceof WebhookNormalizer,
 				'default_credential_id'                  => $this->default_credential_id( $credentials ),
@@ -1162,11 +1161,12 @@ final readonly class ProviderSettingsPresenter {
 	 * @return array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
 	 */
 	private function package_public_lookup( RepositoryProvider $provider, string $provider_code, array $credentials ): ?array {
-		if ( ! $provider instanceof CredentialedPublicRepositoryBrowser ) {
+		$browse_metadata = $provider instanceof RepositoryBrowser ? $provider->get_public_repository_browse_metadata() : null;
+		if ( null === $browse_metadata ) {
 			return null;
 		}
 
-		$supports_default = $provider->get_public_repository_browse_metadata()->supports_provider_default_profile;
+		$supports_default = $browse_metadata->supports_provider_default_profile;
 		$configured_id    = $supports_default ? $this->public_lookup_profiles->get( $provider_code ) ?? '' : '';
 		$configured_label = '';
 		$eligible_ids     = array();
@@ -1243,15 +1243,15 @@ final readonly class ProviderSettingsPresenter {
 		$setup = $admin->setup;
 
 		return array(
-			'code'             => $metadata->code->value,
-			'label'            => $metadata->label,
+			'code'                        => $metadata->code->value,
+			'label'                       => $metadata->label,
 
-			'owner_label'      => $metadata->owner_label,
+			'owner_label'                 => $metadata->owner_label,
 
-			'credential_kinds' => array_map( $this->credential_kind( ... ), $admin->credential_kinds ),
+			'credential_kinds'            => array_map( $this->credential_kind( ... ), $admin->credential_kinds ),
 
-			'webhook_scopes'   => array_map( $this->webhook_scope( ... ), $admin->webhook_scopes ),
-			'webhook_setup'    => null === $setup ? null : array(
+			'webhook_scopes'              => array_map( $this->webhook_scope( ... ), $admin->webhook_scopes ),
+			'webhook_setup'               => null === $setup ? null : array(
 
 				'location'                   => $setup->webhook_location,
 
@@ -1261,12 +1261,14 @@ final readonly class ProviderSettingsPresenter {
 
 				'delivery_documentation_url' => $setup->delivery_documentation_url,
 			),
-			'capabilities'     => array(
+			'webhook_verification_scheme' => $this->webhook_verification_scheme( $provider ),
+			'capabilities'                => array(
 				'browse'                                 => $provider instanceof RepositoryBrowser,
 				'list_branches'                          => $provider instanceof RepositoryBranchLister,
-				'credentialed_public_browse'             => $provider instanceof CredentialedPublicRepositoryBrowser,
-				'provider_default_public_lookup_profile' => $provider instanceof CredentialedPublicRepositoryBrowser
-					&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile,
+				'credentialed_public_browse'             => $provider instanceof RepositoryBrowser
+					&& null !== $provider->get_public_repository_browse_metadata(),
+				'provider_default_public_lookup_profile' => $provider instanceof RepositoryBrowser
+					&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile,
 				'archive'                                => true,
 				'webhooks'                               => $provider instanceof WebhookNormalizer,
 				'webhook_lifecycle'                      => $provider instanceof RepositoryWebhookLifecycle,
@@ -1274,6 +1276,26 @@ final readonly class ProviderSettingsPresenter {
 				'credentials'                            => $provider instanceof CredentialValidator,
 			),
 		);
+	}
+
+	private function webhook_verification_scheme( RepositoryProvider $provider ): string {
+		if ( ! $provider instanceof WebhookNormalizer ) {
+			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
+		}
+
+		try {
+			$policy = $provider->get_webhook_policy();
+			if ( $policy instanceof WebhookVerificationSchemePolicy ) {
+				$scheme = $policy->get_verification_scheme();
+				if ( in_array( $scheme, WebhookVerificationSchemePolicy::SCHEMES, true ) ) {
+					return $scheme;
+				}
+			}
+		} catch ( Throwable ) {
+			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
+		}
+
+		return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
 	}
 
 	/**
@@ -1560,12 +1582,16 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	private function repository_webhook_settings_url( RepositoryProvider $provider, string $locator ): ?string {
-		if ( ! $provider instanceof RepositoryWebhookSettingsLink ) {
+		if ( ! $provider instanceof WebhookNormalizer ) {
 			return null;
 		}
 
 		try {
-			$url = trim( $provider->repository_webhook_settings_url( $locator ) );
+			$raw = $provider->get_webhook_policy()->repository_webhook_settings_url( $locator );
+			if ( null === $raw ) {
+				return null;
+			}
+			$url = trim( $raw );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Display payload remains usable without WordPress runtime.
 			$parts = parse_url( $url );
 

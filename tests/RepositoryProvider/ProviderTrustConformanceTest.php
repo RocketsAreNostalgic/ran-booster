@@ -25,6 +25,20 @@ final class ProviderTrustConformanceTest extends TestCase {
 
 		self::assertSame( '2026-08-13 12:00:00', $reader->latest_authenticated_delivery()?->received_at );
 		self::assertSame( 'gh', $requested );
+		self::assertFalse( $reader->has_webhook_profile() );
+
+		$profile_provider = null;
+		$with_profile     = new ProviderBoundWebhookDeliveryEvidenceReader(
+			ProviderCode::parse( 'gh' ),
+			static fn (): ?AuthenticatedWebhookDeliveryEvidence => null,
+			static function ( ProviderCode $provider ) use ( &$profile_provider ): bool {
+				$profile_provider = $provider->value;
+
+				return true;
+			}
+		);
+		self::assertTrue( $with_profile->has_webhook_profile() );
+		self::assertSame( 'gh', $profile_provider );
 	}
 
 	public function test_delivery_evidence_adapter_rejects_cross_provider_evidence(): void {

@@ -44,8 +44,4 @@ final class RepositoryResolverSecretsStub implements ProviderCredentialStore {
 			'immutable'     => false,
 		);
 	}
-
-	public function has_webhook_profile(): bool {
-		return false;
-	}
 }

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core-owned read-only credential adapter bound to one registered provider.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -29,9 +34,5 @@ final readonly class BoundProviderCredentialStore implements ProviderCredentialS
 		// Checked on every read: policies register after the factory runs, and a refused registration registers none.
 		$this->policies->credential_policy( $this->provider );
 		return $this->secrets->credential_material( $this->provider, $id );
-	}
-
-	public function has_webhook_profile(): bool {
-		return array() !== $this->secrets->webhook_profiles( $this->provider );
 	}
 }

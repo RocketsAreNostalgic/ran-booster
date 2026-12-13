@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: RAN Booster Fixture Tab Add-on
- * Description: Test-only Booster Add-on API 17 tab conformance fixture.
+ * Description: Test-only Booster Add-on API 18 tab conformance fixture.
  * Version: 0.0.0
  * Requires PHP: 8.2
  * License: GPL-2.0-only
@@ -17,7 +17,7 @@ add_action(
 	'plugins_loaded',
 	static function (): void {
 		if ( ! defined( 'RAN_BOOSTER_ADDON_API_VERSION' )
-			|| 17 !== RAN_BOOSTER_ADDON_API_VERSION ) {
+			|| 18 !== RAN_BOOSTER_ADDON_API_VERSION ) {
 			return;
 		}
 
@@ -44,10 +44,8 @@ add_action(
 								esc_html( $label )
 							);
 						},
-						7,
-						7,
-						7,
-						7
+						18,
+						18
 					)
 				);
 			}

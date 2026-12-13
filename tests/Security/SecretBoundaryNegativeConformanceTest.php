@@ -91,7 +91,7 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 		);
 		sort( $methods );
 
-		self::assertSame( array( 'credential_material', 'credential_profiles', 'has_webhook_profile' ), $methods );
+		self::assertSame( array( 'credential_material', 'credential_profiles' ), $methods );
 
 		$material   = $reflection->getMethod( 'credential_material' );
 		$parameters = $material->getParameters();

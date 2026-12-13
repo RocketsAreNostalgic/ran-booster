@@ -18,7 +18,7 @@ use Throwable;
  */
 final class AdminAddOnRegistry {
 
-	public const int API_VERSION = 17;
+	public const int API_VERSION = 18;
 
 	/** @var array<string, AdminAddOnTab> */
 	private array $tabs = array();
@@ -61,12 +61,7 @@ final class AdminAddOnRegistry {
 			return false;
 		}
 
-		if ( null !== $tab->facade_name() ) {
-			$this->log_refusal( 'unapproved_facade' );
-			return false;
-		}
-
-		if ( ! $tab->supports_api_versions( $this->add_on_api_version, $this->add_on_api_version ) ) {
+		if ( ! $tab->supports_api_versions( $this->add_on_api_version ) ) {
 			$this->log_refusal( 'incompatible_api_version' );
 			return false;
 		}
@@ -80,7 +75,7 @@ final class AdminAddOnRegistry {
 	/**
 	 * Run the native WordPress tab-registration hook inside a fail-closed boundary and always seal the registry.
 	 *
-	 * Per-tab validation errors (API version, duplicate key/slug, unapproved facade) fail closed in register()
+	 * Per-tab validation errors (API version, duplicate key/slug) fail closed in register()
 	 * without interrupting sibling add-ons. Uncaught listener Throwables are caught, logged with bounded metadata,
 	 * and leave already-registered tabs intact while preserving native WordPress do_action() dispatch semantics.
 	 */

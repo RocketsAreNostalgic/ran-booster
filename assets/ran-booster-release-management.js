@@ -251,6 +251,16 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 				'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
 				'ran-booster'
 			);
+		case 'archive_php_requirement_incompatible':
+			return __(
+				'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.',
+				'ran-booster'
+			);
+		case 'archive_wordpress_requirement_incompatible':
+			return __(
+				'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.',
+				'ran-booster'
+			);
 		case 'package_archive_unreadable':
 			return __(
 				'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',

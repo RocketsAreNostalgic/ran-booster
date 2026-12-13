@@ -893,7 +893,7 @@ final class WebhookProcessorTest extends TestCase {
 				return array();
 			}
 		};
-		$normalizer  = new GitHubWebhookNormalizer( $secrets->credentials_for( 'gh' ), new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+		$normalizer  = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
 		$spy         = new WebhookProcessorCoordinatorSpy();
 		$coordinator = new WebhookProcessorCoordinator( null, $spy );
 		$processor   = $this->processor(
@@ -1108,7 +1108,8 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
-	private function event_processor( WebhookProcessorCoordinator $coordinator, ?WebhookStateStore $state = null ): WebhookProcessor {
+	/** @param list<array{provider?: string, repository_id: string, repository: string}> $managed */
+	private function event_processor( WebhookProcessorCoordinator $coordinator, ?WebhookStateStore $state = null, array $managed = array() ): WebhookProcessor {
 		$event = new PushEvent(
 			ProviderCode::parse( 'gh' ),
 			'owner/example',
@@ -1124,7 +1125,8 @@ final class WebhookProcessorTest extends TestCase {
 			),
 			$coordinator,
 			null,
-			$state
+			$state,
+			$managed
 		);
 	}
 
@@ -1162,7 +1164,7 @@ final class WebhookProcessorTest extends TestCase {
 
 		// Hand-made hook with no prior row also records passive last_verified_at and last_verified_secret_id on push.
 		$manual = $this->state_store();
-		self::assertSame( 202, $this->event_processor( new WebhookProcessorCoordinator(), $manual['store'] )->handle( 'gh', $request )->get_status() );
+		self::assertSame( 202, $this->event_processor( new WebhookProcessorCoordinator(), $manual['store'], $managed )->handle( 'gh', $request )->get_status() );
 		$manual_saved = $manual['store']->find( 'gh', '4001' );
 		self::assertIsArray( $manual_saved );
 		self::assertIsString( $manual_saved['last_verified_at'] );
@@ -1200,7 +1202,7 @@ final class WebhookProcessorTest extends TestCase {
 		$by_repo = $this->state_store();
 		self::assertSame(
 			202,
-			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_repo['store'] )
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_repo['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
 				->get_status()
 		);
@@ -1209,7 +1211,7 @@ final class WebhookProcessorTest extends TestCase {
 		$by_owner = $this->state_store();
 		self::assertSame(
 			202,
-			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_owner['store'] )
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_owner['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 				->get_status()
 		);
@@ -1233,7 +1235,7 @@ final class WebhookProcessorTest extends TestCase {
 		$ambiguous  = $this->state_store();
 		self::assertSame(
 			202,
-			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $same_bytes, $ambiguous['store'] )
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $same_bytes, $ambiguous['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 				->get_status()
 		);
@@ -1317,6 +1319,65 @@ final class WebhookProcessorTest extends TestCase {
 		self::assertSame( 200, $failed->get_status() );
 		self::assertSame( array( 'message' => 'Webhook verified.' ), $failed->get_data() );
 		self::assertNull( $failing['store']->find( 'gh', '4001' ) );
+	}
+
+	public function test_unmanaged_repository_push_under_owner_secret_writes_nothing_to_webhook_state_store(): void {
+		$body         = '{"ref":"refs/heads/main"}';
+		$owner_secret = str_repeat( 'o', 40 );
+		$materials    = array(
+			'owner_profile' => array(
+				'scope'        => 'owner',
+				'target'       => 'owner',
+				'authority_id' => '',
+				'secret'       => $owner_secret,
+			),
+		);
+		$managed      = array(
+			array(
+				'repository_id' => '4001',
+				'repository'    => 'owner/managed-repo',
+			),
+		);
+		$headers      = $this->signed_headers( $body, $owner_secret );
+
+		// 1. An unmanaged repository under the same owner-scoped secret writes zero records to WebhookStateStore.
+		$unmanaged_event = new PushEvent(
+			ProviderCode::parse( 'gh' ),
+			'owner/unmanaged-repo',
+			'9999',
+			'main',
+			str_repeat( 'a', 40 ),
+			'delivery-unmanaged'
+		);
+		$unmanaged_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $unmanaged_event ) ) ) );
+		$unmanaged_store = $this->state_store();
+		$unmanaged_spy   = new WebhookProcessorCoordinatorSpy();
+		$response        = $this->processor( $unmanaged_reg, new WebhookProcessorCoordinator( null, $unmanaged_spy ), $materials, $unmanaged_store['store'], $managed )
+			->handle( 'gh', $this->request( $body, $headers ) );
+		self::assertSame( 202, $response->get_status() );
+		self::assertCount( 1, $unmanaged_spy->events );
+		self::assertSame( 0, ( $unmanaged_store['writes'] )() );
+		self::assertNull( $unmanaged_store['store']->find( 'gh', '9999' ) );
+
+		// 2. A managed repository under the exact same owner-scoped secret continues recording normally.
+		$managed_event = new PushEvent(
+			ProviderCode::parse( 'gh' ),
+			'owner/managed-repo',
+			'4001',
+			'main',
+			str_repeat( 'b', 40 ),
+			'delivery-managed'
+		);
+		$managed_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $managed_event ) ) ) );
+		$managed_store = $this->state_store();
+		$response_two  = $this->processor( $managed_reg, new WebhookProcessorCoordinator(), $materials, $managed_store['store'], $managed )
+			->handle( 'gh', $this->request( $body, $headers ) );
+		self::assertSame( 202, $response_two->get_status() );
+		self::assertSame( 1, ( $managed_store['writes'] )() );
+		$saved = $managed_store['store']->find( 'gh', '4001' );
+		self::assertIsArray( $saved );
+		self::assertIsString( $saved['last_verified_at'] );
+		self::assertSame( 'owner_profile', $saved['last_verified_secret_id'] );
 	}
 
 	public function test_probe_deliveries_require_authorized_secret_scope_before_recording_verification(): void {
@@ -1408,9 +1469,7 @@ final class WebhookProcessorTest extends TestCase {
 			}
 
 			// 2. Real locked GitHub WebhookNormalizer (which passes only repository_id on ping) authorizes owner-scoped and repo-scoped pings via Core's trusted managed storage and rejects out-of-scope or spoofed pings.
-			$github_secrets    = new SecretsFile( '/unused/github-ping-secrets.php', array() );
 			$github_normalizer = new GitHubWebhookNormalizer(
-				$github_secrets->credentials_for( 'gh' ),
 				new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 			);
 			$github_registry   = new ProviderRegistry(
@@ -1615,6 +1674,10 @@ final class WebhookProcessorTest extends TestCase {
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
 					return $target === $repository_locator;
 				}
+
+				public function repository_webhook_settings_url( string $locator ): string {
+					return $this->inner->repository_webhook_settings_url( $locator );
+				}
 			};
 			$case_materials        = array(
 				'case_owner' => array(
@@ -1685,6 +1748,10 @@ final class WebhookProcessorTest extends TestCase {
 
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
 					return $this->inner->repository_target_matches( $target, $repository_locator );
+				}
+
+				public function repository_webhook_settings_url( string $locator ): string {
+					return $this->inner->repository_webhook_settings_url( $locator );
 				}
 			};
 			$same_bytes_profiles = array(
@@ -2398,6 +2465,11 @@ final class WebhookProcessorTest extends TestCase {
 
 			public function repository_target_matches( string $target, string $repository_locator ): bool {
 				return 0 === strcasecmp( $target, $repository_locator );
+			}
+
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+				return null;
 			}
 		};
 	}

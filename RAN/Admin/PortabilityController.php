@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress admin controller for Transporter Blueprint export, preview, and apply endpoints.
+ * Administrator boundary for Transporter Blueprint export, preview, and stateless review-bound apply flows.
  *
  * @package RAN\Booster
  */
@@ -891,6 +891,23 @@ final readonly class PortabilityController {
 		$target = is_string( $_POST['lookup_target_id'] ?? null ) ? wp_unslash( $_POST['lookup_target_id'] ) : null;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
 		$expected = is_string( $_POST['lookup_expected'] ?? null ) ? wp_unslash( $_POST['lookup_expected'] ) : null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+		$review_nonce = $_POST['lookup_review_nonce'] ?? null;
+
+		$credential = $blueprint->credentials[ $ordinal ] ?? null;
+		if ( ! $credential instanceof BlueprintCredential
+			|| ! $credential->public_lookup
+			|| ! is_string( $expected )
+			|| ! $this->verify_review_nonce_value( $review_nonce, $this->ajax_lookup_review_nonce_action( $blueprint, $ordinal, $credential, $expected ) ) ) {
+			$this->log_lookup_result( 'skipped', null, $credential instanceof BlueprintCredential ? $credential->provider : null );
+			return fn (): mixed => wp_send_json_success(
+				array(
+					'status'           => 'skipped',
+					'message'          => __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ),
+					'credential_state' => 'none',
+				)
+			);
+		}
 
 		$outcome = $this->apply_lookup_decision( $blueprint, $ordinal, $action, $target, $expected );
 		return isset( $outcome['error'] )
@@ -1158,17 +1175,32 @@ final readonly class PortabilityController {
 		return 'ran-booster-portability-' . $purpose . '|' . hash( 'sha256', (string) wp_json_encode( $scope ) );
 	}
 
-	/** Stateless review-nonce scope binding a public-lookup decision to the reviewed Blueprint, credential, expected setting, and choice. */
-	private function lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, BlueprintCredentialAction $action, ?string $target_id, string $expected ): string {
-		$scope = array(
+	/**
+	 * Base stateless scope binding a public-lookup card to the reviewed Blueprint, credential, and expected setting.
+	 *
+	 * @return array{artifact_identity:string,blueprint_binding:string,ordinal:int,provider:string,credential_binding:string,expected:string}
+	 */
+	private function lookup_review_scope( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, string $expected ): array {
+		return array(
 			'artifact_identity'  => $blueprint->artifact_identity(),
 			'blueprint_binding'  => hash_hmac( 'sha256', $blueprint->canonical_json(), wp_salt( 'nonce' ) ),
 			'ordinal'            => $ordinal,
 			'provider'           => $credential->provider,
 			'credential_binding' => hash_hmac( 'sha256', (string) wp_json_encode( $credential->to_array() ), wp_salt( 'nonce' ) ),
 			'expected'           => $expected,
-			'action'             => $action->value,
-			'target_id'          => BlueprintCredentialAction::TARGET === $action ? $target_id : null,
+		);
+	}
+
+	/** Stateless review-nonce scope binding an AJAX public-lookup review card to the reviewed Blueprint, credential, and expected setting. */
+	private function ajax_lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, string $expected ): string {
+		return 'ran-booster-portability-lookup-card-review|' . hash( 'sha256', (string) wp_json_encode( $this->lookup_review_scope( $blueprint, $ordinal, $credential, $expected ) ) );
+	}
+
+	/** Stateless review-nonce scope binding a native public-lookup decision to the reviewed Blueprint, credential, expected setting, and choice. */
+	private function lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, BlueprintCredentialAction $action, ?string $target_id, string $expected ): string {
+		$scope = $this->lookup_review_scope( $blueprint, $ordinal, $credential, $expected ) + array(
+			'action'    => $action->value,
+			'target_id' => BlueprintCredentialAction::TARGET === $action ? $target_id : null,
 		);
 
 		return 'ran-booster-portability-lookup-review|' . hash( 'sha256', (string) wp_json_encode( $scope ) );
@@ -1713,16 +1745,19 @@ final readonly class PortabilityController {
 				$reviewed_action   = $lookup_decision['action'] ?? BlueprintCredentialAction::LEAVE;
 				$reviewed_target   = BlueprintCredentialAction::TARGET === $reviewed_action ? ( $lookup_decision['target_id'] ?? null ) : null;
 				$rows[]            = $identity + array(
-					'role'              => 'lookup',
-					'decision_required' => $decision_required,
-					'current_id'        => $current,
-					'current_label'     => (string) ( $lookup['configured_label'] ?? '' ),
-					'action'            => $lookup_decision['action']->value ?? null,
-					'target_id'         => $lookup_decision['target_id'] ?? null,
-					'review_nonce'      => $decision_required
+					'role'                => 'lookup',
+					'decision_required'   => $decision_required,
+					'current_id'          => $current,
+					'current_label'       => (string) ( $lookup['configured_label'] ?? '' ),
+					'action'              => $lookup_decision['action']->value ?? null,
+					'target_id'           => $lookup_decision['target_id'] ?? null,
+					'review_nonce'        => $decision_required
 						? wp_create_nonce( $this->lookup_review_nonce_action( $blueprint, $ordinal, $credential, $reviewed_action, $reviewed_target, $current ) )
 						: null,
-					'target_choices'    => array_values(
+					'lookup_review_nonce' => $decision_required
+						? wp_create_nonce( $this->ajax_lookup_review_nonce_action( $blueprint, $ordinal, $credential, $current ) )
+						: null,
+					'target_choices'      => array_values(
 						array_filter(
 							$provider['credential_profiles'] ?? array(),
 							fn ( array $candidate ): bool => ! empty( $candidate['configured'] ) && ( $candidate['id'] ?? null ) !== $current

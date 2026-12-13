@@ -1,4 +1,9 @@
 <?php
+/**
+ * Server-side resolver for package repository lookups, branches, and public lookup fallbacks.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -16,7 +21,7 @@ use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\UpdaterSupport\V1\PackageDirectory;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
@@ -362,8 +367,8 @@ final readonly class PackageRepositoryRequestResolver {
 		$use_trusted_public_lookup = $trusted_public_lookup && '' === $credential_id;
 		$public_picker             = '' === $credential_id && $target['public_picker'];
 		if ( $use_trusted_public_lookup ) {
-			$browser = $this->providers->require_capability( $provider, CredentialedPublicRepositoryBrowser::class );
-			if ( ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+			$browser = $this->providers->require_capability( $provider, RepositoryBrowser::class );
+			if ( true !== $browser->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
 				throw new InvalidArgumentException( 'A default public repository lookup profile is unavailable for this provider.' );
 			}
 			$public_picker = true;

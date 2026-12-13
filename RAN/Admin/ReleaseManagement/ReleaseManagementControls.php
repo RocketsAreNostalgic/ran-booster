@@ -98,7 +98,7 @@ final class ReleaseManagementControls {
 	/**
 	 * @param (callable(): bool)|null $updates_forced_off
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
-	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null))|null $last_check The stored release check reader.
 	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_return
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
@@ -1597,10 +1597,14 @@ final class ReleaseManagementControls {
 		$repository_blocker = ReleaseTrackingOperations::repository_blocker( $status );
 		$failure_code       = is_string( $check['failure_code'] ?? null ) ? $check['failure_code'] : '';
 		$failure_reason     = is_string( $check['failure_reason'] ?? null ) ? $check['failure_reason'] : '';
+		$failure_reasons    = is_array( $check['failure_reasons'] ?? null )
+			? array_values( array_filter( $check['failure_reasons'], static fn ( mixed $item ): bool => is_string( $item ) && '' !== $item ) )
+			: array();
 		$failure_detail     = is_string( $check['failure_detail'] ?? null ) ? $check['failure_detail'] : '';
 		if ( 'ready' !== $check_code
 			&& '' === $failure_code
 			&& '' === $failure_reason
+			&& array() === $failure_reasons
 			&& '' === $repository_blocker
 			&& $status->eligibility()->eligible() ) {
 			$failure_reason = 'unable_to_check';
@@ -1625,11 +1629,24 @@ final class ReleaseManagementControls {
 				'checked'                => (bool) ( $check['checked'] ?? true ),
 				'failure_code'           => $failure_code,
 				'failure_reason'         => $failure_reason,
+				'failure_reasons'        => $failure_reasons,
 				'failure_detail'         => $failure_detail,
 				'provider_access_reason' => is_string( $check['provider_access_reason'] ?? null ) ? $check['provider_access_reason'] : null,
 			)
 		);
 		$checked_at             = is_int( $check['checked_at'] ?? null ) && $check['checked_at'] > 0 ? $check['checked_at'] : time();
+		$stored_rejections      = array_values(
+			array_unique(
+				array_filter(
+					array_merge(
+						'' !== $failure_code ? array( $failure_code ) : array(),
+						$failure_reasons,
+						'' !== $failure_reason ? array( $failure_reason ) : array()
+					),
+					static fn ( string $value ): bool => '' !== $value
+				)
+			)
+		);
 		$record                 = SwitchToReleasesCheckStore::normalize_record(
 			array(
 				'checked_at'      => $checked_at,
@@ -1640,6 +1657,7 @@ final class ReleaseManagementControls {
 				'total_count'     => $readiness['total_count'],
 				'is_ready'        => $readiness['is_ready'],
 				'gates'           => $readiness['gates'],
+				'rejections'      => $stored_rejections,
 			)
 		);
 		if ( null === $record || ( 'ready' !== $check_code && $record['is_ready'] ) ) {

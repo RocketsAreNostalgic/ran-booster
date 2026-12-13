@@ -303,8 +303,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 		self::assertCount( 7, array_unique( $keys ) );
 
-		// A second push in the same hour finds the first entry's skip in its context and is dropped.
+		// A second push in the same hour finds the first entry's skip before insert and executes zero SQL writes.
 		$hours                    = array( gmdate( 'YmdH' ) );
+		$queries_before           = count( $connection->queries );
 		$connection->read_results = array(
 			array(
 				(object) array(
@@ -315,14 +316,16 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			),
 		);
 		$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'branch_mismatch' );
-		$hours[] = gmdate( 'YmdH' );
-		$repeat  = $connection->inserted[ count( $connection->inserted ) - 1 ];
-		self::assertContains( $repeat['context_key'], array_map( static fn ( string $hour ): string => hash( 'sha256', "repository\0owner/example\0\0" . hash( 'sha256', "R_example\0branch_mismatch\0" . $hour ) ), $hours ) );
-		self::assertStringStartsWith( 'DELETE FROM', $connection->queries[ count( $connection->queries ) - 1 ] );
-		self::assertCount( 8, $connection->inserted );
+		$hours[]       = gmdate( 'YmdH' );
+		$debounce_read = $connection->prepared[ count( $connection->prepared ) - 1 ];
+		self::assertStringContainsString( 'WHERE context_key = %s ORDER BY id DESC LIMIT 1', $debounce_read['sql'] );
+		self::assertContains( $debounce_read['args'][0], array_map( static fn ( string $hour ): string => hash( 'sha256', "repository\0owner/example\0\0" . hash( 'sha256', "R_example\0branch_mismatch\0" . $hour ) ), $hours ) );
+		self::assertCount( 7, $connection->inserted );
+		self::assertSame( array( $connection->queries[ $queries_before ] ), array_slice( $connection->queries, $queries_before ) );
+		self::assertStringStartsWith( 'SELECT status,reason,started_at FROM', $connection->queries[ $queries_before ] );
 
 		$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'not_a_reason' );
-		self::assertCount( 8, $connection->inserted );
+		self::assertCount( 7, $connection->inserted );
 	}
 
 	public function test_an_operator_fixable_delivery_refusal_is_recorded_once_per_provider_reason_and_hour(): void {
@@ -339,7 +342,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$recorded = count( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
 		self::assertCount( $recorded, $connection->inserted );
 
-		// A repeat in the same hour finds the first refusal in its context and is dropped.
+		// A repeat in the same hour finds the first refusal via read-only debounce and executes zero SQL writes.
+		$queries_before           = count( $connection->queries );
 		$connection->read_results = array(
 			array(
 				(object) array(
@@ -350,13 +354,78 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			),
 		);
 		$repository->record_rejected_delivery( 'gh', 'secret_invalid' );
-		self::assertStringStartsWith( 'DELETE FROM', $connection->queries[ count( $connection->queries ) - 1 ] );
+		self::assertCount( $recorded, $connection->inserted );
+		self::assertSame( array( $connection->queries[ $queries_before ] ), array_slice( $connection->queries, $queries_before ) );
+		self::assertStringStartsWith( 'SELECT status,reason,started_at FROM', $connection->queries[ $queries_before ] );
 
 		// Any sender can cause these, so they never reach Activity.
 		foreach ( array( 'signature_mismatch', 'signature_missing', 'signature_malformed', 'scope_mismatch', 'profiles_missing' ) as $reason ) {
 			$repository->record_rejected_delivery( 'gh', $reason );
 		}
-		self::assertCount( $recorded + 1, $connection->inserted );
+		self::assertCount( $recorded, $connection->inserted );
+	}
+
+	public function test_repeat_degraded_store_hits_execute_zero_sql_writes_against_in_memory_activity_store(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$inner                                   = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$write_counting                          = new class( $inner ) implements \RAN\Storage\DeploymentWriteConnection {
+			/** @var list<string> */
+			public array $inserts = array();
+			/** @var list<string> */
+			public array $queries = array();
+
+			public function __construct( private \RAN\Tests\Activity\InMemoryActivityConnection $inner ) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+
+			public function insert( string $table, array $data ): mixed {
+				$this->inserts[] = $table;
+				return $this->inner->insert( $table, $data );
+			}
+
+			public function query( string $query ): mixed {
+				$this->queries[] = $query;
+				return $this->inner->query( $query );
+			}
+		};
+		$repository                              = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $write_counting, 'wp_ran_booster_activity' )
+		);
+
+		$expected_rows = 0;
+		foreach ( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
+			// First hit in the hour records one completed Activity row.
+			$repository->record_rejected_delivery( 'gh', $reason );
+			++$expected_rows;
+			self::assertCount( $expected_rows, $inner->rows, $reason );
+			self::assertCount( $expected_rows, $write_counting->inserts, $reason );
+			$queries_after_first = count( $write_counting->queries );
+
+			// Repeat degraded-store hits in the same hour perform zero SQL writes (no INSERT, UPDATE, or DELETE).
+			$repository->record_rejected_delivery( 'gh', $reason );
+			$repository->record_rejected_delivery( 'gh', $reason );
+			self::assertCount( $expected_rows, $inner->rows, $reason );
+			self::assertCount( $expected_rows, $write_counting->inserts, 'Repeat degraded-store hit must not INSERT: ' . $reason );
+			self::assertCount( $queries_after_first, $write_counting->queries, 'Repeat degraded-store hit must not UPDATE or DELETE: ' . $reason );
+		}
+
+		// Unreadable Activity history also fails closed with zero SQL writes.
+		$inserts_before    = count( $write_counting->inserts );
+		$queries_before    = count( $write_counting->queries );
+		$inner->fail_reads = true;
+		$repository->record_rejected_delivery( 'bb', 'secret_store_unavailable' );
+		self::assertCount( $inserts_before, $write_counting->inserts );
+		self::assertCount( $queries_before, $write_counting->queries );
 	}
 
 	public function test_read_only_connection_cannot_start_a_deployment_transaction(): void {

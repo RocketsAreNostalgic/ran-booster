@@ -37,17 +37,13 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PackageStorageFailure;
@@ -362,7 +358,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			static function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id ): never {
 				unset( $type, $reference );
 				self::assertSame( 'first', $release_id );
-				throw RepositoryReleaseInspectionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 		);
 		$facade  = $this->prospective_facade( $provider, $plugins );
@@ -563,7 +559,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				if ( 1 === $inspections ) {
 					return $this->release_inspection_object();
 				}
-				throw RepositoryReleaseInspectionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 		);
 		$provider->expects( self::never() )->method( 'acquire_release' );
@@ -1013,7 +1009,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
 			}
 		);
-		$provider = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, RepositoryReleaseMetadata::class, RepositoryReleaseCandidateListing::class, RepositoryReleaseInspector::class, RepositoryReleaseNativeTargets::class ) );
+		$provider = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, RepositoryReleaseSupport::class ) );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', 'profile' ) );
 		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repository' );
@@ -1609,11 +1605,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$provider = $this->createMockForIntersectionOfInterfaces(
 			array(
 				RepositoryProvider::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
+				RepositoryReleaseSupport::class,
 			)
 		);
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );

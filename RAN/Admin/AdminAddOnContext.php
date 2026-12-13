@@ -1,4 +1,9 @@
 <?php
+/**
+ * Capability-checked rendering context handed to a registered add-on dashboard tab.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -15,7 +20,6 @@ final readonly class AdminAddOnContext {
 		private string $tab_key,
 		private string $booster_url,
 		private string $scope,
-		private int $core_api_version,
 		private int $add_on_api_version
 	) {
 	}
@@ -29,10 +33,13 @@ final readonly class AdminAddOnContext {
 		string $tab_key,
 		string $booster_url,
 		string $scope,
-		int $add_on_api_version,
-		?int $core_api_version = null
+		int $add_on_api_version
 	): self {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! in_array( $scope, array( 'site', 'network' ), true ) ) {
+			throw new LogicException( 'Add-on tabs require a known administration scope.' );
+		}
+
+		if ( ! current_user_can( self::required_capability( $scope ) ) ) {
 			throw new LogicException( 'Add-on tabs require the Booster administrator capability.' );
 		}
 
@@ -45,20 +52,14 @@ final readonly class AdminAddOnContext {
 			throw new LogicException( 'Add-on tabs require a canonical Booster URL.' );
 		}
 
-		if ( ! in_array( $scope, array( 'site', 'network' ), true ) ) {
-			throw new LogicException( 'Add-on tabs require a known administration scope.' );
-		}
-
-		$resolved_core_api_version = $core_api_version ?? $add_on_api_version;
-		if ( $resolved_core_api_version < 1 || $add_on_api_version < 1 ) {
-			throw new LogicException( 'Add-on API versions must be positive integers.' );
+		if ( $add_on_api_version < 1 ) {
+			throw new LogicException( 'Add-on API version must be a positive integer.' );
 		}
 
 		return new self(
 			$tab_key,
 			$booster_url,
 			$scope,
-			$resolved_core_api_version,
 			$add_on_api_version
 		);
 	}
@@ -75,12 +76,13 @@ final readonly class AdminAddOnContext {
 		return $this->scope;
 	}
 
-	public function core_api_version(): int {
-		return $this->core_api_version;
-	}
-
 	public function add_on_api_version(): int {
 		return $this->add_on_api_version;
+	}
+
+	/** Return whether the current user holds Core's required administrator capability for this scope. */
+	public function can_manage(): bool {
+		return current_user_can( self::required_capability( $this->scope ) );
 	}
 
 	/**
@@ -90,5 +92,9 @@ final readonly class AdminAddOnContext {
 	 */
 	public function render_repository_table( string $labelled_by, array $rows ): void {
 		( new Component\RepositoryTableRenderer() )->render( $labelled_by, $rows );
+	}
+
+	private static function required_capability( string $scope ): string {
+		return 'network' === $scope ? 'manage_network_options' : 'manage_options';
 	}
 }

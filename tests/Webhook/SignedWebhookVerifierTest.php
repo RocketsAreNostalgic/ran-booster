@@ -738,6 +738,65 @@ final class SignedWebhookVerifierTest extends TestCase {
 		);
 	}
 
+	public function test_standard_webhooks_isolates_malformed_sibling_profiles_and_reports_secret_invalid_only_when_none_decode(): void {
+		$body         = '{"ref":"refs/heads/main"}';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$valid_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$other_secret = self::fixture_standard_secret( 'standard-webhook-alt-00000000032', true );
+		$bad_secret   = 'plain-text-secret-with-dashes-123456';
+		$policy       = $this->standard_policy();
+
+		// 1. Malformed sibling BEFORE valid sibling still verifies cleanly.
+		$verifier_bad_first = $this->verifier(
+			array(
+				'bad'   => $this->profile( 'repository', 'group/broken', '200', $bad_secret ),
+				'valid' => $this->profile( 'repository', 'group/repo', '100', $valid_secret ),
+			),
+			static fn (): int => self::STANDARD_NOW
+		);
+		$sig_one            = 'v1,' . $this->standard_signature( 'msg_iso_01', $timestamp, $body, $valid_secret );
+		$verified           = $verifier_bad_first->verify( $this->standard_request( $body, 'msg_iso_01', $timestamp, $sig_one ), $policy );
+		self::assertSame( array( 'valid' ), array_column( $verified->get_profiles(), 'id' ) );
+
+		// 2. Valid sibling BEFORE malformed sibling also verifies cleanly.
+		$verifier_valid_first = $this->verifier(
+			array(
+				'valid' => $this->profile( 'repository', 'group/repo', '100', $valid_secret ),
+				'bad'   => $this->profile( 'repository', 'group/broken', '200', $bad_secret ),
+			),
+			static fn (): int => self::STANDARD_NOW
+		);
+		$sig_two              = 'v1,' . $this->standard_signature( 'msg_iso_02', $timestamp, $body, $valid_secret );
+		$verified_two         = $verifier_valid_first->verify( $this->standard_request( $body, 'msg_iso_02', $timestamp, $sig_two ), $policy );
+		self::assertSame( array( 'valid' ), array_column( $verified_two->get_profiles(), 'id' ) );
+
+		// 3. When at least one sibling decoded cleanly, a non-matching signature reports signature_mismatch (not secret_invalid).
+		$wrong_sig = 'v1,' . $this->standard_signature( 'msg_iso_03', $timestamp, $body, $other_secret );
+		$this->assert_authentication_failed(
+			fn () => $verifier_bad_first->verify( $this->standard_request( $body, 'msg_iso_03', $timestamp, $wrong_sig ), $policy ),
+			'signature_mismatch'
+		);
+
+		// 4. When ALL profiles are unparseable (decoded_count === 0), verification fails closed with secret_invalid.
+		$verifier_all_bad = $this->verifier(
+			array(
+				'bad_one' => $this->profile( 'repository', 'group/broken-1', '201', $bad_secret ),
+				'bad_two' => $this->profile( 'owner', 'group', '', 'whsec_not!valid!base64!secret!value!!' ),
+			),
+			static fn (): int => self::STANDARD_NOW
+		);
+		$this->assert_authentication_failed(
+			fn () => $verifier_all_bad->verify( $this->standard_request( $body, 'msg_iso_04', $timestamp, $wrong_sig ), $policy ),
+			'secret_invalid'
+		);
+
+		// 5. Shared canonical decoder contract directly accepts valid whsec_ and raw base64 (>= 24 bytes) and rejects invalid encodings.
+		self::assertSame( 'standard-webhook-key-00000000032', SignedWebhookVerifier::decode_standard_webhooks_secret( $valid_secret ) );
+		self::assertSame( 'standard-webhook-key-024', SignedWebhookVerifier::decode_standard_webhooks_secret( self::fixture_standard_secret( 'standard-webhook-key-024', false ) ) );
+		self::assertNull( SignedWebhookVerifier::decode_standard_webhooks_secret( $bad_secret ) );
+		self::assertNull( SignedWebhookVerifier::decode_standard_webhooks_secret( str_repeat( 'A', 516 ) ) );
+	}
+
 	/** @return iterable<string, array{string}> */
 	public static function malformed_standard_webhooks_secret_provider(): iterable {
 		$prefix       = 'whsec_';
@@ -1123,6 +1182,12 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 			public function get_constant_names(): array {
 				return array();
+			}
+
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+
+				return null;
 			}
 
 			public function webhook_from_constants( array $constants ): ?array {

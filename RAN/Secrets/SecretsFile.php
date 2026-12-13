@@ -17,6 +17,8 @@ use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
+use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 
 /**
@@ -555,7 +557,13 @@ class SecretsFile {
 		return $records;
 	}
 
-	/** @param array<string, mixed> $metadata */
+	/**
+	 * Persist a provider webhook secret record, rejecting invalid `standard-webhooks` key encodings before writing.
+	 *
+	 * @param array<string, mixed> $metadata
+	 * @throws InvalidWebhookInput When the target, secret encoding, duplicate target, or capacity policy rejects the input.
+	 * @throws RuntimeException    When storage is unavailable, immutable metadata changes, or concurrent writes conflict.
+	 */
 	public function save_webhook(
 		ProviderCode|string $provider,
 		?string $id,
@@ -572,6 +580,7 @@ class SecretsFile {
 			$secret = $existing['secret'];
 		}
 		$record = $this->documents->validate_webhook( $provider_code, $metadata, $secret, true );
+		$this->assert_webhook_secret_scheme_encoding( $provider_code, $record['secret'] );
 		if ( is_array( $existing ) ) {
 			foreach ( array( 'scope', 'target', 'authority_id', 'origin' ) as $immutable ) {
 				if ( ! hash_equals( (string) $existing[ $immutable ], (string) $record[ $immutable ] ) ) {
@@ -604,6 +613,26 @@ class SecretsFile {
 		$value_changed = is_array( $existing ) && $record['revision'] !== (int) $existing['revision'];
 
 		return $saved_id;
+	}
+
+	private function assert_webhook_secret_scheme_encoding( string $provider_code, #[\SensitiveParameter] string $secret ): void {
+		$policy = $this->provider_policies->find_webhook_policy( $provider_code );
+		if ( ! $policy instanceof WebhookVerificationSchemePolicy ) {
+			return;
+		}
+
+		try {
+			$scheme = $policy->get_verification_scheme();
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Provider webhook material could not be validated.' );
+		}
+
+		if ( WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $scheme
+			&& null === SignedWebhookVerifier::decode_standard_webhooks_secret( $secret )
+		) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
+			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET );
+		}
 	}
 
 	public function delete_webhook( ProviderCode|string $provider, string $id ): bool {

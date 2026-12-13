@@ -1254,19 +1254,24 @@ final class DeploymentAttemptRepository {
 			return;
 		}
 		try {
+			$capture = array(
+				'subject_type'     => $subject_type,
+				'subject_identity' => $subject,
+				'adoption_token'   => null,
+				// The debounce: with the clock hour in the context, the first observation per key and hour starts a
+				// new context and is kept; has_recent_outcome() avoids SQL writes on repeats and discard_repeated_skip()
+				// drops any concurrent race repeat inside the same hour.
+				'context'          => hash( 'sha256', $key . "\0" . gmdate( 'YmdH' ) ),
+				'purpose'          => null,
+				'provenance'       => 'core',
+			);
+			if ( $this->activity->has_recent_outcome( $capture, $code, $status ) ) {
+				return;
+			}
 			$id = $this->activity->begin(
 				$provider,
 				new ActivityRequest( $operation ),
-				array(
-					'subject_type'     => $subject_type,
-					'subject_identity' => $subject,
-					'adoption_token'   => null,
-					// The debounce: with the clock hour in the context, the first observation per key and hour starts a
-					// new context and is kept; discard_repeated_skip() drops the rest of that hour as repeats.
-					'context'          => hash( 'sha256', $key . "\0" . gmdate( 'YmdH' ) ),
-					'purpose'          => null,
-					'provenance'       => 'core',
-				)
+				$capture
 			);
 			if ( null !== $id && ! $this->activity->discard_repeated_skip( $id, $code, $status ) ) {
 				$this->activity->complete( $id, $status, $code );

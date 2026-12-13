@@ -18,11 +18,7 @@ use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Runtime\UnsupportedRuntimeException;
 use Throwable;
@@ -87,20 +83,20 @@ final class ProspectiveReleaseCandidateReader {
 		);
 	}
 
-	private function admit_reader( string $type, mixed $provider, string $channel ): RepositoryReleaseCandidateListing|ProspectiveReleaseResult {
+	private function admit_reader( string $type, mixed $provider, string $channel ): RepositoryReleaseSupport|ProspectiveReleaseResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
 		}
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
-		$capabilities = is_string( $provider ) ? $this->release_capabilities( $provider ) : null;
+		$releases = is_string( $provider ) ? $this->release_support( $provider ) : null;
 
-		return null === $capabilities ? ProspectiveReleaseResult::failure( 'unsupported_provider' ) : $capabilities['listing'];
+		return null === $releases ? ProspectiveReleaseResult::failure( 'unsupported_provider' ) : $releases;
 	}
 
 	/** @param DecodedRepositoryRequest $target */
-	private function read_verified_repository( RepositoryReleaseCandidateListing $listing, string $type, string $channel, array $target ): ProspectiveReleaseResult {
+	private function read_verified_repository( RepositoryReleaseSupport $listing, string $type, string $channel, array $target ): ProspectiveReleaseResult {
 		// With no chosen credential, even the repository resolution reaches the provider
 		// anonymously, so an anonymous limit is waited out before the first provider call.
 		$anonymous = null === $target['credential_id'] || '' === trim( $target['credential_id'] );
@@ -239,34 +235,16 @@ final class ProspectiveReleaseCandidateReader {
 	}
 
 	public function supports_provider_code( string $provider ): bool {
-		return null !== $this->release_capabilities( $provider );
+		return null !== $this->release_support( $provider );
 	}
 
-	/**
-	 * Resolve the complete prospective-release provider tuple before accepting
-	 * any provider for candidate work.
-	 *
-	 * @return array{listing: RepositoryReleaseCandidateListing}|null
-	 */
-	private function release_capabilities( string $provider ): ?array {
+	private function release_support( string $provider ): ?RepositoryReleaseSupport {
 		try {
-			$listing        = $this->providers->require_capability( $provider, RepositoryReleaseCandidateListing::class );
-			$inspector      = $this->providers->require_capability( $provider, RepositoryReleaseInspector::class );
-			$acquirer       = $this->providers->require_capability( $provider, RepositoryReleaseAcquirer::class );
-			$metadata       = $this->providers->require_capability( $provider, RepositoryReleaseMetadata::class );
-			$native_targets = $this->providers->require_capability( $provider, RepositoryReleaseNativeTargets::class );
+			$releases = $this->providers->require_capability( $provider, RepositoryReleaseSupport::class );
 		} catch ( Throwable ) {
 			return null;
 		}
 
-		if ( ! $listing instanceof RepositoryReleaseCandidateListing
-			|| ! $inspector instanceof RepositoryReleaseInspector
-			|| ! $acquirer instanceof RepositoryReleaseAcquirer
-			|| ! $metadata instanceof RepositoryReleaseMetadata
-			|| ! $native_targets instanceof RepositoryReleaseNativeTargets ) {
-			return null;
-		}
-
-		return array( 'listing' => $listing );
+		return $releases instanceof RepositoryReleaseSupport ? $releases : null;
 	}
 }

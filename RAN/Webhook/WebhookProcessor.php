@@ -98,11 +98,13 @@ final readonly class WebhookProcessor {
 				}
 			}
 			foreach ( $envelope->get_events() as $event ) {
-				$this->mark_delivery_verified(
-					$verification,
-					$event->provider_repository_id,
-					$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
-				);
+				if ( ! empty( $this->managed_repository_locators( $provider_code, $event->provider_repository_id ) ) ) {
+					$this->mark_delivery_verified(
+						$verification,
+						$event->provider_repository_id,
+						$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
+					);
+				}
 			}
 			$entered_admission = true;
 			$result            = $this->coordinator->accept_webhook(

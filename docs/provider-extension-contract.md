@@ -1,8 +1,8 @@
 # Provider extension contract
 
-> Provider API 15 and the GitHub replacement controls are published in [Core v1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster/releases/tag/v1.0.0-beta.37). External providers still require qualification against their exact supported contract and host; earlier API 14 certification does not qualify API 15.
+> Provider API 16 is the current provider registration contract (`RAN_BOOSTER_PROVIDER_API_VERSION = 16`). External providers require qualification against their exact supported contract and host; earlier API 15 certification does not qualify API 16.
 
-RAN Booster Provider API 15 accepts trusted Git providers, such as GitHub or
+RAN Booster Provider API 16 accepts trusted Git providers, such as GitHub or
 Bitbucket, through its late registration action. A provider plugin attaches a
 callback from its main plugin file during normal plugin loading. Credential-bearing
 providers use one required three-argument factory contract:
@@ -12,7 +12,7 @@ add_action(
 	'ran_booster_register_providers',
 	static function ( \RAN\RepositoryProvider\ProviderRegistry $registry ): void {
 		if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' )
-			|| 15 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+			|| 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
 			return;
 		}
 
@@ -35,11 +35,11 @@ add_action(
 ```
 
 Booster defines the integer `RAN_BOOSTER_PROVIDER_API_VERSION` marker before the
-registration action can run. The callback must check for exact Provider API 15.
+registration action can run. The callback must check for exact Provider API 16.
 `Requires Plugins: ran-booster` only tells WordPress about the package
 dependency; it does not replace this exact runtime marker check or make a
 mismatched provider contract safe.
-Provider API 15 publishes no logging facade, generic service resolver, Core
+Provider API 16 publishes no logging facade, generic service resolver, Core
 container, credential writer, sidecar path or database/deployment repository.
 Providers report bounded diagnostics and operation results. Core owns logging
 at its call boundaries and never supplies a logger to provider code.
@@ -58,14 +58,14 @@ a non-variadic, by-value third parameter typed exactly
 signatures are rejected before provider construction. Core then verifies that the
 returned provider uses the same requested code before atomic registration:
 
-- `ProviderCredentialStore` exposes display-safe `credential_profiles()`, one
-  selected/default `credential_material()` read and boolean
-  `has_webhook_profile()` readiness. It has no provider argument, write methods,
-  path access or webhook-secret access.
-- `AuthenticatedWebhookDeliveryEvidenceReader` exposes only
-  `latest_authenticated_delivery()` for the already-bound provider. It has no
-  provider argument and exposes neither the deployment database repository nor
-  general attempt history.
+- `ProviderCredentialStore` exposes display-safe `credential_profiles()` and one
+  selected/default `credential_material()` read. It has no provider argument,
+  write methods, path access or webhook-secret access.
+- `AuthenticatedWebhookDeliveryEvidenceReader` exposes
+  `latest_authenticated_delivery()` and boolean `has_webhook_profile()`
+  readiness for the already-bound provider. It has no provider argument and
+  exposes neither the deployment database repository nor general attempt
+  history.
 - `ProviderRegistrationContext` exposes `maximum_artifact_bytes()` and fresh
   `operation_allowed()` policy, plus bounded `begin_native_mutation()` and
   `complete_native_mutation()` checkpoints. The artifact method lazily resolves
@@ -78,19 +78,16 @@ returned provider uses the same requested code before atomic registration:
 A provider that retains the host artifact policy should retain the bounded
 supplier and invoke `maximum_artifact_bytes()` only when the relevant archive or
 release operation needs the ceiling, not while its registration factory is
-constructing the aggregate. Provider API 15 guarantees that the registration
-context is part of the credential-bearing factory contract; providers targeting
-API 14 must not feature-detect or fall back to the retired two-argument shape.
+constructing the aggregate. Provider API 16 guarantees that the registration
+context is part of the credential-bearing factory contract.
 The context remains bounded and does not create a generic dependency-injection
 seam.
 
-The native checkpoints are an additive Provider API15 extension; the factory's
-three arguments and existing provider interfaces are unchanged. A replacement
-that requires them must check both methods are available and refuse unsupported
-older hosts before composing native update support. The Core callback pair is
-optional for existing context callers; either native method refuses when the
-pair is absent, and construction rejects a partial pair. Construction invokes
-neither host policy nor native callbacks.
+The native checkpoints (`begin_native_mutation` / `complete_native_mutation`)
+are part of `ProviderRegistrationContext` on Provider API 16. The Core callback
+pair is optional for unit/non-native callers; either native method refuses when
+the pair is absent, and construction rejects a partial pair. Construction
+invokes neither host policy nor native callbacks.
 
 `begin_native_mutation(type, identity)` rechecks the bound operation approval
 immediately before installed plugin/theme file mutation, then asks Core for its
@@ -130,7 +127,7 @@ registration window.
 
 The current collision and same-vendor coexistence behavior is characterized in
 [Provider registration and coexistence](provider-registration-and-coexistence.md).
-Provider API 15 rejects an exact duplicate code but does not reserve vendor
+Provider API 16 rejects an exact duplicate code but does not reserve vendor
 aliases, identify two implementations of the same vendor, or merge their
 capabilities and state.
 
@@ -300,11 +297,11 @@ read-only standalone tag-triggered `.github/workflows/release.yml` onboarding
 snippet for GitHub root packages in package settings → Releases, with no remote
 workflow-write capability on providers.
 
-Provider API 15 remains the current registration marker (`RAN_BOOSTER_PROVIDER_API_VERSION = 15`).
+Provider API 16 is the current registration marker (`RAN_BOOSTER_PROVIDER_API_VERSION = 16`).
 Providers must check this exact marker before loading their implementation.
-API11, API12, API13 and API14 providers remain unregistered; there is no
-compatibility shim. The registration factory still receives three arguments.
-Add-on API17 and Admin Interaction API3 are separate connected boundaries.
+Earlier API 11–15 providers remain unregistered; there is no compatibility
+shim. The registration factory receives three arguments.
+Add-on API 18 and Admin Interaction API 3 are separate connected boundaries.
 
 Check and remove deliberately receive Core's canonical callback URL as well as
 the recorded hook ID. This is the minimum input needed for the provider to
@@ -448,8 +445,10 @@ identifiers retain their lowercase letters, numbers, underscores and hyphens
 syntax and are limited to 64 bytes. `CredentialFieldMetadata` accepts `'text'`,
 `'email'` and `'url'` input types (rendered as `<input type="text">`,
 `<input type="email">` and `<input type="url">`) and an optional trailing
-`bool $host_determining = false` flag identifying fields that determine the
-provider's API host. Required text must be non-empty; optional
+`?bool $host_determining = null` flag identifying fields that determine the
+provider's API host; `'url'` fields default to `true` (host-determining) unless
+explicitly set to `false`, while `'text'` and `'email'` fields default to
+`false`. Required text must be non-empty; optional
 text may be empty. All raw display text must be single-line and free of control characters,
 including before surrounding whitespace is trimmed. Documentation links are
 validated on the raw supplied string (without trimming), limited to 2,048 bytes,
@@ -605,7 +604,7 @@ archive into its private preflight file; WordPress receives only that verified
 local file. Providers remain responsible for any stricter origin, path and
 signed query policy required by their service.
 
-Provider API 15 owns two shared helpers for ordinary vendor implementations:
+Provider API 16 owns two shared helpers for ordinary vendor implementations:
 
 - `GitReferenceSyntax::is_valid_named_reference()` applies Core's bounded generic
   branch/ref syntax check without assuming a particular hosting vendor.
@@ -718,53 +717,61 @@ capabilities, negotiate versions, or accept string descriptors; a breaking
 change to a published capability interface requires a new Provider API
 generation.
 
-`RepositoryReleaseMetadata` is an independent, local release capability. It
-maps a provider-owned repository reference to its canonical WordPress Update
-URI and maps one exact release tag to the provider's public release-details
-URL. Implementing it performs no discovery or download and does not, by itself,
-enable release deployments. Core keeps release tracking unavailable when the
-facet is absent or returns no canonical Update URI.
+`RepositoryReleaseSupport` is the single consolidated optional release
+capability (`extends ProviderCapability`). A provider that supports published
+releases implements all eight methods together on the same registered provider
+aggregate:
 
-`RepositoryReleaseCandidateListing` is the independent, read-only remote facet
-for listing at most eight published releases for one resolved repository,
-package type and exact `stable` or `prerelease` channel. It returns only typed,
-bounded candidate values; an empty list means no eligible release was found in
-this bounded search,
-while an exception means listing was unavailable. The provider owns its remote
-calls, credential use and response normalization. The facet downloads no
-archive and grants no inspection, acquisition, installation or mutation
-authority. Publication time and expected ZIP names remain in the typed value
-as bounded facade response metadata; they grant no artifact authority. The bounded list wrapper enforces the result limit, typed
-members and unique provider identities at the capability boundary. List order
-is the provider's bounded inspection preference. Core inspects at most the first
-two candidates in that order, continues only when the provider classifies the
-package as incompatible, and accepts only exact listing-to-inspection identity
-continuity. A vanished, corrupt or contradictory preferred release fails closed
-without falling through to an older release. The facet does not by itself make
-the complete release product available. Core's prospective-release facade requires
-candidate listing, inspection, acquisition, metadata and native-target facets on
-the same registered provider aggregate. Listing alone grants no later-operation
-authority and does not qualify a provider for that facade. The facade preserves
-bounded opaque provider release identities as strings; identities need not be
-positive integers.
+- `expected_update_uri( RepositoryReference $repository ): string` and
+  `release_details_url( RepositoryReference $repository, string $tag ): string`
+  — local canonical WordPress Update URI and public release-details URL.
+- `list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList`
+  — bounded, read-only remote listing of at most eight published releases for
+  one resolved repository, package type, and `stable` or `prerelease` channel.
+  An empty list means no eligible release was found in this bounded search;
+  operational/auth/rate-limit/transport failures throw `ProviderRequestFailed`.
+  The facet downloads no archive and grants no mutation authority. List order is
+  the provider's bounded inspection preference; Core inspects at most the first
+  two candidates and accepts only exact listing-to-inspection identity
+  continuity.
+- `inspect_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection`
+  — acquires, verifies, and discards the archive within the call, returning
+  bounded, path-free evidence (`provider_release_id`, `tag`, `version`,
+  `provider_commit_id`, `package_root`, `main_file`, opaque `v2:` `fingerprint`,
+  plus optional `artifact_identity`, `artifact_sha256`, `publication_immutable`,
+  and `provenance_verified`).
+- `acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact`
+  — freshly re-describes, re-downloads, and revalidates the inspected release
+  matching `$expected_fingerprint` before returning a single-use, path-free
+  `RepositoryReleaseArtifact` with one typed handoff to Core and bounded
+  `discard()`.
+- `acquire_release_one_shot( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition`
+  — single-call prospective release acquisition pairing a freshly verified
+  `RepositoryReleaseInspection` with the single-use `RepositoryReleaseArtifact`
+  (no prior expected fingerprint). On rejection the provider discards any
+  temporary bytes before throwing `RepositoryReleaseRejected`. Core cross-checks
+  release identity, tag, `v2:` fingerprint format, and exact version,
+  package-root, and main-file agreement inside its custody `finally` fence
+  before taking `WordPressUpdaterLock` or installing.
+- `has_registered_native_target( string $package_type, string $installed_identifier ): bool`
+  and `create_native_target( string $package_type, RepositoryReference $repository, string $metadata_file, string $package_root, string $installed_identifier, string $channel, string $deployment_policy ): RepositoryReleaseNativeTarget`
+  — constructs and registers provider-owned WordPress native update targets
+  whose `status()` returns a bounded passive
+  `RepositoryReleaseNativeTargetStatus` (built via
+  `RepositoryReleaseNativeTargetStatus::from_broker_status()`). Core retains
+  package enumeration, metadata path derivation, authority snapshots, WordPress
+  hook timing, locks, stale-offer suppression, and package-source transitions.
 
-### Optional listing observations (Core #828)
+### Optional listing observations
 
-`RepositoryReleaseCandidateList` retains its original `array $candidates`
-parameter and adds trailing `mixed $search_exhausted = null` and
-`mixed $diagnostics = null`. The readonly fields are `?bool` and `?array`.
-An absent, old or invalid search flag becomes null, not false. True means the
-bounded search stopped at its limit; it can return zero or fewer than eight
-candidates. It does not mean that every release was examined.
+`RepositoryReleaseCandidateList` accepts `array $candidates` plus optional
+`mixed $search_exhausted = null` and `mixed $diagnostics = null`. The readonly
+fields are `?bool` and `?array`. An absent or invalid search flag becomes
+`null`, not `false`. `true` means the bounded search stopped at its limit; it
+can return zero or fewer than eight candidates and does not mean every release
+was examined.
 
-This is an additive source contract under Provider API 15. A future provider
-must feature-detect **both** `search_exhausted` and `diagnostics` with
-`property_exists(RepositoryReleaseCandidateList::class, ...)` before passing
-either new named argument. If either property is absent, use the original
-candidates-only constructor. API 15 alone does not establish this capability.
-Existing providers remain valid and supply unknown metadata on newer Core.
-
-The constructor accepts the updater wire report, null or exactly:
+The constructor accepts the updater wire report, `null`, or exactly:
 
 ```text
 {scanned_count: int 0..40, dropped_count: int 0..scanned_count,
@@ -773,7 +780,7 @@ The constructor accepts the updater wire report, null or exactly:
 ```
 
 The wire sample contains exactly `min(8, dropped_count)` rows; `truncated` is
-true exactly when dropped count exceeds eight. A wire identity is null or a
+`true` exactly when dropped count exceeds eight. A wire identity is `null` or a
 positive decimal string of at most 19 digits. Core projects it away; the
 operational candidate identity remains unchanged. Counts are observed listing
 rejections, not repository totals; duplicates and return-cap omissions are not
@@ -783,202 +790,61 @@ Listing reasons are `release_metadata_invalid`, `release_immutable_invalid`,
 `release_publication_invalid`, `release_page_invalid`, `release_draft`,
 `tag_not_version` and `prerelease_not_allowed`. Unknown reasons are omitted,
 while valid counts survive and the projected sample is marked incomplete.
-`digest_missing` is an inspection refinement, never a listing reason.
-Malformed optional metadata becomes null without changing valid candidates.
+`digest_missing` is an inspection rejection reason, never a listing reason.
+Malformed optional metadata becomes `null` without changing valid candidates.
 
 A tag survives only if its whole original string matches
 `\A[A-Za-z0-9][A-Za-z0-9._+-]{0,119}\z` and
 `FailureText::strict($original, 120) === $original`. Never trim, decode,
-truncate, lowercase or redact first. Numeric-leading tags, case and `+` can
-survive; `identifier()` is not this screen. A rejected tag becomes null while
-its known reason survives. Providers supply the actual tag, never a sentence,
-asset name, digest, path, URL, message or arbitrary context map.
+truncate, lowercase or redact first. A rejected tag becomes `null` while its
+known reason survives.
 
 The public `normalize_diagnostics($value, projected: true)` revalidates Core's
-identity-free display shape at callback boundaries. That shape has only
-`reason` and nullable `tag` per row, can contain fewer samples after filtering,
-and sets `truncated` exactly when counts exceed the retained sample. Default
-wire mode remains strict, including empty undersampled reports. Callers must
-select the mode explicitly; missing wire fields never imply a projection.
-Both pickers preserve observations on empty and nonempty outcomes, with fixed
-Core wording and DOM text nodes. Without a report, unavailable-details guidance
-appears only on an empty candidate list. A stopped-search warning remains
-visible with or without candidates; a region with no observations stays hidden.
-Search termination and sample truncation are
-independent. No listing observation enters storage, Activity or support export.
+identity-free display shape at callback boundaries. No listing observation enters
+storage, Activity or support export.
 
-Producer publication and provider forwarding are separate prerequisites. The
-four-package dependency adoption follows all four published releases in one
-reviewed change; this Core source contract changes no dependency pin.
+### Release failure carriers
 
-When a release listing or inspection read cannot be completed with the supplied
-repository access profile because of credential/access denial, rate limiting, or
-transport failure, it must throw the typed
-`RAN\RepositoryProvider\RepositoryReleaseReadUnavailable`. Core alone may use that signal to retry a
-public repository through its separately configured public lookup profile. Do
-not use this exception for an empty eligible-release list, an invalid release,
-or package incompatibility; return the relevant typed result for those cases.
-Do not catch the signal and replace it with a generic exception, and do not
-retry or switch credentials inside a provider.
+- Operational, credential/access, rate-limit, and transport failures during
+  release listing, inspection, or acquisition throw `ProviderRequestFailed`
+  carrying a request-group `ProviderFailure`. Core alone may use that signal to
+  retry a public repository through its separately configured public lookup
+  profile. Do not retry or switch credentials inside a provider.
+- Domain release rejections during inspection or acquisition throw
+  `RepositoryReleaseRejected`, carrying a non-empty, immutable, check-ordered
+  list of release-group `ProviderFailure` values (deduplicated by reason, capped
+  at `RepositoryReleaseRejected::MAX_FAILURES = 16`). Use
+  `RepositoryReleaseRejected::for_reason( string $reason, mixed $source_code = null, ?Throwable $previous = null )`
+  for a single rejection or
+  `RepositoryReleaseRejected::from_failures( array $failures, ?Throwable $previous = null )`
+  when multiple independent header/compatibility checks fail on the same release
+  ZIP so Core can report every failed release readiness gate from one check. If
+  cleanup of provider-owned bytes fails before Core can take custody, throw
+  `RepositoryReleaseRejected::for_reason( 'cleanup_failed' )`.
 
-`RepositoryReleaseInspector` is the independent remote facet for inspecting one
-exact provider release. It accepts the package type, resolved repository,
-opaque provider release identity, exact tag and `stable` or `prerelease`
-channel. The provider acquires, verifies and discards the archive within the
-call, and returns one bounded `RepositoryReleaseInspection` containing only the
-provider release identity, tag, version, provider commit identity, package root,
-main file and opaque fingerprint. The value exposes no local path, URL,
-credential, archive or artifact handle. `RepositoryReleaseInspectionRejected`
-distinguishes `no_releases`, `invalid_release` and package `incompatible`;
-other exceptions mean the inspection operation was unavailable. Only
-`incompatible` permits Core to try the next provider-ordered candidate.
-`incompatible()` may carry an optional lower-case `detail` (matching
-`[a-z][a-z0-9_]{0,63}`; anything else becomes `null`) naming why the newest
-release was rejected. It is an additive optional field, not a new reason, so
-Core's candidate walk is unchanged. Core shows it only when Core has specific copy for that
-reason (`package_asset_missing`, `package_asset_ambiguous`, `release_incompatible`
-and the inspection-only `digest_missing` refinement), and otherwise
-falls back to the reason it can derive from the release listing, or the generic
-one. Each `RepositoryReleaseCandidate` lists its package ZIP assets in
-`expected_asset_names` (at most 8, ZIP names only); a provider that returns
-candidates must list them completely, because after inspection has rejected a
-release Core words the rejection from that list: none means no package ZIP,
-two or more means more than one. The
-facet grants no installation,
-updater or mutation authority and does not by itself make the complete release
-product available.
+`RepositoryReleaseCandidate` and `RepositoryReleaseInspection` also carry
+tri-state nullable booleans `publication_immutable` and `provenance_verified`
+(`true`, `false`, or `null` for unknown), aligning directly with
+`ran/wp-release-updater`'s shared automatic eligibility evaluation.
 
-`RepositoryReleaseAcquirer` is the independent custody facet for freshly
-acquiring the exact release selected after inspection. It accepts the same
-resolved repository, package type, provider release identity, tag and channel,
-plus the opaque fingerprint returned by inspection. The provider must
-re-describe, re-download and revalidate the release before returning one
-`RepositoryReleaseArtifact`. That artifact exposes no URL, path, credential or
-archive bytes. It permits one typed handoff to Core and otherwise owns bounded
-discard. `RepositoryReleaseAcquisitionRejected` distinguishes `invalid_release`,
-`cleanup_failed`, `release_changed` (`changed()`), and package `incompatible`
-(`incompatible( ?string $detail = null, ?ProviderFailure $failure = null )`).
-`incompatible()` accepts the same optional lower-case `detail` grammar
-(`[a-z][a-z0-9_]{0,63}`; anything else becomes `null`) as
-`RepositoryReleaseInspectionRejected::incompatible()`. If cleanup of
-provider-owned bytes fails before Core can take custody, the provider must
-instead throw the bounded `cleanup_failed` rejection; Core reports that failure
-without attempting an install. Other exceptions mean acquisition was
-unavailable.
-The facet grants no WordPress installation or adoption authority. Core retains
-the updater claim through `PreparedArtifact`, owns installation and installed
-readback, and discards the exact claim after use.
-
-`RepositoryReleaseOneShotAcquirer` is an additive optional capability extending
-`ProviderCapability` for one-shot prospective release installation without a
-prior expected fingerprint (#1434). Its `acquire_release_one_shot()` method
-accepts the package type, resolved `RepositoryReference`, opaque
-`provider_release_id`, exact `tag` and `stable` or `prerelease` `channel`, and
-returns one `RepositoryReleaseOneShotAcquisition` pairing a path-free
-`RepositoryReleaseInspection` (carrying the freshly computed `v2:` fingerprint
-and verified package facts) with the single-use `RepositoryReleaseArtifact`.
-The provider must perform the same fresh, full verification as inspect plus
-acquire—repository identity, exact release ID, tag and channel, single package
-ZIP, digest, custody, and package header, identifier and version checks—within
-the single call, never accept an earlier local file, and never retain bytes
-across requests. On rejection it must discard any temporary bytes before
-throwing `RepositoryReleaseAcquisitionRejected` (`cleanup_failed`,
-`release_changed`, `incompatible( ?string $detail, ?ProviderFailure $failure )`
-with a closed check reason, or `invalid_release`). Core cross-checks the
-returned inspection against the requested release ID and tag, validates the
-`v2:` fingerprint format, and verifies exact version, package-root and main-file
-agreement with the artifact inside its custody `finally` fence before taking
-`WordPressUpdaterLock` or installing. Providers that do not implement
-`RepositoryReleaseOneShotAcquirer` remain compatible API 15 providers and fail
-closed with `unsupported_provider` on one-shot requests.
-
-`RepositoryReleaseCandidate` and `RepositoryReleaseInspection` also carry two
-additive trailing nullable booleans, `publication_immutable` and
-`provenance_verified` (both default to `null` for unknown). Each fact is
-tri-state: `true`, `false`, or `null` (unknown) when a provider cannot determine
-it. This shape aligns directly with `ran/wp-release-updater`'s shared automatic
-eligibility evaluation (`eligible`, `not_immutable`, `not_attested`, `unknown`),
-preserving backward-compatible `null` defaults for API 15 providers while
-leaving both future extensions—attestations populating `provenance_verified` and
-a future setting relaxing the rule—open without data or API rework and with zero
-stored state. `RepositoryReleaseOneShotAcquirer`,
-`RepositoryReleaseOneShotAcquisition`, `publication_immutable`,
-`provenance_verified` and `RepositoryReleaseAcquisitionRejected::incompatible()`
-are additive preparation for Provider API 16; `RAN_BOOSTER_PROVIDER_API_VERSION`
-remains `15` through `beta.53` and `beta.54` (Strategy X on `#1472`), reserving
-the breaking Provider API 16 / 1.0 freeze for `beta.55` Wave 2 (`#1557` /
-`#1211`), so existing API 15 providers remain compatible unchanged.
-
-The bundled GitHub provider uses the public beta.9 registrar's `releases()`
-source. It maps operation-specific result envelopes into these existing Core
-contracts; it does not import updater implementation classes. Inspection returns
-an opaque `v2:` fingerprint after discarding its validation archive. Acquisition
-calls `acquire()` once with that fingerprint and freshly obtains the archive.
-Core consumes the retained artifact through public `inspect()` and `discard()`
-methods, creates its existing `PreparedArtifact` during the reader callback,
-and discards the source artifact before installation. Failed cleanup takes
-precedence over the primary acquisition failure and never permits installation.
-
-The admitted GitHub list, inspect and acquire operations establish WordPress's
-selected direct filesystem before invoking the source. An existing direct
-filesystem is reused; explicit or current non-direct access is rejected before
-credentials or HTTP. This setup occurs at the operation boundary, so ordinary
-admin requests do not need a preconfigured `FS_METHOD` constant or prior
-filesystem initialization. Bootstrap and source construction remain passive.
-
-`RepositoryReleaseNativeTargets` is the exact optional capability for joining
-WordPress's native plugin or theme update flow. Core supplies the resolved
-repository, Core-derived metadata path, installed identity, channel and
-deployment policy. The provider owns collision detection, lazy credential use,
-updater construction and registration, and projects only a typed
-`RepositoryReleaseNativeTarget`. Its `RepositoryReleaseNativeTargetStatus` is a
-bounded passive value: it contains normalized availability, offered-version,
-check-time, failure and candidate-validation fields, never the provider's raw
-updater object, diagnostics array or internal runtime state. Refresh returns an
-exact boolean. When candidate validation describes the release behind the
-current native offer, `candidate_provider_release_id` must contain that release's
-exact opaque provider identity—the same identity returned by candidate listing
-and inspection. It remains empty when there is no current, candidate-validated
-native offer. Core does not infer this identity from a tag or version; without
-an exact identity match, the managed browser will not hand that candidate to
-WordPress as the current native update. Missing capabilities, failed
-registration, invalid status and failed refresh all fail closed. Release
-tracking requires this capability and
-`RepositoryReleaseMetadata` on the same registered provider aggregate;
-metadata alone is not eligibility. Core retains package enumeration, metadata
-path derivation, authority snapshots, WordPress hook timing, locks, stale-offer
-suppression and package-source transitions. Native target implementations must
-perform credential use, remote acquisition and download only after Core's
-earliest `upgrader_pre_download` authority fence; the bundled GitHub updater
-runs its acquisition filter at `PHP_INT_MAX`.
+The bundled GitHub provider uses the shared updater's `releases()` source and
+maps operation-specific result envelopes into these Core contracts; it does not
+import updater implementation classes. The admitted GitHub list, inspect and
+acquire operations establish WordPress's selected direct filesystem before
+invoking the source; bootstrap and source construction remain passive.
 
 `RepositoryReleaseNativeTargetStatus::from_broker_status( mixed $outer, ?callable $candidate_code_mapper = null )`
 is Core's shared validator and factory for projecting a neutral release-updater
-broker status array onto `RepositoryReleaseNativeTargetStatus`. It validates the
-five-key outer envelope (`state`, `declaration_accepted`, `hooks_registered`,
-`code`, `native`), maps non-active states to `active: false` (prefixing valid
-`inactive` codes with `github_updater_` truncated to 48 characters after the
-prefix), and for active targets validates the exact eleven-key `native` payload
-(including `last_native_outcome` as `null` or `array`, which is never exposed on
-the returned value), field bounds, offer identity pairing, and candidate tuple
-rules. Omitting `$candidate_code_mapper` validates candidate fields without
-projecting them; supplying a mapper projects mapped candidate fields only when
-`candidate_validation_code`, `candidate_tag`, and `candidate_version` are all
-present, clearing candidate fields for tagless validation codes (such as
-`release_list_failed`) and metadata-only advisory offers. Malformed payloads and
-invalid or throwing mappers fail closed to `active: false` with
-`failure_code: 'github_updater_status_unavailable'`. This helper is an additive
-source contract under Provider API 15: API 15 alone does not establish it, so
-external providers must feature-detect it with
-`method_exists( \RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus::class, 'from_broker_status' )`
-before calling it and fall back to constructing
-`RepositoryReleaseNativeTargetStatus` directly on older API 15 hosts.
+broker status array onto `RepositoryReleaseNativeTargetStatus`. Malformed
+payloads and invalid or throwing mappers fail closed to `active: false` with
+`failure_code: 'github_updater_status_unavailable'`.
 
-`RepositoryWebhookSettingsLink` is an independent display capability. It maps
-one provider-owned repository locator to that repository's stable HTTPS webhook
-settings screen. Core treats locators as opaque, validates the returned URL, and
-shows plain repository text when the capability is absent, throws, or returns
-an unsafe URL.
+`ProviderWebhookPolicy::repository_webhook_settings_url( string $locator ): ?string`
+optionally maps one provider-owned repository locator to that repository's
+stable HTTPS webhook settings screen (return `null` when unsupported). Core
+treats locators as opaque, validates the returned URL, and shows plain
+repository text when the method returns `null`, throws, or returns an unsafe
+URL.
 
 `CredentialValidationResult::valid()` accepts no argument when expiry is not
 reported. A validator may instead return bounded expiry metadata:
@@ -1031,14 +897,13 @@ credential, expose cursors, retry requests or return upstream response text.
 The current per-picker budget is five calls and eight seconds, with 256 KiB per
 response and 1 MiB across the request.
 
-`CredentialedPublicRepositoryBrowser` is a narrower, additive browsing
-capability. It allows a public-owner request to carry one provider-local access
-profile ID and returns typed metadata stating whether one profile may be
-configured as the provider-wide default. Core requests this capability before
-forwarding any authenticated Public-mode request; a provider that implements
-only `RepositoryBrowser` continues to receive anonymous public-owner requests
-and rejects forged credentialed-public requests through the normal
-unsupported-capability path.
+`RepositoryBrowser::get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata`
+allows a provider to opt into credentialed public-owner browsing with one
+provider-local access profile ID and declare whether one profile may be
+configured as the provider-wide default. Returning `null` indicates that the
+provider supports only anonymous public-owner browsing, so Core continues to
+send anonymous public-owner requests and rejects forged credentialed-public
+requests.
 
 Credentialed public browsing remains public-only. Providers must not return
 private descriptors or attach the selected lookup profile to result
@@ -1061,10 +926,7 @@ named Git references (`GitReferenceSyntax::is_valid_named_reference()`), an
 optional valid `default_branch`, and an optional closed `partial_reason`
 (`limit`, `rate_limit`, `authorization` or `provider`), alongside `is_partial()`
 and `is_default()` helpers. Providers without this capability keep free-text
-branch lookup only. This capability is additive preparation ahead of Provider
-API 16; `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15` through `beta.53` and
-`beta.54` (Strategy X on `#1472`), reserving the breaking Provider API 16 / 1.0
-freeze for `beta.55` Wave 2 (`#1557` / `#1211`).
+branch lookup only.
 
 Credential-bearing providers implement `ProviderCredentialPolicySupplier` and
 return a provider-owned `ProviderCredentialPolicy`. The policy normalizes the
@@ -1079,12 +941,11 @@ credential under its current provider policy immediately before delivery, and
 provider callbacks never run while Core holds the sidecar lock. A displayed
 file-backed profile is stored; its provider validity is checked on use.
 
-A credential policy may additionally implement the optional
-`SubmittedCredentialValidator`. Core calls
-`validate_submitted_credential( $metadata, $secret )` only for newly submitted or
-replacement material; existing saved, constant-backed and imported credentials
-continue to bypass this shape check so a later provider-format change cannot
-make historical material unreadable.
+`ProviderCredentialPolicy::validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void`
+is called by Core only for newly submitted or replacement material (providers
+without extra shape rules implement it as a no-op); existing saved,
+constant-backed and imported credentials continue to bypass this shape check so
+a later provider-format change cannot make historical material unreadable.
 
 Validation may throw `InvalidCredentialInput` with one of three provider-neutral
 reasons: `invalid_configuration`, `credential_kind_mismatch` or
@@ -1100,8 +961,10 @@ at its secret-custody boundary, so provider exception arguments never cross it.
 
 A provider's API host must either be fixed in provider code (with HTTP
 redirects disabled on credential-bearing requests, as in the bundled GitHub
-provider) or come solely from credential configuration field(s) explicitly
-declared with `host_determining: true` on `CredentialFieldMetadata`. A provider
+provider) or come solely from credential configuration field(s) marked
+host-determining on `CredentialFieldMetadata` (`'url'` fields default to
+host-determining unless explicitly declared `host_determining: false`; `'text'`
+and `'email'` fields opt in with `host_determining: true`). A provider
 must never derive its API host from a repository locator or Blueprint payload.
 
 Core enforces this boundary uniformly at `SecretsFile::save_credential()` using
@@ -1165,8 +1028,14 @@ malformed Standard Webhooks authentication headers within those size budgets
 route to the same 401 authentication failure response. Stored signing secrets
 for `standard-webhooks` use strict canonical base64 key bytes of at least 24
 decoded bytes, with an optional leading `whsec_` prefix stripped before base64
-decoding; malformed or non-canonical secrets fail closed as `secret_invalid`
-without falling back to plaintext. Core computes base64-encoded HMAC-SHA256 over
+decoding; `SecretsFile::save_webhook()` rejects malformed or non-canonical
+encodings before writing, and Core-generated secrets for `standard-webhooks`
+providers emit canonical `whsec_` + standard base64 (`+`/`/` with `=` padding).
+During inbound verification, Core isolates any unparseable sibling profile so
+valid sibling profiles still verify without plaintext fallback, failing closed
+with `secret_invalid` only when zero stored profiles decode cleanly (and
+`signature_mismatch` when decoded profiles do not match). Core computes
+base64-encoded HMAC-SHA256 over
 `"{webhook-id}.{webhook-timestamp}.{raw_body}"` against each stored secret,
 compares `v1` candidates in constant time (stopping further candidate checks for
 a secret once that secret matches), and preserves repository-before-owner secret
@@ -1207,28 +1076,21 @@ Webhook signing-secret scope codes are universally `owner` or `repository`.
 Providers may relabel `owner` for their interface—for example **GitHub Owner**
 or **Bitbucket Workspace**—but may not introduce additional logical scopes.
 
-Core's separately versioned prospective-release facade requires all five release
-facets—`RepositoryReleaseCandidateListing`, `RepositoryReleaseInspector`,
-`RepositoryReleaseAcquirer`, `RepositoryReleaseMetadata` and
-`RepositoryReleaseNativeTargets`—before repository resolution, then maps bounded
-typed candidate values to the add-on response. Its `supported_provider_codes()`
-projection checks registered providers against that same complete capability set;
-it is not restricted to GitHub. The projection does not resolve a repository,
-read credentials or make a remote request. Registering a provider, or implementing
-listing alone, does not imply complete published-release support. Core rejects
-listing with `unsupported_provider` when any required facet is absent; later
-prospective operations also enforce the complete capability boundary before
-repository resolution.
+Core's prospective-release facade requires `RepositoryReleaseSupport` before
+repository resolution, then maps bounded typed candidate values to the response.
+Its `supported_provider_codes()` and `one_shot_provider_codes()` projections
+check registered providers against `RepositoryReleaseSupport`; they are not
+restricted to GitHub. The projection does not resolve a repository, read
+credentials or make a remote request. Core rejects prospective requests with
+`unsupported_provider` when `RepositoryReleaseSupport` is absent.
 
-For an already managed branch package, Core composes
-`RepositoryReleaseCandidateListing`, `RepositoryReleaseInspector` and
-`RepositoryReleaseMetadata` for the protected preflight that precedes a source
-transition. The provider owns candidate ordering, remote calls, credentials and
-archive inspection. Core inspects at most two of the eight listed candidates,
-falls through only for package incompatibility, and checks exact release
-identity, tag, version, channel and installed package identity, computes the
-version relationship, then performs its own source-revision CAS. A missing or
-partial facet set is unavailable and cannot change package state.
+For an already managed branch package, Core resolves `RepositoryReleaseSupport`
+for the protected preflight that precedes a source transition. The provider owns
+candidate ordering, remote calls, credentials and archive inspection. Core
+inspects at most two of the eight listed candidates, falls through only for
+package incompatibility, checks exact release identity, tag, version, channel
+and installed package identity, computes the version relationship, and performs
+its own source-revision CAS.
 
 The physically separate conformance plugin in
 `tests/fixtures/ran-booster-fixture-provider/` registers a novel provider ID,
@@ -1297,18 +1159,14 @@ The constructor throws `InvalidArgumentException` for an unknown reason or a
 value outside its range. That is a programming error in the provider, so
 construct failures from constants and parsed integers, never from remote text.
 
-Provider API 15 is unchanged. The class exists only in hosts that implement
-this contract, so a provider feature-detects it and otherwise throws the plain
-exceptions with HTTP-like codes:
+`ProviderFailure`, `ProviderRequestFailed`, and `RepositoryReleaseRejected` are
+part of Provider API 16. Construct failures from closed reason constants and
+typed integers:
 
 ```php
-if ( class_exists( \RAN\RepositoryProvider\ProviderFailure::class )
-    && class_exists( \RAN\RepositoryProvider\ProviderRequestFailed::class ) ) {
-	throw new \RAN\RepositoryProvider\ProviderRequestFailed(
-		new \RAN\RepositoryProvider\ProviderFailure( reason: 'repository_not_found_or_no_access', http_status: 404 )
-	);
-}
-throw new \RuntimeException( 'Repository not found.', 404 );
+throw new \RAN\RepositoryProvider\ProviderRequestFailed(
+	new \RAN\RepositoryProvider\ProviderFailure( reason: 'repository_not_found_or_no_access', http_status: 404 )
+);
 ```
 
 ### Optional source code
@@ -1330,14 +1188,11 @@ as `token_expired`. Supply documented codes only, never messages, headers,
 bodies, request IDs, credentials or other identifiers. Do not infer a code
 from a status or exception.
 
-The property is newer than API 15. Before passing the new named argument, check
-`property_exists( \RAN\RepositoryProvider\ProviderFailure::class, 'source_code' )`
-in addition to the existing class checks; older API 15 hosts do not accept it.
-Activity can retain the screened reference for failed credential validation and
-matching pre-mutation branch provider failures; allowlisted support-report log
-entries project only the closed public `source_code` vocabulary (omitting
-unlisted values even when they pass screening), while non-log report sections
-exclude `source_code`.
+Activity can retain the screened `source_code` reference for failed credential
+validation and matching pre-mutation branch provider failures; allowlisted
+support-report log entries project only the closed public `source_code`
+vocabulary (omitting unlisted values even when they pass screening), while
+non-log report sections exclude `source_code`.
 
 When no `ProviderFailure` is present, some Core consumers derive a reason from
 the integer code (see [Legacy codes](#legacy-codes)). This loses distinctions that share a
@@ -1407,21 +1262,20 @@ headers, `WP_Error` messages or exception messages anywhere.
 ### Where each signal goes
 
 Attach the `ProviderFailure` to the carrier the operation already uses.
-`ProviderRequestFailed` requires a failure and takes any reason outside the release group; it throws `InvalidArgumentException` for a release reason. The other
-carriers accept one group of reasons and treat a reason from any other group as
-absent: the release read carrier accepts every group except release, the
-release rejection carriers accept the release group, and the saved-credential
-check accepts the credential, rate, transport and http groups.
+`ProviderRequestFailed` requires a request-group `ProviderFailure` and throws
+`InvalidArgumentException` for a release reason. `RepositoryReleaseRejected`
+requires a non-empty list of release-group `ProviderFailure` values and throws
+`InvalidArgumentException` for empty, non-list, or request-group values.
+`CredentialValidationResult` accepts only the credential, rate, transport, and
+http groups.
 
-| Operation                                                                                 | Carrier                                             | Attach as                                                                                                                                                                                               |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolve_repository()`, repository browsing, `prepare_archive()`, `verify_current_head()` | `ProviderRequestFailed`, a final `RuntimeException` | `new ProviderRequestFailed( $failure )`; `getCode()` returns the failure's `http_status`, else the reason's default code                                                                                |
-| Release listing, inspection                                                               | `RepositoryReleaseReadUnavailable`                  | `new RepositoryReleaseReadUnavailable( failure: $failure )`; the constructor keeps the `RuntimeException` message, code and previous arguments and adds `failure` last, so existing calls are unchanged |
-| Release inspection rejection                                                              | `RepositoryReleaseInspectionRejected`               | Optional last argument of `no_releases()`, `invalid_release()` and `incompatible()`                                                                                                                     |
-| Release acquisition rejection                                                             | `RepositoryReleaseAcquisitionRejected`              | Optional last argument of `invalid_release()`, `cleanup_failed()`, `changed()` (reason `release_changed`) and `incompatible()`                                                                          |
-| Saved credential check                                                                    | `CredentialValidationResult`                        | Optional argument of `invalid()`, `unavailable()`, `rate_limited()` and `invalid_response()`. `valid()` accepts none                                                                                    |
-| Submitted credential shape                                                                | `InvalidCredentialInput`                            | Unchanged: closed `reason` and a fixed message                                                                                                                                                          |
-| Diagnostics                                                                               | `ProviderDiagnosticResult`                          | Unchanged: stable `code`, safe `message` and `remediation`, optional `Throwable`                                                                                                                        |
+| Operation                                                                                                              | Carrier                                             | Attach as                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolve_repository()`, repository browsing, `prepare_archive()`, `verify_current_head()`, release read/list/inspect   | `ProviderRequestFailed`, a final `RuntimeException` | `new ProviderRequestFailed( $failure, $previous )`; `getCode()` returns the failure's `http_status`, else the reason's default code                         |
+| Release inspection and acquisition domain rejections                                                                   | `RepositoryReleaseRejected`, a final `RuntimeException` | `RepositoryReleaseRejected::for_reason( $reason )` or `RepositoryReleaseRejected::from_failures( $failures )` (non-empty ordered list of release failures) |
+| Saved credential check                                                                                                 | `CredentialValidationResult`                        | Optional argument of `invalid()`, `unavailable()`, `rate_limited()` and `invalid_response()`. `valid()` accepts none                                        |
+| Submitted credential shape                                                                                             | `InvalidCredentialInput`                            | Closed `reason` and a fixed message                                                                                                                         |
+| Diagnostics                                                                                                            | `ProviderDiagnosticResult`                          | Stable `code`, safe `message` and `remediation`, optional `Throwable`                                                                                       |
 
 On the credential check, pair the factory with its reason (`invalid()` with a
 credential or permission reason, `rate_limited()` with a rate reason,
@@ -1455,41 +1309,33 @@ input.
 | Upstream error                       | `http_5xx`                                                                                                                             | `http_status`                              | Request or release carrier     |
 | Bad or oversized reply               | `response_invalid` or `response_too_large`                                                                                             | None                                       | Request carrier                |
 | Release listing empty                | Return an empty candidate list                                                                                                         | None                                       | None                           |
-| Release inspection rejected          | `no_releases`, `invalid_release` or `incompatible` through the rejection factories, with a refining failure reason                     | None                                       | Inspection carrier             |
-| Release changed during acquisition   | `release_changed`                                                                                                                      | None                                       | Acquisition carrier            |
-| Acquisition cleanup failed           | `cleanup_failed()`                                                                                                                     | None                                       | Acquisition carrier            |
+| Release inspection rejected          | One or more closed `ProviderFailure::RELEASE_REASONS` values via `RepositoryReleaseRejected::for_reason()` or `::from_failures()`      | None                                       | `RepositoryReleaseRejected`    |
+| Release changed during acquisition   | `release_changed` via `RepositoryReleaseRejected::for_reason( 'release_changed' )`                                                     | None                                       | `RepositoryReleaseRejected`    |
+| Acquisition cleanup failed           | `cleanup_failed` via `RepositoryReleaseRejected::for_reason( 'cleanup_failed' )`                                                       | None                                       | `RepositoryReleaseRejected`    |
 | Filesystem or ZIP unsupported        | `site_filesystem_unsupported`, `site_zip_unavailable`                                                                                  | None                                       | Request or release carrier     |
 | Saved credential check               | `CredentialValidationResult::invalid()`, `unavailable()`, `rate_limited()` or `invalid_response()` with a failure                      | Per reason                                 | Validation result              |
 | Submitted credential has a bad shape | `InvalidCredentialInput`: `invalid_configuration`, `credential_kind_mismatch` or `invalid_secret_shape`                                | None                                       | Exception                      |
 
 ### Release rejection
 
-`RepositoryReleaseInspectionRejected` keeps its three coarse reasons, which
-drive Core's walk: only `incompatible` lets Core inspect the next candidate, at
-most two in all. Core also moves to the next candidate, within the same limit,
-when its own layout check finds a package folder or main file that does not
-match the installed package. The optional failure refines what Core shows for an
-`incompatible` rejection: a failure reason of `package_asset_missing`,
-`package_asset_ambiguous` or `release_incompatible` selects that wording. If the
-carried reason is not one of those three, Core uses the legacy `detail` when it
-names one of them. Otherwise Core derives the wording from the candidate's
-`expected_asset_names` count, so a provider that returns candidates lists them
-completely. `incompatible( ?string $detail, ?ProviderFailure $failure )` keeps
-its existing lower-case `detail`; only a recognized carried reason takes
-precedence over it.
+`RepositoryReleaseRejected` carries a non-empty, immutable, check-ordered list
+of release-group `ProviderFailure` values (`ProviderFailure::RELEASE_REASONS`,
+33 closed reasons alongside 27 request reasons for 60 total). Core exposes
+`failures()`, `primary_failure()`, `primary_reason()`, and `reasons()`, and
+`ProviderFailure::carried()` returns `primary_failure()`.
 
-The exact legacy refinement `incompatible('digest_missing')` additionally
-selects fixed missing-digest copy after inspection. Managed exact inspection
-returns a non-ready preflight with that reason; prospective exact inspection
-keeps `release_invalid` and adds only `rejection_reason: digest_missing` to its
-result data. Unknown or malformed refinements remain generic. Existing carried
-reason precedence and the two-candidate incompatibility fallback are unchanged;
-an older success does not acquire a retained history of newer rejections.
-The 33 `ProviderFailure` reasons and Provider API 15 remain unchanged.
+When a release inspection fails for terminal reasons (`no_releases`,
+`release_invalid`, `release_changed`, `cleanup_failed`), Core stops immediately.
+For package-incompatibility rejections (`package_asset_missing`,
+`package_asset_ambiguous`, `digest_missing`, header/version/compatibility
+mismatches, etc.), Core inspects at most two candidates in provider order and
+preserves the full ordered list of failed reasons from the newest candidate so
+release readiness panels can report every failed gate from a single check.
 
-`RepositoryReleaseAcquisitionRejected::changed()` reports that the release no
-longer matches the one that was inspected. The receiving workflow maps that rejection to its own closed result; it does
-not establish that every release surface displays the carried reason.
+`RepositoryReleaseRejected::for_reason( 'release_changed' )` reports that the
+release no longer matches the one that was inspected.
+`RepositoryReleaseRejected::for_reason( 'cleanup_failed' )` reports that
+provider-owned temporary bytes could not be discarded before custody handoff.
 
 ### Where Core uses a reason
 
@@ -1622,7 +1468,7 @@ For the current bundled versions and their qualified behavior, see the
   `InvalidCredentialInput` message, which Core screens as described in
   [Failure text screening](#failure-text-screening).
 - Mark every method that receives a secret with `#[\SensitiveParameter]`, as
-  `SubmittedCredentialValidator::validate_submitted_credential()` does, so a
+  `ProviderCredentialPolicy::validate_submitted_credential()` does, so a
   stack trace cannot print it.
 - Never log. Core supplies no logger, and a provider-side `error_log()` sits
   outside every guarantee below.

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Application service coordinating Transporter blueprint export, review, and apply workflows.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -25,7 +30,7 @@ use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageSource;
 use RAN\Plugin;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\UnsupportedRuntimeException;
@@ -75,7 +80,7 @@ final readonly class PortabilityApplicationService {
 		} catch ( Throwable ) {
 			$browser = null;
 		}
-		if ( ! $browser instanceof CredentialedPublicRepositoryBrowser || ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+		if ( ! $browser instanceof RepositoryBrowser || true !== $browser->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
 			return $this->result( 'provider_unavailable', __( 'Public repository lookup is unavailable for this Git provider on this site.', 'ran-booster' ) );
 		}
 		$changed = $this->result( 'changed', __( 'Public repository lookup changed on this site. Review the Blueprint again.', 'ran-booster' ) );

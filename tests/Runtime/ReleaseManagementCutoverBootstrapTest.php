@@ -50,7 +50,7 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 		self::assertStringContainsString( "? 'manual'", $bootstrap );
 		self::assertStringContainsString( "? 'forced-off' : 'disabled'", $bootstrap );
 		self::assertStringContainsString( 'PackageArtifactLimit::resolve()', $bootstrap );
-		self::assertStringNotContainsString( "requireCapability( 'gh', RepositoryReleaseNativeTargets::class )", $bootstrap );
+		self::assertStringNotContainsString( "requireCapability( 'gh', RepositoryReleaseSupport::class )", $bootstrap );
 		self::assertStringNotContainsString( 'new RepositoryReference(', $bootstrap );
 		self::assertStringNotContainsString( 'new GitHubReleaseNativeTarget(', $bootstrap );
 	}
@@ -130,10 +130,10 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 		}
 
 		self::assertMatchesRegularExpression(
-			"/define\\(\\s*'RAN_BOOSTER_ADDON_API_VERSION'\\s*,\\s*17\\s*\\)/",
+			"/define\\(\\s*'RAN_BOOSTER_ADDON_API_VERSION'\\s*,\\s*18\\s*\\)/",
 			$bootstrap
 		);
-		self::assertStringContainsString( 'RAN Booster Add-on API 17 conflicts with an existing API version marker.', $bootstrap );
+		self::assertStringContainsString( 'RAN Booster Add-on API 18 conflicts with an existing API version marker.', $bootstrap );
 		self::assertStringNotContainsString( "RAN_BOOSTER_ADDON_API_VERSION', 15", $bootstrap );
 		self::assertStringContainsString( '$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );', $bootstrap );
 		self::assertStringContainsString( '$add_on_registry->dispatch_registration();', $bootstrap );

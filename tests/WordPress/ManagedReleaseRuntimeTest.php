@@ -43,18 +43,17 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\Database;
@@ -2943,7 +2942,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 					'channel'    => $channel,
 				);
 				if ( '101' === $release_id ) {
-					throw RepositoryReleaseInspectionRejected::incompatible();
+					throw RepositoryReleaseRejected::for_reason( 'release_incompatible' );
 				}
 
 				return new RepositoryReleaseInspection(
@@ -3148,7 +3147,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( &$references ): RepositoryReleaseCandidateList {
 				$references[] = $repository->credential_id;
 				if ( 'package-profile' === $repository->credential_id ) {
-					throw new RepositoryReleaseReadUnavailable( 'Fixture access failure.' );
+					throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
 				}
 				return new RepositoryReleaseCandidateList( array() );
 			},
@@ -3156,7 +3155,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( &$references ): RepositoryReleaseInspection {
 				$references[] = $repository->credential_id;
 				if ( 'package-profile' === $repository->credential_id ) {
-					throw new RepositoryReleaseReadUnavailable( 'Fixture access failure.' );
+					throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
 				}
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
 			}
@@ -3227,7 +3226,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				$references[] = $repository;
 				if ( in_array( $repository->credential_id, array( 'package-profile', 'private-profile' ), true ) ) {
 					if ( 'typed' === $failure_mode->value ) {
-						throw new RepositoryReleaseReadUnavailable( 'Fixture access failure.' );
+						throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
 					}
 					if ( 'domain' === $failure_mode->value ) {
 						throw new \RuntimeException( 'Fixture domain failure.' );
@@ -3239,12 +3238,12 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( &$references, &$failure_mode ): RepositoryReleaseInspection {
 				$references[] = $repository;
-				if ( in_array( $failure_mode->value, array( 'digest_missing', 'future_reason' ), true ) ) {
-					throw RepositoryReleaseInspectionRejected::incompatible( $failure_mode->value );
+				if ( in_array( $failure_mode->value, array( 'digest_missing', 'release_incompatible' ), true ) ) {
+					throw RepositoryReleaseRejected::for_reason( $failure_mode->value );
 				}
 				if ( in_array( $repository->credential_id, array( 'package-profile', 'private-profile' ), true ) ) {
 					if ( 'typed' === $failure_mode->value ) {
-						throw new RepositoryReleaseReadUnavailable( 'Fixture access failure.' );
+						throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
 					}
 					if ( 'domain' === $failure_mode->value ) {
 						throw new \RuntimeException( 'Fixture domain failure.' );
@@ -3277,7 +3276,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( array( 'public-profile', 'public-profile', 'package-profile', 'public-profile', 'package-profile', 'public-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 		self::assertSame( array( false, false, false, false, false, false ), array_map( static fn ( RepositoryReference $reference ): bool => $reference->private, $references ) );
 
-		foreach ( array( 'digest_missing', 'future_reason' ) as $mode ) {
+		foreach ( array( 'digest_missing', 'release_incompatible' ) as $mode ) {
 			$failure_mode->value = $mode;
 			$inspection          = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce );
 			if ( 'digest_missing' === $mode ) {
@@ -3303,12 +3302,13 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$lines = $this->captured_log_lines();
 		self::assertNotSame( array(), $lines );
 		foreach ( $lines as $line ) {
-			self::assertStringStartsWith( '[ran-booster] release read failed {"operation":"', $line );
+			self::assertStringStartsWith( '[ran-booster] release read failed ', $line );
+			self::assertStringContainsString( '"operation":"', $line );
 			self::assertStringContainsString( '"provider":"gh"', $line );
-			self::assertStringContainsString( 'RepositoryReleaseReadUnavailable', $line );
+			self::assertStringContainsString( 'ProviderRequestFailed', $line );
 			self::assertStringNotContainsString( 'Fixture access failure', $line );
 		}
-		self::assertSame( array( 'list_release_candidates', 'inspect_release' ), array_slice( array_map( static fn ( string $line ): string => (string) preg_replace( '/\A.*\{"operation":"([a-z_]+)".*\z/', '$1', $line ), $lines ), -2 ) );
+		self::assertSame( array( 'list_release_candidates', 'inspect_release' ), array_slice( array_map( static fn ( string $line ): string => (string) preg_replace( '/\A.*"operation":"([a-z_]+)".*\z/', '$1', $line ), $lines ), -2 ) );
 
 		$failure_mode->value = 'none';
 		$current             = 'explicit';
@@ -3410,10 +3410,10 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 					return new RepositoryReleaseCandidateList( array() );
 				}
 				if ( 'status_only' === $reason->value ) {
-					throw new RepositoryReleaseReadUnavailable( 'Fixture status failure.', 429 );
+					throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429 ) );
 				}
 
-				throw new RepositoryReleaseReadUnavailable( 'Fixture access failure.', 0, null, new ProviderFailure( $reason->value, 'http_5xx' === $reason->value ? 502 : 429 ) );
+				throw new ProviderRequestFailed( new ProviderFailure( $reason->value, 'http_5xx' === $reason->value ? 502 : 429 ) );
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $reason ): RepositoryReleaseInspection {
 				++$reason->inspections;
@@ -3421,7 +3421,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				if ( 'none' === $failure && 'plugin' === $type ) {
 					return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
 				}
-				throw new RepositoryReleaseReadUnavailable( 'Fixture inspection failure.', 0, null, new ProviderFailure( $failure, 'http_5xx' === $failure ? 502 : 429 ) );
+				throw new ProviderRequestFailed( new ProviderFailure( $failure, 'http_5xx' === $failure ? 502 : 429 ) );
 			}
 		);
 		$facade = $this->facade(
@@ -3529,7 +3529,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( $calls ): RepositoryReleaseCandidateList {
 				$calls->credentials[] = $repository->credential_id;
 
-				throw new RepositoryReleaseReadUnavailable( 'Fixture rate limit.', 0, null, new ProviderFailure( 'rate_limited', 429, 3540 ) );
+				throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) );
 			}
 		);
 		$facade = $this->facade(
@@ -3588,7 +3588,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				unset( $type, $channel );
 				$references[] = $repository;
 				if ( 'package-profile' === $repository->credential_id ) {
-					throw new RepositoryReleaseReadUnavailable( 'The package credential cannot read this repository.' );
+					throw new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
 				}
 
 				return new RepositoryReleaseCandidateList( array() );
@@ -3691,7 +3691,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				++$inspection_calls;
 				unset( $type, $repository, $channel );
 				if ( 'incompatible_budget' === $mode->value || ( 'fallback' === $mode->value && '101' === $release_id ) ) {
-					throw RepositoryReleaseInspectionRejected::incompatible();
+					throw RepositoryReleaseRejected::for_reason( 'fallback' === $mode->value ? 'package_asset_missing' : 'release_incompatible' );
 				}
 
 				return new RepositoryReleaseInspection(
@@ -3811,7 +3811,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				$inspected[] = $release_id;
 				$shape       = $plan->value[ $release_id ] ?? 'ok';
 				if ( 'incompatible' === $shape ) {
-					throw RepositoryReleaseInspectionRejected::incompatible();
+					throw RepositoryReleaseRejected::for_reason( 'release_incompatible' );
 				}
 
 				return new RepositoryReleaseInspection(
@@ -3978,22 +3978,23 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			},
 			inspect: static function () use ( &$inspections, &$mode ): RepositoryReleaseInspection {
 				++$inspections;
-				throw RepositoryReleaseInspectionRejected::incompatible(
+				throw RepositoryReleaseRejected::for_reason(
 					array(
+						'no_zip'              => 'package_asset_missing',
+						'two_zips'            => 'package_asset_ambiguous',
+						'newest_none'         => 'package_asset_missing',
+						'plus_tag'            => 'package_asset_missing',
 						'detail_known'        => 'package_header_missing',
 						'detail_explained'    => 'package_asset_ambiguous',
 						'digest_missing'      => 'digest_missing',
-						'digest_failure_wins' => 'digest_missing',
-						'detail_other'        => 'a_future_reason',
-						'detail_bad'          => 'Not-A-Reason',
-						'failure_wins'        => 'package_asset_ambiguous',
-					)[ $mode->value ] ?? null,
-					match ( $mode->value ) {
-						'failure_missing', 'failure_wins' => new ProviderFailure( 'package_asset_missing' ),
-						'failure_generic', 'digest_failure_wins' => new ProviderFailure( 'release_incompatible' ),
-						'failure_other' => new ProviderFailure( 'release_invalid' ),
-						default => null,
-					}
+						'digest_failure_wins' => 'release_incompatible',
+						'detail_other'        => 'release_incompatible',
+						'detail_bad'          => 'package_asset_ambiguous',
+						'failure_missing'     => 'package_asset_missing',
+						'failure_generic'     => 'release_incompatible',
+						'failure_wins'        => 'package_asset_missing',
+						'failure_other'       => 'package_asset_ambiguous',
+					)[ $mode->value ] ?? 'release_incompatible'
 				);
 			}
 		);
@@ -4067,48 +4068,11 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$themes    = $this->createStub( ThemeRepository::class );
-		$provider  = new class() implements RepositoryProvider, RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseNativeTargets {
+		$provider  = new class() implements RepositoryProvider {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
-			public int $list_calls = 0;
-
 			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'partial' ), 'Partial release fixture', 'https://partial.example/', 'Owner' );
-			}
-
-			public function expected_update_uri( RepositoryReference $repository ): string {
-				return 'https://partial.example/' . $repository->locator;
-			}
-
-			public function release_details_url( RepositoryReference $repository, string $tag ): string {
-				return $this->expected_update_uri( $repository ) . '/releases/' . rawurlencode( $tag );
-			}
-
-			public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-				unset( $package_type, $repository, $channel );
-				++$this->list_calls;
-
-				return new RepositoryReleaseCandidateList( array() );
-			}
-
-			public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-				unset( $package_type, $installed_identifier );
-
-				return false;
-			}
-
-			public function create_native_target(
-				string $package_type,
-				RepositoryReference $repository,
-				string $metadata_file,
-				string $package_root,
-				string $installed_identifier,
-				string $channel,
-				string $deployment_policy
-			): RepositoryReleaseNativeTarget {
-				unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-
-				throw new \RuntimeException( 'Native target construction must remain inert during branch preflight.' );
+				return new ProviderMetadata( ProviderCode::parse( 'partial' ), 'Non-release fixture', 'https://partial.example/', 'Owner' );
 			}
 		};
 		$store     = new RuntimeReleaseStore();
@@ -4134,12 +4098,11 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
-		$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
-		self::assertNotNull( $result );
-
-		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $result->code() );
-		self::assertSame( 'provider_unavailable', $result->reason_code() );
-		self::assertSame( 0, $provider->list_calls );
+		self::assertSame(
+			ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
+			$facade->status( 'plugin', 'example/example.php' )->eligibility()->code()
+		);
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( 0, $lock->acquires );
 	}
@@ -4309,7 +4272,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(
 				inspect: static function (): RepositoryReleaseInspection {
-					throw RepositoryReleaseInspectionRejected::invalid_release();
+					throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 				}
 			),
 			static fn (): bool => true,
@@ -5654,7 +5617,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				"plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ),
 			)
 		);
-		$provider  = new class() extends \stdClass implements RepositoryProvider, RepositoryReleaseMetadata, RepositoryReleaseNativeTargets {
+		$provider  = new class() extends \stdClass implements RepositoryProvider, RepositoryReleaseSupport {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			public function get_metadata(): ProviderMetadata {
@@ -5667,6 +5630,26 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 			public function release_details_url( RepositoryReference $repository, string $tag ): string {
 				return '' === $tag ? '' : $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
+			}
+
+			public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
+				unset( $package_type, $repository, $channel );
+				return new RepositoryReleaseCandidateList( array() );
+			}
+
+			public function inspect_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
+				unset( $package_type, $repository, $provider_release_id, $tag, $channel );
+				throw RepositoryReleaseRejected::for_reason( 'no_releases' );
+			}
+
+			public function acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
+				unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
+			}
+
+			public function acquire_release_one_shot( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition {
+				unset( $package_type, $repository, $provider_release_id, $tag, $channel );
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 
 			public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
@@ -6086,22 +6069,14 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	}
 
 	private function metadata_only_registry( string $code = 'gh', string $base_url = 'https://github.com/' ): ProviderRegistry {
-		$provider = new class( $code, $base_url ) implements RepositoryProvider, RepositoryReleaseMetadata {
+		$provider = new class( $code, $base_url ) implements RepositoryProvider {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			public function __construct( private string $code, private string $base_url ) {
 			}
 
 			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( $this->code ), 'Metadata-only fixture', $this->base_url, 'Owner' );
-			}
-
-			public function expected_update_uri( RepositoryReference $repository ): string {
-				return $this->base_url . $repository->locator;
-			}
-
-			public function release_details_url( RepositoryReference $repository, string $tag ): string {
-				return '' === $tag ? '' : $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
+				return new ProviderMetadata( ProviderCode::parse( $this->code ), 'Non-release fixture', $this->base_url, 'Owner' );
 			}
 		};
 		$registry = new ProviderRegistry( array( $provider ) );
@@ -6393,7 +6368,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertCount( 20, $details );
 
 		foreach ( $details as $detail ) {
-			$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( $detail );
+			$rejection->throwable = RepositoryReleaseRejected::for_reason( $detail );
 			$preflight            = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce );
 
 			self::assertNotNull( $preflight, $detail );
@@ -6401,15 +6376,30 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			self::assertSame( $detail, $preflight->reason_code(), $detail );
 		}
 
-		// Unknown rejection details are still stripped to null.
-		$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( 'unknown_future_detail' );
+		// Generic release_incompatible without a gate-specific code still fails closed to null.
+		$rejection->throwable = RepositoryReleaseRejected::for_reason( 'release_incompatible' );
 		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce ) );
 
-		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
+		// PHP-only and WordPress-only incompatibility stay distinct through both inspect_candidate() and ManagedReleaseBrowserOperations::inspect().
 		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
 			new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $facade ),
 			$facade
 		);
+		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $compat_reason ) {
+			$rejection->throwable = RepositoryReleaseRejected::for_reason( $compat_reason );
+
+			$preflight = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce );
+			self::assertNotNull( $preflight, $compat_reason );
+			self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code(), $compat_reason );
+			self::assertSame( $compat_reason, $preflight->reason_code(), $compat_reason );
+
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertFalse( $inspected['successful'], $compat_reason );
+			self::assertSame( 'unable_to_check', $inspected['code'], $compat_reason );
+			self::assertSame( array( 'rejection_reason' => $compat_reason ), $inspected['data'], $compat_reason );
+		}
+
+		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
 		$list_nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
 		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
 			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( $reason ) );
@@ -6727,6 +6717,193 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			)
 		);
 		self::assertSame( array(), $connection->inserted );
+	}
+
+	public function test_activity_check_completed_persists_multi_rejections_and_replays_readiness_without_provider_calls(): void {
+		[$registrar, , $connection, $package] = $this->recording_world();
+		$check_id                             = str_repeat( 'c', 32 );
+		$start_event                          = array(
+			'check_id'            => $check_id,
+			'network_id'          => 1,
+			'blog_id'             => 1,
+			'target_type'         => 'plugin',
+			'installed_identity'  => self::NATIVE_PLUGIN,
+			'provider_code'       => 'github',
+			'repository_identity' => '123456789',
+			'channel'             => 'stable',
+			'binding_hash'        => str_repeat( 'b', 64 ),
+		);
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array(
+				'header_update_uri_mismatch',
+				'header_version_mismatch',
+				'header_requires_php_unmet',
+				'header_requires_wp_unmet',
+				'header_update_uri_mismatch',
+				'unclosed_ignored_code',
+				42,
+			)
+		);
+
+		$expected_reasons = array(
+			'package_update_uri_invalid',
+			'release_version_mismatch',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
+		);
+
+		$last_check = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $last_check );
+		self::assertSame( 'rejected', $last_check['status'] );
+		self::assertSame( 'candidate_rejected', $last_check['reason'] );
+		self::assertSame( $expected_reasons, $last_check['rejections'] ?? null );
+
+		// Fresh package-page readiness projection reads every stored rejection with zero provider calls.
+		$status    = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
+			'plugin',
+			self::NATIVE_PLUGIN,
+			'release_asset',
+			1,
+			'123456789',
+			'manual',
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/example/example',
+				'example'
+			),
+			null,
+			'example',
+			'1.0.0',
+			'',
+			false,
+			'',
+			'',
+			'',
+			'stable'
+		);
+		$readiness = \RAN\Admin\PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$last_check,
+			DeploymentPolicy::MANUAL
+		);
+		self::assertFalse( $readiness['is_ready'] );
+		self::assertSame( '4 of 8 ready', $readiness['badge_label'] );
+		self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+		self::assertFalse( $readiness['gates'][4]['passed'] );
+		self::assertSame( 'is-error', $readiness['gates'][5]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][6]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][7]['state'] );
+		self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $readiness['gates'][7]['message'] );
+
+		// Negative control 1: non-rejected status ignores any passed rejections list.
+		$ok_check_id             = str_repeat( 'd', 32 );
+		$start_event['check_id'] = $ok_check_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $ok_check_id,
+				'status'                    => 'succeeded',
+				'reason'                    => 'no_newer_candidate',
+				'relationship'              => 'same',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '1.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'header_update_uri_mismatch', 'digest_missing' )
+		);
+		$ok_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $ok_last );
+		self::assertSame( 'succeeded', $ok_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $ok_last );
+		$ok_row = end( $connection->rows );
+		self::assertIsArray( $ok_row );
+		$ok_facts = json_decode( (string) $ok_row['facts'], true );
+		self::assertIsArray( $ok_facts );
+		self::assertArrayNotHasKey( 'rejections', $ok_facts );
+
+		// Negative control 2: malformed / unclosed rejections are never stored.
+		$bad_check_id            = str_repeat( 'e', 32 );
+		$start_event['check_id'] = $bad_check_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $bad_check_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'not_a_closed_code', '<script>alert(1)</script>', '' )
+		);
+		$bad_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $bad_last );
+		self::assertSame( 'rejected', $bad_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $bad_last );
+
+		// Negative control 3: already-mapped Core preflight codes persist and deduplicate cleanly alongside updater codes.
+		$mapped_id               = str_repeat( '0', 31 ) . '9';
+		$start_event['check_id'] = $mapped_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $mapped_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => null,
+				'installed_version'         => null,
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'package_update_uri_invalid', 'header_update_uri_mismatch', 'digest_missing' )
+		);
+		$mapped_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $mapped_last );
+		self::assertSame( array( 'package_update_uri_invalid', 'digest_missing' ), $mapped_last['rejections'] ?? null );
+
+		// Negative control 4: 1-arg and 2-arg invocations remain green.
+		$one_arg_id              = str_repeat( 'f', 32 );
+		$start_event['check_id'] = $one_arg_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $one_arg_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => null,
+				'installed_version'         => null,
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			)
+		);
+		$one_arg_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $one_arg_last );
+		self::assertSame( 'rejected', $one_arg_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $one_arg_last );
+		unset( $package );
 	}
 
 	/** @return array{0: ManagedReleaseTargetRegistrar, 1: \RAN\Activity\ActivityStore, 2: \RAN\Tests\Activity\InMemoryActivityConnection, 3: Package} */

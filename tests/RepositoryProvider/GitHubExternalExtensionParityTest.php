@@ -22,19 +22,15 @@ use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\Secrets\SecretsFile;
 use RAN_Booster_GitHubProviderExtensionFixture\ReleaseUpdaterRegistrar;
@@ -48,7 +44,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_released_git_hub_package_composes_as_aphysically_separate_external_plugin(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
 		define( 'RAN_BOOSTER_RUNTIME_MODE', 'single_site_supported' );
 		$GLOBALS['ran_booster_external_fixture_actions'] = array();
 
@@ -89,13 +85,9 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 			foreach (
 				array(
-					CredentialedPublicRepositoryBrowser::class,
+					RepositoryBrowser::class,
 					RepositoryWebhookLifecycle::class,
-					RepositoryReleaseMetadata::class,
-					RepositoryReleaseCandidateListing::class,
-					RepositoryReleaseInspector::class,
-					RepositoryReleaseAcquirer::class,
-					RepositoryReleaseNativeTargets::class,
+					RepositoryReleaseSupport::class,
 				) as $capability
 			) {
 				self::assertSame( $provider, $registry->require_capability( 'gh', $capability ), $capability );
@@ -201,7 +193,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			)
 		);
 
-		$browser = $registry->require_capability( 'gh', CredentialedPublicRepositoryBrowser::class );
+		$browser = $registry->require_capability( 'gh', RepositoryBrowser::class );
 		$result  = $browser->browse_repositories( RepositoryBrowseRequest::public_owner( 'RocketsAreNostalgic' ) );
 
 		self::assertCount( 1, $result->repositories );
@@ -247,7 +239,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	}
 
 	private function prove_external_release_limit( object $provider, string $extension ): void {
-		self::assertInstanceOf( RepositoryReleaseCandidateListing::class, $provider );
+		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
 		$registrar = ( new \ReflectionProperty( $provider::class, 'registrar' ) )->getValue( $provider );
 		self::assertInstanceOf( ReleaseUpdaterRegistrar::class, $registrar );
 		self::assertSame(
@@ -493,6 +485,10 @@ final class Phase5CredentialStore implements ProviderCredentialStore {
 final class Phase5DeliveryEvidenceReader implements AuthenticatedWebhookDeliveryEvidenceReader {
 	public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 		return null;
+	}
+
+	public function has_webhook_profile(): bool {
+		return false;
 	}
 }
 

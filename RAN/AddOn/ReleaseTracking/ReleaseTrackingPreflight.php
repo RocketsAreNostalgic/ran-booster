@@ -27,6 +27,16 @@ final readonly class ReleaseTrackingPreflight {
 	public const RELEASE_HEADER_INVALID     = 'release_header_invalid';
 	public const RELEASE_ARCHIVE_UNREADABLE = 'release_archive_unreadable';
 
+	public const int MAX_REJECTION_REASONS = 16;
+
+	private string $reason_code;
+
+	/** @var list<string> */
+	private array $rejection_reasons;
+
+	/**
+	 * @param list<string> $rejection_reasons Ordered closed rejection reason codes from one check.
+	 */
 	public function __construct(
 		private string $code,
 		private string $package_root,
@@ -35,12 +45,32 @@ final readonly class ReleaseTrackingPreflight {
 		private string $release_tag = '',
 		private string $package_header_version = '',
 		private string $version_relationship = '',
-		private string $reason_code = '',
+		string $reason_code = '',
 		private string $detail = '',
 		private string $release_identity = '',
 		public string $artifact_identity = '',
-		public string $artifact_sha256 = ''
+		public string $artifact_sha256 = '',
+		array $rejection_reasons = array()
 	) {
+		$allowed_reasons    = self::reason_codes();
+		$normalized_reasons = array();
+		if ( '' !== $reason_code ) {
+			if ( ! in_array( $reason_code, $allowed_reasons, true ) ) {
+				throw new InvalidArgumentException( 'Release tracking preflight is invalid.' );
+			}
+			$normalized_reasons[] = $reason_code;
+		}
+		foreach ( $rejection_reasons as $candidate_reason ) {
+			if ( ! is_string( $candidate_reason ) || ! in_array( $candidate_reason, $allowed_reasons, true ) ) {
+				throw new InvalidArgumentException( 'Release tracking preflight is invalid.' );
+			}
+			if ( ! in_array( $candidate_reason, $normalized_reasons, true ) && count( $normalized_reasons ) < self::MAX_REJECTION_REASONS ) {
+				$normalized_reasons[] = $candidate_reason;
+			}
+		}
+		$this->rejection_reasons = $normalized_reasons;
+		$this->reason_code       = '' !== $reason_code ? $reason_code : ( $normalized_reasons[0] ?? '' );
+
 		if ( ! in_array(
 			$this->code,
 			array(
@@ -68,8 +98,6 @@ final readonly class ReleaseTrackingPreflight {
 
 			|| ! in_array( $this->version_relationship, array( '', 'newer', 'same', 'older', 'invalid' ), true )
 
-			|| ( '' !== $this->reason_code && ! in_array( $this->reason_code, self::reason_codes(), true ) )
-
 			|| ( self::READY === $this->code && '' !== $this->detail
 				? 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $this->detail )
 				: self::detail( $this->detail ) !== $this->detail )
@@ -91,6 +119,15 @@ final readonly class ReleaseTrackingPreflight {
 
 	public function reason_code(): string {
 		return $this->reason_code;
+	}
+
+	/**
+	 * Ordered closed rejection reason codes collected from one release check.
+	 *
+	 * @return list<string>
+	 */
+	public function rejection_reasons(): array {
+		return $this->rejection_reasons;
 	}
 
 	public function ready(): bool {
@@ -154,6 +191,32 @@ final readonly class ReleaseTrackingPreflight {
 		return 1 === preg_match( '/\A[A-Za-z0-9 ._~:,\/-]{1,120}\z/D', $value ) ? $value : '';
 	}
 
+	/**
+	 * Filter, deduplicate, and bound closed rejection reason codes while preserving order.
+	 *
+	 * @param array<array-key, mixed> $reasons
+	 * @param list<string>|null       $allowed Optional narrower allowlist (defaults to self::reason_codes()).
+	 * @return list<string>
+	 */
+	public static function filter_rejection_reasons( array $reasons, string $primary = '', ?array $allowed = null ): array {
+		$allowed_reasons = $allowed ?? self::reason_codes();
+		$normalized      = array();
+		$seen            = array();
+		$candidates      = '' !== $primary ? array( $primary, ...$reasons ) : $reasons;
+		foreach ( $candidates as $candidate ) {
+			if ( ! is_string( $candidate ) || '' === $candidate || isset( $seen[ $candidate ] ) || ! in_array( $candidate, $allowed_reasons, true ) ) {
+				continue;
+			}
+			$seen[ $candidate ] = true;
+			$normalized[]       = $candidate;
+			if ( self::MAX_REJECTION_REASONS === count( $normalized ) ) {
+				break;
+			}
+		}
+
+		return $normalized;
+	}
+
 	/** @return list<string> */
 	public static function reason_codes(): array {
 		return array(
@@ -166,9 +229,11 @@ final readonly class ReleaseTrackingPreflight {
 			'release_incompatible',
 			'digest_missing',
 			'download_digest_mismatch',
+			'download_size_mismatch',
 			'package_asset_missing',
 			'package_asset_ambiguous',
 			'package_type_mismatch',
+			'package_identity_mismatch',
 			'release_version_mismatch',
 			'package_header_missing',
 			'package_header_invalid',
@@ -186,6 +251,8 @@ final readonly class ReleaseTrackingPreflight {
 			'package_update_uri_invalid',
 			'package_compatibility_missing',
 			'package_compatibility_invalid',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
 			'package_header_ambiguous',
 		);
 	}

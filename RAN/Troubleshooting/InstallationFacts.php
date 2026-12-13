@@ -330,7 +330,6 @@ final class InstallationFacts {
 				'Version'   => $resolved_version,
 				'Add-on'    => $tab->add_on_slug(),
 				'Tab'       => $tab->key(),
-				'Facade'    => $tab->facade_name() ?? 'None',
 			);
 			$rows[ $key ]            = ( $rows[ $key ] ?? array() ) + $addon;
 			$rows[ $key ]['Version'] = $resolved_version;

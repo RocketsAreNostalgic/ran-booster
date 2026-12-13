@@ -38,8 +38,10 @@ import {
 	buildOwnedSiteCustodyEnv,
 	OWNED_SITE_CUSTODY_GUARD_PHP,
 	readMaxActivityId,
+	restoreDeploymentWakeupCron,
 	restoreOptions,
 	runTeardownSteps,
+	snapshotDeploymentWakeupCron,
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
@@ -121,82 +123,6 @@ function restoreStubManifest(runtime, snapshot) {
 	const tmpPath = `${manifestPath}.tmp`;
 	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
 	fs.renameSync(tmpPath, manifestPath);
-}
-
-function snapshotDeploymentWakeupCron(runtime) {
-	return wpEval(
-		`
-		$hook   = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
-		$crons  = _get_cron_array();
-		$events = array();
-		if ( is_array( $crons ) ) {
-			foreach ( $crons as $timestamp => $hooks ) {
-				if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
-					continue;
-				}
-				foreach ( $hooks[ $hook ] as $sig => $event ) {
-					if ( ! is_array( $event ) ) {
-						continue;
-					}
-					$events[] = array(
-						'timestamp' => (int) $timestamp,
-						'sig'       => (string) $sig,
-						'event'     => $event,
-					);
-				}
-			}
-		}
-		echo base64_encode( serialize( $events ) );
-		`,
-		{},
-		{ runtime }
-	);
-}
-
-function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		$raw    = base64_decode( (string) getenv( 'E2E_J08_CRON_SNAPSHOT' ), true );
-		$events = false !== $raw ? unserialize( $raw, array( 'allowed_classes' => false ) ) : array();
-		if ( ! is_array( $events ) ) {
-			$events = array();
-		}
-		$hook  = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
-		$crons = _get_cron_array();
-		if ( ! is_array( $crons ) ) {
-			$crons = array();
-		}
-		foreach ( $crons as $timestamp => $hooks ) {
-			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
-				unset( $crons[ $timestamp ][ $hook ] );
-				if ( empty( $crons[ $timestamp ] ) ) {
-					unset( $crons[ $timestamp ] );
-				}
-			}
-		}
-		foreach ( $events as $entry ) {
-			if ( ! is_array( $entry ) || ! isset( $entry['timestamp'], $entry['sig'], $entry['event'] ) || ! is_array( $entry['event'] ) ) {
-				continue;
-			}
-			$ts = (int) $entry['timestamp'];
-			if ( ! isset( $crons[ $ts ] ) || ! is_array( $crons[ $ts ] ) ) {
-				$crons[ $ts ] = array();
-			}
-			if ( ! isset( $crons[ $ts ][ $hook ] ) || ! is_array( $crons[ $ts ][ $hook ] ) ) {
-				$crons[ $ts ][ $hook ] = array();
-			}
-			$crons[ $ts ][ $hook ][ (string) $entry['sig'] ] = $entry['event'];
-		}
-		_set_cron_array( $crons );
-		`,
-		{
-			...custodyEnv,
-			E2E_J08_CRON_SNAPSHOT: serializedSnapshot || '',
-		},
-		{ runtime }
-	);
 }
 
 function assertOwnedFixtureFilePath(runtime, filePath) {
@@ -792,9 +718,10 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 
 			// Enter subdirectory and verify Disabled policy blocks branch switch live in preview.
 			await subdirectoryInput.fill(TARGET_SUBDIRECTORY);
-			const switchBranchTrigger = page.locator(
-				'[data-ran-booster-branch-switch-trigger]'
-			);
+			const switchBranchTrigger = page.getByRole('button', {
+				name: 'Switch branch',
+				exact: true,
+			});
 			await expect(switchBranchTrigger).toBeEnabled();
 
 			await policySelect.selectOption('disabled');

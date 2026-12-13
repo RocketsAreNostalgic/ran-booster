@@ -610,6 +610,174 @@ export function restoreOptions(snapshots, { runtime = null } = {}) {
 }
 
 /**
+ * Capture a lossless base64-serialized snapshot of all scheduled
+ * `RAN\Deployment\WordPressWorkerWakeup::HOOK` WP-Cron events before mutation.
+ *
+ * @param {Object} runtime Pinned runtime descriptor from `readRuntimeState()`.
+ * @return {string} Base64-encoded PHP-serialized list of wakeup cron entries.
+ */
+export function snapshotDeploymentWakeupCron(runtime) {
+	return wpEval(
+		`
+		$hook   = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$crons  = _get_cron_array();
+		$events = array();
+		if ( is_array( $crons ) ) {
+			foreach ( $crons as $timestamp => $hooks ) {
+				if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+					continue;
+				}
+				foreach ( $hooks[ $hook ] as $sig => $event ) {
+					if ( ! is_array( $event ) ) {
+						continue;
+					}
+					$events[] = array(
+						'timestamp' => (int) $timestamp,
+						'sig'       => (string) $sig,
+						'event'     => $event,
+					);
+				}
+			}
+		}
+		echo base64_encode( serialize( $events ) );
+		`,
+		{},
+		{ runtime }
+	);
+}
+
+/**
+ * Restore scheduled `RAN\Deployment\WordPressWorkerWakeup::HOOK` WP-Cron
+ * events captured by `snapshotDeploymentWakeupCron`, sorting numeric timestamp
+ * keys strictly ascending before `_set_cron_array()` with `'version'` kept
+ * intact at the end, and verifying restored wakeups are present and reachable
+ * in `wp_get_ready_cron_jobs()`.
+ *
+ * Enforces owned-site custody verification in both Node
+ * (`buildOwnedSiteCustodyEnv`) and PHP (`OWNED_SITE_CUSTODY_GUARD_PHP`) before
+ * modifying WP-Cron.
+ *
+ * @param {Object}      runtime            Pinned runtime descriptor from `readRuntimeState()`.
+ * @param {string|null} serializedSnapshot Snapshot returned by `snapshotDeploymentWakeupCron`.
+ */
+export function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$encoded = (string) getenv( 'E2E_STATE_CRON_SNAPSHOT' );
+		$events  = array();
+		if ( '' !== $encoded ) {
+			$raw = base64_decode( $encoded, true );
+			if ( false === $raw ) {
+				throw new RuntimeException( 'Failed to decode snapshotted deployment wakeup cron payload.' );
+			}
+			$decoded = unserialize( $raw, array( 'allowed_classes' => false ) );
+			if ( ! is_array( $decoded ) ) {
+				throw new RuntimeException( 'Failed to unserialize snapshotted deployment wakeup cron payload.' );
+			}
+			$events = $decoded;
+		}
+		$hook     = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$raw_cron = function_exists( 'get_option' ) ? get_option( 'cron' ) : null;
+		$crons    = _get_cron_array();
+		if ( ! is_array( $crons ) ) {
+			$crons = array();
+		}
+		$version = is_array( $raw_cron ) && isset( $raw_cron['version'] )
+			? $raw_cron['version']
+			: ( $crons['version'] ?? 2 );
+		unset( $crons['version'] );
+
+		foreach ( $crons as $timestamp => $hooks ) {
+			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+				unset( $crons[ $timestamp ][ $hook ] );
+				if ( empty( $crons[ $timestamp ] ) ) {
+					unset( $crons[ $timestamp ] );
+				}
+			}
+		}
+
+		$expected = array();
+		foreach ( $events as $entry ) {
+			if ( ! is_array( $entry ) || ! isset( $entry['timestamp'], $entry['sig'], $entry['event'] ) || ! is_array( $entry['event'] ) ) {
+				continue;
+			}
+			$ts  = (int) $entry['timestamp'];
+			$sig = (string) $entry['sig'];
+			if ( ! isset( $crons[ $ts ] ) || ! is_array( $crons[ $ts ] ) ) {
+				$crons[ $ts ] = array();
+			}
+			if ( ! isset( $crons[ $ts ][ $hook ] ) || ! is_array( $crons[ $ts ][ $hook ] ) ) {
+				$crons[ $ts ][ $hook ] = array();
+			}
+			$crons[ $ts ][ $hook ][ $sig ] = $entry['event'];
+			$expected[]                    = array(
+				'timestamp' => $ts,
+				'sig'       => $sig,
+				'event'     => $entry['event'],
+			);
+		}
+
+		ksort( $crons, SORT_NUMERIC );
+		$crons['version'] = $version;
+		_set_cron_array( $crons );
+
+		$restored = _get_cron_array();
+		if ( ! is_array( $restored ) ) {
+			throw new RuntimeException( 'Deployment wakeup cron verification failed: cron array unavailable after restore.' );
+		}
+		if ( function_exists( 'get_option' ) ) {
+			$stored_option = get_option( 'cron' );
+			if ( ! is_array( $stored_option ) || ( $stored_option['version'] ?? null ) !== $version || 'version' !== array_key_last( $stored_option ) ) {
+				throw new RuntimeException( 'Deployment wakeup cron verification failed: stored cron version metadata invalid after restore.' );
+			}
+		}
+		$restored_timestamps = array();
+		$restored_hook_count = 0;
+		foreach ( $restored as $ts_key => $hooks ) {
+			if ( 'version' === $ts_key ) {
+				continue;
+			}
+			if ( ! is_int( $ts_key ) ) {
+				throw new RuntimeException( 'Deployment wakeup cron verification failed: non-numeric timestamp key present after restore.' );
+			}
+			$restored_timestamps[] = $ts_key;
+			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) && is_array( $hooks[ $hook ] ) ) {
+				$restored_hook_count += count( $hooks[ $hook ] );
+			}
+		}
+		$sorted_timestamps = $restored_timestamps;
+		sort( $sorted_timestamps, SORT_NUMERIC );
+		if ( $restored_timestamps !== $sorted_timestamps ) {
+			throw new RuntimeException( 'Deployment wakeup cron verification failed: cron timestamps are not sorted ascending after restore.' );
+		}
+
+		$check_now = time();
+		$ready     = function_exists( 'wp_get_ready_cron_jobs' ) ? wp_get_ready_cron_jobs() : null;
+		foreach ( $expected as $entry ) {
+			$ts  = $entry['timestamp'];
+			$sig = $entry['sig'];
+			if ( ! isset( $restored[ $ts ][ $hook ][ $sig ] ) || $restored[ $ts ][ $hook ][ $sig ] !== $entry['event'] ) {
+				throw new RuntimeException( 'Deployment wakeup cron verification failed: restored wakeup event missing after _set_cron_array().' );
+			}
+			if ( is_array( $ready ) && $ts <= $check_now && ! isset( $ready[ $ts ][ $hook ][ $sig ] ) ) {
+				throw new RuntimeException( 'Deployment wakeup cron verification failed: restored due wakeup event is unreachable in wp_get_ready_cron_jobs().' );
+			}
+		}
+		if ( $restored_hook_count !== count( $expected ) ) {
+			throw new RuntimeException( 'Deployment wakeup cron verification failed: unexpected deployment wakeup events remain after restore.' );
+		}
+		`,
+		{
+			...custodyEnv,
+			E2E_STATE_CRON_SNAPSHOT: serializedSnapshot || '',
+		},
+		{ runtime }
+	);
+}
+
+/**
  * Read the current maximum Activity journal row ID so teardown deletes only
  * rows created by the active journey.
  *

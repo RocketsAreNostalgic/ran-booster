@@ -13,9 +13,11 @@ import {
 	assertSecretInputEmpty,
 	buildOwnedSiteCustodyEnv,
 	cleanupActivityRows,
+	restoreDeploymentWakeupCron,
 	restoreOptions,
 	restoreVerifiedWpConfigBackup,
 	runTeardownSteps,
+	snapshotDeploymentWakeupCron,
 } from './harness-state.mjs';
 import { wpEval } from './session.mjs';
 import { resolvePhpBin } from './wp-env.mjs';
@@ -884,6 +886,217 @@ test('restoreOptions and cleanupActivityRows reject bad/symlinked scratchDir or 
 			{ op: 'update', name: 'ran_e2e_test_existing', value: 'ok' },
 			{ op: 'delete', name: 'ran_e2e_test_absent' },
 		]);
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test('restoreDeploymentWakeupCron sorts restored earlier timestamps ahead of later unrelated wakeups so wp_get_ready_cron_jobs() reaches them', () => {
+	const fixture = createFixtureSite();
+	try {
+		const wpContentDir = path.join(fixture.wpPath, 'wp-content');
+		const wpPluginsDir = path.join(wpContentDir, 'plugins');
+		fs.mkdirSync(wpPluginsDir, { recursive: true });
+
+		const cronStatePath = path.join(fixture.root, 'cron-state.ser');
+		const fakeWpCli = path.join(fixture.root, 'fake-wp-cron.php');
+		fs.writeFileSync(
+			fakeWpCli,
+			[
+				`${String.fromCharCode(60)}?php`,
+				`namespace RAN\\Deployment {`,
+				`	final class WordPressWorkerWakeup {`,
+				`		public const HOOK = 'ran_booster_run_deployment';`,
+				`	}`,
+				`}`,
+				`namespace {`,
+				`	$cron_state_path = ${JSON.stringify(cronStatePath)};`,
+				`	define( 'ABSPATH', ${JSON.stringify(`${fixture.wpPath}/`)} );`,
+				`	define( 'WP_CONTENT_DIR', ${JSON.stringify(wpContentDir)} );`,
+				`	define( 'WP_PLUGIN_DIR', ${JSON.stringify(wpPluginsDir)} );`,
+				`	function site_url() { return 'http://127.0.0.1:41234'; }`,
+				`	function home_url() { return 'http://127.0.0.1:41234'; }`,
+				`	function get_option( $name, $default = false ) {`,
+				`		global $cron_state_path;`,
+				`		if ( 'cron' !== $name || ! is_file( $cron_state_path ) ) {`,
+				`			return $default;`,
+				`		}`,
+				`		$raw = file_get_contents( $cron_state_path );`,
+				`		return false === $raw ? $default : unserialize( $raw, array( 'allowed_classes' => false ) );`,
+				`	}`,
+				`	function update_option( $name, $value, $autoload = null ) {`,
+				`		global $cron_state_path;`,
+				`		if ( 'cron' !== $name ) {`,
+				`			return false;`,
+				`		}`,
+				`		file_put_contents( $cron_state_path, serialize( $value ) );`,
+				`		return true;`,
+				`	}`,
+				`	function _get_cron_array() {`,
+				`		$cron = get_option( 'cron' );`,
+				`		if ( ! is_array( $cron ) ) {`,
+				`			return array();`,
+				`		}`,
+				`		unset( $cron['version'] );`,
+				`		return $cron;`,
+				`	}`,
+				`	function _set_cron_array( $cron ) {`,
+				`		if ( ! is_array( $cron ) ) {`,
+				`			$cron = array();`,
+				`		}`,
+				`		$cron['version'] = 2;`,
+				`		return update_option( 'cron', $cron, true );`,
+				`	}`,
+				`	// Faithful WordPress Core wp_get_ready_cron_jobs() stops scanning at the first future timestamp.`,
+				`	function wp_get_ready_cron_jobs() {`,
+				`		$crons    = _get_cron_array();`,
+				`		$gmt_time = microtime( true );`,
+				`		$results  = array();`,
+				`		foreach ( $crons as $timestamp => $cronhooks ) {`,
+				`			if ( $timestamp > $gmt_time ) {`,
+				`				break;`,
+				`			}`,
+				`			$results[ $timestamp ] = $cronhooks;`,
+				`		}`,
+				`		return $results;`,
+				`	}`,
+				`	if ( ( $argv[1] ?? '' ) !== 'eval' || ! is_string( $argv[2] ?? null ) ) {`,
+				`		fwrite( STDERR, 'Unexpected fake wp args' );`,
+				`		exit( 2 );`,
+				`	}`,
+				`	eval( $argv[2] );`,
+				`}`,
+				``,
+			].join('\n'),
+			'utf8'
+		);
+
+		const validRuntime = {
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: true,
+			scratchDir: fixture.scratchDir,
+			wpPath: fixture.wpPath,
+			baseUrl: 'http://127.0.0.1:41234',
+			phpBin: resolvePhpBin(),
+			wpCliBin: fakeWpCli,
+		};
+
+		const nowSec = Math.floor(Date.now() / 1000);
+		const earlierDueTs = nowSec - 120;
+		const laterUnrelatedTs = nowSec + 3600;
+		const tempTestTs = nowSec + 7200;
+
+		// 1. Seed initial cron with an earlier due deployment wakeup and a later unrelated wakeup.
+		wpEval(
+			`
+			_set_cron_array(
+				array(
+					${earlierDueTs} => array(
+						RAN\\Deployment\\WordPressWorkerWakeup::HOOK => array(
+							'sig_earlier_due' => array(
+								'schedule' => false,
+								'args'     => array(),
+							),
+						),
+					),
+					${laterUnrelatedTs} => array(
+						'wp_scheduled_delete' => array(
+							'sig_unrelated_future' => array(
+								'schedule' => 'daily',
+								'args'     => array(),
+								'interval' => 86400,
+							),
+						),
+					),
+				)
+			);
+			`,
+			{},
+			{ runtime: validRuntime }
+		);
+
+		const snapshot = snapshotDeploymentWakeupCron(validRuntime);
+
+		// 2. Simulate the test consuming the earlier deployment wakeup and scheduling a later temporary wakeup,
+		// leaving the unrelated future wakeup as the first key in the cron array.
+		wpEval(
+			`
+			_set_cron_array(
+				array(
+					${laterUnrelatedTs} => array(
+						'wp_scheduled_delete' => array(
+							'sig_unrelated_future' => array(
+								'schedule' => 'daily',
+								'args'     => array(),
+								'interval' => 86400,
+							),
+						),
+					),
+					${tempTestTs} => array(
+						RAN\\Deployment\\WordPressWorkerWakeup::HOOK => array(
+							'sig_temp_test' => array(
+								'schedule' => false,
+								'args'     => array(),
+							),
+						),
+					),
+				)
+			);
+			`,
+			{},
+			{ runtime: validRuntime }
+		);
+
+		// 3. Custody guard rejects missing disposable marker before mutating cron.
+		fs.unlinkSync(fixture.markerPath);
+		assert.throws(
+			() => restoreDeploymentWakeupCron(validRuntime, snapshot),
+			/disposable-site marker/i
+		);
+		fs.writeFileSync(
+			fixture.markerPath,
+			`${DISPOSABLE_MARKER_CONTENT}\n`,
+			'utf8'
+		);
+
+		// 4. Restore deployment wakeup cron and verify ascending key order, preserved version,
+		// removed temporary wakeup, preserved unrelated wakeup, and reachability in wp_get_ready_cron_jobs().
+		restoreDeploymentWakeupCron(validRuntime, snapshot);
+
+		const inspection = JSON.parse(
+			wpEval(
+				`
+				$raw_option = get_option( 'cron' );
+				$ready      = wp_get_ready_cron_jobs();
+				echo json_encode(
+					array(
+						'rawKeys'       => array_keys( $raw_option ),
+						'version'       => $raw_option['version'] ?? null,
+						'hasEarlier'    => isset( $raw_option[ ${earlierDueTs} ][ RAN\\Deployment\\WordPressWorkerWakeup::HOOK ]['sig_earlier_due'] ),
+						'hasUnrelated'  => isset( $raw_option[ ${laterUnrelatedTs} ]['wp_scheduled_delete']['sig_unrelated_future'] ),
+						'hasTemp'       => isset( $raw_option[ ${tempTestTs} ] ),
+						'readyHasDue'   => isset( $ready[ ${earlierDueTs} ][ RAN\\Deployment\\WordPressWorkerWakeup::HOOK ]['sig_earlier_due'] ),
+						'readyKeys'     => array_keys( $ready ),
+					)
+				);
+				`,
+				{},
+				{ runtime: validRuntime }
+			)
+		);
+
+		assert.deepEqual(inspection.rawKeys, [
+			earlierDueTs,
+			laterUnrelatedTs,
+			'version',
+		]);
+		assert.equal(inspection.version, 2);
+		assert.equal(inspection.hasEarlier, true);
+		assert.equal(inspection.hasUnrelated, true);
+		assert.equal(inspection.hasTemp, false);
+		assert.equal(inspection.readyHasDue, true);
+		assert.deepEqual(inspection.readyKeys, [earlierDueTs]);
 	} finally {
 		fixture.cleanup();
 	}

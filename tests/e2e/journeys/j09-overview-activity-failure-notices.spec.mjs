@@ -51,9 +51,11 @@ import {
 	OWNED_SITE_CUSTODY_GUARD_PHP,
 	prepareCleanHarnessStorage,
 	readMaxActivityId,
+	restoreDeploymentWakeupCron,
 	restoreHarnessStorage,
 	restoreOptions,
 	runTeardownSteps,
+	snapshotDeploymentWakeupCron,
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
@@ -74,6 +76,7 @@ import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
 const PLUGIN_SLUG = 'e2e-j09-failure-plugin';
 const PLUGIN_NAME = 'E2E J09 Failure Plugin';
 const PLUGIN_FILE = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
+const PLUGIN_PROVIDER = 'gh';
 const PLUGIN_REPO = `e2e-fixtures/${PLUGIN_SLUG}`;
 const PLUGIN_REPO_ID = '909101';
 
@@ -142,82 +145,6 @@ function restoreStubManifest(runtime, snapshot) {
 	const tmpPath = `${manifestPath}.tmp`;
 	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
 	fs.renameSync(tmpPath, manifestPath);
-}
-
-function snapshotDeploymentWakeupCron(runtime) {
-	return wpEval(
-		`
-		$hook   = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
-		$crons  = _get_cron_array();
-		$events = array();
-		if ( is_array( $crons ) ) {
-			foreach ( $crons as $timestamp => $hooks ) {
-				if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
-					continue;
-				}
-				foreach ( $hooks[ $hook ] as $sig => $event ) {
-					if ( ! is_array( $event ) ) {
-						continue;
-					}
-					$events[] = array(
-						'timestamp' => (int) $timestamp,
-						'sig'       => (string) $sig,
-						'event'     => $event,
-					);
-				}
-			}
-		}
-		echo base64_encode( serialize( $events ) );
-		`,
-		{},
-		{ runtime }
-	);
-}
-
-function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		$raw    = base64_decode( (string) getenv( 'E2E_J09_CRON_SNAPSHOT' ), true );
-		$events = false !== $raw ? unserialize( $raw, array( 'allowed_classes' => false ) ) : array();
-		if ( ! is_array( $events ) ) {
-			$events = array();
-		}
-		$hook  = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
-		$crons = _get_cron_array();
-		if ( ! is_array( $crons ) ) {
-			$crons = array();
-		}
-		foreach ( $crons as $timestamp => $hooks ) {
-			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
-				unset( $crons[ $timestamp ][ $hook ] );
-				if ( empty( $crons[ $timestamp ] ) ) {
-					unset( $crons[ $timestamp ] );
-				}
-			}
-		}
-		foreach ( $events as $entry ) {
-			if ( ! is_array( $entry ) || ! isset( $entry['timestamp'], $entry['sig'], $entry['event'] ) || ! is_array( $entry['event'] ) ) {
-				continue;
-			}
-			$ts = (int) $entry['timestamp'];
-			if ( ! isset( $crons[ $ts ] ) || ! is_array( $crons[ $ts ] ) ) {
-				$crons[ $ts ] = array();
-			}
-			if ( ! isset( $crons[ $ts ][ $hook ] ) || ! is_array( $crons[ $ts ][ $hook ] ) ) {
-				$crons[ $ts ][ $hook ] = array();
-			}
-			$crons[ $ts ][ $hook ][ (string) $entry['sig'] ] = $entry['event'];
-		}
-		_set_cron_array( $crons );
-		`,
-		{
-			...custodyEnv,
-			E2E_J09_CRON_SNAPSHOT: serializedSnapshot || '',
-		},
-		{ runtime }
-	);
 }
 
 function assertOwnedFixtureFilePath(runtime, filePath) {
@@ -369,12 +296,22 @@ function readMaxDeploymentAttemptId(runtime) {
 		wpEval(
 			`
 			global $wpdb;
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			$table            = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$wpdb->last_error = '';
+			$found_table      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+			if ( '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to inspect deployment attempts table: ' . $wpdb->last_error );
+			}
+			if ( $found_table !== $table ) {
 				echo '0';
 				return;
 			}
-			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
+			$wpdb->last_error = '';
+			$max_id           = $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
+			if ( null === $max_id || false === $max_id || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to read max deployment attempt ID: ' . $wpdb->last_error );
+			}
+			echo (string) (int) $max_id;
 		`,
 			{},
 			{ runtime }
@@ -388,22 +325,32 @@ function readLatestJ09Attempt(runtime, minAttemptId) {
 		wpEval(
 			`
 			global $wpdb;
-			$table  = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			$min_id = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
-			$slug   = (string) getenv( 'E2E_J09_SLUG' );
-			$row    = $wpdb->get_row(
+			$table            = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$min_id           = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
+			$provider         = (string) getenv( 'E2E_J09_PROVIDER' );
+			$slug             = (string) getenv( 'E2E_J09_SLUG' );
+			$repo_id          = (string) getenv( 'E2E_J09_REPO_ID' );
+			$wpdb->last_error = '';
+			$row              = $wpdb->get_row(
 				$wpdb->prepare(
-					"SELECT id, correlation_id, state, outcome_code, source FROM {$table} WHERE id > %d AND package_slug = %s ORDER BY id DESC LIMIT 1",
+					"SELECT id, correlation_id, state, outcome_code, source FROM {$table} WHERE id > %d AND provider = %s AND package_type = 'plugin' AND package_slug = %s AND provider_repository_id = %s ORDER BY id DESC LIMIT 1",
 					$min_id,
-					$slug
+					$provider,
+					$slug,
+					$repo_id
 				),
 				ARRAY_A
 			);
+			if ( '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to read latest J09 deployment attempt: ' . $wpdb->last_error );
+			}
 			echo wp_json_encode( $row );
 			`,
 			{
 				E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
+				E2E_J09_PROVIDER: PLUGIN_PROVIDER,
 				E2E_J09_SLUG: PLUGIN_SLUG,
+				E2E_J09_REPO_ID: PLUGIN_REPO_ID,
 			},
 			{ runtime }
 		)
@@ -498,76 +445,105 @@ function cleanupJ09Fixtures(runtime, minAttemptId, recordedDeliveryIds) {
 			global $wpdb;
 			$table        = ran_booster_table_name();
 			$slug_pattern = '${J09_SLUG_PATTERN}';
+			$provider     = (string) getenv( 'E2E_J09_PROVIDER' );
 			$slug         = (string) getenv( 'E2E_J09_SLUG' );
+			$repo_id      = (string) getenv( 'E2E_J09_REPO_ID' );
 			$min_id       = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
 			$raw_ids      = json_decode( (string) getenv( 'E2E_J09_DELIVERY_IDS' ), true );
 			$delivery_ids = is_array( $raw_ids )
 				? array_values( array_unique( array_filter( $raw_ids, static fn ( $v ): bool => is_string( $v ) && '' !== $v ) ) )
 				: array();
 
-			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
+			$wpdb->last_error = '';
+			$deleted_package  = $wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
+			if ( false === $deleted_package || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to delete J09 managed package row: ' . $wpdb->last_error );
+			}
 			$remove_verified_fixture_dir( $slug, $slug_pattern );
 
-			$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			$leftover       = array();
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
+			$attempts_table   = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$leftover         = array();
+			$wpdb->last_error = '';
+			$found_table      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) );
+			if ( '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to inspect deployment attempts table during J09 teardown: ' . $wpdb->last_error );
+			}
+			if ( $found_table === $attempts_table ) {
 				// Zero-target webhook delivery acknowledgements live in deployment_attempts
-				// with package_type = 'delivery' and a synthetic SHA-256 package_slug
-				// (see DeploymentAttemptRepository::insert_delivery_acknowledgement()).
-				$ack_slugs = array();
+				// with package_type = 'delivery', provider_repository_id = 'delivery',
+				// and a synthetic SHA-256 package_slug (see DeploymentAttemptRepository::insert_delivery_acknowledgement()).
+				$ack_slug_by_delivery = array();
 				foreach ( $delivery_ids as $did ) {
-					$ack_slugs[] = 'delivery-' . substr( hash( 'sha256', 'gh' . chr( 0 ) . $did ), 0, 32 );
+					$ack_slug_by_delivery[ $did ] = 'delivery-' . substr( hash( 'sha256', $provider . chr( 0 ) . $did ), 0, 32 );
 				}
 
-				$rows = $wpdb->get_results(
+				$is_j09_attempt_row = static function ( array $row ) use ( $min_id, $provider, $slug, $repo_id, $delivery_ids, $ack_slug_by_delivery ): bool {
+					$row_id       = (int) ( $row['id'] ?? 0 );
+					$row_source   = (string) ( $row['source'] ?? '' );
+					$row_provider = (string) ( $row['provider'] ?? '' );
+					$row_type     = (string) ( $row['package_type'] ?? '' );
+					$row_slug     = (string) ( $row['package_slug'] ?? '' );
+					$row_repo_id  = (string) ( $row['provider_repository_id'] ?? '' );
+					$row_did      = (string) ( $row['delivery_id'] ?? '' );
+					if ( $row_id <= $min_id || $row_provider !== $provider || 'webhook' !== $row_source || '' === $row_did ) {
+						return false;
+					}
+					$is_fixture_package = 'plugin' === $row_type
+						&& $row_slug === $slug
+						&& $row_repo_id === $repo_id
+						&& in_array( $row_did, $delivery_ids, true );
+					$is_fixture_ack = 'delivery' === $row_type
+						&& 'delivery' === $row_repo_id
+						&& isset( $ack_slug_by_delivery[ $row_did ] )
+						&& $row_slug === $ack_slug_by_delivery[ $row_did ];
+					return $is_fixture_package || $is_fixture_ack;
+				};
+
+				$wpdb->last_error = '';
+				$rows             = $wpdb->get_results(
 					$wpdb->prepare(
-						"SELECT id, package_type, package_slug, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
+						"SELECT id, source, provider, package_type, package_slug, provider_repository_id, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
 						$min_id
 					),
 					ARRAY_A
 				);
+				if ( null === $rows || false === $rows || ! is_array( $rows ) || '' !== trim( (string) $wpdb->last_error ) ) {
+					throw new RuntimeException( 'Failed to query J09 deployment attempts for teardown: ' . $wpdb->last_error );
+				}
 				$attributable_ids = array();
-				if ( is_array( $rows ) ) {
-					foreach ( $rows as $row ) {
-						$row_id   = (int) ( $row['id'] ?? 0 );
-						$row_type = (string) ( $row['package_type'] ?? '' );
-						$row_slug = (string) ( $row['package_slug'] ?? '' );
-						$row_did  = (string) ( $row['delivery_id'] ?? '' );
-						$is_fixture_row = $row_slug === $slug
-							|| ( '' !== $row_did && in_array( $row_did, $delivery_ids, true ) )
-							|| ( 'delivery' === $row_type && in_array( $row_slug, $ack_slugs, true ) );
-						if ( $row_id > $min_id && $is_fixture_row ) {
-							$attributable_ids[] = $row_id;
-						}
+				foreach ( $rows as $row ) {
+					if ( $is_j09_attempt_row( $row ) ) {
+						$attributable_ids[] = (int) $row['id'];
 					}
 				}
 				if ( count( $attributable_ids ) > 0 ) {
-					$placeholders = implode( ', ', array_fill( 0, count( $attributable_ids ), '%d' ) );
-					$wpdb->query(
+					$placeholders     = implode( ', ', array_fill( 0, count( $attributable_ids ), '%d' ) );
+					$wpdb->last_error = '';
+					$deleted          = $wpdb->query(
 						$wpdb->prepare(
-							"DELETE FROM {$attempts_table} WHERE id > %d AND id IN ({$placeholders})",
-							array_merge( array( $min_id ), $attributable_ids )
+							"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND id IN ({$placeholders})",
+							array_merge( array( $min_id, $provider ), $attributable_ids )
 						)
 					);
+					if ( false === $deleted || '' !== trim( (string) $wpdb->last_error ) ) {
+						throw new RuntimeException( 'Failed to delete J09 deployment attempt rows: ' . $wpdb->last_error );
+					}
 				}
 
-				$post_rows = $wpdb->get_results(
+				$wpdb->last_error = '';
+				$post_rows        = $wpdb->get_results(
 					$wpdb->prepare(
-						"SELECT id, package_type, package_slug, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
+						"SELECT id, source, provider, package_type, package_slug, provider_repository_id, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
 						$min_id
 					),
 					ARRAY_A
 				);
-				if ( is_array( $post_rows ) ) {
-					foreach ( $post_rows as $row ) {
-						$row_type = (string) ( $row['package_type'] ?? '' );
-						$row_slug = (string) ( $row['package_slug'] ?? '' );
-						$row_did  = (string) ( $row['delivery_id'] ?? '' );
-						if ( $row_slug === $slug
-							|| ( '' !== $row_did && in_array( $row_did, $delivery_ids, true ) )
-							|| ( 'delivery' === $row_type && in_array( $row_slug, $ack_slugs, true ) ) ) {
-							$leftover[] = $row;
-						}
+				if ( null === $post_rows || false === $post_rows || ! is_array( $post_rows ) || '' !== trim( (string) $wpdb->last_error ) ) {
+					throw new RuntimeException( 'Failed to verify post-teardown J09 deployment attempts: ' . $wpdb->last_error );
+				}
+				foreach ( $post_rows as $row ) {
+					if ( $is_j09_attempt_row( $row ) ) {
+						$leftover[] = $row;
 					}
 				}
 			}
@@ -576,7 +552,9 @@ function cleanupJ09Fixtures(runtime, minAttemptId, recordedDeliveryIds) {
 			`,
 			{
 				...custodyEnv,
+				E2E_J09_PROVIDER: PLUGIN_PROVIDER,
 				E2E_J09_SLUG: PLUGIN_SLUG,
+				E2E_J09_REPO_ID: PLUGIN_REPO_ID,
 				E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
 				E2E_J09_DELIVERY_IDS: JSON.stringify(recordedDeliveryIds || []),
 			},
@@ -598,29 +576,43 @@ function cleanupJ09ActivityRows(runtime, minActivityId) {
 			`
 			${OWNED_SITE_CUSTODY_GUARD_PHP}
 			global $wpdb;
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+			$activity_table   = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+			$wpdb->last_error = '';
+			$found_table      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) );
+			if ( '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to inspect Activity table during J09 teardown: ' . $wpdb->last_error );
+			}
+			if ( $found_table !== $activity_table ) {
 				echo '[]';
 				return;
 			}
 			$min_id      = (int) getenv( 'E2E_J09_MIN_ACTIVITY_ID' );
 			$plugin_file = (string) getenv( 'E2E_J09_PLUGIN_FILE' );
 			$repo_name   = (string) getenv( 'E2E_J09_REPO' );
-			$wpdb->query(
+			$wpdb->last_error = '';
+			$deleted_updates  = $wpdb->query(
 				$wpdb->prepare(
 					"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s",
 					$min_id,
 					$plugin_file
 				)
 			);
-			$wpdb->query(
+			if ( false === $deleted_updates || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to delete J09 update Activity rows: ' . $wpdb->last_error );
+			}
+			$wpdb->last_error = '';
+			$deleted_webhooks = $wpdb->query(
 				$wpdb->prepare(
 					"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s",
 					$min_id,
 					$repo_name
 				)
 			);
-			$leftover = $wpdb->get_results(
+			if ( false === $deleted_webhooks || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to delete J09 webhook Activity rows: ' . $wpdb->last_error );
+			}
+			$wpdb->last_error = '';
+			$leftover         = $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s) ORDER BY id ASC",
 					$min_id,
@@ -629,7 +621,10 @@ function cleanupJ09ActivityRows(runtime, minActivityId) {
 				),
 				ARRAY_A
 			);
-			echo wp_json_encode( is_array( $leftover ) ? $leftover : array() );
+			if ( null === $leftover || false === $leftover || ! is_array( $leftover ) || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new RuntimeException( 'Failed to verify post-teardown J09 Activity rows: ' . $wpdb->last_error );
+			}
+			echo wp_json_encode( $leftover );
 			`,
 			{
 				...custodyEnv,
@@ -681,39 +676,94 @@ async function postSignedGitHubPush(
 	return { status: response.status, body };
 }
 
-function runDeploymentCron(runtime, minAttemptId) {
+function runDeploymentCron(runtime, minAttemptId, expectedDeliveryIds) {
+	const normalizedDeliveryIds = Array.isArray(expectedDeliveryIds)
+		? Array.from(
+				new Set(
+					expectedDeliveryIds.filter(
+						(value) => typeof value === 'string' && value !== ''
+					)
+				)
+			)
+		: [];
+	if (normalizedDeliveryIds.length === 0) {
+		throw new Error(
+			'Refusing J09 deployment worker execution: expectedDeliveryIds must contain at least one delivery ID.'
+		);
+	}
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		global $wpdb;
 		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
+		$provider       = (string) getenv( 'E2E_J09_PROVIDER' );
 		$slug           = (string) getenv( 'E2E_J09_SLUG' );
+		$repo_id        = (string) getenv( 'E2E_J09_REPO_ID' );
 		$min_id         = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) !== $attempts_table ) {
-			throw new RuntimeException( 'Refusing J09 deployment worker execution: deployment attempts table is missing.' );
+		$raw_ids        = json_decode( (string) getenv( 'E2E_J09_EXPECTED_DELIVERY_IDS' ), true );
+		$delivery_ids   = is_array( $raw_ids )
+			? array_values( array_unique( array_filter( $raw_ids, static fn ( $v ): bool => is_string( $v ) && '' !== $v ) ) )
+			: array();
+		if ( count( $delivery_ids ) === 0 ) {
+			throw new RuntimeException( 'Refusing J09 deployment worker execution: expected delivery IDs missing.' );
 		}
-		$unrelated = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT id, package_slug, state FROM {$attempts_table} WHERE state IN ('queued', 'running') AND (package_slug <> %s OR id <= %d) ORDER BY id ASC",
-				$slug,
-				$min_id
-			),
+
+		$wpdb->last_error = '';
+		$found_table      = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) );
+		if ( null === $found_table || false === $found_table || '' !== trim( (string) $wpdb->last_error ) || $found_table !== $attempts_table ) {
+			throw new RuntimeException(
+				'Refusing J09 deployment worker execution: deployment attempts table check failed'
+				. ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : ' (table missing).' )
+			);
+		}
+
+		$wpdb->last_error = '';
+		$active_rows      = $wpdb->get_results(
+			"SELECT id, source, provider, package_type, package_slug, provider_repository_id, delivery_id, state FROM {$attempts_table} WHERE state IN ('queued', 'running') ORDER BY id ASC",
 			ARRAY_A
 		);
-		if ( is_array( $unrelated ) && count( $unrelated ) > 0 ) {
+		if ( null === $active_rows || false === $active_rows || ! is_array( $active_rows ) || '' !== trim( (string) $wpdb->last_error ) ) {
+			throw new RuntimeException( 'Refusing J09 deployment worker execution: failed to inspect active deployment attempts: ' . $wpdb->last_error );
+		}
+
+		$unrelated      = array();
+		$fixture_queued = 0;
+		foreach ( $active_rows as $row ) {
+			$row_id       = (int) ( $row['id'] ?? 0 );
+			$row_source   = (string) ( $row['source'] ?? '' );
+			$row_provider = (string) ( $row['provider'] ?? '' );
+			$row_type     = (string) ( $row['package_type'] ?? '' );
+			$row_slug     = (string) ( $row['package_slug'] ?? '' );
+			$row_repo_id  = (string) ( $row['provider_repository_id'] ?? '' );
+			$row_did      = (string) ( $row['delivery_id'] ?? '' );
+			$row_state    = (string) ( $row['state'] ?? '' );
+
+			$is_attributable_fixture = $row_id > $min_id
+				&& 'webhook' === $row_source
+				&& $row_provider === $provider
+				&& 'plugin' === $row_type
+				&& $row_slug === $slug
+				&& $row_repo_id === $repo_id
+				&& '' !== $row_did
+				&& in_array( $row_did, $delivery_ids, true );
+
+			if ( ! $is_attributable_fixture ) {
+				$unrelated[] = $row;
+				continue;
+			}
+			if ( 'queued' === $row_state ) {
+				$fixture_queued++;
+			}
+		}
+
+		if ( count( $unrelated ) > 0 ) {
 			throw new RuntimeException( 'Refusing J09 deployment worker execution: unrelated queued or running deployments exist: ' . wp_json_encode( $unrelated ) );
 		}
-		$fixture_queued = (int) $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$attempts_table} WHERE state = 'queued' AND package_slug = %s AND id > %d",
-				$slug,
-				$min_id
-			)
-		);
 		if ( $fixture_queued < 1 ) {
 			throw new RuntimeException( 'Refusing J09 deployment worker execution: no fixture-attributable queued attempt found.' );
 		}
+
 		WP_CLI::runcommand(
 			'cron event run ' . RAN\\Deployment\\WordPressWorkerWakeup::HOOK,
 			array(
@@ -724,8 +774,13 @@ function runDeploymentCron(runtime, minAttemptId) {
 		`,
 		{
 			...custodyEnv,
+			E2E_J09_PROVIDER: PLUGIN_PROVIDER,
 			E2E_J09_SLUG: PLUGIN_SLUG,
+			E2E_J09_REPO_ID: PLUGIN_REPO_ID,
 			E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
+			E2E_J09_EXPECTED_DELIVERY_IDS: JSON.stringify(
+				normalizedDeliveryIds
+			),
 		},
 		{ runtime }
 	);
@@ -1135,7 +1190,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			expect(firstPush.status).toBe(202);
 			expect(firstPush.body.accepted_targets).toBe(1);
 
-			runDeploymentCron(runtime, priorMaxAttemptId);
+			runDeploymentCron(runtime, priorMaxAttemptId, [
+				'e2e-j09-full-push-fail-1',
+			]);
 
 			const firstAttempt = readLatestJ09Attempt(
 				runtime,
@@ -1178,7 +1235,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			expect(secondPush.status).toBe(202);
 			expect(secondPush.body.accepted_targets).toBe(1);
 
-			runDeploymentCron(runtime, priorMaxAttemptId);
+			runDeploymentCron(runtime, priorMaxAttemptId, [
+				'e2e-j09-full-push-fail-2',
+			]);
 
 			const secondAttempt = readLatestJ09Attempt(
 				runtime,
@@ -1430,7 +1489,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			});
 			expect(failPush1.status).toBe(202);
 			expect(failPush1.body.accepted_targets).toBe(1);
-			runDeploymentCron(runtime, priorMaxAttemptId);
+			runDeploymentCron(runtime, priorMaxAttemptId, [
+				'e2e-j09-nojs-push-fail-1',
+			]);
 
 			const failAttempt1 = readLatestJ09Attempt(
 				runtime,
@@ -1506,7 +1567,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			});
 			expect(failPush2.status).toBe(202);
 			expect(failPush2.body.accepted_targets).toBe(1);
-			runDeploymentCron(runtime, priorMaxAttemptId);
+			runDeploymentCron(runtime, priorMaxAttemptId, [
+				'e2e-j09-nojs-push-fail-2',
+			]);
 
 			const failAttempt2 = readLatestJ09Attempt(
 				runtime,
@@ -1537,7 +1600,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			});
 			expect(recoverPush.status).toBe(202);
 			expect(recoverPush.body.accepted_targets).toBe(1);
-			runDeploymentCron(runtime, priorMaxAttemptId);
+			runDeploymentCron(runtime, priorMaxAttemptId, [
+				'e2e-j09-nojs-push-recover-3',
+			]);
 
 			const recoverAttempt = readLatestJ09Attempt(
 				runtime,

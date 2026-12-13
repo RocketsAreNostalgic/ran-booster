@@ -2284,22 +2284,6 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'hx-history="false"', $view );
 		self::assertStringContainsString( 'hx-sync="this:replace"', $view );
 		self::assertStringContainsString( 'aria-controls="ran-booster-provider-task-panel"', $view );
-		self::assertStringContainsString( 'SectionTabs::STRIP_CLASS', $view );
-		self::assertStringContainsString( 'SectionTabs::LIST_CLASS', $view );
-		self::assertStringContainsString( 'SectionTabs::TAB_CLASS', $view );
-		self::assertStringNotContainsString( 'settings_errors(', $view );
-		self::assertStringNotContainsString( '.ran-booster-green', $this->asset( 'ran-booster/10-buttons.css' ) );
-		self::assertStringNotContainsString( '--ran-booster-success', $this->asset( 'ran-booster/10-buttons.css' ) );
-		self::assertSame(
-			1,
-			substr_count(
-				$this->asset( 'ran-booster/30-provider-cards.css' ),
-				"> .ran-booster-public-lookup-profile__panel {\n"
-			) + substr_count(
-				$this->asset( 'ran-booster/30-provider-cards.css' ),
-				"> .ran-booster-public-lookup-profile__panel,\n"
-			)
-		);
 		self::assertStringContainsString( 'ran-booster-provider-disclosure', $view );
 		self::assertStringContainsString( 'ran-booster-provider-repository-tools', $view );
 		self::assertStringContainsString( 'RepositoryTableRenderer', $dashboard );

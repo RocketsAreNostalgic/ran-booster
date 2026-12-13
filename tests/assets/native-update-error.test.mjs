@@ -83,6 +83,9 @@ test('native Plugin-table failure callback replaces only the WordPress default a
 	const speaks = [];
 	const defaultError = () => {};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		pagenow: 'plugins',
 		wp: {
 			a11y: { speak: (...args) => speaks.push(args) },
@@ -225,6 +228,9 @@ test('native failure callback uses the WordPress slug fallback and ignores an ab
 	const harness = jqueryHarness();
 	const defaultError = () => {};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		pagenow: 'plugins',
 		wp: {
 			a11y: { speak() {} },
@@ -298,17 +304,11 @@ test('native failure callback escapes special selector values and guards missing
 		const args = { error: defaultError };
 		harness.handlers.get('wp-plugin-updating')({}, args);
 
-		// With window.CSS.escape available, special characters are escaped via CSS.escape.
+		// Escapes plugin and slug values via window.CSS.escape.
 		args.error({
 			errorMessage: 'Quoted failure.',
 			plugin: 'bad"plugin/file.php',
 		});
-		assert.deepEqual(harness.rowSelectors, [
-			'tr[data-plugin="bad\\"plugin\\/file\\.php"]',
-		]);
-
-		// Without window.CSS.escape, the fallback still escapes quotes and backslashes.
-		delete globalThis.window.CSS;
 		args.error({
 			errorMessage: 'Slug failure.',
 			slug: 'bad"slug\\name',

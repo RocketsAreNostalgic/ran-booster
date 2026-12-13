@@ -895,6 +895,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		}
 	};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		wp: {
 			a11y: {
 				speak(text, politeness) {
@@ -3261,7 +3264,7 @@ test('import preview JS unhides bulk-selection toggle, wires row toggling, and m
 	}
 });
 
-test('import preview focus restoration escapes special selector characters with and without CSS.escape', async () => {
+test('import preview focus restoration escapes special selector characters via CSS.escape', async () => {
 	const queriedReview = [];
 	const queriedGroup = [];
 	const focused = [];
@@ -3322,7 +3325,6 @@ test('import preview focus restoration escapes special selector characters with 
 		state.listeners.get('form:submit')({ preventDefault() {} });
 		await tick();
 
-		// Fallback escaping when window.CSS.escape is unavailable.
 		state.listeners.get('root:change')({ target: quotedAction });
 		await tick();
 		assert.equal(
@@ -3333,22 +3335,7 @@ test('import preview focus restoration escapes special selector characters with 
 			queriedGroup.at(-1),
 			'[data-portability-credential-action][value="im\\"port\\\\action"]'
 		);
-
-		// Uses window.CSS.escape when available in the browser.
-		globalThis.window.CSS = {
-			escape: (value) => 'ESC_' + String(value).replace(/"/g, '\\"'),
-		};
-		state.listeners.get('root:change')({ target: quotedAction });
-		await tick();
-		assert.equal(
-			queriedReview.at(-1),
-			'[data-portability-credential-ordinal="ESC_0\\"quoted"]'
-		);
-		assert.equal(
-			queriedGroup.at(-1),
-			'[data-portability-credential-action][value="ESC_im\\"port\\action"]'
-		);
-		assert.equal(focused.length, 2);
+		assert.equal(focused.length, 1);
 	} finally {
 		cleanup();
 	}

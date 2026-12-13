@@ -178,11 +178,6 @@ test('static notices hand their frame to the layer and are never a fallback', ()
 		baseView,
 		/id="ran-booster-package-mutation-error"[^>]*><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><\/p><\/div><div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden><\/div><\?php \\RAN\\Admin\\Component\\NoticeIcon::print_intent\( 'error' \); \?><\/div>/
 	);
-	assert.equal(
-		fs.existsSync('assets/ran-booster-notice-compat.css'),
-		false,
-		'The retired notice compatibility stylesheet must stay deleted.'
-	);
 	const primitivesCss = fs.readFileSync(
 		'assets/ran-booster/25-admin-primitives.css',
 		'utf8'

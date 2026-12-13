@@ -1068,25 +1068,9 @@
 		);
 	}
 
-	function escapeCssId(id) {
-		if (!id) {
-			return '';
-		}
-		if (
-			typeof window !== 'undefined' &&
-			typeof window.CSS?.escape === 'function'
-		) {
-			return window.CSS.escape(String(id));
-		}
-		return String(id)
-			.replace(/([^\w-])/g, '\\$1')
-			.replace(/^(\d)/, '\\3$1 ');
-	}
-
 	function clearFormSummaryError(form, errorId) {
-		const escapedId = escapeCssId(errorId);
-		const notice = escapedId
-			? form?.querySelector?.('#' + escapedId)
+		const notice = errorId
+			? form?.querySelector?.('#' + window.CSS.escape(errorId))
 			: null;
 		if (notice) {
 			notice.hidden = true;
@@ -1107,9 +1091,8 @@
 	}
 
 	function showValidationSummary(form, errorId, errors) {
-		const escapedId = escapeCssId(errorId);
-		const notice = escapedId
-			? form?.querySelector?.('#' + escapedId)
+		const notice = errorId
+			? form?.querySelector?.('#' + window.CSS.escape(errorId))
 			: null;
 		if (!notice) {
 			return;
@@ -1479,9 +1462,11 @@
 					setFieldError(control, message);
 				});
 				showValidationSummary(form, errorId, errors);
-				const escapedId = escapeCssId(errorId);
 				const errorNotice =
-					(escapedId && form.querySelector?.('#' + escapedId)) ||
+					(errorId &&
+						form.querySelector?.(
+							'#' + window.CSS.escape(errorId)
+						)) ||
 					null;
 				const announcement =
 					errors.length > 1
@@ -3114,18 +3099,10 @@
 								}
 							}
 							const helpId = input.id ? input.id + '-help' : '';
-							let escapedHelpId = '';
-							if (helpId) {
-								escapedHelpId =
-									typeof window !== 'undefined' &&
-									typeof window.CSS?.escape === 'function'
-										? window.CSS.escape(helpId)
-										: helpId
-												.replace(/([^\w-])/g, '\\$1')
-												.replace(/^(\d)/, '\\3$1 ');
-							}
 							const help = helpId
-								? field.querySelector?.('#' + escapedHelpId) ||
+								? field.querySelector?.(
+										'#' + window.CSS.escape(helpId)
+									) ||
 									(
 										field.ownerDocument || document
 									)?.getElementById?.(helpId)

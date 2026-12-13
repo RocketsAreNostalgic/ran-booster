@@ -7,26 +7,6 @@
 (function ($, window, document) {
 	'use strict';
 
-	function escapeSelectorValue(value) {
-		const text = String(value);
-		if ('function' === typeof window.CSS?.escape) {
-			return window.CSS.escape(text);
-		}
-		return text.replace(/[\\"'\n\r\f\0]/g, function (character) {
-			if ('\0' === character) {
-				return '\uFFFD';
-			}
-			if (
-				'\n' === character ||
-				'\r' === character ||
-				'\f' === character
-			) {
-				return '\\' + character.charCodeAt(0).toString(16) + ' ';
-			}
-			return '\\' + character;
-		});
-	}
-
 	$(document).on('wp-plugin-updating', function (event, args) {
 		const nativeError = window.wp?.updates?.updatePluginError;
 		if (
@@ -58,13 +38,11 @@
 			if (response.plugin) {
 				rowSelector =
 					'tr[data-plugin="' +
-					escapeSelectorValue(response.plugin) +
+					window.CSS.escape(response.plugin) +
 					'"]';
 			} else if (response.slug) {
 				rowSelector =
-					'tr[data-slug="' +
-					escapeSelectorValue(response.slug) +
-					'"]';
+					'tr[data-slug="' + window.CSS.escape(response.slug) + '"]';
 			}
 			if (rowSelector) {
 				const $row = $(rowSelector);

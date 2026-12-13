@@ -1,4 +1,9 @@
 <?php
+/**
+ * Dependency-free CLI characterization checks for Core runtime boundaries and retired source surfaces.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -63,12 +68,55 @@ $ran_booster_assert( DeploymentState::SUCCEEDED === $ran_booster_success->get_st
 $ran_booster_assert( DeploymentState::FAILED === $ran_booster_failed->get_state(), 'Preflight failure must be terminal failure.' );
 $ran_booster_assert( DeploymentState::NEEDS_ATTENTION === $ran_booster_unsafe->get_state(), 'Interrupted mutation must require attention.' );
 
+$ran_booster_root = dirname( __DIR__ );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local source bytes for CLI characterization without WordPress bootstrap.
-$ran_booster_source = file_get_contents( dirname( __DIR__ ) . '/ran-booster.php' );
+$ran_booster_source = file_get_contents( $ran_booster_root . '/ran-booster.php' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'WorkerCliCommand' ), 'Bootstrap must not expose a second executor.' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'ActionHandlerProvider' ), 'Bootstrap must not restore the inherited action bus.' );
-$ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'RAN_BOOSTER_WEBHOOK_CLEANUP_API_VERSION' ), 'The removed Webhook Cleanup marker must stay absent.' );
-$ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'RAN_BOOSTER_LOGGING_API_VERSION' ), 'The removed Logging API marker must stay absent.' );
+foreach (
+	array(
+		'RAN_BOOSTER_WEBHOOK_CLEANUP_API_VERSION',
+		'RAN_BOOSTER_DOCUMENTATION_API_VERSION',
+		'RAN_BOOSTER_PACKAGE_EXTENSION_API_VERSION',
+		'RAN_BOOSTER_PROVIDER_ADMIN_EXTENSION_API_VERSION',
+		'RAN_BOOSTER_SETTINGS_PAGE_API_VERSION',
+	) as $ran_booster_removed_marker
+) {
+	$ran_booster_assert(
+		is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, $ran_booster_removed_marker ),
+		'The removed or unimplemented API marker must stay absent: ' . $ran_booster_removed_marker
+	);
+}
+foreach (
+	array(
+		'RAN/AddOn/Logging',
+		'RAN/AddOn/WebhookAssistance',
+		'RAN/RepositoryProvider/RepositoryWebhookFitness.php',
+		'RAN/RepositoryProvider/RepositoryWebhookFitnessResult.php',
+		'RAN/RepositoryProvider/RepositoryWebhookManagement.php',
+		'RAN/Admin/ReleaseManagement/ReleaseWorkflowDisplay.php',
+		'RAN/Admin/ReleaseManagement/ReleaseWorkflowPresenter.php',
+		'RAN/Admin/ReleaseManagement/ReleaseWorkflowProviderProjection.php',
+		'RAN/Admin/ReleaseManagement/ReleaseWorkflowRequestController.php',
+		'RAN/RepositoryProvider/RepositoryReleaseWorkflowPreflight.php',
+		'RAN/RepositoryProvider/RepositoryReleaseWorkflowPreview.php',
+		'RAN/RepositoryProvider/RepositoryReleaseWorkflowResult.php',
+		'RAN/RepositoryProvider/RepositoryReleaseWorkflowStatus.php',
+		'RAN/RepositoryProvider/RepositoryReleaseWorkflowTarget.php',
+	) as $ran_booster_removed_path
+) {
+	$ran_booster_assert(
+		! file_exists( $ran_booster_root . '/' . $ran_booster_removed_path ),
+		'The retired source path must stay absent: ' . $ran_booster_removed_path
+	);
+}
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local source bytes for CLI characterization without WordPress bootstrap.
+$ran_booster_service_provider_source = file_get_contents( $ran_booster_root . '/RAN/BoosterServiceProvider.php' );
+$ran_booster_assert(
+	is_string( $ran_booster_service_provider_source )
+		&& 0 === preg_match( '/->bind\(\s*(?:[\'"]RAN\\\\Booster[\'"]|Booster::class)/', $ran_booster_service_provider_source ),
+	'Service provider must not restore Core self-binding.'
+);
 $ran_booster_updater_registration = is_string( $ran_booster_source ) ? strpos( $ran_booster_source, 'ReleaseUpdaterBootstrap::register' ) : false;
 $ran_booster_plugins_loaded       = is_string( $ran_booster_source ) ? strpos( $ran_booster_source, "'plugins_loaded'" ) : false;
 $ran_booster_assert( false !== $ran_booster_updater_registration, 'Bootstrap must register the shared release updater.' );

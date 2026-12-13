@@ -33,11 +33,12 @@
  *   deployment clears the notice cleanly across reload).
  */
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { scanBoosterAccessibility } from '../helpers/axe.mjs';
+import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
 	assertInsideContainer,
 	assertNoElementOverlap,
@@ -68,11 +69,7 @@ import {
 	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
-import {
-	isHarnessOwnedSite,
-	readRuntimeState,
-	runWpCli,
-} from '../helpers/wp-env.mjs';
+import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
 
 const PLUGIN_SLUG = 'e2e-j09-failure-plugin';
 const PLUGIN_NAME = 'E2E J09 Failure Plugin';
@@ -94,6 +91,134 @@ const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_repository_branch_check_evidence',
 ];
 const J09_SLUG_PATTERN = '/\\Ae2e-j09-[a-z0-9-]+\\z/';
+
+function assertOwnedScratchFilePath(runtime, filePath, label) {
+	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
+	const resolvedFile = path.resolve(filePath);
+	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
+		throw new Error(
+			`Refusing J09 ${label}: target path escaped verified scratchDir.`
+		);
+	}
+	try {
+		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
+			throw new Error(
+				`Refusing J09 ${label}: target file path is a symlink.`
+			);
+		}
+	} catch (error) {
+		if (!error || error.code !== 'ENOENT') {
+			throw error;
+		}
+	}
+	return resolvedFile;
+}
+
+function snapshotStubManifest(runtime) {
+	const manifestPath = assertOwnedScratchFilePath(
+		runtime,
+		runtime.stubManifestPath,
+		'manifest snapshot'
+	);
+	if (!fs.existsSync(manifestPath)) {
+		return { exists: false, raw: null };
+	}
+	return {
+		exists: true,
+		raw: fs.readFileSync(manifestPath, 'utf8'),
+	};
+}
+
+function restoreStubManifest(runtime, snapshot) {
+	const manifestPath = assertOwnedScratchFilePath(
+		runtime,
+		runtime.stubManifestPath,
+		'manifest restore'
+	);
+	if (!snapshot || !snapshot.exists) {
+		fs.rmSync(manifestPath, { force: true });
+		return;
+	}
+	const tmpPath = `${manifestPath}.tmp`;
+	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
+	fs.renameSync(tmpPath, manifestPath);
+}
+
+function snapshotDeploymentWakeupCron(runtime) {
+	return wpEval(
+		`
+		$hook   = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$crons  = _get_cron_array();
+		$events = array();
+		if ( is_array( $crons ) ) {
+			foreach ( $crons as $timestamp => $hooks ) {
+				if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+					continue;
+				}
+				foreach ( $hooks[ $hook ] as $sig => $event ) {
+					if ( ! is_array( $event ) ) {
+						continue;
+					}
+					$events[] = array(
+						'timestamp' => (int) $timestamp,
+						'sig'       => (string) $sig,
+						'event'     => $event,
+					);
+				}
+			}
+		}
+		echo base64_encode( serialize( $events ) );
+		`,
+		{},
+		{ runtime }
+	);
+}
+
+function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$raw    = base64_decode( (string) getenv( 'E2E_J09_CRON_SNAPSHOT' ), true );
+		$events = false !== $raw ? unserialize( $raw, array( 'allowed_classes' => false ) ) : array();
+		if ( ! is_array( $events ) ) {
+			$events = array();
+		}
+		$hook  = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$crons = _get_cron_array();
+		if ( ! is_array( $crons ) ) {
+			$crons = array();
+		}
+		foreach ( $crons as $timestamp => $hooks ) {
+			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+				unset( $crons[ $timestamp ][ $hook ] );
+				if ( empty( $crons[ $timestamp ] ) ) {
+					unset( $crons[ $timestamp ] );
+				}
+			}
+		}
+		foreach ( $events as $entry ) {
+			if ( ! is_array( $entry ) || ! isset( $entry['timestamp'], $entry['sig'], $entry['event'] ) || ! is_array( $entry['event'] ) ) {
+				continue;
+			}
+			$ts = (int) $entry['timestamp'];
+			if ( ! isset( $crons[ $ts ] ) || ! is_array( $crons[ $ts ] ) ) {
+				$crons[ $ts ] = array();
+			}
+			if ( ! isset( $crons[ $ts ][ $hook ] ) || ! is_array( $crons[ $ts ][ $hook ] ) ) {
+				$crons[ $ts ][ $hook ] = array();
+			}
+			$crons[ $ts ][ $hook ][ (string) $entry['sig'] ] = $entry['event'];
+		}
+		_set_cron_array( $crons );
+		`,
+		{
+			...custodyEnv,
+			E2E_J09_CRON_SNAPSHOT: serializedSnapshot || '',
+		},
+		{ runtime }
+	);
+}
 
 function assertOwnedFixtureFilePath(runtime, filePath) {
 	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
@@ -285,6 +410,24 @@ function readLatestJ09Attempt(runtime, minAttemptId) {
 	);
 }
 
+function readJ09PluginDiskVersion(runtime) {
+	return JSON.parse(
+		wpEval(
+			`
+			$file        = (string) getenv( 'E2E_J09_PLUGIN_FILE' );
+			$plugin_path = WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $file;
+			$headers     = is_file( $plugin_path )
+				? get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' )
+				: array();
+			$version     = isset( $headers['Version'] ) && '' !== $headers['Version'] ? $headers['Version'] : null;
+			echo wp_json_encode( $version );
+			`,
+			{ E2E_J09_PLUGIN_FILE: PLUGIN_FILE },
+			{ runtime }
+		)
+	);
+}
+
 function snapshotAdminNoticeDismissalMeta(runtime) {
 	const adminUser = process.env.RAN_E2E_ADMIN_USER || 'admin';
 	return JSON.parse(
@@ -340,7 +483,7 @@ function restoreAdminNoticeDismissalMeta(runtime, snapshot) {
 	);
 }
 
-function cleanupJ09Fixtures(runtime, minAttemptId) {
+function cleanupJ09Fixtures(runtime, minAttemptId, recordedDeliveryIds) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const recoverZipPath = assertOwnedFixtureFilePath(
 		runtime,
@@ -348,44 +491,104 @@ function cleanupJ09Fixtures(runtime, minAttemptId) {
 	);
 	fs.rmSync(recoverZipPath, { force: true });
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J09_SLUG_PATTERN}';
-		$slug         = (string) getenv( 'E2E_J09_SLUG' );
-		$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-		$remove_verified_fixture_dir( $slug, $slug_pattern );
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
-			$wpdb->query(
-				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
-					(int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' ),
-					$slug
-				)
-			);
-		}
-		$deliveries_table = $wpdb->prefix . 'ran_booster_webhook_deliveries';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $deliveries_table ) ) === $deliveries_table ) {
-			$wpdb->query(
-				$wpdb->prepare(
-					"DELETE FROM {$deliveries_table} WHERE delivery_id LIKE %s",
-					'e2e-j09-%'
-				)
-			);
-		}
-		wp_clear_scheduled_hook( RAN\\Deployment\\WordPressWorkerWakeup::HOOK, array() );
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J09_SLUG: PLUGIN_SLUG,
-			E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
-		},
-		{ runtime }
+	const remainingAttempts = JSON.parse(
+		wpEval(
+			`
+			${OWNED_SITE_CUSTODY_GUARD_PHP}
+			global $wpdb;
+			$table        = ran_booster_table_name();
+			$slug_pattern = '${J09_SLUG_PATTERN}';
+			$slug         = (string) getenv( 'E2E_J09_SLUG' );
+			$min_id       = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
+			$raw_ids      = json_decode( (string) getenv( 'E2E_J09_DELIVERY_IDS' ), true );
+			$delivery_ids = is_array( $raw_ids )
+				? array_values( array_unique( array_filter( $raw_ids, static fn ( $v ): bool => is_string( $v ) && '' !== $v ) ) )
+				: array();
+
+			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
+			$remove_verified_fixture_dir( $slug, $slug_pattern );
+
+			$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			$leftover       = array();
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
+				// Zero-target webhook delivery acknowledgements live in deployment_attempts
+				// with package_type = 'delivery' and a synthetic SHA-256 package_slug
+				// (see DeploymentAttemptRepository::insert_delivery_acknowledgement()).
+				$ack_slugs = array();
+				foreach ( $delivery_ids as $did ) {
+					$ack_slugs[] = 'delivery-' . substr( hash( 'sha256', 'gh' . chr( 0 ) . $did ), 0, 32 );
+				}
+
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, package_type, package_slug, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
+						$min_id
+					),
+					ARRAY_A
+				);
+				$attributable_ids = array();
+				if ( is_array( $rows ) ) {
+					foreach ( $rows as $row ) {
+						$row_id   = (int) ( $row['id'] ?? 0 );
+						$row_type = (string) ( $row['package_type'] ?? '' );
+						$row_slug = (string) ( $row['package_slug'] ?? '' );
+						$row_did  = (string) ( $row['delivery_id'] ?? '' );
+						$is_fixture_row = $row_slug === $slug
+							|| ( '' !== $row_did && in_array( $row_did, $delivery_ids, true ) )
+							|| ( 'delivery' === $row_type && in_array( $row_slug, $ack_slugs, true ) );
+						if ( $row_id > $min_id && $is_fixture_row ) {
+							$attributable_ids[] = $row_id;
+						}
+					}
+				}
+				if ( count( $attributable_ids ) > 0 ) {
+					$placeholders = implode( ', ', array_fill( 0, count( $attributable_ids ), '%d' ) );
+					$wpdb->query(
+						$wpdb->prepare(
+							"DELETE FROM {$attempts_table} WHERE id > %d AND id IN ({$placeholders})",
+							array_merge( array( $min_id ), $attributable_ids )
+						)
+					);
+				}
+
+				$post_rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, package_type, package_slug, delivery_id FROM {$attempts_table} WHERE id > %d ORDER BY id ASC",
+						$min_id
+					),
+					ARRAY_A
+				);
+				if ( is_array( $post_rows ) ) {
+					foreach ( $post_rows as $row ) {
+						$row_type = (string) ( $row['package_type'] ?? '' );
+						$row_slug = (string) ( $row['package_slug'] ?? '' );
+						$row_did  = (string) ( $row['delivery_id'] ?? '' );
+						if ( $row_slug === $slug
+							|| ( '' !== $row_did && in_array( $row_did, $delivery_ids, true ) )
+							|| ( 'delivery' === $row_type && in_array( $row_slug, $ack_slugs, true ) ) ) {
+							$leftover[] = $row;
+						}
+					}
+				}
+			}
+			wp_clean_plugins_cache( true );
+			echo wp_json_encode( $leftover );
+			`,
+			{
+				...custodyEnv,
+				E2E_J09_SLUG: PLUGIN_SLUG,
+				E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
+				E2E_J09_DELIVERY_IDS: JSON.stringify(recordedDeliveryIds || []),
+			},
+			{ runtime }
+		)
 	);
+
+	if (remainingAttempts.length > 0) {
+		throw new Error(
+			`Expected zero stray J09 deployment/delivery-acknowledgement rows after teardown, found: ${JSON.stringify(remainingAttempts)}`
+		);
+	}
 }
 
 function cleanupJ09ActivityRows(runtime, minActivityId) {
@@ -444,7 +647,13 @@ function cleanupJ09ActivityRows(runtime, minActivityId) {
 	}
 }
 
-async function postSignedGitHubPush(baseUrl, { deliveryId, afterSha, secret }) {
+async function postSignedGitHubPush(
+	baseUrl,
+	{ deliveryId, afterSha, secret, recordedDeliveryIds = null }
+) {
+	if (Array.isArray(recordedDeliveryIds)) {
+		recordedDeliveryIds.push(deliveryId);
+	}
 	const rawBody = JSON.stringify({
 		ref: 'refs/heads/main',
 		after: afterSha,
@@ -472,11 +681,53 @@ async function postSignedGitHubPush(baseUrl, { deliveryId, afterSha, secret }) {
 	return { status: response.status, body };
 }
 
-function runDeploymentCron(runtime) {
-	runWpCli(
-		runtime.wpPath,
-		['cron', 'event', 'run', 'ran_booster_run_deployment'],
-		{ phpBin: runtime.phpBin, wpCliBin: runtime.wpCliBin }
+function runDeploymentCron(runtime, minAttemptId) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		global $wpdb;
+		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
+		$slug           = (string) getenv( 'E2E_J09_SLUG' );
+		$min_id         = (int) getenv( 'E2E_J09_MIN_ATTEMPT_ID' );
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) !== $attempts_table ) {
+			throw new RuntimeException( 'Refusing J09 deployment worker execution: deployment attempts table is missing.' );
+		}
+		$unrelated = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, package_slug, state FROM {$attempts_table} WHERE state IN ('queued', 'running') AND (package_slug <> %s OR id <= %d) ORDER BY id ASC",
+				$slug,
+				$min_id
+			),
+			ARRAY_A
+		);
+		if ( is_array( $unrelated ) && count( $unrelated ) > 0 ) {
+			throw new RuntimeException( 'Refusing J09 deployment worker execution: unrelated queued or running deployments exist: ' . wp_json_encode( $unrelated ) );
+		}
+		$fixture_queued = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$attempts_table} WHERE state = 'queued' AND package_slug = %s AND id > %d",
+				$slug,
+				$min_id
+			)
+		);
+		if ( $fixture_queued < 1 ) {
+			throw new RuntimeException( 'Refusing J09 deployment worker execution: no fixture-attributable queued attempt found.' );
+		}
+		WP_CLI::runcommand(
+			'cron event run ' . RAN\\Deployment\\WordPressWorkerWakeup::HOOK,
+			array(
+				'launch'     => false,
+				'exit_error' => true,
+			)
+		);
+		`,
+		{
+			...custodyEnv,
+			E2E_J09_SLUG: PLUGIN_SLUG,
+			E2E_J09_MIN_ATTEMPT_ID: String(minAttemptId),
+		},
+		{ runtime }
 	);
 }
 
@@ -490,7 +741,163 @@ function readFailureEmailsPreference(runtime) {
 	);
 }
 
-async function assertOverviewActivityAndNoticeGeometry(page, labelPrefix) {
+async function assertScopedBoosterForcedColorsAccessibility(
+	page,
+	{ journey, state, media = 'forced-colors+reduced-motion' }
+) {
+	// Scope to `.ran-booster-admin` (covering the active failed Recent Activity row
+	// and expanded Needs attention disclosure under forced colors) because the global
+	// WP admin failure notice renders outside `.ran-booster-admin` and hits a
+	// pre-existing `.is-solid` forced-colors selector boundary in
+	// `assets/ran-booster/10-buttons.css:335` (tracked separately). Full-page
+	// forced-colors coverage still runs via `scanBoosterAccessibility()` post-dismissal.
+	const results = await new AxeBuilder({ page })
+		.include('.ran-booster-admin')
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+		.analyze();
+	const blocking = results.violations.filter((violation) =>
+		['critical', 'serious'].includes(violation.impact || '')
+	);
+	if (getAxeMode() === 'enforce' && blocking.length > 0) {
+		const summary = blocking
+			.map(
+				(item) =>
+					`[${item.impact}] ${item.id}: ${item.help} (${item.nodes.length} node(s))`
+			)
+			.join('\n');
+		throw new Error(
+			`Blocking Axe accessibility violations in ${journey} (${state}, ${media}):\n${summary}`
+		);
+	}
+	return results;
+}
+
+async function assertNeedsAttentionGeometry(page, labelPrefix) {
+	const attentionSection = page.locator('.ran-booster-overview-attention');
+	await expect(attentionSection).toBeVisible();
+	await assertInsideContainer(
+		attentionSection,
+		page.locator('#wpbody-content'),
+		`${labelPrefix} needs-attention section`
+	);
+
+	const criticalRow = attentionSection
+		.locator(
+			'.ran-booster-overview-attention__row[data-ran-booster-attention-severity="critical"]'
+		)
+		.filter({ hasText: PLUGIN_NAME })
+		.first();
+	await expect(criticalRow).toBeVisible();
+	await assertInsideContainer(
+		criticalRow,
+		attentionSection,
+		`${labelPrefix} needs-attention critical row`
+	);
+
+	const titleEl = criticalRow.locator(
+		'.ran-booster-overview-attention__title'
+	);
+	await expect(titleEl).toHaveCount(1);
+	await expect(titleEl).toBeVisible();
+	await assertInsideContainer(
+		titleEl,
+		criticalRow,
+		`${labelPrefix} needs-attention row title`
+	);
+
+	const conditionEl = criticalRow.locator(
+		'.ran-booster-overview-attention__condition'
+	);
+	await expect(conditionEl).toHaveCount(1);
+	await expect(conditionEl).toBeVisible();
+	await assertInsideContainer(
+		conditionEl,
+		criticalRow,
+		`${labelPrefix} needs-attention row condition`
+	);
+
+	const timeEl = criticalRow.locator('.ran-booster-overview-attention__time');
+	await expect(timeEl).toHaveCount(1);
+	await expect(timeEl).toBeVisible();
+	await assertInsideContainer(
+		timeEl,
+		criticalRow,
+		`${labelPrefix} needs-attention row time`
+	);
+
+	const reviewAction = criticalRow.getByRole('link', {
+		name: 'Review',
+		exact: true,
+	});
+	await expect(reviewAction).toHaveCount(1);
+	await expect(reviewAction).toBeVisible();
+	await assertInsideContainer(
+		reviewAction,
+		criticalRow,
+		`${labelPrefix} needs-attention row review link`
+	);
+}
+
+async function exerciseNeedsAttentionDisclosureToggle(
+	page,
+	{ interactive = true } = {}
+) {
+	const attentionSection = page.locator('.ran-booster-overview-attention');
+	const criticalRow = attentionSection
+		.locator(
+			'.ran-booster-overview-attention__row[data-ran-booster-attention-severity="critical"]'
+		)
+		.filter({ hasText: PLUGIN_NAME })
+		.first();
+	await expect(criticalRow).toBeVisible();
+
+	if (interactive) {
+		const trigger = attentionSection.getByRole('button', {
+			name: /Needs attention/i,
+		});
+		await expect(trigger).toBeVisible();
+		await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+		await trigger.focus();
+		await page.keyboard.press('Enter');
+		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+		await expect(criticalRow).toBeHidden();
+
+		await page.keyboard.press('Enter');
+		await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+		await expect(criticalRow).toBeVisible();
+		await attentionSection.evaluate((container) =>
+			Promise.all(
+				container
+					.getAnimations({ subtree: true })
+					.filter(
+						(animation) =>
+							animation.effect?.getComputedTiming?.()
+								.iterations !== Infinity
+					)
+					.map((animation) => animation.finished.catch(() => {}))
+			)
+		);
+		await waitForPaintSettle(page);
+		return;
+	}
+
+	const details = attentionSection.locator('details.ran-booster-disclosure');
+	const summary = details.locator('summary');
+	await expect(details).toHaveAttribute('open', '');
+	await summary.click();
+	await expect(details).not.toHaveAttribute('open', '');
+	await expect(criticalRow).toBeHidden();
+	await summary.click();
+	await expect(details).toHaveAttribute('open', '');
+	await expect(criticalRow).toBeVisible();
+}
+
+async function assertOverviewActivityAndNoticeGeometry(
+	page,
+	labelPrefix,
+	{ expectFailureNotice = true } = {}
+) {
 	await assertNoHorizontalOverflow(page, `${labelPrefix} overflow`);
 
 	const activitySection = page.locator(
@@ -501,6 +908,57 @@ async function assertOverviewActivityAndNoticeGeometry(page, labelPrefix) {
 	const rows = activitySection.locator('.ran-booster-overview-activity__row');
 	const rowCount = await rows.count();
 	expect(rowCount).toBeGreaterThan(0);
+
+	// Unconditionally require the failed fixture row and every expected child element
+	// to exist and be visible (no conditional skips that could hide missing markup).
+	const failedRow = activitySection
+		.locator(
+			'.ran-booster-overview-activity__row[data-ran-booster-activity-tone="error"]'
+		)
+		.filter({ hasText: PLUGIN_NAME })
+		.first();
+	await expect(failedRow).toBeVisible();
+	await assertInsideContainer(
+		failedRow,
+		activitySection,
+		`${labelPrefix} failed fixture activity row`
+	);
+
+	const failedTimeEl = failedRow.locator(
+		'.ran-booster-overview-activity__time'
+	);
+	const failedBadgeEl = failedRow.locator(
+		'.ran-booster-overview-activity__header > :last-child'
+	);
+	const failedPkgEl = failedRow.locator(
+		'.ran-booster-overview-activity__package'
+	);
+	const failedOpEl = failedRow.locator(
+		'.ran-booster-overview-activity__operation'
+	);
+	await expect(failedTimeEl).toHaveCount(1);
+	await expect(failedTimeEl).toBeVisible();
+	await expect(failedBadgeEl).toHaveCount(1);
+	await expect(failedBadgeEl).toBeVisible();
+	await expect(failedPkgEl).toHaveCount(1);
+	await expect(failedPkgEl).toBeVisible();
+	await expect(failedOpEl).toHaveCount(1);
+	await expect(failedOpEl).toBeVisible();
+	await assertNoElementOverlap(
+		failedTimeEl,
+		failedBadgeEl,
+		`${labelPrefix} failed row time vs status badge`
+	);
+	await assertInsideContainer(
+		failedPkgEl,
+		failedRow,
+		`${labelPrefix} failed row package label`
+	);
+	await assertInsideContainer(
+		failedOpEl,
+		failedRow,
+		`${labelPrefix} failed row operation label`
+	);
 
 	for (let index = 0; index < rowCount; index++) {
 		const row = rows.nth(index);
@@ -513,37 +971,44 @@ async function assertOverviewActivityAndNoticeGeometry(page, labelPrefix) {
 		const badgeEl = row.locator(
 			'.ran-booster-overview-activity__header > :last-child'
 		);
-		if ((await timeEl.count()) > 0 && (await badgeEl.count()) > 0) {
-			await assertNoElementOverlap(
-				timeEl.first(),
-				badgeEl.first(),
-				`${labelPrefix} row ${index} time vs status badge`
-			);
-		}
+		const opEl = row.locator('.ran-booster-overview-activity__operation');
+		await expect(timeEl).toHaveCount(1);
+		await expect(timeEl).toBeVisible();
+		await expect(badgeEl).toHaveCount(1);
+		await expect(badgeEl).toBeVisible();
+		await expect(opEl).toHaveCount(1);
+		await expect(opEl).toBeVisible();
+		await assertNoElementOverlap(
+			timeEl,
+			badgeEl,
+			`${labelPrefix} row ${index} time vs status badge`
+		);
+		await assertInsideContainer(
+			opEl,
+			row,
+			`${labelPrefix} row ${index} operation label`
+		);
 		const pkgEl = row.locator('.ran-booster-overview-activity__package');
 		if ((await pkgEl.count()) > 0) {
+			await expect(pkgEl.first()).toBeVisible();
 			await assertInsideContainer(
 				pkgEl.first(),
 				row,
 				`${labelPrefix} row ${index} package label`
 			);
 		}
-		const opEl = row.locator('.ran-booster-overview-activity__operation');
-		if ((await opEl.count()) > 0) {
-			await assertInsideContainer(
-				opEl.first(),
-				row,
-				`${labelPrefix} row ${index} operation label`
-			);
-		}
 	}
+
+	await assertNeedsAttentionGeometry(page, labelPrefix);
 
 	const failureNotice = page.locator(
 		'[data-ran-booster-background-failure-notice]'
 	);
-	if ((await failureNotice.count()) > 0) {
+	if (expectFailureNotice) {
+		await expect(failureNotice).toHaveCount(1);
+		await expect(failureNotice).toBeVisible();
 		await assertInsideContainer(
-			failureNotice.first(),
+			failureNotice,
 			page.locator('#wpbody-content'),
 			`${labelPrefix} failure notice containment`
 		);
@@ -557,6 +1022,18 @@ function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 	teardownSteps.push([
 		'options-restore',
 		() => restoreOptions(priorOptions, { runtime }),
+	]);
+
+	const priorDeploymentCron = snapshotDeploymentWakeupCron(runtime);
+	teardownSteps.push([
+		'deployment-cron-restore',
+		() => restoreDeploymentWakeupCron(runtime, priorDeploymentCron),
+	]);
+
+	const priorManifest = snapshotStubManifest(runtime);
+	teardownSteps.push([
+		'stub-manifest-restore',
+		() => restoreStubManifest(runtime, priorManifest),
 	]);
 
 	const priorDismissalMeta = snapshotAdminNoticeDismissalMeta(runtime);
@@ -577,14 +1054,16 @@ function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 	]);
 
 	const priorMaxAttemptId = readMaxDeploymentAttemptId(runtime);
+	const recordedDeliveryIds = [];
 	teardownSteps.push([
 		'j09-fixtures-cleanup',
-		() => cleanupJ09Fixtures(runtime, priorMaxAttemptId),
+		() =>
+			cleanupJ09Fixtures(runtime, priorMaxAttemptId, recordedDeliveryIds),
 	]);
 	const { recoverZipPath } = seedJ09Fixtures(runtime);
 	writeJ09StubManifest(runtime, { branchSha: FAIL_SHA_1 });
 
-	return { priorMaxAttemptId, recoverZipPath };
+	return { priorMaxAttemptId, recoverZipPath, recordedDeliveryIds };
 }
 
 test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
@@ -599,11 +1078,8 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 
 		const teardownSteps = [];
 		try {
-			const { priorMaxAttemptId } = prepareJ09TestState(
-				runtime,
-				teardownSteps,
-				'j09-full'
-			);
+			const { priorMaxAttemptId, recordedDeliveryIds } =
+				prepareJ09TestState(runtime, teardownSteps, 'j09-full');
 
 			const errors = trackBrowserErrors(page);
 			const phpLogOffset = capturePhpLogOffset(runtime);
@@ -654,11 +1130,12 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				deliveryId: 'e2e-j09-full-push-fail-1',
 				afterSha: FAIL_SHA_1,
 				secret: SYNTHETIC_WEBHOOK_SECRET_FULL,
+				recordedDeliveryIds,
 			});
 			expect(firstPush.status).toBe(202);
 			expect(firstPush.body.accepted_targets).toBe(1);
 
-			runDeploymentCron(runtime);
+			runDeploymentCron(runtime, priorMaxAttemptId);
 
 			const firstAttempt = readLatestJ09Attempt(
 				runtime,
@@ -696,10 +1173,12 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				deliveryId: 'e2e-j09-full-push-fail-2',
 				afterSha: FAIL_SHA_2,
 				secret: SYNTHETIC_WEBHOOK_SECRET_FULL,
+				recordedDeliveryIds,
 			});
 			expect(secondPush.status).toBe(202);
+			expect(secondPush.body.accepted_targets).toBe(1);
 
-			runDeploymentCron(runtime);
+			runDeploymentCron(runtime, priorMaxAttemptId);
 
 			const secondAttempt = readLatestJ09Attempt(
 				runtime,
@@ -765,6 +1244,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			await expect(failedActivityRow).toBeVisible();
 			await expect(failedActivityRow).toContainText('Failed');
 
+			await exerciseNeedsAttentionDisclosureToggle(page, {
+				interactive: true,
+			});
 			await assertOverviewActivityAndNoticeGeometry(
 				page,
 				'J09 overview desktop'
@@ -782,7 +1264,21 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				state: 'overview-active-failure-notice-reduced-motion',
 				media: 'reduced-motion',
 			});
-			await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+			await page.emulateMedia({
+				forcedColors: 'active',
+				reducedMotion: 'reduce',
+			});
+			await waitForPaintSettle(page);
+			await assertScopedBoosterForcedColorsAccessibility(page, {
+				journey: 'J09',
+				state: 'overview-active-failure-notice-booster-app-forced-colors',
+				media: 'forced-colors+reduced-motion',
+			});
+			await page.emulateMedia({
+				forcedColors: 'none',
+				reducedMotion: 'no-preference',
+			});
 
 			await page.setViewportSize(VIEWPORTS.mobile);
 			await waitForPaintSettle(page);
@@ -790,6 +1286,19 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				page,
 				'J09 overview mobile'
 			);
+			await scanBoosterAccessibility(page, {
+				journey: 'J09',
+				state: 'overview-active-failure-notice-mobile',
+				media: 'default',
+			});
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await waitForPaintSettle(page);
+			await scanBoosterAccessibility(page, {
+				journey: 'J09',
+				state: 'overview-active-failure-notice-mobile-reduced-motion',
+				media: 'reduced-motion',
+			});
+			await page.emulateMedia({ reducedMotion: 'no-preference' });
 			await page.setViewportSize(VIEWPORTS.desktop);
 
 			// 5. Dismiss the persistent failure notice -> verify removal, focus return to Overview heading, durable user meta, and reload persistence.
@@ -864,11 +1373,8 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 
 		const teardownSteps = [];
 		try {
-			const { priorMaxAttemptId, recoverZipPath } = prepareJ09TestState(
-				runtime,
-				teardownSteps,
-				'j09-nojs'
-			);
+			const { priorMaxAttemptId, recoverZipPath, recordedDeliveryIds } =
+				prepareJ09TestState(runtime, teardownSteps, 'j09-nojs');
 
 			const errors = trackBrowserErrors(page);
 			const phpLogOffset = capturePhpLogOffset(runtime);
@@ -915,20 +1421,25 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				page.getByRole('heading', { name: 'Webhook secrets', level: 2 })
 			).toBeVisible();
 
-			// 2. Deliver signed failing push with emails ON -> verify failure notice + Activity geometry + hidden JS-only dismiss button.
+			// 2. Deliver signed failing push with emails ON -> verify failure notice + Needs attention + Activity geometry + hidden JS-only dismiss button.
 			const failPush1 = await postSignedGitHubPush(runtime.baseUrl, {
 				deliveryId: 'e2e-j09-nojs-push-fail-1',
 				afterSha: FAIL_SHA_1,
 				secret: SYNTHETIC_WEBHOOK_SECRET_NOJS,
+				recordedDeliveryIds,
 			});
 			expect(failPush1.status).toBe(202);
-			runDeploymentCron(runtime);
+			expect(failPush1.body.accepted_targets).toBe(1);
+			runDeploymentCron(runtime, priorMaxAttemptId);
 
 			const failAttempt1 = readLatestJ09Attempt(
 				runtime,
 				priorMaxAttemptId
 			);
-			expect(failAttempt1?.state).toBe('failed');
+			expect(failAttempt1).toBeTruthy();
+			expect(Number(failAttempt1.id)).toBeGreaterThan(priorMaxAttemptId);
+			expect(failAttempt1.state).toBe('failed');
+			expect(failAttempt1.outcome_code).toBeTruthy();
 			expect(
 				readE2eLogs(runtime).mail.filter(
 					(entry) => entry.is_booster_failure_email === true
@@ -946,6 +1457,9 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 			// Without JS, the JS-only AJAX .notice-dismiss control stays hidden rather than exposing a non-functional button.
 			await expect(failureNotice.locator('.notice-dismiss')).toBeHidden();
 
+			await exerciseNeedsAttentionDisclosureToggle(page, {
+				interactive: false,
+			});
 			await assertOverviewActivityAndNoticeGeometry(
 				page,
 				'J09 no-JS overview desktop'
@@ -988,16 +1502,29 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				deliveryId: 'e2e-j09-nojs-push-fail-2',
 				afterSha: FAIL_SHA_2,
 				secret: SYNTHETIC_WEBHOOK_SECRET_NOJS,
+				recordedDeliveryIds,
 			});
 			expect(failPush2.status).toBe(202);
-			runDeploymentCron(runtime);
+			expect(failPush2.body.accepted_targets).toBe(1);
+			runDeploymentCron(runtime, priorMaxAttemptId);
+
+			const failAttempt2 = readLatestJ09Attempt(
+				runtime,
+				Number(failAttempt1.id)
+			);
+			expect(failAttempt2).toBeTruthy();
+			expect(Number(failAttempt2.id)).toBeGreaterThan(
+				Number(failAttempt1.id)
+			);
+			expect(failAttempt2.state).toBe('failed');
+			expect(failAttempt2.outcome_code).toBeTruthy();
 			expect(
 				readE2eLogs(runtime).mail.filter(
 					(entry) => entry.is_booster_failure_email === true
 				)
 			).toHaveLength(1);
 
-			// 4. Deliver a succeeding deployment and verify the failure notice clears durably across Overview reload without JS.
+			// 4. Deliver a succeeding deployment, verify newer succeeded attempt + recovered on-disk version (2.0.0), and verify the failure notice clears durably across Overview reload without JS.
 			writeJ09StubManifest(runtime, {
 				branchSha: RECOVER_SHA,
 				zipPath: recoverZipPath,
@@ -1006,9 +1533,22 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				deliveryId: 'e2e-j09-nojs-push-recover-3',
 				afterSha: RECOVER_SHA,
 				secret: SYNTHETIC_WEBHOOK_SECRET_NOJS,
+				recordedDeliveryIds,
 			});
 			expect(recoverPush.status).toBe(202);
-			runDeploymentCron(runtime);
+			expect(recoverPush.body.accepted_targets).toBe(1);
+			runDeploymentCron(runtime, priorMaxAttemptId);
+
+			const recoverAttempt = readLatestJ09Attempt(
+				runtime,
+				Number(failAttempt2.id)
+			);
+			expect(recoverAttempt).toBeTruthy();
+			expect(Number(recoverAttempt.id)).toBeGreaterThan(
+				Number(failAttempt2.id)
+			);
+			expect(recoverAttempt.state).toBe('succeeded');
+			expect(readJ09PluginDiskVersion(runtime)).toBe('2.0.0');
 
 			await navigateToBoosterSection(page, 'Overview');
 			await expect(

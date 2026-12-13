@@ -71,6 +71,134 @@ const TARGET_SUBDIRECTORY = 'packages/plugin';
 const SNAPSHOTTED_OPTIONS = ['ran_booster_repository_branch_check_evidence'];
 const J08_SLUG_PATTERN = '/\\Ae2e-j08-[a-z0-9-]+\\z/';
 
+function assertOwnedScratchFilePath(runtime, filePath, label) {
+	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
+	const resolvedFile = path.resolve(filePath);
+	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
+		throw new Error(
+			`Refusing J08 ${label}: target path escaped verified scratchDir.`
+		);
+	}
+	try {
+		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
+			throw new Error(
+				`Refusing J08 ${label}: target file path is a symlink.`
+			);
+		}
+	} catch (error) {
+		if (!error || error.code !== 'ENOENT') {
+			throw error;
+		}
+	}
+	return resolvedFile;
+}
+
+function snapshotStubManifest(runtime) {
+	const manifestPath = assertOwnedScratchFilePath(
+		runtime,
+		runtime.stubManifestPath,
+		'manifest snapshot'
+	);
+	if (!fs.existsSync(manifestPath)) {
+		return { exists: false, raw: null };
+	}
+	return {
+		exists: true,
+		raw: fs.readFileSync(manifestPath, 'utf8'),
+	};
+}
+
+function restoreStubManifest(runtime, snapshot) {
+	const manifestPath = assertOwnedScratchFilePath(
+		runtime,
+		runtime.stubManifestPath,
+		'manifest restore'
+	);
+	if (!snapshot || !snapshot.exists) {
+		fs.rmSync(manifestPath, { force: true });
+		return;
+	}
+	const tmpPath = `${manifestPath}.tmp`;
+	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
+	fs.renameSync(tmpPath, manifestPath);
+}
+
+function snapshotDeploymentWakeupCron(runtime) {
+	return wpEval(
+		`
+		$hook   = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$crons  = _get_cron_array();
+		$events = array();
+		if ( is_array( $crons ) ) {
+			foreach ( $crons as $timestamp => $hooks ) {
+				if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+					continue;
+				}
+				foreach ( $hooks[ $hook ] as $sig => $event ) {
+					if ( ! is_array( $event ) ) {
+						continue;
+					}
+					$events[] = array(
+						'timestamp' => (int) $timestamp,
+						'sig'       => (string) $sig,
+						'event'     => $event,
+					);
+				}
+			}
+		}
+		echo base64_encode( serialize( $events ) );
+		`,
+		{},
+		{ runtime }
+	);
+}
+
+function restoreDeploymentWakeupCron(runtime, serializedSnapshot) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$raw    = base64_decode( (string) getenv( 'E2E_J08_CRON_SNAPSHOT' ), true );
+		$events = false !== $raw ? unserialize( $raw, array( 'allowed_classes' => false ) ) : array();
+		if ( ! is_array( $events ) ) {
+			$events = array();
+		}
+		$hook  = RAN\\Deployment\\WordPressWorkerWakeup::HOOK;
+		$crons = _get_cron_array();
+		if ( ! is_array( $crons ) ) {
+			$crons = array();
+		}
+		foreach ( $crons as $timestamp => $hooks ) {
+			if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+				unset( $crons[ $timestamp ][ $hook ] );
+				if ( empty( $crons[ $timestamp ] ) ) {
+					unset( $crons[ $timestamp ] );
+				}
+			}
+		}
+		foreach ( $events as $entry ) {
+			if ( ! is_array( $entry ) || ! isset( $entry['timestamp'], $entry['sig'], $entry['event'] ) || ! is_array( $entry['event'] ) ) {
+				continue;
+			}
+			$ts = (int) $entry['timestamp'];
+			if ( ! isset( $crons[ $ts ] ) || ! is_array( $crons[ $ts ] ) ) {
+				$crons[ $ts ] = array();
+			}
+			if ( ! isset( $crons[ $ts ][ $hook ] ) || ! is_array( $crons[ $ts ][ $hook ] ) ) {
+				$crons[ $ts ][ $hook ] = array();
+			}
+			$crons[ $ts ][ $hook ][ (string) $entry['sig'] ] = $entry['event'];
+		}
+		_set_cron_array( $crons );
+		`,
+		{
+			...custodyEnv,
+			E2E_J08_CRON_SNAPSHOT: serializedSnapshot || '',
+		},
+		{ runtime }
+	);
+}
+
 function assertOwnedFixtureFilePath(runtime, filePath) {
 	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
 	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
@@ -296,7 +424,6 @@ function cleanupJ08Fixtures(runtime, minAttemptId) {
 				)
 			);
 		}
-		wp_clear_scheduled_hook( RAN\\Deployment\\WordPressWorkerWakeup::HOOK, array() );
 		wp_clean_plugins_cache( true );
 		`,
 		{
@@ -359,20 +486,23 @@ function readJ08PluginState(runtime) {
 		wpEval(
 			`
 			global $wpdb;
-			$table = ran_booster_table_name();
-			$file  = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
-			$row   = $wpdb->get_row(
+			$table       = ran_booster_table_name();
+			$file        = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
+			$row         = $wpdb->get_row(
 				$wpdb->prepare(
 					"SELECT package, repository, branch, subdirectory, source, deployment_policy FROM {$table} WHERE package = %s",
 					$file
 				),
 				ARRAY_A
 			);
-			wp_clean_plugins_cache( true );
-			$plugins = get_plugins();
+			$plugin_path = WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $file;
+			$headers     = is_file( $plugin_path )
+				? get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' )
+				: array();
+			$version     = isset( $headers['Version'] ) && '' !== $headers['Version'] ? $headers['Version'] : null;
 			echo wp_json_encode( array(
 				'managedRow' => $row,
-				'version'    => $plugins[ $file ]['Version'] ?? null,
+				'version'    => $version,
 			) );
 			`,
 			{ E2E_J08_PLUGIN_FILE: PLUGIN_FILE },
@@ -388,6 +518,18 @@ function prepareJ08TestState(runtime, teardownSteps) {
 	teardownSteps.push([
 		'options-restore',
 		() => restoreOptions(priorOptions, { runtime }),
+	]);
+
+	const priorDeploymentCron = snapshotDeploymentWakeupCron(runtime);
+	teardownSteps.push([
+		'deployment-cron-restore',
+		() => restoreDeploymentWakeupCron(runtime, priorDeploymentCron),
+	]);
+
+	const priorManifest = snapshotStubManifest(runtime);
+	teardownSteps.push([
+		'stub-manifest-restore',
+		() => restoreStubManifest(runtime, priorManifest),
 	]);
 
 	const preTestMaxActivityId = readMaxActivityId({ runtime });
@@ -473,23 +615,29 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				media: 'default',
 			});
 
-			// 2. Exercise deployment policy live semantics (local-dev warning + Reinstall eligibility).
-			const policySelect = page.locator('#ran-booster-deployment-policy');
-			const localDevWarning = page.locator(
-				'[data-ran-booster-local-development-warning]'
+			// 2. Exercise deployment policy live semantics (local-dev warning + semantic Reinstall eligibility).
+			const policySelect = page.getByRole('combobox', {
+				name: 'Updates',
+				exact: true,
+			});
+			const localDevWarning = page.getByText(
+				'Making local edits? Choose Disabled.',
+				{ exact: true }
 			);
-			const reinstallButton = page.locator(
-				'[data-ran-booster-settings-reinstall]'
-			);
+			const reinstallButton = page.getByRole('button', {
+				name: 'Reinstall',
+				exact: true,
+			});
 			await expect(policySelect).toHaveValue('automatic');
 			await expect(localDevWarning).toBeVisible();
+			await expect(reinstallButton).toBeEnabled();
 			await expect(reinstallButton).toHaveAttribute(
 				'aria-disabled',
 				'false'
 			);
-			await expect(reinstallButton).toHaveAttribute(
-				'data-update-can-run',
-				'1'
+			await expect(reinstallButton).not.toHaveAttribute(
+				'aria-describedby',
+				'ran-booster-reinstall-reason'
 			);
 
 			await policySelect.selectOption('disabled');
@@ -499,19 +647,20 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				'true'
 			);
 			await expect(reinstallButton).toHaveAttribute(
-				'data-update-can-run',
-				'0'
+				'aria-describedby',
+				'ran-booster-reinstall-reason'
 			);
 
 			await policySelect.selectOption('manual');
 			await expect(localDevWarning).toBeVisible();
+			await expect(reinstallButton).toBeEnabled();
 			await expect(reinstallButton).toHaveAttribute(
 				'aria-disabled',
 				'false'
 			);
-			await expect(reinstallButton).toHaveAttribute(
-				'data-update-can-run',
-				'1'
+			await expect(reinstallButton).not.toHaveAttribute(
+				'aria-describedby',
+				'ran-booster-reinstall-reason'
 			);
 
 			await policySelect.selectOption('automatic');
@@ -553,6 +702,15 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				media: 'default',
 			});
 
+			// Stamp a continuity marker on window + document before List branches and Look up
+			// so any full-page reload regression is caught deterministically.
+			const continuityToken = 'j08-live-branch-continuity';
+			await page.evaluate((token) => {
+				window.__ranBoosterJ08Continuity = token;
+				document.documentElement.dataset.ranBoosterJ08Continuity =
+					token;
+			}, continuityToken);
+
 			const listBranchesButton = page.getByRole('button', {
 				name: 'List branches',
 				exact: true,
@@ -563,6 +721,13 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				'[data-ran-booster-branch-picker-panel]'
 			);
 			await expect(pickerPanel).toBeVisible({ timeout: 15_000 });
+			expect(
+				await page.evaluate(() => ({
+					win: window.__ranBoosterJ08Continuity,
+					doc: document.documentElement.dataset
+						.ranBoosterJ08Continuity,
+				}))
+			).toEqual({ win: continuityToken, doc: continuityToken });
 			await expect(
 				pickerPanel.locator('[data-ran-booster-branch-option="main"]')
 			).toContainText('Default');
@@ -617,6 +782,13 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			await expect(lookupStatus).toBeVisible({ timeout: 15_000 });
 			await expect(lookupStatus).toContainText(TARGET_BRANCH);
 			await expect(lookupStatus).toContainText(DEVELOP_SHA.slice(0, 7));
+			expect(
+				await page.evaluate(() => ({
+					win: window.__ranBoosterJ08Continuity,
+					doc: document.documentElement.dataset
+						.ranBoosterJ08Continuity,
+				}))
+			).toEqual({ win: continuityToken, doc: continuityToken });
 
 			// Enter subdirectory and verify Disabled policy blocks branch switch live in preview.
 			await subdirectoryInput.fill(TARGET_SUBDIRECTORY);
@@ -750,7 +922,13 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			});
 
 			await page.setViewportSize(VIEWPORTS.mobile);
+			await waitForPaintSettle(page);
 			await assertNoHorizontalOverflow(page, 'J08 post-save mobile');
+			await scanBoosterAccessibility(page, {
+				journey: 'J08',
+				state: 'plugin-edit-post-save-mobile',
+				media: 'default',
+			});
 
 			const logs = assertZeroBlockedOutbound(runtime);
 			const stubEndpoints = new Set(

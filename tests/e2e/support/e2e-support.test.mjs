@@ -316,7 +316,8 @@ test('provider-stub-router resolves /contents/{path} directories by both branch 
 	const serverLogPath = path.join(root, 'stub-server.log');
 	fs.writeFileSync(stubLogPath, '', 'utf8');
 
-	const developSha = '2'.repeat(40);
+	const developSha = '2a4b6c8d0e'.repeat(4);
+	assert.notEqual(developSha.toUpperCase(), developSha);
 	fs.writeFileSync(
 		manifestPath,
 		JSON.stringify({

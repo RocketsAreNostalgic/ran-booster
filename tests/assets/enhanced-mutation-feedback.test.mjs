@@ -9701,3 +9701,158 @@ test('signed HTMX credential refusals with data-ran-booster-error-field apply ar
 		{ message: 'Enter a valid URL.', type: 'assertive' },
 	]);
 });
+
+function runShippedAssetEntryPoint(assetSource, readyState) {
+	const state = fixture();
+	const documentListeners = new Map();
+	const windowListeners = new Map();
+	const addListener = (store) => (type, handler, options) => {
+		const entries = store.get(type) || [];
+		entries.push({
+			handler,
+			once: Boolean(
+				options && typeof options === 'object' && options.once
+			),
+		});
+		store.set(type, entries);
+	};
+	const removeListener = (store) => (type, handler) => {
+		const entries = store.get(type);
+		if (!entries) {
+			return;
+		}
+		store.set(
+			type,
+			entries.filter((entry) => entry.handler !== handler)
+		);
+	};
+	const dispatch = (store) => (event) => {
+		const entries = [...(store.get(event.type) || [])];
+		for (const entry of entries) {
+			if (entry.once) {
+				removeListener(store)(event.type, entry.handler);
+			}
+			entry.handler(event);
+		}
+		return true;
+	};
+
+	state.document.readyState = readyState;
+	state.document.addEventListener = addListener(documentListeners);
+	state.document.removeEventListener = removeListener(documentListeners);
+	state.document.dispatchEvent = dispatch(documentListeners);
+	state.window.addEventListener = addListener(windowListeners);
+	state.window.removeEventListener = removeListener(windowListeners);
+	state.window.CustomEvent = CustomEvent;
+
+	const wp = {
+		a11y: state.window.wp.a11y,
+		i18n: { __: (text) => text },
+	};
+	state.window.wp = wp;
+
+	vm.runInNewContext(assetSource, {
+		CustomEvent,
+		URL,
+		clearTimeout,
+		document: state.document,
+		queueMicrotask,
+		setTimeout,
+		window: state.window,
+		wp,
+	});
+
+	return {
+		state,
+		dispatchDocument(type, event = {}) {
+			return state.document.dispatchEvent({ type, ...event });
+		},
+	};
+}
+
+function assertShippedEntryPointLifecycle(assetSource, readyState) {
+	const { state, dispatchDocument } = runShippedAssetEntryPoint(
+		assetSource,
+		readyState
+	);
+
+	if (readyState === 'loading') {
+		assert.notEqual(
+			state.window.ranBoosterEnhancedMutationFeedbackInitialized,
+			true,
+			'Must wait for DOMContentLoaded while document is loading.'
+		);
+		dispatchDocument('DOMContentLoaded');
+	}
+
+	assert.equal(
+		state.window.ranBoosterEnhancedMutationFeedbackInitialized,
+		true,
+		`Shipped entry point must initialize for readyState=${readyState}.`
+	);
+
+	dispatchDocument('htmx:beforeRequest', { detail: { elt: state.form } });
+	assert.equal(
+		state.formAttributes.get('aria-busy'),
+		'true',
+		'htmx:beforeRequest must mark the enhanced form busy.'
+	);
+	assert.equal(
+		state.button.disabled,
+		true,
+		'htmx:beforeRequest must disable the submitter.'
+	);
+	assert.equal(
+		state.button.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		true,
+		'htmx:beforeRequest must mark the submitter busy.'
+	);
+
+	dispatchDocument('htmx:sendError', { detail: { elt: state.form } });
+	assert.equal(
+		state.formAttributes.has('aria-busy'),
+		false,
+		'htmx:sendError must clear busy state on the form.'
+	);
+	assert.equal(
+		state.button.disabled,
+		false,
+		'htmx:sendError must re-enable the submitter.'
+	);
+	assert.equal(
+		state.error.hidden,
+		false,
+		'htmx:sendError must reveal the error region.'
+	);
+	assert.deepEqual(state.announcements, [
+		{
+			message: 'We could not complete that request. Please try again.',
+			type: 'assertive',
+		},
+	]);
+}
+
+test('shipped asset entry point boots on DOMContentLoaded and when already ready, wiring submitter busy state and announcements', () => {
+	assertShippedEntryPointLifecycle(source, 'loading');
+	assertShippedEntryPointLifecycle(source, 'complete');
+});
+
+test('returning early from onDomReady fails the shipped entry-point startup contract', () => {
+	const brokenStartup = source.replace(
+		'function onDomReady(callback) {',
+		'function onDomReady(callback) { return;'
+	);
+	assert.notEqual(
+		brokenStartup,
+		source,
+		'Fault injection must modify onDomReady in memory.'
+	);
+	assert.throws(() =>
+		assertShippedEntryPointLifecycle(brokenStartup, 'loading')
+	);
+	assert.throws(() =>
+		assertShippedEntryPointLifecycle(brokenStartup, 'complete')
+	);
+});

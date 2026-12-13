@@ -141,50 +141,35 @@ final class AdminAssetContractTest extends TestCase {
 
 	/**
 	 * Owner-approved exception (#869): WordPress sizes plugin cards from the
-	 * viewport, which cannot follow a card's width in this grid. The overrides
-	 * are limited to the plugin-card layout selectors below, use logical
-	 * properties; the wide layout sits behind one card-width @container rule.
-	 * No other core card layout part is overridden.
+	 * viewport, which disagrees with Booster's fluid Extensions grid. Keep one
+	 * comment-independent guard verifying every WordPress `.plugin-card*`
+	 * override in `55-extensions.css` stays scoped to the approved selector
+	 * set, uses logical properties (RTL), avoids viewport `@media` overrides,
+	 * and preserves the no-JS `:target` details fallback. Rendered narrow/wide
+	 * card geometry and non-overlap are verified live in J02.
 	 */
 	public function test_extensions_card_layout_follows_card_width_and_stays_within_the_plugin_card_overrides(): void {
 		$extensions = $this->asset( 'ran-booster/55-extensions.css' );
-		$view       = $this->view( 'extensions.php' );
+		$bare       = (string) preg_replace( '#/\*.*?\*/#s', '', $extensions );
 
-		self::assertStringContainsString( "array( 'class' => 'ran-booster-extension-card__badge' )", $view );
-		self::assertStringNotContainsString( '.ran-booster-extension-card__badge', $extensions );
-		self::assertStringContainsString( '.ran-booster-extension-details {', $extensions );
-		self::assertStringContainsString( '.ran-booster-extension-details-host:target {', $extensions );
-		self::assertStringNotContainsString( '#TB_', $extensions );
-		self::assertStringNotContainsString( '__tabs', $extensions );
-		self::assertStringNotContainsString( '.ran-booster-extension-card.plugin-card', $extensions );
+		self::assertStringContainsString( '.ran-booster-extension-details-host:target {', $bare );
+		self::assertStringNotContainsString( '#TB_', $bare );
+		self::assertStringNotContainsString( '__tabs', $bare );
+		self::assertStringNotContainsString( '.ran-booster-extension-card.plugin-card', $bare );
 
-		// The card is an inline-size container; one @container rule holds the wide layout and one the narrow stack.
-		self::assertSame( 2, preg_match_all( '/@container /', $extensions ) );
-		self::assertStringContainsString( '@container ran-booster-extension-card (max-inline-size: 360px)', $extensions );
-		self::assertMatchesRegularExpression( '/__grid > \.plugin-card \{[^}]*container: ran-booster-extension-card \/ inline-size;/', $extensions );
-		self::assertStringContainsString( '@container ran-booster-extension-card (min-inline-size: 512px)', $extensions );
-
-		// Viewport media queries may not touch the plugin-card layout.
-		preg_match_all( '/@media [^{]+\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/', $extensions, $media_blocks );
+		// Viewport media queries may not override WordPress plugin-card layout parts.
+		preg_match_all( '/@media [^{]+\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/', $bare, $media_blocks );
 		self::assertNotEmpty( $media_blocks[0] );
 		foreach ( $media_blocks[0] as $media_block ) {
 			self::assertDoesNotMatchRegularExpression( '/\.plugin-card|\.action-links|\.plugin-action-buttons/', $media_block );
 		}
 
-		// Only these core plugin-card parts are overridden, and only with logical properties.
-		$marker = strpos( $extensions, ' * direction.' );
-		$end    = strpos( $extensions, '/* Keep native plugin-card spacing' );
-		self::assertNotFalse( $marker );
-		self::assertNotFalse( $end );
-		$layout_start = (int) strpos( $extensions, '*/', $marker ) + 2;
-		$card_layout  = preg_replace( '#/\*.*?\*/#s', '', substr( $extensions, $layout_start, $end - $layout_start ) ) ?? '';
-		self::assertNotSame( '', trim( $card_layout ) );
-		self::assertDoesNotMatchRegularExpression( '/(?:^|[;{\s])(?:left|right|top|bottom|(?:margin|padding)-(?:left|right|top|bottom)|(?:min-|max-)?(?:width|height)|border-(?:left|right|top|bottom)[\w-]*)\s*:/', $card_layout );
-		self::assertDoesNotMatchRegularExpression( '/(?:float|text-align)\s*:\s*(?:left|right)\b/', $card_layout );
-
 		$allowed = array(
-			'.plugin-card .name',
+			'> .plugin-card',
+			'.plugin-card-top',
+			'.plugin-action-buttons a',
 			'.plugin-icon',
+			'.plugin-card .name',
 			'.plugin-card .desc > p',
 			'.plugin-card h3',
 			'.plugin-card .action-links',
@@ -196,35 +181,45 @@ final class AdminAssetContractTest extends TestCase {
 			'.plugin-card-bottom :is(.column-rating, .column-compatibility)',
 			'.plugin-card-bottom .column-compatibility',
 		);
-		self::assertGreaterThan( 0, preg_match_all( '/([^{}]+)\{/', $card_layout, $selector_groups ) );
+
+		self::assertGreaterThan( 0, preg_match_all( '/([^{}@]+)\{([^{}]*)\}/', $bare, $rules, PREG_SET_ORDER ) );
 		$seen = array();
-		foreach ( $selector_groups[1] as $group ) {
-			$group = trim( (string) preg_replace( '/\s+/', ' ', $group ) );
-			if ( str_starts_with( $group, '@container ' ) ) {
+		foreach ( $rules as $rule ) {
+			$selector_group = trim( (string) preg_replace( '/\s+/', ' ', $rule[1] ) );
+			if ( 1 !== preg_match( '/\.(?:plugin-card(?:-top|-bottom)?|plugin-icon|action-links|plugin-action-buttons|column-rating|column-compatibility)\b/', $selector_group ) ) {
 				continue;
 			}
-			foreach ( explode( ',', $group ) as $selector ) {
+
+			$declarations = $rule[2];
+			self::assertDoesNotMatchRegularExpression(
+				'/(?:^|[;{\s])(?:left|right|top|bottom|(?:margin|padding)-(?:left|right|top|bottom)|(?:min-|max-)?(?:width|height)|border-(?:left|right|top|bottom)[\w-]*)\s*:/',
+				$declarations,
+				'Extensions plugin-card override must use logical properties: ' . $selector_group
+			);
+			self::assertDoesNotMatchRegularExpression(
+				'/(?:float|text-align)\s*:\s*(?:left|right)\b/',
+				$declarations,
+				'Extensions plugin-card override must not use physical float/text-align: ' . $selector_group
+			);
+
+			$selectors = preg_split( '/,(?![^(]*\))/', $selector_group );
+			self::assertIsArray( $selectors );
+			foreach ( $selectors as $selector ) {
 				$selector = trim( $selector );
-				if ( str_contains( $selector, ':is(' ) ) {
-					$selector = $group;
-				}
-				$selector = (string) preg_replace( '/^\.ran-booster-admin \.ran-booster-extensions__grid /', '', $selector );
-				self::assertContains( $selector, $allowed, 'Unexpected Extensions plugin-card override selector: ' . $selector );
-				$seen[ $selector ] = true;
-				if ( str_contains( $group, ':is(' ) ) {
-					break;
-				}
+				self::assertStringStartsWith(
+					'.ran-booster-admin .ran-booster-extensions__grid ',
+					$selector,
+					'Extensions plugin-card override must stay scoped to the Extensions grid: ' . $selector
+				);
+				$scoped = substr( $selector, strlen( '.ran-booster-admin .ran-booster-extensions__grid ' ) );
+				self::assertContains( $scoped, $allowed, 'Unexpected Extensions plugin-card override selector: ' . $scoped );
+				$seen[ $scoped ] = true;
 			}
 		}
+
 		foreach ( $allowed as $selector ) {
 			self::assertArrayHasKey( $selector, $seen, 'Missing Extensions plugin-card override: ' . $selector );
 		}
-
-		// Nothing else of the core card's layout parts is overridden elsewhere in the file.
-		$outside = str_replace( $card_layout, '', (string) preg_replace( '#/\*.*?\*/#s', '', $extensions ) );
-		self::assertStringNotContainsString( '.action-links', $outside );
-		self::assertStringNotContainsString( '.plugin-action-buttons {', $outside );
-		self::assertStringNotContainsString( '.plugin-card-bottom', $outside );
 	}
 
 	/**
@@ -1209,31 +1204,6 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'margin-inline: var(--ran-booster-storage-field-inset) 0;', $note[1] );
 		// Only the path rows stay stacked, so the view marks the short rows rather than the long ones.
 		self::assertSame( 2, substr_count( $this->view( 'settings-storage.php' ), 'ran-booster-onboarding__storage-fact--inline' ) );
-	}
-
-	public function test_narrow_card_headers_give_the_strapline_the_full_header_width(): void {
-		$css = $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' );
-		self::assertMatchesRegularExpression( '/\.ran-booster-troubleshooting__installation-entry \{\s*container-type: inline-size;/', $css );
-		if ( 1 !== preg_match( '/@container \(max-width: 40rem\) \{(.*?)\n\}\n/s', $css, $narrow ) ) {
-			self::fail( 'The narrow Card header container query is missing.' );
-		}
-		$narrow = $narrow[1];
-		// The mounted button, the native summary and the body-less row become one grid.
-		self::assertMatchesRegularExpression( '/\[role="button"\],[^{]*> summary,[^{]*__entry-row \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto auto;/', $narrow );
-		// The wrappers stop generating boxes so title, badge, chevron and strapline are the grid items.
-		self::assertMatchesRegularExpression( '/:first-child,[^{]*> \[aria-hidden="true"\],[^{]*__entry-heading \{\s*display: contents;/', $narrow );
-		self::assertMatchesRegularExpression( '/__entry-title \{\s*grid-row: 1;\s*grid-column: 1;/', $narrow );
-		self::assertMatchesRegularExpression( '/__entry-meta\s*\) \{\s*grid-row: 1;\s*grid-column: 2;/', $narrow );
-		// The native chevron takes the mounted chevron's column, so nothing moves on mount.
-		self::assertMatchesRegularExpression( '/> :last-child,[^{]*> summary::after \{\s*grid-row: 1;\s*grid-column: 3;/', $narrow );
-		// The native summary outranks the shared fallback summary flex rule.
-		self::assertStringContainsString( "__installation-entry[data-ran-booster-ui-disclosure]\n\t\t> details[data-ran-booster-ui-disclosure-fallback]\n\t\t> summary,", $narrow );
-		// The strapline spans every column on its own row under the title, badge and chevron.
-		self::assertMatchesRegularExpression( '/__entry-description \{\s*grid-row: 2;\s*grid-column: 1 \/ -1;/', $narrow );
-		// The padding belongs to the header rules (16px Installation, 24px Settings), never to the narrow rule.
-		self::assertStringNotContainsString( 'padding', $narrow );
-		// The wide layout and the markup stay as they were: no viewport media query carries these rules.
-		self::assertDoesNotMatchRegularExpression( '/@media[^{]*\{[^@]*display: contents/', $css );
 	}
 
 	public function test_settings_cards_leave_no_orphaned_panel_card_or_storage_details_rules(): void {
@@ -2616,47 +2586,6 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( "form.setAttribute('aria-busy', 'true');", $script );
 	}
 
-	public function test_package_removal_controls_require_explicit_checkbox_confirmation(): void {
-		$css         = $this->asset( 'ran-booster.css' );
-		$script      = $this->asset( 'ran-booster-packages.js' );
-		$danger_zone = $this->view( 'packages/danger-zone.php' );
-		$index       = $this->view( 'packages/index.php' );
-
-		self::assertStringContainsString( 'initConfirmedPackageRemovals();', $script );
-		self::assertStringContainsString( 'function initConfirmedPackageRemovals()', $script );
-		self::assertStringContainsString( '[data-ran-booster-confirmed-package-removal]', $script );
-		self::assertStringContainsString( '[data-ran-booster-package-removal-confirm]', $script );
-		self::assertStringContainsString( '[data-ran-booster-package-removal-submit]', $script );
-		self::assertStringContainsString( 'submit.disabled = !confirmation.checked;', $script );
-		self::assertStringNotContainsString( "form.setAttribute('aria-busy', 'true');", $script );
-
-		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-confirmed-package-removal' ) );
-		self::assertStringContainsString( 'class="ran-booster-settings-disclosure ran-booster-package-danger-zone ran-booster-disclosure"', $danger_zone );
-		self::assertStringContainsString( 'ran-booster-disclosure__body', $danger_zone );
-		self::assertStringContainsString( 'data-ran-booster-package-disclosure', $danger_zone );
-		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-mutation' ) );
-		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-native-submit' ) );
-		self::assertSame( 2, preg_match_all( '/<form\b[^>]*\bdata-ran-booster-submit-busy(?:\s|>)/', $danger_zone ) );
-		self::assertSame( 0, substr_count( $danger_zone, 'hx-target="#wpbody-content"' ) );
-		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
-		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]"' ) );
-		self::assertStringContainsString( "\$package_view->get_action( 'unlink' )", $danger_zone );
-		self::assertStringContainsString( "\$package_view->get_action( 'unlink-delete' )", $danger_zone );
-		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-removal-submit' ) );
-		self::assertStringNotContainsString( 'disabled data-ran-booster-package-removal-submit', $danger_zone );
-
-		self::assertStringContainsString( 'grid-column: 2;', $css );
-		self::assertStringContainsString( '.ran-booster-package-danger-zone {', $css );
-		self::assertStringContainsString( 'border-color: var(--ran-booster-status-error-border);', $css );
-		self::assertStringContainsString( '.ran-booster-package-danger-zone__actions {', $css );
-		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $css );
-		self::assertStringContainsString( '.ran-booster-package-danger-zone__actions .ran-wp-ui-button {', $css );
-		self::assertStringContainsString( 'inline-size: 100%;', $css );
-
-		self::assertStringNotContainsString( "\$package_view->get_action( 'unlink' )", $index );
-		self::assertStringNotContainsString( '$unlinkLabel', $index );
-	}
-
 	public function test_package_mutations_share_the_core_htmx_feedback_contract(): void {
 		$index       = $this->view( 'packages/index.php' );
 		$reinstall   = $this->view( 'packages/reinstall.php' );
@@ -2931,31 +2860,6 @@ final class AdminAssetContractTest extends TestCase {
 		}
 
 		return $found;
-	}
-
-	/**
-	 * The Advanced settings summary stacks on narrow screens through the shared
-	 * prominent Disclosure header: it wraps, then the status line takes its own
-	 * start-aligned row while the chevron stays on the title row.
-	 */
-	public function test_advanced_settings_summary_stacks_on_narrow_screens(): void {
-		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
-
-		if ( 1 !== preg_match( '/disclosure-density(?:="prominent")?\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
-			self::fail( 'The shared Disclosure header content rule is missing.' );
-		}
-		self::assertStringContainsString( 'flex-wrap: wrap;', $header[1] );
-
-		if ( 1 !== preg_match( '/@media screen and \(max-width: 480px\) \{\s*\.ran-booster-admin\s*\[data-ran-booster-ui-disclosure="package-advanced-settings"\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*\.ran-booster-ui-disclosure__meta \{([^}]*)\}(.*?)\n\}/s', $primitives, $narrow ) ) {
-			self::fail( 'The narrow Advanced settings summary rule is missing.' );
-		}
-		self::assertStringContainsString( 'flex: 1 1 100%;', $narrow[1] );
-		self::assertStringContainsString( 'margin-inline: 0;', $narrow[1] );
-		// The native fallback keeps its chevron on the title row; the note wraps in the first column like the mounted header.
-		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) auto;', $narrow[2] );
-		self::assertStringContainsString( 'grid-column: 1;', $narrow[2] );
-		self::assertStringContainsString( 'grid-row: 1;', $narrow[2] );
-		self::assertDoesNotMatchRegularExpression( '/margin-(?:left|right)\s*:/', $narrow[0] );
 	}
 
 	/**

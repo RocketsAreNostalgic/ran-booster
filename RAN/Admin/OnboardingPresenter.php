@@ -31,7 +31,7 @@ use Throwable;
  */
 final readonly class OnboardingPresenter {
 
-	public const PRESENTATION_OPTION = 'ran_booster_overview_presentation';
+	public const PRESENTATION_OPTION = GeneralPreferenceStore::OVERVIEW_PRESENTATION_OPTION;
 
 	public function __construct(
 		private ?WebhookReadiness $webhook_readiness = null

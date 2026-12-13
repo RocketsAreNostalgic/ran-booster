@@ -17,14 +17,13 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageOperation;
@@ -38,6 +37,7 @@ use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
 use RuntimeException;
@@ -818,7 +818,7 @@ final readonly class PortabilityApplicationService {
 		$reference    = is_string( $result['correlation_id'] ?? null ) && 1 === preg_match( '/^[a-f0-9]{32}$/D', $result['correlation_id'] )
 			? $result['correlation_id']
 			: null;
-		$message      = \RAN\Admin\DeploymentOutcomeMessage::for_code( $outcome_code );
+		$message      = DeploymentOutcome::message_for_code( $outcome_code );
 		if ( null !== $reference ) {
 			$message = sprintf(
 				/* translators: 1: safe deployment failure reason, 2: random reference. */
@@ -828,7 +828,7 @@ final readonly class PortabilityApplicationService {
 			);
 		}
 		return array(
-			'status'  => \RAN\Admin\DeploymentOutcomeMessage::display_state( 'failed', $outcome_code ),
+			'status'  => DeploymentOutcome::display_state( 'failed', $outcome_code ),
 			'message' => $message,
 		);
 	}

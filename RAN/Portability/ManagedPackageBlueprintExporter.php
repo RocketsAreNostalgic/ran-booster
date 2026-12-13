@@ -1,16 +1,21 @@
 <?php
+/**
+ * Read-only exporter building deterministic package blueprints from managed site state.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Portability;
 
-use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
 use InvalidArgumentException;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Secrets\SecretsFile;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\WordPress\ManagedReleaseStore;
 
 /**

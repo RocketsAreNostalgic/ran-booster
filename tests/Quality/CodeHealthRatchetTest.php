@@ -36,16 +36,12 @@ final class CodeHealthRatchetTest extends TestCase {
 
 	/**
 	 * Tracked files under RAN/Deployment/, RAN/AddOn/, and RAN/Storage/ with
-	 * legacy RAN\Admin\* references (5 direct imports + 2 inline references).
+	 * legacy RAN\Admin\* references. Only the ReleaseTracking facades owned by
+	 * parallel lane #1208 remain; prune once #1853 finishes those two files.
 	 */
 	private const REVERSE_ADMIN_IMPORT_ALLOWLIST = array(
-		'RAN/AddOn/Portability/NativePortabilityFacade.php',
 		'RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php',
 		'RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php',
-		'RAN/Deployment/DeploymentCoordinator.php',
-		'RAN/Deployment/DeploymentRequest.php',
-		'RAN/Storage/AbstractPackageRepository.php',
-		'RAN/Storage/Database.php',
 	);
 
 	/**

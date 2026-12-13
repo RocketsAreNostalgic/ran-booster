@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace RAN\Activity;
 
 use InvalidArgumentException;
-use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Deployment\CredentialShapedRef;
+use RAN\RepositoryProvider\RepositoryReference;
+use RAN\UpdaterSupport\V1\FailureText;
 
 /** Identifies work; Core resolves its current managed lifetime before execution. */
 final readonly class ActivityRequest {
@@ -26,6 +27,6 @@ final readonly class ActivityRequest {
 	}
 
 	public static function valid_code( string $code ): bool {
-		return 1 === preg_match( '/\A[a-z][a-z0-9_.-]{0,95}\z/', $code ) && ! CredentialShapedRef::matches( $code );
+		return FailureText::identifier( $code ) === $code && ! CredentialShapedRef::matches( $code );
 	}
 }

@@ -1749,7 +1749,9 @@
 	}
 
 	function handlePackageReinstallClick(event) {
-		const button = event.target?.closest?.('.button-update-package');
+		const button =
+			event.target?.closest?.('.button-update-package') ||
+			event.target?.closest?.('button[data-reinstall-confirm-message]');
 		if (!button) {
 			return;
 		}

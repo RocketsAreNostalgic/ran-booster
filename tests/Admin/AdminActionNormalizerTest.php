@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionNormalizer.php';
+require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionRenderer.php';
 
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminActionNormalizer;
+use RAN\Admin\Component\AdminActionRenderer;
 
 final class AdminActionNormalizerTest extends TestCase {
 
@@ -189,5 +191,40 @@ final class AdminActionNormalizerTest extends TestCase {
 		self::assertSame( 'Remove this webhook from the repository?', $pass_one['fixture:remove']['confirm'] );
 		self::assertSame( $pass_one, $pass_two );
 		self::assertSame( $pass_one, $pass_three );
+	}
+
+	public function test_renderer_emits_confirm_message_even_when_busy_label_is_omitted(): void {
+		$actions = ( new AdminActionNormalizer() )->normalize(
+			array(
+				'fixture:remove' => array(
+					'label'           => 'Remove webhook',
+					'type'            => 'post',
+					'url'             => 'https://example.test/wp-admin/admin-post.php',
+					'confirm_message' => 'Remove this webhook from the repository?',
+					'hidden'          => array(
+						'action'   => 'fixture_remove',
+						'_wpnonce' => 'nonce',
+					),
+				),
+				'fixture:plain'  => array(
+					'label'  => 'Refresh status',
+					'type'   => 'post',
+					'url'    => 'https://example.test/wp-admin/admin-post.php',
+					'hidden' => array(
+						'action'   => 'fixture_refresh',
+						'_wpnonce' => 'nonce',
+					),
+				),
+			)
+		);
+
+		ob_start();
+		( new AdminActionRenderer() )->render( $actions );
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-message="Remove this webhook from the repository?"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-update-button', $html );
+		self::assertStringNotContainsString( 'button-update-package', $html );
+		self::assertSame( 1, substr_count( $html, 'data-reinstall-confirm-message=' ) );
 	}
 }

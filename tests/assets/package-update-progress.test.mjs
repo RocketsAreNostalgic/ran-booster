@@ -1602,3 +1602,94 @@ test('queued poll state applies localized queuedButton label', async () => {
 		delete globalThis.window;
 	}
 });
+
+test('confirm message handler attaches to add-on action buttons without busy_label or update-button class', () => {
+	const confirmedMessages = [];
+	let confirmAnswer = false;
+	globalThis.window = {
+		confirm(message) {
+			confirmedMessages.push(message);
+			return confirmAnswer;
+		},
+	};
+
+	try {
+		const confirmPackageReinstall = loadFunction('confirmPackageReinstall');
+		const markPackageUpdateSubmitting = loadFunction(
+			'markPackageUpdateSubmitting'
+		);
+		const signature = '\tfunction handlePackageReinstallClick(';
+		const start = source.indexOf(signature);
+		let depth = 0;
+		let end = -1;
+		for (
+			let index = source.indexOf('{', start);
+			index < source.length;
+			index++
+		) {
+			if (source[index] === '{') {
+				depth += 1;
+			} else if (source[index] === '}') {
+				depth -= 1;
+				if (depth === 0) {
+					end = index + 1;
+					break;
+				}
+			}
+		}
+		const handleClick = Function(
+			'confirmPackageReinstall',
+			'markPackageUpdateSubmitting',
+			`"use strict"; return (${source.slice(start, end)});`
+		)(confirmPackageReinstall, markPackageUpdateSubmitting);
+
+		const button = element({
+			'data-reinstall-confirm-message':
+				'Remove this webhook from the repository?',
+		});
+		button.isConnected = true;
+		button.disabled = false;
+		button.blur = () => {};
+		// Only matches button[data-reinstall-confirm-message], NOT .button-update-package.
+		button.closest = (selector) =>
+			selector === 'button[data-reinstall-confirm-message]'
+				? button
+				: null;
+
+		const dispatch = () => {
+			const event = {
+				target: button,
+				detail: 1,
+				prevented: false,
+				stopped: false,
+				preventDefault() {
+					this.prevented = true;
+				},
+				stopPropagation() {
+					this.stopped = true;
+				},
+			};
+			handleClick(event);
+			return event;
+		};
+
+		confirmAnswer = false;
+		const cancelled = dispatch();
+		assert.equal(cancelled.prevented, true);
+		assert.equal(cancelled.stopped, true);
+		assert.deepEqual(confirmedMessages, [
+			'Remove this webhook from the repository?',
+		]);
+
+		confirmAnswer = true;
+		const accepted = dispatch();
+		assert.equal(accepted.prevented, false);
+		assert.equal(accepted.stopped, false);
+		assert.deepEqual(confirmedMessages, [
+			'Remove this webhook from the repository?',
+			'Remove this webhook from the repository?',
+		]);
+	} finally {
+		delete globalThis.window;
+	}
+});

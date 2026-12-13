@@ -612,15 +612,38 @@ final class ActivityStore {
 		if ( null === $id && null === $correlation ) {
 			return false;
 		}
+		if ( ! in_array( $status, array( 'succeeded', 'failed', 'rejected', 'skipped' ), true )
+			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true )
+			|| ! ActivityRequest::valid_code( $reason ) ) {
+			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
+		}
 		try {
-			$this->validate_text( $reason, $message, $remediation );
 			$encoded = $this->encode_facts( $facts );
 		} catch ( InvalidArgumentException | \ValueError ) {
 			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
 		}
-		if ( ! in_array( $status, array( 'succeeded', 'failed', 'rejected', 'skipped' ), true )
-			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true ) ) {
-			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
+		$text_omitted = false;
+		if ( '' !== $message && FailureText::display( $message, 512 ) !== $message ) {
+			$message      = '';
+			$text_omitted = true;
+		}
+		if ( '' !== $remediation && FailureText::display( $remediation, 512 ) !== $remediation ) {
+			$remediation  = '';
+			$text_omitted = true;
+		}
+		if ( $text_omitted ) {
+			$begun = null !== $id ? ( $this->begun[ $id ] ?? null ) : null;
+			BoosterLogger::log(
+				'Activity completion text was omitted.',
+				array_filter(
+					array(
+						'step'           => 'activity.complete',
+						'event'          => 'text_omitted',
+						'operation'      => $begun[0] ?? null,
+						'correlation_id' => $correlation ?? $begun[1] ?? null,
+					)
+				)
+			);
 		}
 		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
 		$where                                = null !== $id ? 'id = %d' : 'correlation = %s';
@@ -1665,9 +1688,12 @@ final class ActivityStore {
 		}
 	}
 
-	private function validate_text( string $code, string $message, string $remediation = '' ): void {
+	private function validate_text( string $code, string $message ): void {
+		if ( ! ActivityRequest::valid_code( $code ) ) {
+			throw new InvalidArgumentException( 'Invalid activity code.' );
+		}
 		// Reuse the established provider text boundary, including its secret/header/path exclusions.
-		new ProviderDiagnosticResult( 'pass', $code, '' === $message ? 'Activity recorded.' : $message, '' === $remediation ? 'No action required.' : $remediation );
+		new ProviderDiagnosticResult( 'pass', $code, '' === $message ? 'Activity recorded.' : $message, 'No action required.' );
 	}
 
 	/** @param array<string,scalar|null> $facts */

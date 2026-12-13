@@ -1230,19 +1230,44 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( 'email', $email->type );
 		self::assertFalse( $email->host_determining );
 
-		$url_host = new CredentialFieldMetadata(
+		$url_default = new CredentialFieldMetadata(
 			'instance_url',
 			'Instance URL',
 			'url',
 			true,
 			'https://git.example.com',
-			'Self-hosted instance base URL.',
+			'Self-hosted instance base URL.'
+		);
+		self::assertSame( 'instance_url', $url_default->key );
+		self::assertSame( 'url', $url_default->type );
+		self::assertTrue( $url_default->required );
+		self::assertTrue( $url_default->host_determining );
+
+		$url_non_host = new CredentialFieldMetadata(
+			'docs_url',
+			'Documentation URL',
+			'url',
+			false,
+			'https://docs.example.com',
+			'Informational link that does not determine the API host.',
+			false
+		);
+		self::assertSame( 'url', $url_non_host->type );
+		self::assertFalse( $url_non_host->host_determining );
+
+		$url_host = new CredentialFieldMetadata(
+			'api_url',
+			'API URL',
+			'url',
+			true,
+			'https://api.example.com',
+			'Explicitly host-determining API base URL.',
 			true
 		);
-		self::assertSame( 'instance_url', $url_host->key );
-		self::assertSame( 'url', $url_host->type );
-		self::assertTrue( $url_host->required );
 		self::assertTrue( $url_host->host_determining );
+
+		$text_host = new CredentialFieldMetadata( 'api_host', 'API host', 'text', true, '', '', true );
+		self::assertTrue( $text_host->host_determining );
 
 		foreach ( array( 'password', 'select', 'textarea', 'URL', '' ) as $invalid_type ) {
 			try {

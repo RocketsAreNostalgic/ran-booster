@@ -20,6 +20,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
@@ -210,7 +211,7 @@ final class WebhookOperationCoordinator {
 
 		try {
 			if ( $created_new ) {
-				$created_id       = $this->save_generated_webhook_secret( $provider_code, $repository_id, $repository );
+				$created_id       = $this->save_generated_webhook_secret( $provider, $provider_code, $repository_id, $repository );
 				$created_revision = 1;
 				$selection        = $this->readiness->resolve_webhook_secret( $provider_code, $repository_id, $repository, $created_id );
 			}
@@ -486,8 +487,8 @@ final class WebhookOperationCoordinator {
 	 * Save a freshly generated assisted webhook signing secret, auto-provisioning default
 	 * encrypted storage once when unconfigured storage can be provisioned automatically.
 	 */
-	private function save_generated_webhook_secret( string $provider_code, string $repository_id, string $repository ): string {
-		$secret       = bin2hex( random_bytes( 32 ) );
+	private function save_generated_webhook_secret( RepositoryWebhookLifecycle $provider, string $provider_code, string $repository_id, string $repository ): string {
+		$secret       = $this->generate_webhook_secret( $provider );
 		$save_webhook = fn (): string => $this->secrets->save_webhook(
 			$provider_code,
 			null,
@@ -511,6 +512,21 @@ final class WebhookOperationCoordinator {
 
 			return $save_webhook();
 		}
+	}
+
+	private function generate_webhook_secret( RepositoryWebhookLifecycle $provider ): string {
+		$bytes = random_bytes( 32 );
+		if ( $provider instanceof WebhookNormalizer ) {
+			$policy = $provider->get_webhook_policy();
+			if ( $policy instanceof WebhookVerificationSchemePolicy
+				&& WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $policy->get_verification_scheme()
+			) {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 defines whsec_ secrets using canonical standard base64; this is not obfuscation.
+				return 'whsec_' . base64_encode( $bytes );
+			}
+		}
+
+		return bin2hex( $bytes );
 	}
 
 	/**

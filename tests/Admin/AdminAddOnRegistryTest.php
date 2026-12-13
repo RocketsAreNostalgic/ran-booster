@@ -35,7 +35,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
-		unset( $GLOBALS['ran_booster_repository_admin_allowed'] );
+		unset( $GLOBALS['ran_booster_repository_admin_allowed'], $GLOBALS['ran_booster_repository_admin_capabilities'] );
 	}
 
 	public function test_add_on_api_seven_construction_boundaries_do_not_expose_generic_logging(): void {
@@ -210,6 +210,57 @@ final class AdminAddOnRegistryTest extends TestCase {
 		$this->context( 'example' );
 	}
 
+	public function test_context_enforces_scope_specific_capability_and_exposes_can_manage(): void {
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options'         => true,
+			'manage_network_options' => false,
+		);
+
+		$site_context = $this->context( 'example', 18, 'site' );
+		self::assertSame( 'site', $site_context->scope() );
+		self::assertTrue( $site_context->can_manage() );
+
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
+		self::assertFalse( $site_context->can_manage() );
+
+		// A site-only administrator cannot construct a network-scoped context.
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = true;
+		try {
+			$this->context( 'example', 18, 'network' );
+			self::fail( 'Network scope must require manage_network_options.' );
+		} catch ( LogicException $failure ) {
+			self::assertSame( 'Add-on tabs require the Booster administrator capability.', $failure->getMessage() );
+		}
+
+		// A network administrator can construct a network-scoped context, not a site-only context without manage_options.
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options'         => false,
+			'manage_network_options' => true,
+		);
+		$network_context                                      = $this->context( 'example', 18, 'network' );
+		self::assertSame( 'network', $network_context->scope() );
+		self::assertTrue( $network_context->can_manage() );
+
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_network_options'] = false;
+		self::assertFalse( $network_context->can_manage() );
+
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_network_options'] = true;
+		try {
+			$this->context( 'example', 18, 'site' );
+			self::fail( 'Site scope must require manage_options.' );
+		} catch ( LogicException $failure ) {
+			self::assertSame( 'Add-on tabs require the Booster administrator capability.', $failure->getMessage() );
+		}
+
+		// Unknown scope fails with the scope invariant before capability evaluation.
+		try {
+			$this->context( 'example', 18, 'invalid' );
+			self::fail( 'Unknown scope must be rejected.' );
+		} catch ( LogicException $failure ) {
+			self::assertSame( 'Add-on tabs require a known administration scope.', $failure->getMessage() );
+		}
+	}
+
 	public function test_renderer_rejects_another_tabs_context(): void {
 		$this->expectException( LogicException::class );
 		$this->tab( 'first' )->render( $this->context( 'other' ) );
@@ -249,11 +300,13 @@ final class AdminAddOnRegistryTest extends TestCase {
 		return new AdminAddOnTab( 'ran-booster-test', $key, 'Label', static function (): void {} );
 	}
 
-	private function context( string $tab_key, int $add_on_api_version = 18 ): AdminAddOnContext {
+	private function context( string $tab_key, int $add_on_api_version = 18, string $scope = 'site' ): AdminAddOnContext {
 		return AdminAddOnContext::for_current_administrator(
 			$tab_key,
-			'https://example.test/wp-admin/admin.php?page=ran-booster',
-			'site',
+			'network' === $scope
+				? 'https://example.test/wp-admin/network/admin.php?page=ran-booster'
+				: 'https://example.test/wp-admin/admin.php?page=ran-booster',
+			$scope,
 			$add_on_api_version
 		);
 	}

@@ -2197,11 +2197,14 @@ it when no valid catalogued WordPress plugin header takes precedence. See
 for the complete `RAN\Extension\ExtensionMetadata` field and validation rules.
 
 When selected, Core creates an immutable `AdminAddOnContext` only after the
-`manage_options` check. The context supplies the tab key, canonical Booster
-URL, `site` or `network` administration scope, and the Add-on API version. It
-does not expose the service container, repositories, credentials, secrets or
-arbitrary Core models. Core contains a renderer failure and keeps the remaining
-dashboard usable.
+scope-dependent administrator capability check (`manage_network_options` for
+`network` scope, `manage_options` for `site` scope). The context supplies the
+tab key, canonical Booster URL, `site` or `network` administration scope, the
+Add-on API version, and `AdminAddOnContext::can_manage(): bool` to report
+whether the current user holds Core's required administrator capability for
+that scope. It does not expose the service container, repositories,
+credentials, secrets or arbitrary Core models. Core contains a renderer failure
+and keeps the remaining dashboard usable.
 
 Release management and repository webhook-management placement are Core code,
 not add-on composition consumers. Bitbucket uses the provider-tab contract.

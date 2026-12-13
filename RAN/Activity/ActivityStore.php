@@ -565,17 +565,45 @@ final class ActivityStore {
 	}
 
 	/**
+	 * Read-only pre-insert debounce check: returns true when the newest row for this
+	 * capture context already recorded the same outcome inside the heartbeat window,
+	 * or when history is unreadable (failing closed to avoid unnecessary SQL writes).
+	 *
+	 * @param Capture $capture
+	 */
+	public function has_recent_outcome( array $capture, string $reason, string $status = 'skipped' ): bool {
+		if ( ! $this->available() ) {
+			return false;
+		}
+		$rows = $this->rows(
+			$this->prepare(
+				"SELECT status,reason,started_at FROM {$this->table} WHERE context_key = %s ORDER BY id DESC LIMIT 1",
+				$this->context_key( $capture )
+			)
+		);
+
+		return null === $rows || self::is_recent_matching_outcome( $rows[0] ?? null, $reason, $status );
+	}
+
+	/**
 	 * Drops this still-unfinished row when the context's newest earlier row is the same outcome (a skip unless
 	 * $status says otherwise) inside the heartbeat window.
 	 * An unreadable history counts as a repeat, so the row is dropped when the delete still works (best effort).
 	 */
 	public function discard_repeated_skip( int $id, string $reason, string $status = 'skipped' ): bool {
 		$rows = $this->rows( $this->prepare( "SELECT status,reason,started_at FROM {$this->table} WHERE context_key = (SELECT context_key FROM {$this->table} AS own WHERE own.id = %d) AND id < %d ORDER BY id DESC LIMIT 1", $id, $id ) );
-		$last = $rows[0] ?? null;
-		if ( null !== $rows && ( null === $last || $status !== $last['status'] || $reason !== $last['reason'] || strtotime( (string) $last['started_at'] . ' UTC' ) <= time() - self::SKIPPED_HEARTBEAT ) ) {
+		if ( null !== $rows && ! self::is_recent_matching_outcome( $rows[0] ?? null, $reason, $status ) ) {
 			return false;
 		}
 		return 1 === $this->query( $this->prepare( "DELETE FROM {$this->table} WHERE id = %d AND status = 'incomplete'", $id ) );
+	}
+
+	/** @param Record|null $row */
+	private static function is_recent_matching_outcome( ?array $row, string $reason, string $status ): bool {
+		return null !== $row
+			&& $status === $row['status']
+			&& $reason === $row['reason']
+			&& strtotime( (string) $row['started_at'] . ' UTC' ) > time() - self::SKIPPED_HEARTBEAT;
 	}
 
 	/** @param array<string, scalar|null> $facts */

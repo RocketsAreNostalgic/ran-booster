@@ -1108,6 +1108,48 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$facade->provider_profile_request( 'save-access-profile', 'fixture', array(), ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION );
 	}
 
+	public function test_canonical_url_validation_uses_network_admin_route_on_multisite_and_site_admin_on_single_site(): void {
+		$facade             = $this->facade();
+		$site_repo_url      = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories';
+		$network_repo_url   = 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&panel=repositories';
+		$site_transport_url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability';
+		$network_transport  = 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=portability';
+		$site_repo_req      = AdminInteractionRequest::provider_repositories( 'fixture:check', $site_repo_url, 'fixture-error' );
+		$network_repo_req   = AdminInteractionRequest::provider_repositories( 'fixture:check', $network_repo_url, 'fixture-error' );
+		$site_transport_req = AdminInteractionRequest::transporter_migration_source_row( 'wp-pusher:check', 'wp-pusher:row', $site_transport_url, 'wp-pusher-error' );
+		$network_transp_req = AdminInteractionRequest::transporter_migration_source_row( 'wp-pusher:check', 'wp-pusher:row', $network_transport, 'wp-pusher-error' );
+
+		// Single-site accepts wp-admin/admin.php and rejects wp-admin/network/admin.php.
+		$GLOBALS['ran_booster_interaction_test_multisite'] = false;
+		self::assertFalse( $facade->is_enhanced_request( $site_repo_req ) );
+		self::assertFalse( $facade->is_enhanced_request( $site_transport_req ) );
+		foreach ( array( $network_repo_req, $network_transp_req ) as $rejected_on_single ) {
+			try {
+				$facade->is_enhanced_request( $rejected_on_single );
+				self::fail( 'Single-site must reject network admin return URLs.' );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'Administration interaction return URL must use the canonical WordPress administration route.', $failure->getMessage() );
+			}
+		}
+
+		// Multisite accepts wp-admin/network/admin.php and rejects wp-admin/admin.php.
+		$GLOBALS['ran_booster_interaction_test_multisite'] = true;
+		self::assertFalse( $facade->is_enhanced_request( $network_repo_req ) );
+		self::assertFalse( $facade->is_enhanced_request( $network_transp_req ) );
+		ob_start();
+		$facade->render_form_attributes( $network_repo_req );
+		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', (string) ob_get_clean() );
+
+		foreach ( array( $site_repo_req, $site_transport_req ) as $rejected_on_multisite ) {
+			try {
+				$facade->is_enhanced_request( $rejected_on_multisite );
+				self::fail( 'Multisite must reject non-network admin return URLs.' );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'Administration interaction return URL must use the canonical WordPress administration route.', $failure->getMessage() );
+			}
+		}
+	}
+
 	private function transporter_request(): AdminInteractionRequest {
 		return AdminInteractionRequest::transporter_migration_source_row(
 			'wp-pusher:review-package',

@@ -445,8 +445,10 @@ identifiers retain their lowercase letters, numbers, underscores and hyphens
 syntax and are limited to 64 bytes. `CredentialFieldMetadata` accepts `'text'`,
 `'email'` and `'url'` input types (rendered as `<input type="text">`,
 `<input type="email">` and `<input type="url">`) and an optional trailing
-`bool $host_determining = false` flag identifying fields that determine the
-provider's API host. Required text must be non-empty; optional
+`?bool $host_determining = null` flag identifying fields that determine the
+provider's API host; `'url'` fields default to `true` (host-determining) unless
+explicitly set to `false`, while `'text'` and `'email'` fields default to
+`false`. Required text must be non-empty; optional
 text may be empty. All raw display text must be single-line and free of control characters,
 including before surrounding whitespace is trimmed. Documentation links are
 validated on the raw supplied string (without trimming), limited to 2,048 bytes,
@@ -959,8 +961,10 @@ at its secret-custody boundary, so provider exception arguments never cross it.
 
 A provider's API host must either be fixed in provider code (with HTTP
 redirects disabled on credential-bearing requests, as in the bundled GitHub
-provider) or come solely from credential configuration field(s) explicitly
-declared with `host_determining: true` on `CredentialFieldMetadata`. A provider
+provider) or come solely from credential configuration field(s) marked
+host-determining on `CredentialFieldMetadata` (`'url'` fields default to
+host-determining unless explicitly declared `host_determining: false`; `'text'`
+and `'email'` fields opt in with `host_determining: true`). A provider
 must never derive its API host from a repository locator or Blueprint payload.
 
 Core enforces this boundary uniformly at `SecretsFile::save_credential()` using
@@ -1024,8 +1028,14 @@ malformed Standard Webhooks authentication headers within those size budgets
 route to the same 401 authentication failure response. Stored signing secrets
 for `standard-webhooks` use strict canonical base64 key bytes of at least 24
 decoded bytes, with an optional leading `whsec_` prefix stripped before base64
-decoding; malformed or non-canonical secrets fail closed as `secret_invalid`
-without falling back to plaintext. Core computes base64-encoded HMAC-SHA256 over
+decoding; `SecretsFile::save_webhook()` rejects malformed or non-canonical
+encodings before writing, and Core-generated secrets for `standard-webhooks`
+providers emit canonical `whsec_` + standard base64 (`+`/`/` with `=` padding).
+During inbound verification, Core isolates any unparseable sibling profile so
+valid sibling profiles still verify without plaintext fallback, failing closed
+with `secret_invalid` only when zero stored profiles decode cleanly (and
+`signature_mismatch` when decoded profiles do not match). Core computes
+base64-encoded HMAC-SHA256 over
 `"{webhook-id}.{webhook-timestamp}.{raw_body}"` against each stored secret,
 compares `v1` candidates in constant time (stopping further candidate checks for
 a secret once that secret matches), and preserves repository-before-owner secret

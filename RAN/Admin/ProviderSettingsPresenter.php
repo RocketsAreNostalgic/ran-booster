@@ -38,6 +38,7 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
@@ -127,14 +128,15 @@ final readonly class ProviderSettingsPresenter {
 				'selected_provider'            => 'gh',
 				'providers'                    => $this->tabs( $available, 'gh' ),
 				'provider'                     => array(
-					'code'             => 'gh',
-					'label'            => 'GitHub',
-					'owner_label'      => 'Owner',
-					'trust_notice'     => null,
-					'credential_kinds' => array(),
-					'webhook_scopes'   => array(),
-					'webhook_setup'    => null,
-					'capabilities'     => array(),
+					'code'                        => 'gh',
+					'label'                       => 'GitHub',
+					'owner_label'                 => 'Owner',
+					'trust_notice'                => null,
+					'credential_kinds'            => array(),
+					'webhook_scopes'              => array(),
+					'webhook_setup'               => null,
+					'webhook_verification_scheme' => WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+					'capabilities'                => array(),
 				),
 				'credential_profiles'          => array(),
 				'webhook_profiles'             => array(),
@@ -1241,15 +1243,15 @@ final readonly class ProviderSettingsPresenter {
 		$setup = $admin->setup;
 
 		return array(
-			'code'             => $metadata->code->value,
-			'label'            => $metadata->label,
+			'code'                        => $metadata->code->value,
+			'label'                       => $metadata->label,
 
-			'owner_label'      => $metadata->owner_label,
+			'owner_label'                 => $metadata->owner_label,
 
-			'credential_kinds' => array_map( $this->credential_kind( ... ), $admin->credential_kinds ),
+			'credential_kinds'            => array_map( $this->credential_kind( ... ), $admin->credential_kinds ),
 
-			'webhook_scopes'   => array_map( $this->webhook_scope( ... ), $admin->webhook_scopes ),
-			'webhook_setup'    => null === $setup ? null : array(
+			'webhook_scopes'              => array_map( $this->webhook_scope( ... ), $admin->webhook_scopes ),
+			'webhook_setup'               => null === $setup ? null : array(
 
 				'location'                   => $setup->webhook_location,
 
@@ -1259,7 +1261,8 @@ final readonly class ProviderSettingsPresenter {
 
 				'delivery_documentation_url' => $setup->delivery_documentation_url,
 			),
-			'capabilities'     => array(
+			'webhook_verification_scheme' => $this->webhook_verification_scheme( $provider ),
+			'capabilities'                => array(
 				'browse'                                 => $provider instanceof RepositoryBrowser,
 				'list_branches'                          => $provider instanceof RepositoryBranchLister,
 				'credentialed_public_browse'             => $provider instanceof RepositoryBrowser
@@ -1273,6 +1276,26 @@ final readonly class ProviderSettingsPresenter {
 				'credentials'                            => $provider instanceof CredentialValidator,
 			),
 		);
+	}
+
+	private function webhook_verification_scheme( RepositoryProvider $provider ): string {
+		if ( ! $provider instanceof WebhookNormalizer ) {
+			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
+		}
+
+		try {
+			$policy = $provider->get_webhook_policy();
+			if ( $policy instanceof WebhookVerificationSchemePolicy ) {
+				$scheme = $policy->get_verification_scheme();
+				if ( in_array( $scheme, WebhookVerificationSchemePolicy::SCHEMES, true ) ) {
+					return $scheme;
+				}
+			}
+		} catch ( Throwable ) {
+			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
+		}
+
+		return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
 	}
 
 	/**

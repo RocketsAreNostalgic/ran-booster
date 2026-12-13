@@ -331,7 +331,7 @@ final class CoreAdminInteractionFacade implements
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Validation happens before any redirect or response header.
 		$url = parse_url( $canonical_url );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The trusted admin origin is compared component by component.
-		$admin = parse_url( admin_url( 'admin.php' ) );
+		$admin = parse_url( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) );
 		if ( ! is_array( $url )
 			|| ! is_array( $admin )
 			|| isset( $url['user'], $url['pass'] )

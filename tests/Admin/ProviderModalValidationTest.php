@@ -2092,4 +2092,91 @@ PHP;
 		self::assertSame( 'Region &quot;tag&quot;', $decoded['cloud']['label'] ?? null );
 		self::assertSame( 'Use &quot;eu-west&quot; when prompted.', $decoded['cloud']['description'] ?? null );
 	}
+
+	public function test_webhook_secret_views_emit_secret_format_attribute_only_for_standard_webhooks(): void {
+		$render_modal = static function ( string $scheme ): string {
+			$credential_form         = array(
+				'id'            => '',
+				'label'         => '',
+				'kind'          => '',
+				'configuration' => array(),
+				'field_errors'  => array(),
+			);
+			$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&view=credentials';
+			$secrets_url             = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&view=signing-secrets';
+			$provider_return_url     = $secrets_url;
+			$has_credential_settings = false;
+			$has_webhook_settings    = true;
+			$webhook_modal_only      = true;
+			$webhook_profiles        = array();
+			$managed_repositories    = array(
+				'owners'       => array(),
+				'repositories' => array(),
+			);
+			$provider                = array(
+				'code'                        => 'gl',
+				'label'                       => 'GitLab',
+				'webhook_scopes'              => array(
+					array(
+						'code'                    => 'repository',
+						'label'                   => 'Repository',
+						'requires_target'         => true,
+						'requires_managed_target' => true,
+						'target_label'            => 'Repository',
+						'target_placeholder'      => 'group/repo',
+						'description'             => 'Scope to one repository.',
+					),
+				),
+				'webhook_verification_scheme' => $scheme,
+				'capabilities'                => array(
+					'webhooks' => true,
+				),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+			return (string) ob_get_clean();
+		};
+
+		$standard_modal = $render_modal( \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+		self::assertStringContainsString( 'data-webhook-secret-tools data-copy-value-tools data-ran-booster-secret-format="standard-webhooks"', $standard_modal );
+		self::assertStringContainsString( 'data-webhook-secret-generate data-ran-booster-secret-format="standard-webhooks"', $standard_modal );
+		self::assertStringContainsString( 'data-generated-message="A secure webhook secret was generated."', $standard_modal );
+
+		$hub_modal = $render_modal( \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 );
+		self::assertStringNotContainsString( 'data-ran-booster-secret-format', $hub_modal );
+		self::assertStringContainsString( 'data-generated-message="A secure 64-character webhook secret was generated."', $hub_modal );
+
+		$render_manual = static function ( string $scheme ): string {
+			$manual_setup = array(
+				'provider_code'               => 'gl',
+				'provider_label'              => 'GitLab',
+				'repository'                  => 'group/repo',
+				'webhooks_url'                => null,
+				'payload_url'                 => 'https://example.test/wp-json/ran-booster/v1/webhooks/gl',
+				'event'                       => 'Push events',
+				'profiles'                    => array(),
+				'selected_profile_id'         => '',
+				'repository_profile'          => null,
+				'can_save_secret'             => true,
+				'save_disabled_reason'        => '',
+				'storage_setup_on_save'       => false,
+				'interaction_values'          => '{}',
+				'field_prefix'                => 'ran-booster-manual-webhook',
+				'webhook_verification_scheme' => $scheme,
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+			return (string) ob_get_clean();
+		};
+
+		$standard_manual = $render_manual( \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+		self::assertStringContainsString( 'data-webhook-secret-tools data-copy-value-tools data-ran-booster-secret-format="standard-webhooks"', $standard_manual );
+		self::assertStringContainsString( 'data-generated-message="A secure webhook secret was generated."', $standard_manual );
+
+		$hub_manual = $render_manual( \RAN\RepositoryProvider\WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 );
+		self::assertStringNotContainsString( 'data-ran-booster-secret-format', $hub_manual );
+		self::assertStringContainsString( 'data-generated-message="A secure 64-character webhook secret was generated."', $hub_manual );
+	}
 }

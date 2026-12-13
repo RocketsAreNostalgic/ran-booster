@@ -119,7 +119,13 @@ function control(value = '') {
 	};
 }
 
-function fixture({ clipboard, crypto, secretValue = '' } = {}) {
+function fixture({
+	clipboard,
+	crypto,
+	secretValue = '',
+	buttonFormat = '',
+	rootFormat = '',
+} = {}) {
 	const secret = control(secretValue);
 	secret.type = 'password';
 	secret.dataset.copyValue = 'trim';
@@ -131,6 +137,9 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	};
 	const visibilityIcon = { classList: classes('dashicons-visibility') };
 	const generate = control();
+	if (buttonFormat) {
+		generate.dataset.ranBoosterSecretFormat = buttonFormat;
+	}
 	const copy = control();
 	copy.setAttribute('aria-label', 'Copy secret');
 	copy.setAttribute('title', 'Copy secret');
@@ -158,6 +167,7 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	};
 	const form = control();
 	const root = {
+		dataset: rootFormat ? { ranBoosterSecretFormat: rootFormat } : {},
 		closest(selector) {
 			return selector === 'form' ? form : null;
 		},
@@ -205,6 +215,9 @@ const copyToClipboard = loadFunction('copyToClipboard', {
 	resetClipboard,
 });
 const generateSecureBase64Url = loadFunction('generateSecureBase64Url');
+const generateStandardWebhooksSecret = loadFunction(
+	'generateStandardWebhooksSecret'
+);
 const initSecretVisibility = loadFunction('initSecretVisibility');
 const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
 	readCopyValue,
@@ -222,6 +235,7 @@ const resetCredentialModal = loadFunction('resetCredentialModal', {
 	resetWebhookSecretTools,
 });
 const initWebhookSecretTools = loadFunction('initWebhookSecretTools', {
+	generateStandardWebhooksSecret,
 	initGeneratedSecretTools,
 	webhookSecretToolResets,
 });
@@ -271,6 +285,72 @@ test('secure generation fills a 64-character webhook secret', () => {
 			state.status.textContent,
 			new RegExp(state.secret.value)
 		);
+	} finally {
+		cleanup();
+	}
+});
+
+test('standard-webhooks generation emits canonical whsec_ standard base64 with + / and = padding', () => {
+	const cases = [
+		{ buttonFormat: 'standard-webhooks', rootFormat: '' },
+		{ buttonFormat: '', rootFormat: 'standard-webhooks' },
+	];
+
+	for (const formatOptions of cases) {
+		const state = initialize({
+			...formatOptions,
+			crypto: {
+				getRandomValues(bytes) {
+					assert.ok(bytes instanceof Uint8Array);
+					assert.equal(bytes.length, 32);
+					// Pattern produces both '+' (62) and '/' (63) in standard base64 plus '=' padding.
+					for (let index = 0; index < bytes.length; index++) {
+						bytes[index] = index % 2 === 0 ? 0xfb : 0xff;
+					}
+					return bytes;
+				},
+			},
+		});
+
+		try {
+			state.generate.listeners.get('click')();
+			assert.match(state.secret.value, /^whsec_[A-Za-z0-9+/]{43}=$/);
+			assert.equal(state.secret.value.includes('+'), true);
+			assert.equal(state.secret.value.includes('/'), true);
+			assert.equal(state.secret.value.includes('-'), false);
+			assert.equal(state.secret.value.includes('_'), true);
+			const encoded = state.secret.value.slice('whsec_'.length);
+			assert.equal(
+				Buffer.from(encoded, 'base64').toString('base64'),
+				encoded
+			);
+			assert.equal(Buffer.from(encoded, 'base64').length, 32);
+			assert.equal(state.copy.disabled, false);
+			assert.equal(state.visibility.disabled, false);
+			assert.equal(state.visibility.hidden, false);
+			assert.equal(state.status.textContent, 'Secret generated.');
+		} finally {
+			cleanup();
+		}
+	}
+});
+
+test('hub-hmac-sha256 format attribute keeps 64-character base64url generation unchanged', () => {
+	const state = initialize({
+		buttonFormat: 'hub-hmac-sha256',
+		crypto: {
+			getRandomValues(bytes) {
+				assert.equal(bytes.length, 48);
+				bytes.fill(251);
+				return bytes;
+			},
+		},
+	});
+
+	try {
+		state.generate.listeners.get('click')();
+		assert.match(state.secret.value, /^[A-Za-z0-9_-]{64}$/);
+		assert.equal(state.secret.value.startsWith('whsec_'), false);
 	} finally {
 		cleanup();
 	}

@@ -12,6 +12,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
@@ -345,13 +346,86 @@ final class WebhookProfileStorageTest extends TestCase {
 	}
 
 	private function permissive_webhook_policy_catalog(): ProviderSecretPolicyCatalog {
-		$catalog = new ProviderSecretPolicyCatalog();
-		$catalog->register(
-			ProviderCode::parse( 'gh' ),
+		return $this->webhook_policy_catalog_for( 'gh', null );
+	}
+
+	public function test_save_webhook_validates_standard_webhooks_secret_encoding_before_writing(): void {
+		$secrets = SecretsFileTestFactory::create(
+			$this->path,
+			array(),
+			$this->webhook_policy_catalog_for( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS )
+		);
+
+		$invalid_secrets = array(
+			'plaintext'          => 'plain-text-secret-with-dashes-123456',
+			'base64url chars'    => 'whsec_' . str_repeat( 'a-b_', 11 ),
+			'invalid base64'     => 'whsec_not!valid!base64!secret!value!!',
+			// 20 raw bytes (< 24-byte minimum) encoded to 28 base64 chars (34 chars total with prefix).
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic short-key test fixture.
+			'under 24 raw bytes' => 'whsec_' . base64_encode( 'standard-short-key20' ),
+		);
+
+		foreach ( $invalid_secrets as $label => $bad_secret ) {
+			try {
+				$secrets->save_webhook(
+					'gl',
+					null,
+					$this->repository( 'Repo ' . $label, 'group/repo', '100' ),
+					$bad_secret
+				);
+				self::fail( 'Expected invalid standard-webhooks secret to be rejected: ' . $label );
+			} catch ( InvalidWebhookInput $failure ) {
+				self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason, $label );
+			}
+			self::assertFileDoesNotExist( $this->path, 'Rejected save must not write the sidecar: ' . $label );
+		}
+
+		// Valid whsec_ + canonical standard base64 (32 bytes -> 44 chars with '=' padding) succeeds.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic valid Standard Webhooks test key.
+		$prefixed = 'whsec_' . base64_encode( 'standard-webhook-key-00000000032' );
+		$saved_id = $secrets->save_webhook(
+			'gl',
 			null,
-			new class() implements ProviderWebhookPolicy {
+			$this->repository( 'Valid prefixed', 'group/repo', '100' ),
+			$prefixed
+		);
+		self::assertSame( $prefixed, $secrets->webhook_materials( 'gl' )[ $saved_id ]['secret'] ?? null );
+
+		// Valid raw canonical standard base64 (24 bytes -> 32 chars) also succeeds.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic valid raw Standard Webhooks test key.
+		$raw_b64  = base64_encode( 'standard-webhook-key-024' );
+		$owner_id = $secrets->save_webhook(
+			'gl',
+			null,
+			$this->owner( 'Valid raw base64', 'group' ),
+			$raw_b64
+		);
+		self::assertSame( $raw_b64, $secrets->webhook_materials( 'gl' )[ $owner_id ]['secret'] ?? null );
+
+		// hub-hmac-sha256 providers continue accepting arbitrary 32..512 byte secrets unchanged.
+		$hub_secrets = SecretsFileTestFactory::create(
+			$this->path,
+			array(),
+			$this->webhook_policy_catalog_for( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 )
+		);
+		$hub_id      = $hub_secrets->save_webhook(
+			'gh',
+			null,
+			$this->owner( 'Hub plaintext', 'owner' ),
+			'plain-text-secret-with-dashes-123456'
+		);
+		self::assertSame( 'plain-text-secret-with-dashes-123456', $hub_secrets->webhook_materials( 'gh' )[ $hub_id ]['secret'] ?? null );
+	}
+
+	private function webhook_policy_catalog_for( string $provider, ?string $scheme ): ProviderSecretPolicyCatalog {
+		$catalog = new ProviderSecretPolicyCatalog();
+		$policy  = null === $scheme
+			? new class( $provider ) implements ProviderWebhookPolicy {
+				public function __construct( private string $provider ) {
+				}
+
 				public function get_provider(): ProviderCode {
-					return ProviderCode::parse( 'gh' );
+					return ProviderCode::parse( $this->provider );
 				}
 
 				public function get_retained_headers(): array {
@@ -410,7 +484,68 @@ final class WebhookProfileStorageTest extends TestCase {
 					return false;
 				}
 			}
-		);
+			: new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+				public function __construct(
+					private string $provider,
+					private string $scheme
+				) {
+				}
+
+				public function get_provider(): ProviderCode {
+					return ProviderCode::parse( $this->provider );
+				}
+
+				public function get_retained_headers(): array {
+					return array();
+				}
+
+				public function get_signature_header(): string {
+					return 'webhook-signature';
+				}
+
+				public function get_verification_scheme(): string {
+					return $this->scheme;
+				}
+
+				public function normalize_webhook( array $metadata, mixed $secret ): array {
+					return array(
+						'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
+						'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : 'repository',
+						'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
+						'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
+						'secret'       => is_string( $secret ) ? $secret : '',
+					);
+				}
+
+				public function get_constant_names(): array {
+					return array();
+				}
+
+				public function repository_webhook_settings_url( string $locator ): ?string {
+					unset( $locator );
+					return null;
+				}
+
+				public function webhook_from_constants( array $constants ): ?array {
+					unset( $constants );
+					return null;
+				}
+
+				public function authorize_webhook(
+					SignedWebhookVerification $verification,
+					string $repository_authority_id,
+					string $repository
+				): bool {
+					unset( $verification, $repository_authority_id, $repository );
+					return false;
+				}
+
+				public function repository_target_matches( string $target, string $repository_locator ): bool {
+					unset( $target, $repository_locator );
+					return false;
+				}
+			};
+		$catalog->register( ProviderCode::parse( $provider ), null, $policy );
 
 		return $catalog;
 	}

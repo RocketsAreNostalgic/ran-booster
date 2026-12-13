@@ -10,10 +10,12 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -887,11 +889,11 @@ final class ReleaseManagementDisplay {
 		string $nonce_action,
 		string $cancel_url
 	): void {
-		$installed       = $this->bounded_string( $confirmation['installed_version'], 64 );
-		$release         = $this->bounded_string( $confirmation['release_version'], 64 );
+		$installed       = ReleaseDiagnosticPresenter::bounded_string( $confirmation['installed_version'], 64 );
+		$release         = ReleaseDiagnosticPresenter::bounded_string( $confirmation['release_version'], 64 );
 		$bare_release    = ltrim( $release, 'vV' );
 		$bare_second     = is_array( $confirmation['matching_release'] ?? null )
-			? ltrim( $this->bounded_string( $confirmation['matching_release']['release_version'], 64 ), 'vV' )
+			? ltrim( ReleaseDiagnosticPresenter::bounded_string( $confirmation['matching_release']['release_version'], 64 ), 'vV' )
 			: '';
 		$version_display = '' !== $bare_release && '' !== $bare_second
 			? sprintf(
@@ -961,7 +963,7 @@ final class ReleaseManagementDisplay {
 		$forms = array();
 		foreach ( $choices as $index => $choice ) {
 			$choice_relationship = $choice['relationship'];
-			$choice_version      = $this->bounded_string( $choice['release_version'], 64 );
+			$choice_version      = ReleaseDiagnosticPresenter::bounded_string( $choice['release_version'], 64 );
 			if ( 'same' === $choice_relationship ) {
 				/* translators: %s: release version to install. */
 				$label = __( 'Install the %s release', 'ran-booster' );
@@ -1686,10 +1688,10 @@ final class ReleaseManagementDisplay {
 		string $cancel_url,
 		string $subdirectory = ''
 	): void {
-		$installed    = $this->bounded_string( $confirmation['installed_version'], 64 );
-		$branch       = $this->bounded_string( $confirmation['branch'], 255 );
-		$short_commit = $this->bounded_string( $confirmation['short_commit'], 16 );
-		$branch_ver   = $this->bounded_string( $confirmation['branch_version'], 64 );
+		$installed    = ReleaseDiagnosticPresenter::bounded_string( $confirmation['installed_version'], 64 );
+		$branch       = ReleaseDiagnosticPresenter::bounded_string( $confirmation['branch'], 255 );
+		$short_commit = ReleaseDiagnosticPresenter::bounded_string( $confirmation['short_commit'], 16 );
+		$branch_ver   = ReleaseDiagnosticPresenter::bounded_string( $confirmation['branch_version'], 64 );
 		$relationship = $confirmation['relationship'];
 		$is_older     = 'older' === $relationship;
 		$version_line = sprintf(
@@ -2316,7 +2318,7 @@ final class ReleaseManagementDisplay {
 					'disabled'      => true,
 					'external'      => false,
 					'described_by'  => '',
-					'screen_reader' => $this->bounded_string( $package->display_name(), 96 ),
+					'screen_reader' => ReleaseDiagnosticPresenter::bounded_string( $package->display_name(), 96 ),
 					'busy_label'    => __( 'Working…', 'ran-booster' ),
 				);
 			} else {
@@ -2335,7 +2337,7 @@ final class ReleaseManagementDisplay {
 					'disabled'      => false,
 					'external'      => false,
 					'described_by'  => '',
-					'screen_reader' => $this->bounded_string( $package->display_name(), 96 ),
+					'screen_reader' => ReleaseDiagnosticPresenter::bounded_string( $package->display_name(), 96 ),
 					'busy_label'    => __( 'Working…', 'ran-booster' ),
 				);
 			}
@@ -2351,15 +2353,11 @@ final class ReleaseManagementDisplay {
 				'disabled'      => false,
 				'external'      => false,
 				'described_by'  => '',
-				'screen_reader' => $this->bounded_string( $package->display_name(), 96 ),
+				'screen_reader' => ReleaseDiagnosticPresenter::bounded_string( $package->display_name(), 96 ),
 			);
 		}
 
 		return $actions;
-	}
-
-	private function bounded_string( string $value, int $maximum_bytes ): string {
-		return ReleaseDiagnosticPresenter::bounded_string( $value, $maximum_bytes );
 	}
 
 	/**
@@ -2492,34 +2490,65 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 
-		$notice = $this->diagnostics->prepare_operation_notice( $code, $successful, $type, $identifier, $channel, $status, $reason, $detail, $reload_url, $provider_code, $credential_id, $links );
-		if ( null !== $notice['static_flash_html'] ) {
-			echo $notice['static_flash_html']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash escapes the settled message for its static fallback.
+		$message = $this->diagnostics->result_message( $code, $successful, $type, $channel, $status, $reason, $detail );
+		if ( $successful && 'release_enabled' === $code ) {
+			echo FeedbackFlash::container( FeedbackFlash::item( $code, 'success', $message ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash escapes the settled message for its static fallback.
 			return;
 		}
-
-		$message = $notice['message'];
-		$tone    = $notice['tone'];
+		$message_html = $this->diagnostics->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
+		if ( null === $message_html
+			&& ! $successful
+			&& ( ( in_array( $code, array( 'unable_to_check', 'preflight_unavailable' ), true )
+					&& in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) )
+				|| in_array( $code, array( 'rate_limited', 'lookup_rate_limited' ), true ) ) ) {
+			$message_html = ProviderFailure::rate_limit_html( $this->diagnostics->rate_limit_from_detail( $detail ) );
+			if ( 'lookup_rate_limited' === $code ) {
+				$message_html .= ' ' . esc_html__( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
+			}
+		}
+		$review            = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
+		$check             = $successful ? null : FeedbackFlash::check_result( $code, $detail );
+		$check_detail_html = null !== $check && '' !== $check[2]
+			? FeedbackFlash::check_result_detail_html( $code, $provider_code, $type, $identifier )
+			: '';
+		$check_split       = '' !== $check_detail_html && null === $message_html && ! $review;
+		$title             = $review
+			? ( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) )
+			: ( $check_split ? $message : '' );
+		$tone              = $successful
+			? 'notice-success'
+			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
+				? 'notice-warning'
+				: 'notice-error' ) );
+		$review_guidance   = ! $review
+			? ''
+			: ( 'installed_but_unmanaged' === $code || null === $status
+				? ( 'theme' === $type
+					? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed theme or retrying.', 'ran-booster' )
+					: ( 'plugin' === $type
+						? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or retrying.', 'ran-booster' )
+						: __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or Connect an installed theme, or retrying.', 'ran-booster' ) ) )
+				: __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' ) );
 		?>
-		<div<?php echo ! $notice['check_present'] ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?><?php echo $notice['branch_error'] ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
-		<?php if ( '' !== $notice['title'] ) { ?>
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $notice['title'] ); ?></div>
+		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?><?php echo ! $successful && self::is_return_branch_field_error_code( $code ) ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
+		<?php if ( '' !== $title ) { ?>
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $title ); ?></div>
 		<?php } ?>
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<?php if ( $notice['check_split'] ) { ?>
-				<p><?php echo $notice['check_detail_html']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
+			<?php if ( $check_split ) { ?>
+				<p><?php echo $check_detail_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
 			<?php } else { ?>
-				<?php if ( null !== $notice['message_html'] ) { ?>
-					<p><?php echo $notice['message_html']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?></p>
+				<?php if ( null !== $message_html ) { ?>
+					<p><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?></p>
 				<?php } else { ?>
 					<p><?php echo esc_html( $message ); ?></p>
 				<?php } ?>
-				<?php if ( '' !== $notice['check_detail_html'] ) { ?>
-					<p><?php echo $notice['check_detail_html']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
+				<?php if ( '' !== $check_detail_html ) { ?>
+					<p><?php echo $check_detail_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
 				<?php } ?>
 			<?php } ?>
-			<?php if ( $notice['review'] ) { ?>
-				<p><?php echo esc_html( $notice['review_guidance'] ); ?></p>
+			<?php if ( $review ) { ?>
+				<p><?php echo esc_html( $review_guidance ); ?></p>
 			<?php } ?>
 		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( substr( $tone, 7 ) ); ?>
 			<?php if ( ! $successful && $this->is_diagnostic_code( $code ) ) { ?>

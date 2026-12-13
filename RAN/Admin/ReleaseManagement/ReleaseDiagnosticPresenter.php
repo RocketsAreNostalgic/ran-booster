@@ -48,104 +48,6 @@ final readonly class ReleaseDiagnosticPresenter {
 		'release_version_invalid',
 	);
 
-	/**
-	 * Resolve closed-code operation notice copy, tone, links, and guidance for display rendering.
-	 *
-	 * @return array{
-	 *   static_flash_html: ?string,
-	 *   message: string,
-	 *   message_html: ?string,
-	 *   review: bool,
-	 *   review_guidance: string,
-	 *   check_present: bool,
-	 *   check_detail_html: string,
-	 *   check_split: bool,
-	 *   title: string,
-	 *   tone: string,
-	 *   branch_error: bool
-	 * }
-	 */
-	public function prepare_operation_notice(
-		string $code,
-		bool $successful,
-		string $type = '',
-		string $identifier = '',
-		string $channel = '',
-		?ReleaseTrackingStatus $status = null,
-		string $reason = '',
-		string $detail = '',
-		string $reload_url = '',
-		string $provider_code = '',
-		?string $credential_id = null,
-		?ProviderTabLinks $links = null
-	): array {
-		$message = $this->result_message( $code, $successful, $type, $channel, $status, $reason, $detail );
-		if ( $successful && 'release_enabled' === $code ) {
-			return array(
-				'static_flash_html' => FeedbackFlash::container( FeedbackFlash::item( $code, 'success', $message ) ),
-				'message'           => $message,
-				'message_html'      => null,
-				'review'            => false,
-				'review_guidance'   => '',
-				'check_present'     => false,
-				'check_detail_html' => '',
-				'check_split'       => false,
-				'title'             => '',
-				'tone'              => 'notice-success',
-				'branch_error'      => false,
-			);
-		}
-
-		$message_html = $this->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
-		if ( null === $message_html
-			&& ! $successful
-			&& ( ( in_array( $code, array( 'unable_to_check', 'preflight_unavailable' ), true )
-					&& in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) )
-				|| in_array( $code, array( 'rate_limited', 'lookup_rate_limited' ), true ) ) ) {
-			$message_html = ProviderFailure::rate_limit_html( $this->rate_limit_from_detail( $detail ) );
-			if ( 'lookup_rate_limited' === $code ) {
-				$message_html .= ' ' . esc_html__( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
-			}
-		}
-		$review            = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
-		$check             = $successful ? null : FeedbackFlash::check_result( $code, $detail );
-		$check_detail_html = null !== $check && '' !== $check[2]
-			? FeedbackFlash::check_result_detail_html( $code, $provider_code, $type, $identifier )
-			: '';
-		$check_split       = '' !== $check_detail_html && null === $message_html && ! $review;
-		$title             = $review
-			? ( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) )
-			: ( $check_split ? $message : '' );
-		$tone              = $successful
-			? 'notice-success'
-			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
-				? 'notice-warning'
-				: 'notice-error' ) );
-		$review_guidance   = ! $review
-			? ''
-			: ( 'installed_but_unmanaged' === $code || null === $status
-				? ( 'theme' === $type
-					? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed theme or retrying.', 'ran-booster' )
-					: ( 'plugin' === $type
-						? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or retrying.', 'ran-booster' )
-						: __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or Connect an installed theme, or retrying.', 'ran-booster' ) ) )
-				: __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' ) );
-
-		return array(
-			'static_flash_html' => null,
-			'message'           => $message,
-			'message_html'      => $message_html,
-			'review'            => $review,
-			'review_guidance'   => $review_guidance,
-			'check_present'     => null !== $check,
-			'check_detail_html' => $check_detail_html,
-			'check_split'       => $check_split,
-			'title'             => $title,
-			'tone'              => $tone,
-			'branch_error'      => ! $successful && self::is_return_branch_field_error_code( $code ),
-		);
-	}
-
 	public function switch_fallback_message( string $reason, string $skipped_version ): string {
 		if ( '' === $reason ) {
 			return '';
@@ -200,7 +102,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		return $this->result_message( $code, false, '', '', null, $reason, $detail );
 	}
 
-	private function linked_switch_result_html(
+	public function linked_switch_result_html(
 		string $code,
 		bool $successful,
 		string $type,
@@ -248,7 +150,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		return null;
 	}
 
-	private function result_message( string $code, bool $successful, string $type, string $channel, ?ReleaseTrackingStatus $status, string $reason = '', string $detail = '' ): string {
+	public function result_message( string $code, bool $successful, string $type, string $channel, ?ReleaseTrackingStatus $status, string $reason = '', string $detail = '' ): string {
 		if ( ! $successful && $this->is_diagnostic_code( $code ) ) {
 			return $this->diagnostic_message( $code, $reason, $detail );
 		}
@@ -694,7 +596,7 @@ final readonly class ReleaseDiagnosticPresenter {
 	 *
 	 * @return array{provider:string,retry_at:int|null}|null
 	 */
-	private function rate_limit_from_detail( string $detail ): ?array {
+	public function rate_limit_from_detail( string $detail ): ?array {
 		if ( '' === $detail ) {
 			return null;
 		}

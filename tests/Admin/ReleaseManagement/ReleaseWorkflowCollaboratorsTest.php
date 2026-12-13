@@ -15,6 +15,7 @@ require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations;
 use RAN\Admin\ReleaseManagement\ReleaseDiagnosticPresenter;
@@ -49,9 +50,7 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 			static fn (): bool => false,
 			null,
 			null,
-			null,
-			static fn (): ?\Closure => null,
-			static fn (): ?\Closure => null
+			null
 		);
 
 		$enable_nonce      = \RAN\Admin\ReleaseManagement\wp_create_nonce( $operations->nonce_action( 'enable', 'plugin', 'example/example.php', 3 ) );
@@ -86,8 +85,8 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 	}
 
 	public function test_switch_workflow_helpers_validate_branch_tokens_and_clean_output_on_exception(): void {
-		self::assertTrue( ReleaseSwitchWorkflowController::valid_target_branch( 'release/1.0' ) );
-		self::assertFalse( ReleaseSwitchWorkflowController::valid_target_branch( 'ghp_' . str_repeat( 'a', 36 ) ) );
+		self::assertTrue( ReleaseTrackingReadService::is_valid_branch_ref( 'release/1.0' ) );
+		self::assertFalse( ReleaseTrackingReadService::is_valid_branch_ref( 'ghp_' . str_repeat( 'a', 36 ) ) );
 		self::assertSame( 'v1.2.0', ReleaseSwitchWorkflowController::bounded_release_token( 'v1.2.0', 64 ) );
 		self::assertSame( '', ReleaseSwitchWorkflowController::bounded_release_token( "bad\nvalue", 64 ) );
 		self::assertTrue( ReleaseSwitchWorkflowController::is_top_level_switch_outcome( 'release_enabled' ) );

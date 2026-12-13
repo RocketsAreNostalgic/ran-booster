@@ -10,23 +10,32 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
+use RAN\Activity\ActivityStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
+use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
+use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use Throwable;
 
@@ -36,25 +45,26 @@ use Throwable;
  * @internal Core release-tracking mutation collaborator.
  */
 final readonly class ReleaseTrackingMutationService {
-	private const string SUBDIRECTORY_MESSAGE = 'Published releases require this plugin or theme to be at the repository root. Return to Branch to keep using its configured repository subdirectory.';
+	public const string SOURCE_CHANGED_MESSAGE = 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.';
+	private const string SUBDIRECTORY_MESSAGE  = 'Published releases require this plugin or theme to be at the repository root. Return to Branch to keep using its configured repository subdirectory.';
 
-	/** @var \Closure(string, string): mixed */
-	private \Closure $refresh_target;
+	/** @var (\Closure(string, string): mixed)|null */
+	private ?\Closure $refresh_target;
 
-	/** @var \Closure(string, string): void */
-	private \Closure $invalidate_native;
+	/** @var (\Closure(string, string): void)|null */
+	private ?\Closure $invalidate_native;
 
 	/** @var (\Closure(string, string): mixed)|null */
 	private ?\Closure $check_without_offer;
 
-	/** @var \Closure(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string */
-	private \Closure $switch_install;
+	/** @var (\Closure(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string)|null */
+	private ?\Closure $switch_install;
 
 	/**
-	 * @param callable(string, string): mixed                                                                                                $refresh_target
-	 * @param callable(string, string): void                                                                                                 $invalidate_native
-	 * @param (callable(string, string): mixed)|null                                                                                         $check_without_offer
-	 * @param callable(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string $switch_install
+	 * @param (callable(string, string): mixed)|null                                                                                               $refresh_target
+	 * @param (callable(string, string): void)|null                                                                                                $invalidate_native
+	 * @param (callable(string, string): mixed)|null                                                                                               $check_without_offer
+	 * @param (callable(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string)|null $switch_install
 	 */
 	public function __construct(
 		private PluginRepository $plugins,
@@ -62,18 +72,20 @@ final readonly class ReleaseTrackingMutationService {
 		private ManagedReleaseStore $store,
 		private ManagedReleaseTargetRegistrar $registrar,
 		private WordPressUpdaterLock $updater_lock,
+		private ProviderRegistry $providers,
+		private WordPressCorePackageExecutor $branch_executor,
 		private ReleaseTrackingReadService $reader,
-		callable $refresh_target,
-		callable $invalidate_native,
-		?callable $check_without_offer,
-		private bool $check_cooldown,
-		callable $switch_install,
-		private string $maintenance_path
+		?callable $refresh_target = null,
+		?callable $invalidate_native = null,
+		?callable $check_without_offer = null,
+		private bool $check_cooldown = true,
+		?callable $switch_install = null,
+		private string $maintenance_path = ''
 	) {
-		$this->refresh_target      = \Closure::fromCallable( $refresh_target );
-		$this->invalidate_native   = \Closure::fromCallable( $invalidate_native );
+		$this->refresh_target      = null === $refresh_target ? null : \Closure::fromCallable( $refresh_target );
+		$this->invalidate_native   = null === $invalidate_native ? null : \Closure::fromCallable( $invalidate_native );
 		$this->check_without_offer = null === $check_without_offer ? null : \Closure::fromCallable( $check_without_offer );
-		$this->switch_install      = \Closure::fromCallable( $switch_install );
+		$this->switch_install      = null === $switch_install ? null : \Closure::fromCallable( $switch_install );
 	}
 
 	/**
@@ -120,14 +132,14 @@ final readonly class ReleaseTrackingMutationService {
 				);
 			}
 			if ( PackageSource::BRANCH !== $package->get_source() || ! $eligibility->eligible() ) {
-				return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
+				return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 			}
 			$package_root  = $eligibility->package_root();
 			$header_file   = $this->reader->header_file( $type, $identifier );
 			$configuration = new ManagedReleaseConfiguration( $package_root, $header_file, $channel );
 			$live          = $this->reader->package( $type, $identifier );
 			if ( null === AdoptionIdentity::of( $live ) || AdoptionIdentity::of( $live ) !== AdoptionIdentity::of( $package ) || $expected_source_revision !== $live->get_source_revision() ) {
-				return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
+				return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 			}
 			if ( isset( $confirmed_release['installed_version'] ) && $confirmed_release['installed_version'] !== $live->get_version() ) {
 				return ReleaseTrackingResult::failed( 'release_selection_changed', 'The installed version changed.' );
@@ -145,26 +157,12 @@ final readonly class ReleaseTrackingMutationService {
 				// Existing facade callers can still ask Core to select a release. A Core
 				// form already supplies the release the operator chose.
 				if ( null === $confirmed_release ) {
-					$outcome   = $this->reader->branch_preflight(
-						$type,
-						$identifier,
-						$expected_source_revision,
-						$channel,
-						$package,
-						$eligibility,
-						false
-					);
-					$preflight = $outcome['preflight'];
+					[ $preflight ] = $this->reader->branch_preflight( $type, $identifier, $expected_source_revision, $channel, $package, $eligibility, false );
 					if ( null === $preflight ) {
-						return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
+						return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 					}
 					if ( ! $preflight->ready() ) {
-						return ReleaseTrackingResult::failed(
-							$preflight->code(),
-							'Published release assets could not be validated.',
-							$preflight->reason_code(),
-							$preflight->detail_text()
-						);
+						return ReleaseTrackingResult::failed( $preflight->code(), 'Published release assets could not be validated.', $preflight->reason_code(), $preflight->detail_text() );
 					}
 					$confirmed_release = array(
 						'identity' => $preflight->release_identity(),
@@ -173,8 +171,7 @@ final readonly class ReleaseTrackingMutationService {
 					);
 				}
 				$allow_older = '' !== $confirmed_older_release_identity || '' !== $confirmed_older_release_tag;
-				if ( $allow_older && ( ! hash_equals( $confirmed_older_release_identity, $confirmed_release['identity'] )
-					|| ! hash_equals( $confirmed_older_release_tag, $confirmed_release['tag'] ) ) ) {
+				if ( $allow_older && ( ! hash_equals( $confirmed_older_release_identity, $confirmed_release['identity'] ) || ! hash_equals( $confirmed_older_release_tag, $confirmed_release['tag'] ) ) ) {
 					return ReleaseTrackingResult::failed( 'release_older', 'The eligible release changed after older-release confirmation.' );
 				}
 				// Recheck right before WP_Upgrader enters its own maintenance mode for active plugins/themes.
@@ -182,16 +179,11 @@ final readonly class ReleaseTrackingMutationService {
 					return $this->enable_blocker_result( 'maintenance_active' );
 				}
 				try {
-					$installed = ( $this->switch_install )( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
+					$installed = null !== $this->switch_install
+						? ( $this->switch_install )( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null )
+						: ManagedReleaseTargetRegistrar::install_release( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
 				} catch ( Throwable $failure ) {
-					BoosterLogger::log_exception(
-						'Release switch installation failed unexpectedly.',
-						$failure,
-						array(
-							'operation' => $type,
-							'step'      => 'release_switch_install',
-						)
-					);
+					$this->log_mutation_failure( 'Release switch installation failed unexpectedly.', $failure, $type, 'release_switch_install' );
 					// Pending native completion owns any recovery after an interrupted upgrade.
 					$installed = 'uncertain';
 				}
@@ -238,14 +230,7 @@ final readonly class ReleaseTrackingMutationService {
 				? ReleaseTrackingResult::succeeded( $code, 'Release tracking enabled' )
 				: ReleaseTrackingResult::failed( $code, 'Release tracking could not be enabled.' );
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'Release switch failed unexpectedly.',
-				$failure,
-				array(
-					'operation' => $type,
-					'step'      => 'release_switch',
-				)
-			);
+			$this->log_mutation_failure( 'Release switch failed unexpectedly.', $failure, $type, 'release_switch' );
 
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
 		}
@@ -268,7 +253,7 @@ final readonly class ReleaseTrackingMutationService {
 		int $actor_user_id
 	): ReleaseTrackingResult {
 		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
-			return ReleaseReturnToBranchService::source_paused();
+			return self::source_paused();
 		}
 		try {
 			if ( ! $this->reader->release_source_supported( $package ) ) {
@@ -278,7 +263,7 @@ final readonly class ReleaseTrackingMutationService {
 			if ( PackageSource::RELEASE_ASSET !== $package->get_source()
 				|| $expected_source_revision !== $package->get_source_revision()
 				|| null === $configuration ) {
-				return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
+				return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 			}
 			if ( $channel === $configuration->channel() ) {
 				$track = 'stable' === $channel ? 'Stable' : 'Preview';
@@ -298,18 +283,11 @@ final readonly class ReleaseTrackingMutationService {
 
 						return false;
 					}
-					$changed = $this->store->change_channel(
-						$type,
-						$identifier,
-						$expected_source_revision,
-						$channel,
-						$actor_user_id,
-						$token
-					);
+					$changed = $this->store->change_channel( $type, $identifier, $expected_source_revision, $channel, $actor_user_id, $token );
 					if ( $changed ) {
 						ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 						try {
-							( $this->invalidate_native )( $type, $identifier );
+							$this->request_native_recheck( $type, $identifier );
 						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.
 						} catch ( Throwable ) {
 						}
@@ -323,10 +301,7 @@ final readonly class ReleaseTrackingMutationService {
 				return $this->subdirectory_not_supported();
 			}
 			if ( 'management_state_uncertain' === $changed ) {
-				return ReleaseTrackingResult::failed(
-					'management_state_uncertain',
-					'Booster could not confirm the final installation or management state.'
-				);
+				return self::failure_result( 'management_state_uncertain' );
 			}
 			if ( ! is_bool( $changed ) ) {
 				return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
@@ -336,20 +311,10 @@ final readonly class ReleaseTrackingMutationService {
 			}
 
 			return $changed
-				? ReleaseTrackingResult::succeeded(
-					'release_channel_changed',
-					'Release track changed. The installed package was not changed.'
-				)
-				: ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
+				? ReleaseTrackingResult::succeeded( 'release_channel_changed', 'Release track changed. The installed package was not changed.' )
+				: ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'Release track change failed unexpectedly.',
-				$failure,
-				array(
-					'operation' => $type,
-					'step'      => 'release_change_channel',
-				)
-			);
+			$this->log_mutation_failure( 'Release track change failed unexpectedly.', $failure, $type, 'release_change_channel' );
 
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
 		}
@@ -420,7 +385,7 @@ final readonly class ReleaseTrackingMutationService {
 				}
 				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
 					try {
-						( $this->invalidate_native )( $type, $identifier );
+						$this->request_native_recheck( $type, $identifier );
 					// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed policy change is authoritative; cache cleanup is best effort.
 					} catch ( Throwable ) {
 					}
@@ -465,105 +430,367 @@ final readonly class ReleaseTrackingMutationService {
 		Package $package,
 		bool $bypass_check_cooldown = false
 	): ReleaseTrackingResult {
-		try {
-			if ( ! $this->reader->release_source_supported( $package ) ) {
-				return $this->subdirectory_not_supported();
+		// The updater loop and this result come before any ran_booster_activity_recorded listener.
+		return ActivityStore::announce_after(
+			function () use ( $type, $identifier, $expected_source_revision, $package, $bypass_check_cooldown ): ReleaseTrackingResult {
+				try {
+					if ( ! $this->reader->release_source_supported( $package ) ) {
+						return $this->subdirectory_not_supported();
+					}
+					try {
+						$configuration = $this->store->configuration( $type, $identifier );
+					} catch ( InvalidArgumentException ) {
+						return ReleaseTrackingResult::failed( 'release_configuration_invalid', 'Saved release tracking settings are invalid.' );
+					}
+					if ( PackageSource::RELEASE_ASSET !== $package->get_source()
+						|| $expected_source_revision !== $package->get_source_revision()
+						|| null === $configuration
+						|| null === $this->registrar->target( $type, $identifier ) ) {
+						return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
+					}
+					$this->registrar->forget_check_outcome( $type, $identifier );
+					$this->registrar->mark_manual_check( $type, $identifier );
+					// Updates are off: the scoped refresh would only skip as disabled, so the read-only check answers first.
+					if ( DeploymentPolicy::DISABLED === $package->get_deployment_policy() ) {
+						$answer = $this->answer_without_offer( $type, $identifier, $bypass_check_cooldown );
+						if ( null !== $answer ) {
+							return $answer;
+						}
+						// An unusable read-only answer leaves no observation that could vouch for the refresh.
+						$this->registrar->forget_check_outcome( $type, $identifier );
+					}
+					// Checks one target and updates only its cached offer; the rest of WordPress's update check stays (#1267).
+					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented scoped refresh filter.
+					$report = null !== $this->refresh_target ? ( $this->refresh_target )( $type, $identifier ) : apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, $type, $identifier );
+					$status = is_array( $report ) ? ( $report['status'] ?? null ) : null;
+					$reason = is_array( $report ) ? ( $report['reason'] ?? null ) : null;
+					if ( ! in_array( $status, array( 'succeeded', 'rejected', 'skipped', 'failed' ), true ) || ! is_string( $reason )
+						|| 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $reason ) || ! is_bool( $report['offered'] ?? null ) ) {
+						// Null is an updater that did not answer; there is no type-wide fallback.
+						BoosterLogger::log( 'scoped release refresh unanswered', array( 'event' => 'release_refresh_unanswered' ) );
+
+						return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
+					}
+					// A failure always wins: the observation qualifies it (rate limits), and the report covers a busy or displaced runtime.
+					// A success counts only when the observation the updater emitted says the same.
+					$observed = $this->registrar->check_outcome( $type, $identifier );
+					$check    = match ( true ) {
+						null !== $observed && 'succeeded' !== $observed['status'] => $observed,
+						'succeeded' !== $status => array(
+							'status' => $status,
+							'reason' => $reason,
+						),
+						in_array( $reason, array( 'update_available', 'no_newer_candidate', 'no_candidates' ), true )
+							&& ( ( $observed['reason'] ?? null ) === $reason || ( 'no_newer_candidate' === $reason && 'candidate_not_newer' === ( $observed['reason'] ?? null ) ) ) => array(
+								'status' => 'succeeded',
+								'reason' => $reason,
+							),
+						default => array(
+							'status' => 'skipped',
+							'reason' => 'check_not_observed',
+						),
+					};
+					if ( 'succeeded' !== $check['status'] ) {
+						return ReleaseTrackingResult::failed(
+							match ( $check['reason'] ) {
+								'policy_disabled' => 'refresh_skipped_disabled',
+								'rate_limited' => 'refresh_rate_limited',
+								'policy_forced_off' => 'refresh_skipped_forced_off',
+								default => match ( $check['status'] ) {
+									'skipped' => 'refresh_unchecked',
+									'rejected' => 'refresh_rejected',
+									default => 'refresh_check_failed',
+								},
+							},
+							'Published release information was not checked.',
+							check_reason: $check['reason']
+						);
+					}
+
+					return ReleaseTrackingResult::succeeded( 'release_refreshed', 'Published release information was refreshed.' );
+				} catch ( Throwable $failure ) {
+					$this->log_mutation_failure( 'Release refresh failed unexpectedly.', $failure, $type, 'release_refresh' );
+
+					return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
+				}
+			}
+		);
+	}
+
+	/**
+	 * Switch an authorized release-managed package back to Branch under the updater lock.
+	 *
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
+	 */
+	public function execute_return(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		Package $authorized_package,
+		?array $confirmed_return,
+		int $actor_user_id
+	): ReleaseTrackingResult {
+		$package = $this->reader->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
+		if ( null === $package ) {
+			return self::failure_result( 'source_changed' );
+		}
+		$blocker = $this->reader->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package, include_expired_lock: false );
+		if ( '' !== $blocker ) {
+			return self::failure_result( $blocker );
+		}
+		$adoption_token = AdoptionIdentity::of( $package );
+		if ( null !== $this->registrar->target( $type, $identifier ) || null === $adoption_token ) {
+			return self::failure_result( 'branch_switch_unavailable' );
+		}
+
+		// O1: Run programmatic fallback preview before acquiring the global updater lock.
+		if ( null === $confirmed_return ) {
+			$preview = $this->reader->resolve_and_preview_branch( $type, $identifier, $package, (string) $package->get_branch(), false );
+			if ( ! $preview['successful'] ) {
+				return self::failure_result( $preview['code'] );
+			}
+			if ( 'older' === ( $preview['relationship'] ?? '' ) ) {
+				return self::failure_result( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+			}
+			$confirmed_return = array(
+				'branch'            => $preview['branch'] ?? '',
+				'commit'            => $preview['commit'] ?? '',
+				'branch_version'    => $preview['branch_version'] ?? '',
+				'installed_version' => $preview['installed_version'] ?? '',
+				'allow_older'       => false,
+			);
+		}
+
+		$validated = $this->validate_confirmed_return( $confirmed_return, $package );
+		if ( is_string( $validated ) ) {
+			return self::failure_result( $validated );
+		}
+
+		$deployed     = false;
+		$transitioned = false;
+		$failure_code = null;
+		$locked       = $this->mutate_with_updater_lock(
+			function ( string $lock_token ) use ( $type, $identifier, $expected_source_revision, $package, $adoption_token, $validated, $actor_user_id, &$deployed, &$transitioned, &$failure_code ): bool {
+				try {
+					if ( ! $this->registrar->admit_return_to_branch( $type, $identifier, $lock_token ) ) {
+						$failure_code = 'branch_switch_unavailable';
+
+						return false;
+					}
+
+					$outcome = $this->execute_confirmed_return( $type, $identifier, $expected_source_revision, $package, $adoption_token, $lock_token, $validated );
+					if ( 'deployed' !== $outcome ) {
+						$failure_code = $outcome;
+
+						return false;
+					}
+					$deployed = true;
+
+					if ( $this->updater_lock->current_token() !== $lock_token ) {
+						$failure_code = 'management_state_uncertain';
+
+						return false;
+					}
+
+					try {
+						$this->store->require_transition_ready();
+						$transitioned = $this->store->transition( $type, $identifier, PackageSource::RELEASE_ASSET, $expected_source_revision, PackageSource::BRANCH, null, $actor_user_id, $adoption_token, $validated['branch'] );
+					} catch ( Throwable $failure ) {
+						$this->log_mutation_failure( 'Return-to-branch storage transition failed after deployment.', $failure, $type, 'return_to_branch_transition' );
+						$transitioned = false;
+					}
+					if ( ! $transitioned ) {
+						$failure_code = 'management_state_uncertain';
+					}
+
+					return $transitioned;
+				} finally {
+					$this->registrar->withdraw_return_to_branch( $type, $identifier );
+				}
+			},
+			'return_to_branch',
+			'return_to_branch_lock_acquire',
+			'return_to_branch',
+			$type
+		);
+
+		if ( $transitioned ) {
+			try {
+				if ( null !== $this->invalidate_native ) {
+					( $this->invalidate_native )( $type, $identifier );
+				} else {
+					ReleaseRecheck::evict( $type, $identifier );
+				}
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
+			} catch ( Throwable ) {
 			}
 			try {
-				$configuration = $this->store->configuration( $type, $identifier );
-			} catch ( InvalidArgumentException ) {
-				return ReleaseTrackingResult::failed( 'release_configuration_invalid', 'Saved release tracking settings are invalid.' );
-			}
-			if ( PackageSource::RELEASE_ASSET !== $package->get_source()
-				|| $expected_source_revision !== $package->get_source_revision()
-				|| null === $configuration ) {
-				return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
-			}
-			if ( null === $this->registrar->target( $type, $identifier ) ) {
-				return ReleaseTrackingResult::failed( 'source_changed', ReleaseReturnToBranchService::SOURCE_CHANGED_MESSAGE );
-			}
-			$this->registrar->forget_check_outcome( $type, $identifier );
-			$this->registrar->mark_manual_check( $type, $identifier );
-			// Updates are off: the scoped refresh would only skip as disabled, so the read-only check answers first.
-			if ( DeploymentPolicy::DISABLED === $package->get_deployment_policy() ) {
-				$answer = $this->answer_without_offer( $type, $identifier, $bypass_check_cooldown );
-				if ( null !== $answer ) {
-					return $answer;
+				if ( 'plugin' === $type && function_exists( 'wp_clean_plugins_cache' ) ) {
+					wp_clean_plugins_cache( false );
+				} elseif ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
+					wp_clean_themes_cache( false );
 				}
-				// An unusable read-only answer leaves no observation that could vouch for the refresh.
-				$this->registrar->forget_check_outcome( $type, $identifier );
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
+			} catch ( Throwable ) {
 			}
-			$report = ( $this->refresh_target )( $type, $identifier );
-			$status = is_array( $report ) ? ( $report['status'] ?? null ) : null;
-			$reason = is_array( $report ) ? ( $report['reason'] ?? null ) : null;
-			if ( ! in_array( $status, array( 'succeeded', 'rejected', 'skipped', 'failed' ), true ) || ! is_string( $reason )
-				|| 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $reason ) || ! is_bool( $report['offered'] ?? null ) ) {
-				// Null is an updater that did not answer; there is no type-wide fallback.
-				BoosterLogger::log( 'scoped release refresh unanswered', array( 'event' => 'release_refresh_unanswered' ) );
-
-				return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
-			}
-			// A failure always wins: the observation qualifies it (rate limits), and the report covers a busy or displaced runtime.
-			// A success counts only when the observation the updater emitted says the same.
-			$observed = $this->registrar->check_outcome( $type, $identifier );
-			$check    = match ( true ) {
-				null !== $observed && 'succeeded' !== $observed['status'] => $observed,
-				'succeeded' !== $status => array(
-					'status' => $status,
-					'reason' => $reason,
-				),
-				in_array( $reason, array( 'update_available', 'no_newer_candidate', 'no_candidates' ), true )
-					&& ( ( $observed['reason'] ?? null ) === $reason || ( 'no_newer_candidate' === $reason && 'candidate_not_newer' === ( $observed['reason'] ?? null ) ) ) => array(
-						'status' => 'succeeded',
-						'reason' => $reason,
-					),
-				default => array(
-					'status' => 'skipped',
-					'reason' => 'check_not_observed',
-				),
-			};
-			if ( 'succeeded' !== $check['status'] ) {
-				return ReleaseTrackingResult::failed(
-					match ( $check['reason'] ) {
-						'policy_disabled' => 'refresh_skipped_disabled',
-						'rate_limited' => 'refresh_rate_limited',
-						'policy_forced_off' => 'refresh_skipped_forced_off',
-						default => match ( $check['status'] ) {
-							'skipped' => 'refresh_unchecked',
-							'rejected' => 'refresh_rejected',
-							default => 'refresh_check_failed',
-						},
-					},
-					'Published release information was not checked.',
-					check_reason: $check['reason']
-				);
-			}
-
-			return ReleaseTrackingResult::succeeded( 'release_refreshed', 'Published release information was refreshed.' );
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'Release refresh failed unexpectedly.',
-				$failure,
-				array(
-					'operation' => $type,
-					'step'      => 'release_refresh',
-				)
-			);
-
-			return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
 		}
+
+		$error_code = match ( true ) {
+			'management_state_uncertain' === $locked, DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked => $locked,
+			null !== $failure_code => $failure_code,
+			true !== $locked => $deployed ? 'management_state_uncertain' : 'branch_switch_unavailable',
+			default => null,
+		};
+		if ( null !== $error_code ) {
+			return self::failure_result( $error_code );
+		}
+
+		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
+		PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
+
+		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
+	}
+
+	/** Map a closed return-to-branch or shared pre-install blocker code to a ReleaseTrackingResult. */
+	public static function failure_result( string $code ): ReleaseTrackingResult {
+		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ) {
+			return self::source_paused();
+		}
+
+		$message = match ( $code ) {
+			'source_changed' => self::SOURCE_CHANGED_MESSAGE,
+			'policy_forced_off' => 'Updates are turned off by this site configuration.',
+			'policy_disabled' => 'Updates are disabled for this package.',
+			DeploymentOutcome::CODE_LOCK_UNAVAILABLE => 'The WordPress package updater lock is occupied.',
+			DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE => 'A WordPress maintenance file is present.',
+			DeploymentOutcome::CODE_DOWNGRADE_BLOCKED => 'The branch build is older than the installed version.',
+			'management_state_uncertain' => 'Booster could not confirm the final installation or management state.',
+			'operation_in_progress' => 'Another deployment is still running or needs attention.',
+			'invalid_branch' => 'The target branch name is invalid.',
+			'branch_selection_changed' => 'The branch build or installed version changed after confirmation.',
+			'provider_unavailable' => 'The Git provider or branch archive support is unavailable.',
+			'forbidden' => 'The package source could not be changed.',
+			default => 'Booster could not switch this package to Branch.',
+		};
+
+		return ReleaseTrackingResult::failed( $code, $message );
+	}
+
+	/** Log and construct the closed source-paused refusal shared by release mutations. */
+	public static function source_paused(): ReleaseTrackingResult {
+		BoosterLogger::log(
+			'release operation refused',
+			array(
+				'event'        => 'release_operation_refused',
+				'outcome_code' => DeploymentOutcome::CODE_SOURCE_PAUSED,
+			)
+		);
+
+		return ReleaseTrackingResult::failed( DeploymentOutcome::CODE_SOURCE_PAUSED, 'Updates are paused by a site setting.' );
 	}
 
 	private function enable_blocker_result( string $blocker ): ReleaseTrackingResult {
 		return match ( $blocker ) {
 			'self_update_blocked' => ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' ),
 			'maintenance_active' => ReleaseTrackingResult::failed( 'operation_in_progress', 'A WordPress maintenance file is present.' ),
-			default => ReleaseReturnToBranchService::failure_result( ReturnToBranchHostAdapter::blocker_code( $blocker ) ),
+			default => self::failure_result( ReturnToBranchHostAdapter::blocker_code( $blocker ) ),
 		};
 	}
 
+	private function request_native_recheck( string $type, string $identifier ): void {
+		if ( null !== $this->invalidate_native ) {
+			( $this->invalidate_native )( $type, $identifier );
+		} else {
+			ReleaseRecheck::request( $type, $identifier );
+		}
+	}
+
 	private function schedule_native_recheck( string $type, string $identifier ): void {
-		add_action( 'shutdown', fn () => ( $this->invalidate_native )( $type, $identifier ), PHP_INT_MAX - 1, 0 );
+		add_action( 'shutdown', fn () => $this->request_native_recheck( $type, $identifier ), PHP_INT_MAX - 1, 0 );
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool} $confirmed_return
+	 * @return array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|string
+	 */
+	private function validate_confirmed_return( array $confirmed_return, Package $package ): array|string {
+		$branch            = trim( $confirmed_return['branch'] );
+		$commit            = $confirmed_return['commit'];
+		$branch_version    = $confirmed_return['branch_version'];
+		$installed_version = $confirmed_return['installed_version'];
+		$allow_older       = $confirmed_return['allow_older'];
+
+		if ( ! ReleaseTrackingReadService::is_valid_branch_ref( $branch ) ) {
+			return 'invalid_branch';
+		}
+		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
+			|| '' === $branch_version || strlen( $branch_version ) > 64
+			|| '' === $installed_version || strlen( $installed_version ) > 64
+			|| ! hash_equals( $installed_version, $package->get_version() ) ) {
+			return 'branch_selection_changed';
+		}
+		if ( ! $allow_older && version_compare( $branch_version, $installed_version, '<' ) ) {
+			return DeploymentOutcome::CODE_DOWNGRADE_BLOCKED;
+		}
+
+		return array(
+			'branch'            => $branch,
+			'commit'            => $commit,
+			'branch_version'    => $branch_version,
+			'installed_version' => $installed_version,
+			'allow_older'       => $allow_older,
+		);
+	}
+
+	/** @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool} $confirmed */
+	private function execute_confirmed_return(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		Package $package,
+		string $adoption_token,
+		string $lock_token,
+		array $confirmed
+	): string {
+		$provider_code  = ProviderCode::parse( (string) $package->get_provider_code() );
+		$stored_repo_id = (string) $package->get_provider_repository_id();
+		$reference      = $package->get_repository()->reference;
+		$raw_subdir     = $package->get_subdirectory();
+		$subdirectory   = is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ? PackageDirectory::normalize( $raw_subdir ) : null;
+		// Double defense-in-depth: declaration selected_commit is set ONLY when operator confirmed downgrade.
+		$declaration = new BranchDeploymentDeclaration( 'return-' . $expected_source_revision, $type, (string) $package->get_slug(), $reference->locator, $stored_repo_id, $confirmed['branch'], null, 'update', $subdirectory, $identifier, selected_commit: $confirmed['allow_older'] ? $confirmed['commit'] : null );
+		$adapter     = new ReturnToBranchHostAdapter( $this->plugins, $this->themes, $this->registrar, $this->updater_lock, $this->providers, $this->branch_executor, $this->maintenance_path, $type, $identifier, $expected_source_revision, $adoption_token, $lock_token, $package, $provider_code, $reference, $confirmed, PackageArtifactLimit::resolve() );
+
+		try {
+			$branches = BranchUpdater::for_admitted_attempt( $declaration, $adapter, $adapter, $adapter, $adapter, $adapter );
+			$outcome  = 'plugin' === $type
+				? $branches->plugin( $reference->locator, $stored_repo_id, $confirmed['branch'], plugin_file: $identifier, subdirectory: $subdirectory )->deploy()
+				: $branches->theme( $reference->locator, $stored_repo_id, $confirmed['branch'], $identifier, $subdirectory )->deploy();
+		} catch ( Throwable $failure ) {
+			$this->log_mutation_failure( 'Return-to-branch deployment execution failed unexpectedly.', $failure, $type, 'return_to_branch_deploy' );
+
+			return $adapter->fenced() ? 'management_state_uncertain' : 'branch_switch_unavailable';
+		}
+
+		return match ( $outcome ) {
+			'deployed' => 'deployed',
+			'interrupted', 'restoration_uncertain', 'maintenance_remaining', 'installed_version_mismatch', 'activation_state_changed', 'persistence_uncertain' => 'management_state_uncertain',
+			'upgrader_failed' => 'wordpress_failed',
+			'provider_rate_limited' => 'rate_limited',
+			'deployment_file_mods_disabled' => 'policy_forced_off',
+			default => $outcome,
+		};
+	}
+
+	private function log_mutation_failure( string $message, Throwable $failure, string $operation, string $step ): void {
+		BoosterLogger::log_exception(
+			$message,
+			$failure,
+			array(
+				'operation' => $operation,
+				'step'      => $step,
+			)
+		);
 	}
 
 	private function subdirectory_not_supported(): ReleaseTrackingResult {
@@ -641,21 +868,24 @@ final readonly class ReleaseTrackingMutationService {
 	}
 
 	/**
-	 * @param callable(): bool $mutation
+	 * @param callable(string): bool $mutation
 	 * @return bool|ManagedReleaseSubdirectoryNotSupported|'lock_unavailable'|'management_state_uncertain'|null
 	 */
-	private function mutate_with_updater_lock( callable $mutation, string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): bool|ManagedReleaseSubdirectoryNotSupported|string|null {
+	private function mutate_with_updater_lock(
+		callable $mutation,
+		string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION,
+		string $acquire_step = 'managed_release_lock_acquire',
+		string $mutation_step = 'managed_release_mutation',
+		string $operation = ''
+	): bool|ManagedReleaseSubdirectoryNotSupported|string|null {
+		$context = '' !== $operation ? array( 'operation' => $operation ) : array();
 		try {
 			$token = $this->updater_lock->acquire( $owner_operation );
 		} catch ( Throwable $failure ) {
 			if ( ! $failure instanceof DeploymentStorageFailure && $failure instanceof RuntimeException ) {
 				return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
 			}
-			BoosterLogger::log_exception(
-				'Managed release mutation lock acquisition failed.',
-				$failure,
-				array( 'step' => 'managed_release_lock_acquire' )
-			);
+			BoosterLogger::log_exception( 'Managed release mutation lock acquisition failed.', $failure, $context + array( 'step' => $acquire_step ) );
 
 			return null;
 		}
@@ -664,16 +894,12 @@ final readonly class ReleaseTrackingMutationService {
 		$released = false;
 		try {
 			if ( $this->updater_lock->current_token() === $token ) {
-				$result = $mutation();
+				$result = $mutation( $token );
 			}
 		} catch ( ManagedReleaseSubdirectoryNotSupported $failure ) {
 			$result = $failure;
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'Managed release mutation failed under updater lock.',
-				$failure,
-				array( 'step' => 'managed_release_mutation' )
-			);
+			BoosterLogger::log_exception( 'Managed release mutation failed under updater lock.', $failure, $context + array( 'step' => $mutation_step ) );
 			$result = null;
 		} finally {
 			try {

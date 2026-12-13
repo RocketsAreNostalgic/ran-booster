@@ -9,14 +9,13 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
-use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
-use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -32,57 +31,62 @@ use Throwable;
  * @phpstan-type ReturnLookupResult array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
  * @phpstan-type SwitchError array{successful:false,code:string,data:array{message:string,reason?:string,detail?:string,rate_limit?:array{provider?:mixed,retry_at?:mixed},message_suffix?:string,credential_link?:array{url:string,label:string}}}
  */
-final readonly class ReleaseSwitchWorkflowController {
+final class ReleaseSwitchWorkflowController {
 	public const string RETURN_BRANCH_QUERY_KEY  = 'ran_booster_return_branch';
 	public const string SWITCH_OPEN_QUERY_KEY    = 'ran_booster_switch_releases_open';
 	public const string RETURN_BRANCH_LIST_KEY   = 'ran_booster_return_branches';
 	public const string RETURN_BRANCH_FILTER_KEY = 'ran_booster_return_branch_filter';
 	public const string RETURN_BRANCH_LIST_NONCE = '_ran_booster_return_branches_nonce';
 
-	/** @var \Closure(): bool */
-	private \Closure $updates_forced_off;
-
 	/** @var (\Closure(string): bool)|null */
-	private ?\Closure $return_branch_lister_available;
+	private static ?\Closure $default_branch_lister_available = null;
 
 	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
-	private ?\Closure $return_branch_list;
+	private static ?\Closure $default_branch_lister = null;
+
+	/** @var \Closure(): bool */
+	private readonly \Closure $updates_forced_off;
+
+	/** @var (\Closure(string): bool)|null */
+	private readonly ?\Closure $return_branch_lister_available;
+
+	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
+	private readonly ?\Closure $return_branch_list;
 
 	/** @var (\Closure(string, string): ?array{provider: string, credential_id: ?string})|null */
-	private ?\Closure $package_credential_context;
-
-	/** @var \Closure(): ((\Closure(string): bool)|null) */
-	private \Closure $default_branch_lister_available;
-
-	/** @var \Closure(): ((\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null) */
-	private \Closure $default_branch_lister;
+	private readonly ?\Closure $package_credential_context;
 
 	/**
-	 * @param callable(): bool                                                                                                $updates_forced_off
-	 * @param (callable(string): bool)|null                                                                                   $return_branch_lister_available
-	 * @param (callable(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null             $return_branch_list
-	 * @param (callable(string, string): ?array{provider: string, credential_id: ?string})|null                               $package_credential_context
-	 * @param callable(): ((\Closure(string): bool)|null)                                                                     $default_branch_lister_available
-	 * @param callable(): ((\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null) $default_branch_lister
+	 * @param callable(): bool                                                                                    $updates_forced_off
+	 * @param (callable(string): bool)|null                                                                       $return_branch_lister_available
+	 * @param (callable(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null $return_branch_list
+	 * @param (callable(string, string): ?array{provider: string, credential_id: ?string})|null                   $package_credential_context
 	 */
 	public function __construct(
-		private ReleaseTrackingOperations $tracking,
-		private ManagedReleaseBrowserOperations $managed_browser,
-		private ReleaseManagementDisplay $display,
-		private ?ProviderTabLinks $links,
+		private readonly ReleaseTrackingOperations $tracking,
+		private readonly ManagedReleaseBrowserOperations $managed_browser,
+		private readonly ReleaseManagementDisplay $display,
+		private readonly ?ProviderTabLinks $links,
 		callable $updates_forced_off,
 		?callable $return_branch_lister_available,
 		?callable $return_branch_list,
-		?callable $package_credential_context,
-		callable $default_branch_lister_available,
-		callable $default_branch_lister
+		?callable $package_credential_context
 	) {
-		$this->updates_forced_off              = \Closure::fromCallable( $updates_forced_off );
-		$this->return_branch_lister_available  = null === $return_branch_lister_available ? null : \Closure::fromCallable( $return_branch_lister_available );
-		$this->return_branch_list              = null === $return_branch_list ? null : \Closure::fromCallable( $return_branch_list );
-		$this->package_credential_context      = null === $package_credential_context ? null : \Closure::fromCallable( $package_credential_context );
-		$this->default_branch_lister_available = \Closure::fromCallable( $default_branch_lister_available );
-		$this->default_branch_lister           = \Closure::fromCallable( $default_branch_lister );
+		$this->updates_forced_off             = \Closure::fromCallable( $updates_forced_off );
+		$this->return_branch_lister_available = null === $return_branch_lister_available ? null : \Closure::fromCallable( $return_branch_lister_available );
+		$this->return_branch_list             = null === $return_branch_list ? null : \Closure::fromCallable( $return_branch_list );
+		$this->package_credential_context     = null === $package_credential_context ? null : \Closure::fromCallable( $package_credential_context );
+	}
+
+	/**
+	 * Wire Core's optional RepositoryBranchLister capability check and branch lister (#1505).
+	 *
+	 * @param (\Closure(string): bool)|null                                                                     $available
+	 * @param (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null $lister
+	 */
+	public static function configure_branch_lister( ?\Closure $available, ?\Closure $lister ): void {
+		self::$default_branch_lister_available = $available;
+		self::$default_branch_lister           = $lister;
 	}
 
 	/**
@@ -171,7 +175,7 @@ final readonly class ReleaseSwitchWorkflowController {
 			$target_branch   = self::string_field( $request, 'target_branch', true );
 			$branch_action   = sanitize_key( self::string_field( $request, 'return_branch_action' ) );
 			if ( '' !== $selected_branch ) {
-				if ( ! self::valid_target_branch( $selected_branch ) ) {
+				if ( ! ReleaseTrackingReadService::is_valid_branch_ref( $selected_branch ) ) {
 					return self::package_outcome( $type, $identifier, 'invalid_branch', false );
 				}
 
@@ -181,7 +185,7 @@ final readonly class ReleaseSwitchWorkflowController {
 			}
 			if ( 'list_branches' === $branch_action ) {
 				$filter      = self::string_field( $request, 'return_branch_filter', true );
-				$kept_branch = '' !== $target_branch && self::valid_target_branch( $target_branch ) ? $target_branch : '';
+				$kept_branch = '' !== $target_branch && ReleaseTrackingReadService::is_valid_branch_ref( $target_branch ) ? $target_branch : '';
 				$args        = array(
 					'source_view'                  => 'release_asset',
 					'ran_booster_open_advanced'    => '1',
@@ -197,7 +201,7 @@ final readonly class ReleaseSwitchWorkflowController {
 
 				return add_query_arg( $args, self::return_url( $type, $identifier, true ) ) . '#ran-booster-advanced-source-settings';
 			}
-			if ( '' !== $target_branch && ! self::valid_target_branch( $target_branch ) ) {
+			if ( '' !== $target_branch && ! ReleaseTrackingReadService::is_valid_branch_ref( $target_branch ) ) {
 				return self::package_outcome( $type, $identifier, 'invalid_branch', false );
 			}
 			if ( 'lookup' === $branch_action ) {
@@ -240,7 +244,7 @@ final readonly class ReleaseSwitchWorkflowController {
 		$older_confirmed = '1' === self::string_field( $request, 'confirm_older_branch' );
 		$return_action   = $this->confirmed_return_nonce_action( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_proof, '1' === $older_value, $nonce );
 
-		if ( ! self::valid_target_branch( $branch )
+		if ( ! ReleaseTrackingReadService::is_valid_branch_ref( $branch )
 			|| 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
 			|| '' === $branch_version || '' === $installed_proof || '' === $return_nonce
 			|| ! in_array( $older_value, array( '0', '1' ), true )
@@ -497,7 +501,7 @@ final readonly class ReleaseSwitchWorkflowController {
 
 	/** Report whether the package's provider supports bounded branch listing. */
 	public function can_list_return_branches( string $provider_code ): bool {
-		$checker = $this->return_branch_lister_available ?? ( $this->default_branch_lister_available )();
+		$checker = $this->return_branch_lister_available ?? self::$default_branch_lister_available;
 		if ( '' === $provider_code || null === $checker ) {
 			return false;
 		}
@@ -511,7 +515,7 @@ final readonly class ReleaseSwitchWorkflowController {
 	 * @return array{success: bool, status: int, data: array<string, mixed>}|null
 	 */
 	public function list_return_branches( string $type, string $identifier, int $revision ): ?array {
-		$lister = $this->return_branch_list ?? ( $this->default_branch_lister )();
+		$lister = $this->return_branch_list ?? self::$default_branch_lister;
 		if ( null === $lister ) {
 			return null;
 		}
@@ -600,7 +604,7 @@ final readonly class ReleaseSwitchWorkflowController {
 		$branch_version    = self::bounded_release_token( $preview['branch_version'] ?? null, 64 );
 		$installed_version = self::bounded_release_token( $preview['installed_version'] ?? null, 64 );
 		$relationship      = $preview['relationship'] ?? '';
-		if ( ! self::valid_target_branch( $branch )
+		if ( ! ReleaseTrackingReadService::is_valid_branch_ref( $branch )
 			|| 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
 			|| '' === $branch_version || '' === $installed_version
 			|| ! in_array( $relationship, array( 'newer', 'same', 'older' ), true ) ) {
@@ -896,20 +900,6 @@ final readonly class ReleaseSwitchWorkflowController {
 			);
 	}
 
-	/** Validate a target branch reference against Git ref syntax and credential-shaped ref rejection rules. */
-	public static function valid_target_branch( string $branch ): bool {
-		if ( ! GitReferenceSyntax::is_valid_named_reference( $branch ) ) {
-			return false;
-		}
-		try {
-			CredentialShapedRef::assert_safe( $branch );
-
-			return true;
-		} catch ( CredentialShapedRef ) {
-			return false;
-		}
-	}
-
 	/** Validate an opaque bounded release token free of control characters and sanitizer mutations. */
 	public static function bounded_release_token( mixed $value, int $max_bytes ): string {
 		if ( ! is_string( $value ) || '' === $value || strlen( $value ) > $max_bytes || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
@@ -1021,7 +1011,8 @@ final readonly class ReleaseSwitchWorkflowController {
 		return is_multisite() ? network_admin_url( $path ) : admin_url( $path );
 	}
 
-	private function updates_forced_off_for_display(): bool {
+	/** Fail closed to true when checking site-level update locks for display rendering. */
+	public function updates_forced_off_for_display(): bool {
 		return self::request_boundary( $this->updates_forced_off, true );
 	}
 
@@ -1098,7 +1089,7 @@ final readonly class ReleaseSwitchWorkflowController {
 		$commit       = trim( (string) ( $lookup['commit'] ?? '' ) );
 		$short_commit = trim( (string) ( $lookup['short_commit'] ?? substr( $commit, 0, 7 ) ) );
 		$is_default   = true === ( $lookup['is_default'] ?? ( '' === $target_branch ) );
-		if ( ! self::valid_target_branch( $branch ) || '' === $commit || '' === $short_commit ) {
+		if ( ! ReleaseTrackingReadService::is_valid_branch_ref( $branch ) || '' === $commit || '' === $short_commit ) {
 			return $this->preflight_error_payload( 'unable_to_check' );
 		}
 
@@ -1127,7 +1118,7 @@ final readonly class ReleaseSwitchWorkflowController {
 			return $this->preflight_error_payload( $validated );
 		}
 		$target_branch = self::string_field( $request, 'target_branch', true );
-		if ( '' !== $target_branch && ! self::valid_target_branch( $target_branch ) ) {
+		if ( '' !== $target_branch && ! ReleaseTrackingReadService::is_valid_branch_ref( $target_branch ) ) {
 			return $this->preflight_error_payload( 'invalid_branch' );
 		}
 

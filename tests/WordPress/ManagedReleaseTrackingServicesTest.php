@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
-use RAN\AddOn\ReleaseTracking\ReleaseReturnToBranchService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingMutationService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
@@ -59,36 +59,33 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$themes,
 			$store,
 			$registrar,
+			$lock,
 			$providers,
 			new RepositorySourceGuard(),
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
 			static fn (): bool => true,
-			true,
-			false,
-			static fn ( $pkg ): array => array( $pkg->get_repository()->reference )
+			false
 		);
 
 		// First lookup fails with an anonymous rate limit; second lookup succeeds with an empty list.
-		$first = $reader->list_candidates( 'plugin', $package, 4, 'stable' );
-		self::assertNull( $first['candidates'] );
-		self::assertSame( 'rate_limited', $first['failure']['provider_failure'] );
-		self::assertSame( 'gh', $first['failure']['anonymous_rate_limit_provider'] );
-		self::assertIsArray( $first['failure']['rate_limit'] );
+		[ $first_candidates, $first_failure ] = $reader->list_candidates( 'plugin', $package, 4, 'stable' );
+		self::assertNull( $first_candidates );
+		self::assertSame( 'rate_limited', $first_failure['provider_failure'] );
+		self::assertSame( 'gh', $first_failure['anonymous_rate_limit_provider'] );
+		self::assertIsArray( $first_failure['rate_limit'] );
 
-		// Reset cooldown transient so the second lookup hits the provider directly.
-		set_site_transient( 'ran_booster_anonymous_cooldown_gh', false, 0 );
-
-		$second = $reader->list_candidates( 'plugin', $package, 4, 'stable' );
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $second['candidates'] );
-		self::assertSame( array(), $second['candidates']->candidates );
-		self::assertNull( $second['failure']['provider_failure'] );
-		self::assertNull( $second['failure']['anonymous_rate_limit_provider'] );
-		self::assertNull( $second['failure']['rate_limit'] );
+		[ $second_candidates, $second_failure ] = $reader->list_candidates( 'plugin', $package, 4, 'stable' );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $second_candidates );
+		self::assertSame( array(), $second_candidates->candidates );
+		self::assertNull( $second_failure['provider_failure'] );
+		self::assertNull( $second_failure['anonymous_rate_limit_provider'] );
+		self::assertNull( $second_failure['rate_limit'] );
 
 		// Stale source revision refuses cleanly without leaking prior state.
-		$stale = $reader->list_candidates( 'plugin', $package, 3, 'stable' );
-		self::assertNull( $stale['candidates'] );
-		self::assertNull( $stale['failure']['provider_failure'] );
-		self::assertNull( $stale['failure']['rate_limit'] );
+		[ $stale_candidates, $stale_failure ] = $reader->list_candidates( 'plugin', $package, 3, 'stable' );
+		self::assertNull( $stale_candidates );
+		self::assertNull( $stale_failure['provider_failure'] );
+		self::assertNull( $stale_failure['rate_limit'] );
 	}
 
 	public function test_facade_resets_lookup_failure_state_across_successive_candidate_listings(): void {
@@ -133,8 +130,6 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 		self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
 		self::assertNotNull( $facade->lookup_rate_limit() );
 
-		set_site_transient( 'ran_booster_anonymous_cooldown_gh', false, 0 );
-
 		$empty = $facade->list_candidates( 'plugin', 'example/example.php', 4, 'stable', $nonce );
 		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $empty );
 		self::assertSame( array(), $empty->candidates );
@@ -156,12 +151,12 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$themes,
 			$store,
 			$registrar,
+			$lock,
 			$providers,
 			new RepositorySourceGuard(),
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
 			static fn (): bool => true,
-			true,
-			false,
-			static fn ( $pkg ): array => array( $pkg->get_repository()->reference )
+			false
 		);
 
 		$subdir_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, subdirectory: 'packages/example' );
@@ -198,12 +193,12 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$themes,
 			$store,
 			$registrar,
+			$lock,
 			$providers,
 			new RepositorySourceGuard(),
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
 			static fn (): bool => true,
-			true,
-			false,
-			static fn ( $pkg ): array => array( $pkg->get_repository()->reference )
+			false
 		);
 
 		$invalidated = array();
@@ -213,6 +208,8 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$store,
 			$registrar,
 			$lock,
+			$providers,
+			new WordPressCorePackageExecutor(),
 			$reader,
 			static fn (): mixed => null,
 			static function ( string $type, string $identifier ) use ( &$invalidated ): void {
@@ -239,33 +236,80 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 	}
 
 	public function test_facade_set_deployment_policy_manual_enforces_can_manage_defense_in_depth(): void {
-		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore(
+		$denied_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+		$denied_plugins = $this->createMock( PluginRepository::class );
+		$denied_plugins->method( 'booster_plugin_from_file' )->willReturn( $denied_package );
+		$denied_plugins->expects( self::never() )->method( 'set_plugin_deployment_policies' );
+		$themes        = $this->createStub( ThemeRepository::class );
+		$store         = new RuntimeReleaseStore(
 			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
 		);
-		$lock      = new RuntimeUpdaterLock();
-		$providers = $this->release_metadata_registry();
-		$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers );
-		$facade    = $this->facade(
-			$plugins,
+		$denied_lock   = new RuntimeUpdaterLock();
+		$providers     = $this->release_metadata_registry(
+			target_factory: static function ( mixed ...$options ): object {
+				unset( $options );
+
+				return new RuntimeUpdaterFacade();
+			}
+		);
+		$denied_reg    = $this->registrar( $denied_plugins, $themes, $store, $denied_lock, $providers );
+		$denied_facade = $this->facade(
+			$denied_plugins,
 			$themes,
 			$store,
-			$registrar,
-			$lock,
+			$denied_reg,
+			$denied_lock,
 			$providers,
 			static fn (): bool => false,
 			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
-			metadata_eligible: static fn (): bool => true
+			metadata_eligible: static fn (): bool => true,
+			invalidate_native: static function (): void {}
 		);
 
-		self::assertSame( 'failed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
-		self::assertSame( DeploymentPolicy::DISABLED, $package->get_deployment_policy() );
+		self::assertSame( 'failed', $denied_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertSame( 0, $denied_lock->acquires );
+
+		// Identical setup with $can_manage => true transitions the policy to Manual and acquires the lock once.
+		$allowed_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+		$allowed_plugins = $this->createMock( PluginRepository::class );
+		$allowed_plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$allowed_package ): Package {
+				return $allowed_package;
+			}
+		);
+		$allowed_plugins->expects( self::once() )->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+			function ( array $snapshots, DeploymentPolicy $policy ) use ( &$allowed_package ): array {
+				unset( $snapshots );
+				$allowed_package = $this->package( 'plugin', 'example/example.php', 'example', $policy, source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+
+				return array(
+					'selected'  => 1,
+					'changed'   => 1,
+					'unchanged' => 0,
+				);
+			}
+		);
+		$allowed_lock   = new RuntimeUpdaterLock();
+		$allowed_reg    = $this->registrar( $allowed_plugins, $themes, $store, $allowed_lock, $providers );
+		$allowed_facade = $this->facade(
+			$allowed_plugins,
+			$themes,
+			$store,
+			$allowed_reg,
+			$allowed_lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			invalidate_native: static function (): void {}
+		);
+
+		self::assertSame( 'changed', $allowed_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertSame( 1, $allowed_lock->acquires );
+		self::assertSame( DeploymentPolicy::MANUAL, $allowed_package->get_deployment_policy() );
 	}
 
-	public function test_return_service_refuses_stale_revisions_and_maps_closed_failure_codes(): void {
+	public function test_return_to_branch_reads_and_mutations_refuse_stale_revisions_and_map_closed_failure_codes(): void {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::RELEASE_ASSET, source_revision: 5 );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
@@ -280,15 +324,15 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$themes,
 			$store,
 			$registrar,
+			$lock,
 			$providers,
 			new RepositorySourceGuard(),
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
 			static fn (): bool => true,
-			true,
-			false,
-			static fn ( $pkg ): array => array( $pkg->get_repository()->reference )
+			false
 		);
 
-		$return_service = new ReleaseReturnToBranchService(
+		$mutations = new ReleaseTrackingMutationService(
 			$plugins,
 			$themes,
 			$store,
@@ -296,29 +340,27 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			new WordPressCorePackageExecutor(),
-			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
 			$reader,
-			static fn ( $pkg ): array => array( $pkg->get_repository()->reference ),
-			static function (): void {},
-			true,
-			static fn (): ?string => null,
-			static fn (): bool => false,
-			static fn (): array => array()
+			maintenance_path: sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
-		$stale_preview = $return_service->preview( 'plugin', 'example/example.php', 4, $package, 'main' );
+		$stale_preview = $reader->preview_return( 'plugin', 'example/example.php', 4, $package, 'main' );
 		self::assertFalse( $stale_preview['successful'] );
 		self::assertSame( 'source_changed', $stale_preview['code'] );
 
-		$bad_branch = $return_service->lookup_branch( 'plugin', 'example/example.php', 5, $package, 'ghp_' . str_repeat( 'a', 36 ) );
+		$bad_branch = $reader->lookup_return_branch( 'plugin', 'example/example.php', 5, $package, 'ghp_' . str_repeat( 'a', 36 ) );
 		self::assertFalse( $bad_branch['successful'] );
 		self::assertSame( 'invalid_branch', $bad_branch['code'] );
 
-		$paused = ReleaseReturnToBranchService::failure_result( 'source_paused' );
+		$stale_return = $mutations->execute_return( 'plugin', 'example/example.php', 4, $package, null, 7 );
+		self::assertFalse( $stale_return->successful() );
+		self::assertSame( 'source_changed', $stale_return->code() );
+
+		$paused = ReleaseTrackingMutationService::failure_result( 'source_paused' );
 		self::assertFalse( $paused->successful() );
 		self::assertSame( 'source_paused', $paused->code() );
 
-		$uncertain = ReleaseReturnToBranchService::failure_result( 'management_state_uncertain' );
+		$uncertain = ReleaseTrackingMutationService::failure_result( 'management_state_uncertain' );
 		self::assertFalse( $uncertain->successful() );
 		self::assertSame( 'management_state_uncertain', $uncertain->code() );
 	}

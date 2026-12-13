@@ -10,14 +10,25 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
+use RAN\AdoptionIdentity;
+use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\CredentialShapedRef;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Internal\AnonymousLookupCooldown;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
+use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\GitReferenceSyntax;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\RepositoryBrowser;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
@@ -33,6 +44,9 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
+use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -72,30 +86,44 @@ final readonly class ReleaseTrackingReadService {
 	 */
 	private const array EXPLAINED_PROVIDER_REASONS = array( 'package_asset_missing', 'package_asset_ambiguous', 'release_incompatible' );
 
-	/** @var \Closure(): bool */
-	private \Closure $metadata_eligible;
+	/** @var LookupFailure */
+	private const array EMPTY_LOOKUP_FAILURE = array(
+		'rate_limit'                    => null,
+		'provider_failure'              => null,
+		'anonymous_rate_limit_provider' => null,
+	);
 
-	/** @var \Closure(Package): list<RepositoryReference> */
-	private \Closure $resolve_repositories;
+	/** @var (\Closure(): bool)|null */
+	private ?\Closure $metadata_eligible;
+
+	/** @var (\Closure(string): ?string)|null */
+	private ?\Closure $public_lookup_profile;
+
+	/** @var (\Closure(array<string, mixed>, ?array{profile_id: string}): (array<string, mixed>|string))|null */
+	private ?\Closure $resolve_branch;
 
 	/**
-	 * @param callable(): bool                          $metadata_eligible
-	 * @param callable(Package): list<RepositoryReference> $resolve_repositories
+	 * @param (callable(): bool)|null                                                                          $metadata_eligible
+	 * @param (callable(string): ?string)|null                                                                 $public_lookup_profile
+	 * @param (callable(array<string, mixed>, ?array{profile_id: string}): (array<string, mixed>|string))|null $resolve_branch
 	 */
 	public function __construct(
 		private PluginRepository $plugins,
 		private ThemeRepository $themes,
 		private ManagedReleaseStore $store,
 		private ManagedReleaseTargetRegistrar $registrar,
+		private WordPressUpdaterLock $updater_lock,
 		private ProviderRegistry $providers,
 		private RepositorySourceGuard $source_guard,
-		callable $metadata_eligible,
-		private bool $metadata_eligibility_overridden,
-		private bool $check_cooldown,
-		callable $resolve_repositories
+		private string $maintenance_path,
+		?callable $metadata_eligible = null,
+		private bool $check_cooldown = true,
+		?callable $public_lookup_profile = null,
+		?callable $resolve_branch = null
 	) {
-		$this->metadata_eligible    = \Closure::fromCallable( $metadata_eligible );
-		$this->resolve_repositories = \Closure::fromCallable( $resolve_repositories );
+		$this->metadata_eligible     = null === $metadata_eligible ? null : \Closure::fromCallable( $metadata_eligible );
+		$this->public_lookup_profile = null === $public_lookup_profile ? null : \Closure::fromCallable( $public_lookup_profile );
+		$this->resolve_branch        = null === $resolve_branch ? null : \Closure::fromCallable( $resolve_branch );
 	}
 
 	/** Load the managed package record for a plugin file or theme stylesheet. */
@@ -254,16 +282,9 @@ final readonly class ReleaseTrackingReadService {
 				|| $targets->has_registered_native_target( $type, ManagedReleaseTargetRegistrar::target_identity( $type, $identifier ) ) ) {
 				return false;
 			}
-			$outcome = $this->provider_preflight(
-				$type,
-				$package,
-				$configuration->package_root(),
-				$configuration->metadata_file(),
-				$configuration->channel(),
-				false
-			);
+			[ $preflight ] = $this->provider_preflight( $type, $package, $configuration->package_root(), $configuration->metadata_file(), $configuration->channel(), false );
 
-			return $outcome['preflight']->ready();
+			return $preflight->ready();
 		} catch ( Throwable ) {
 			return false;
 		}
@@ -305,14 +326,14 @@ final readonly class ReleaseTrackingReadService {
 			$package_root = $parts[0];
 		}
 
-		if ( $this->metadata_eligibility_overridden && ( $this->metadata_eligible )() ) {
+		if ( null !== $this->metadata_eligible && ( $this->metadata_eligible )() ) {
 			return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root, $releases );
 		}
 		$update_uri = $this->update_uri( $type, $identifier );
 		if ( '' === $update_uri ) {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISSING_UPDATE_URI, $expected, $package_root );
 		}
-		if ( ! hash_equals( $expected, $update_uri ) || ! ( $this->metadata_eligible )() ) {
+		if ( ! hash_equals( $expected, $update_uri ) || ( null !== $this->metadata_eligible && ! ( $this->metadata_eligible )() ) ) {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISMATCHED_UPDATE_URI, $expected, $package_root );
 		}
 
@@ -322,90 +343,57 @@ final readonly class ReleaseTrackingReadService {
 	/**
 	 * Run read-only branch-to-release preflight and return both preflight and self-contained lookup failure facts.
 	 *
-	 * @return array{preflight: ?ReleaseTrackingPreflight, failure: LookupFailure}
+	 * @return array{0: ?ReleaseTrackingPreflight, 1: LookupFailure}
 	 */
-	public function branch_preflight(
-		string $type,
-		string $identifier,
-		int $expected_source_revision,
-		string $channel,
-		Package $package,
-		ReleaseTrackingEligibility $eligibility,
-		bool $allow_public_lookup_profile = true
-	): array {
+	public function branch_preflight( string $type, string $identifier, int $expected_source_revision, string $channel, Package $package, ReleaseTrackingEligibility $eligibility, bool $allow_public_lookup_profile = true ): array {
 		if ( PackageSource::BRANCH !== $package->get_source()
 			|| $expected_source_revision !== $package->get_source_revision()
 			|| ! $eligibility->eligible() ) {
-			return self::preflight_outcome( null );
+			return array( null, self::EMPTY_LOOKUP_FAILURE );
 		}
 		if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
-			return self::preflight_outcome(
-				new ReleaseTrackingPreflight(
-					ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
-					$eligibility->package_root(),
-					reason_code: 'operation_in_progress'
-				)
-			);
+			return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $eligibility->package_root(), reason_code: 'operation_in_progress' ), self::EMPTY_LOOKUP_FAILURE );
 		}
 
-		return $this->provider_preflight(
-			$type,
-			$package,
-			$eligibility->package_root(),
-			$this->header_file( $type, $identifier ),
-			$channel,
-			$allow_public_lookup_profile
-		);
+		return $this->provider_preflight( $type, $package, $eligibility->package_root(), $this->header_file( $type, $identifier ), $channel, $allow_public_lookup_profile );
 	}
 
 	/**
 	 * List published release candidates for an authorized managed package, returning a self-contained outcome.
 	 *
-	 * @return array{candidates: ?RepositoryReleaseCandidateList, failure: LookupFailure}
+	 * @return array{0: ?RepositoryReleaseCandidateList, 1: LookupFailure}
 	 */
-	public function list_candidates(
-		string $type,
-		Package $package,
-		int $expected_source_revision,
-		string $channel
-	): array {
-		$failure = self::empty_lookup_failure();
+	public function list_candidates( string $type, Package $package, int $expected_source_revision, string $channel ): array {
+		$failure = self::EMPTY_LOOKUP_FAILURE;
 		try {
 			if ( ! in_array( $package->get_source(), array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ), true )
 				|| $expected_source_revision !== $package->get_source_revision()
 				|| ! $this->release_source_supported( $package ) ) {
-				return self::candidates_outcome( null, $failure );
+				return array( null, $failure );
 			}
 			$provider = (string) $package->get_provider_code();
 			$listing  = $this->providers->require_capability( $provider, RepositoryReleaseSupport::class );
 
-			foreach ( ( $this->resolve_repositories )( $package ) as $repository ) {
-				$failure  = self::empty_lookup_failure();
+			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
+				$failure  = self::EMPTY_LOOKUP_FAILURE;
 				$cooldown = $this->cooling_down( $repository, $provider, 'list_release_candidates' );
 				if ( null !== $cooldown ) {
 					$failure = $cooldown;
 					continue;
 				}
 				try {
-					return self::candidates_outcome( $listing->list_release_candidates( $type, $repository, $channel ) );
+					return array( $listing->list_release_candidates( $type, $repository, $channel ), self::EMPTY_LOOKUP_FAILURE );
 				} catch ( Throwable $unavailable ) {
 					if ( ! self::is_provider_read_failure( $unavailable ) ) {
 						throw $unavailable;
 					}
-					BoosterLogger::log_provider_failure(
-						'release read failed',
-						$unavailable,
-						array(
-							'operation' => 'list_release_candidates',
-							'provider'  => $provider,
-						)
-					);
+					$this->log_read_failure( $unavailable, 'list_release_candidates', $provider );
 					$failure = $this->record_lookup_failure( $unavailable, $repository, $provider );
 					continue;
 				}
 			}
 
-			return self::candidates_outcome( null, $failure );
+			return array( null, $failure );
 		} catch ( Throwable $exception ) {
 			BoosterLogger::log_exception(
 				'managed release candidate listing failed',
@@ -416,40 +404,32 @@ final readonly class ReleaseTrackingReadService {
 				)
 			);
 
-			return self::candidates_outcome( null, $failure );
+			return array( null, $failure );
 		}
 	}
 
 	/**
 	 * Inspect one chosen published release candidate for an authorized managed package, returning a self-contained outcome.
 	 *
-	 * @return array{preflight: ?ReleaseTrackingPreflight, failure: LookupFailure}
+	 * @return array{0: ?ReleaseTrackingPreflight, 1: LookupFailure}
 	 */
-	public function inspect_candidate(
-		string $type,
-		string $identifier,
-		Package $package,
-		int $expected_source_revision,
-		string $release_id,
-		string $tag,
-		string $channel
-	): array {
-		$failure = self::empty_lookup_failure();
+	public function inspect_candidate( string $type, string $identifier, Package $package, int $expected_source_revision, string $release_id, string $tag, string $channel ): array {
+		$failure = self::EMPTY_LOOKUP_FAILURE;
 		try {
 			$package = $this->managed_package_for_browser( $package, $expected_source_revision );
 			if ( null === $package ) {
-				return self::preflight_outcome( null, $failure );
+				return array( null, $failure );
 			}
 			$configuration = $this->store->configuration( $type, $identifier );
 			if ( null === $configuration || $channel !== $configuration->channel() ) {
-				return self::preflight_outcome( null, $failure );
+				return array( null, $failure );
 			}
 			$provider   = (string) $package->get_provider_code();
 			$releases   = $this->providers->require_capability( $provider, RepositoryReleaseSupport::class );
 			$inspection = null;
 			$repository = null;
-			foreach ( ( $this->resolve_repositories )( $package ) as $repository ) {
-				$failure  = self::empty_lookup_failure();
+			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
+				$failure  = self::EMPTY_LOOKUP_FAILURE;
 				$cooldown = $this->cooling_down( $repository, $provider, 'inspect_release' );
 				if ( null !== $cooldown ) {
 					$failure = $cooldown;
@@ -461,50 +441,29 @@ final readonly class ReleaseTrackingReadService {
 				} catch ( RepositoryReleaseRejected $rejection ) {
 					$primary = $rejection->primary_reason();
 					if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
-						return self::preflight_outcome( null, $failure );
+						return array( null, $failure );
 					}
 					$allowed = ReleaseTrackingPreflight::filter_rejection_reasons(
 						$rejection->reasons(),
 						allowed: array_values(
 							array_intersect(
-								array(
-									...NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS,
-									'archive_php_requirement_incompatible',
-									'archive_wordpress_requirement_incompatible',
-								),
+								array( ...NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ),
 								ReleaseTrackingPreflight::reason_codes()
 							)
 						)
 					);
 
-					return self::preflight_outcome(
-						array() !== $allowed
-							? new ReleaseTrackingPreflight(
-								ReleaseTrackingPreflight::RELEASE_UNAVAILABLE,
-								$configuration->package_root(),
-								reason_code: $allowed[0],
-								rejection_reasons: $allowed
-							)
-							: null,
-						$failure
+					return array(
+						array() !== $allowed ? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $configuration->package_root(), reason_code: $allowed[0], rejection_reasons: $allowed ) : null,
+						$failure,
 					);
 				} catch ( Throwable $exception ) {
 					if ( self::is_provider_read_failure( $exception ) ) {
-						BoosterLogger::log_provider_failure(
-							'release read failed',
-							$exception,
-							array(
-								'operation' => 'inspect_release',
-								'provider'  => $provider,
-							)
-						);
+						$this->log_read_failure( $exception, 'inspect_release', $provider );
 						if ( 'repository_identity_changed' === ProviderFailure::from_throwable( $exception )?->reason ) {
 							$failure['provider_failure'] = 'repository_identity_changed';
 
-							return self::preflight_outcome(
-								new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' ),
-								$failure
-							);
+							return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' ), $failure );
 						}
 						$failure = $this->record_lookup_failure( $exception, $repository, $provider );
 						continue;
@@ -519,15 +478,13 @@ final readonly class ReleaseTrackingReadService {
 						)
 					);
 
-					return self::preflight_outcome( null, $failure );
+					return array( null, $failure );
 				}
 			}
 			if ( null === $inspection || null === $repository ) {
-				return self::preflight_outcome(
-					null !== $failure['rate_limit']
-						? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'rate_limited' )
-						: null,
-					$failure
+				return array(
+					null !== $failure['rate_limit'] ? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'rate_limited' ) : null,
+					$failure,
 				);
 			}
 
@@ -535,26 +492,16 @@ final readonly class ReleaseTrackingReadService {
 				|| ! hash_equals( $tag, $inspection->tag )
 				|| ! hash_equals( $configuration->package_root(), $inspection->package_root )
 				|| ! hash_equals( $configuration->metadata_file(), $inspection->main_file ) ) {
-				return self::preflight_outcome( null, $failure );
+				return array( null, $failure );
 			}
 			$url = $releases->release_details_url( $repository, $inspection->tag );
 			if ( '' === $url ) {
-				return self::preflight_outcome( null, $failure );
+				return array( null, $failure );
 			}
 
-			return self::preflight_outcome(
-				new ReleaseTrackingPreflight(
-					ReleaseTrackingPreflight::READY,
-					$inspection->package_root,
-					$inspection->version,
-					$url,
-					$inspection->tag,
-					$inspection->version,
-					release_identity: $inspection->provider_release_id,
-					artifact_identity: $inspection->artifact_identity,
-					artifact_sha256: $inspection->artifact_sha256
-				),
-				$failure
+			return array(
+				new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, $inspection->package_root, $inspection->version, $url, $inspection->tag, $inspection->version, release_identity: $inspection->provider_release_id, artifact_identity: $inspection->artifact_identity, artifact_sha256: $inspection->artifact_sha256 ),
+				$failure,
 			);
 		} catch ( Throwable $exception ) {
 			BoosterLogger::log_exception(
@@ -566,43 +513,40 @@ final readonly class ReleaseTrackingReadService {
 				)
 			);
 
-			return self::preflight_outcome( null, $failure );
+			return array( null, $failure );
 		}
 	}
 
 	/**
 	 * Evaluate all 8 Switch-to-Releases readiness gates for an authorized Branch package without HTTP or nonce coupling.
 	 *
-	 * @param 'stable'|'prerelease'                        $channel
-	 * @param array{target: string, profile: string}|null  $check_context
-	 * @return array{result: SwitchReadinessResult, failure: LookupFailure}
+	 * @param 'stable'|'prerelease'                       $channel
+	 * @param array{target: string, profile: string}|null $check_context
+	 * @return array{0: SwitchReadinessResult, 1: LookupFailure}
 	 */
-	public function evaluate_switch_readiness(
-		string $type,
-		string $identifier,
-		Package $package,
-		int $expected_source_revision,
-		string $channel,
-		?array $check_context = null,
-		bool $bypass_check_cooldown = false
-	): array {
-		$failure = self::empty_lookup_failure();
+	public function evaluate_switch_readiness( string $type, string $identifier, Package $package, int $expected_source_revision, string $channel, ?array $check_context = null, bool $bypass_check_cooldown = false ): array {
+		$failure = self::EMPTY_LOOKUP_FAILURE;
 		$base    = self::switch_readiness_base( $channel );
 
 		if ( PackageSource::BRANCH !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() ) {
-			return self::switch_readiness_outcome( array_merge( $base, array( 'code' => 'source_changed' ) ), $failure );
+			return array( array_merge( $base, array( 'code' => 'source_changed' ) ), $failure );
 		}
 		$base['provider_code'] = (string) ( $package->get_provider_code() ?? '' );
 		if ( null !== $check_context ) {
 			$base['check_context'] = $check_context;
 		}
+		$checked_base = array_merge(
+			$base,
+			array(
+				'successful' => true,
+				'code'       => 'checked',
+				'checked'    => true,
+			)
+		);
 
 		$cooldown_key = self::switch_check_cooldown_key( $type, $identifier, $channel );
-		if ( $this->check_cooldown
-			&& ! $bypass_check_cooldown
-			&& function_exists( 'get_transient' )
-			&& false !== get_transient( $cooldown_key ) ) {
-			return self::switch_readiness_outcome(
+		if ( $this->check_cooldown && ! $bypass_check_cooldown && function_exists( 'get_transient' ) && false !== get_transient( $cooldown_key ) ) {
+			return array(
 				array_merge(
 					$base,
 					array(
@@ -611,7 +555,7 @@ final readonly class ReleaseTrackingReadService {
 						'cooldown_active' => true,
 					)
 				),
-				$failure
+				$failure,
 			);
 		}
 
@@ -624,50 +568,46 @@ final readonly class ReleaseTrackingReadService {
 		try {
 			$availability = $this->release_source_available( $type, $package );
 			if ( false === $availability ) {
-				return self::switch_readiness_checked( $base, $failure, array( 'failure_code' => 'release_repository_conflict' ) );
+				return array( array_merge( $checked_base, array( 'failure_code' => 'release_repository_conflict' ) ), $failure );
 			}
 			if ( null === $availability ) {
-				return self::switch_readiness_checked( $base, $failure, array( 'failure_code' => 'repository_source_unavailable' ) );
+				return array( array_merge( $checked_base, array( 'failure_code' => 'repository_source_unavailable' ) ), $failure );
 			}
 			if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
-				return self::switch_readiness_checked(
-					$base,
+				return array(
+					array_merge(
+						$checked_base,
+						array(
+							'failure_code'   => ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
+							'failure_reason' => 'operation_in_progress',
+						)
+					),
 					$failure,
-					array(
-						'failure_code'   => ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
-						'failure_reason' => 'operation_in_progress',
-					)
 				);
 			}
 
 			$provider_code = $package->get_provider_code();
-			if ( null === $provider_code || '' === $provider_code ) {
-				return self::switch_readiness_checked(
-					$base,
-					$failure,
-					array(
-						'failure_code'   => 'provider_unavailable',
-						'failure_reason' => 'provider_unavailable',
-					)
-				);
-			}
-
 			try {
+				if ( null === $provider_code || '' === $provider_code ) {
+					throw new UnknownProvider( 'Provider unavailable.' );
+				}
 				$releases = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 			} catch ( UnsupportedProviderCapability | UnknownProvider ) {
-				return self::switch_readiness_checked(
-					$base,
+				return array(
+					array_merge(
+						$checked_base,
+						array(
+							'failure_code'   => 'provider_unavailable',
+							'failure_reason' => 'provider_unavailable',
+						)
+					),
 					$failure,
-					array(
-						'failure_code'   => 'provider_unavailable',
-						'failure_reason' => 'provider_unavailable',
-					)
 				);
 			}
 
-			$repositories = ( $this->resolve_repositories )( $package );
+			$repositories = $this->release_browser_repositories( $package );
 			if ( array() === $repositories ) {
-				return self::switch_readiness_checked( $base, $failure, array( 'failure_reason' => 'provider_credential_unavailable' ) );
+				return array( array_merge( $checked_base, array( 'failure_reason' => 'provider_credential_unavailable' ) ), $failure );
 			}
 
 			$listed_candidates = null;
@@ -675,7 +615,7 @@ final readonly class ReleaseTrackingReadService {
 			$list_failure_code = '';
 			$list_failure_rsn  = 'release_list_failed';
 			foreach ( $repositories as $repository ) {
-				$failure  = self::empty_lookup_failure();
+				$failure  = self::EMPTY_LOOKUP_FAILURE;
 				$cooldown = $this->cooling_down( $repository, $provider_code, 'switch_readiness_check' );
 				if ( null !== $cooldown ) {
 					$failure          = $cooldown;
@@ -685,17 +625,10 @@ final readonly class ReleaseTrackingReadService {
 				try {
 					$listed_candidates = $releases->list_release_candidates( $type, $repository, $channel )->candidates;
 					$used_repository   = $repository;
-					$failure           = self::empty_lookup_failure();
+					$failure           = self::EMPTY_LOOKUP_FAILURE;
 					break;
 				} catch ( ProviderRequestFailed $unavailable ) {
-					BoosterLogger::log_provider_failure(
-						'release read failed',
-						$unavailable,
-						array(
-							'operation' => 'switch_readiness_check',
-							'provider'  => $provider_code,
-						)
-					);
+					$this->log_read_failure( $unavailable, 'switch_readiness_check', $provider_code );
 					$failure                                  = $this->record_lookup_failure( $unavailable, $repository, $provider_code );
 					[ $list_failure_code, $list_failure_rsn ] = self::switch_check_access_failure( $unavailable );
 					continue;
@@ -703,10 +636,7 @@ final readonly class ReleaseTrackingReadService {
 			}
 
 			if ( null === $listed_candidates || null === $used_repository ) {
-				return self::switch_readiness_outcome(
-					self::switch_check_access_error_payload( $base, $failure, $list_failure_code, $list_failure_rsn ),
-					$failure
-				);
+				return array( self::switch_check_access_error_payload( $checked_base, $failure, $list_failure_code, $list_failure_rsn ), $failure );
 			}
 
 			// Gate 2 (local installed identity and Update URI) is independent of remote checks:
@@ -733,39 +663,22 @@ final readonly class ReleaseTrackingReadService {
 
 			// Gates 3–8: reuse the exact candidate selection and inspection rules as repository_preflight().
 			try {
-				$inspected = $this->inspect_release_candidates(
-					$type,
-					$used_repository,
-					$effective_root,
-					$this->header_file( $type, $identifier ),
-					$channel,
-					$package,
-					$listed_candidates,
-					$releases,
-					$check_layout
-				);
+				$inspected = $this->inspect_release_candidates( $type, $used_repository, $effective_root, $this->header_file( $type, $identifier ), $channel, $package, $listed_candidates, $releases, $check_layout );
 			} catch ( ProviderRequestFailed $unavailable ) {
-				BoosterLogger::log_provider_failure(
-					'release read failed',
-					$unavailable,
-					array(
-						'operation' => 'switch_readiness_check',
-						'provider'  => $provider_code,
-					)
-				);
+				$this->log_read_failure( $unavailable, 'switch_readiness_check', $provider_code );
 				$failure                        = $this->record_lookup_failure( $unavailable, $used_repository, $provider_code );
 				[ $inspect_code, $inspect_rsn ] = self::switch_check_access_failure( $unavailable );
 
-				return self::switch_readiness_outcome(
+				return array(
 					self::switch_check_access_error_payload(
-						$base,
+						$checked_base,
 						$failure,
 						$inspect_code,
 						$inspect_rsn,
 						isset( $listed_candidates[0] ) ? ReleaseTrackingPreflight::detail( $listed_candidates[0]->tag ) : '',
 						isset( $listed_candidates[0] ) ? ReleaseTrackingPreflight::detail( $listed_candidates[0]->version ) : ''
 					),
-					$failure
+					$failure,
 				);
 			}
 
@@ -773,29 +686,33 @@ final readonly class ReleaseTrackingReadService {
 			if ( $preflight->ready() ) {
 				$record_cooldown();
 
-				return self::switch_readiness_checked(
-					$base,
+				return array(
+					array_merge(
+						$checked_base,
+						array(
+							'code'            => '' === $local_failure_code ? 'ready' : 'checked',
+							'release_tag'     => $inspected['release_tag'],
+							'release_version' => $inspected['release_version'],
+							'failure_code'    => $local_failure_code,
+						)
+					),
 					$failure,
-					array(
-						'code'            => '' === $local_failure_code ? 'ready' : 'checked',
-						'release_tag'     => $inspected['release_tag'],
-						'release_version' => $inspected['release_version'],
-						'failure_code'    => $local_failure_code,
-					)
 				);
 			}
 
 			if ( $inspected['release_url_missing'] || ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE === $preflight->code() ) {
-				return self::switch_readiness_checked(
-					$base,
+				return array(
+					array_merge(
+						$checked_base,
+						array(
+							'release_tag'     => $inspected['release_tag'],
+							'release_version' => $inspected['release_version'],
+							'failure_code'    => '' !== $local_failure_code ? $local_failure_code : ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
+							'failure_reason'  => 'unable_to_check',
+							'failure_reasons' => array( 'unable_to_check' ),
+						)
+					),
 					$failure,
-					array(
-						'release_tag'     => $inspected['release_tag'],
-						'release_version' => $inspected['release_version'],
-						'failure_code'    => '' !== $local_failure_code ? $local_failure_code : ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
-						'failure_reason'  => 'unable_to_check',
-						'failure_reasons' => array( 'unable_to_check' ),
-					)
 				);
 			}
 
@@ -807,17 +724,19 @@ final readonly class ReleaseTrackingReadService {
 				? $inspected['raw_rejection_reasons']
 				: ( array() !== $preflight->rejection_reasons() ? $preflight->rejection_reasons() : array( $primary_reason ) );
 
-			return self::switch_readiness_checked(
-				$base,
+			return array(
+				array_merge(
+					$checked_base,
+					array(
+						'release_tag'     => $inspected['release_tag'],
+						'release_version' => $inspected['release_version'],
+						'failure_code'    => $local_failure_code,
+						'failure_reason'  => $primary_reason,
+						'failure_reasons' => $all_reasons,
+						'failure_detail'  => $preflight->detail_text(),
+					)
+				),
 				$failure,
-				array(
-					'release_tag'     => $inspected['release_tag'],
-					'release_version' => $inspected['release_version'],
-					'failure_code'    => $local_failure_code,
-					'failure_reason'  => $primary_reason,
-					'failure_reasons' => $all_reasons,
-					'failure_detail'  => $preflight->detail_text(),
-				)
 			);
 		} catch ( Throwable $exception ) {
 			BoosterLogger::log_exception(
@@ -829,8 +748,322 @@ final readonly class ReleaseTrackingReadService {
 				)
 			);
 
-			return self::switch_readiness_checked( $base, $failure, array( 'failure_reason' => 'unable_to_check' ) );
+			return array( array_merge( $checked_base, array( 'failure_reason' => 'unable_to_check' ) ), $failure );
 		}
+	}
+
+	/** Report whether the package's provider is available with Archive API v2+ support for Return to Branch. */
+	public function return_provider_available( string $type, string $identifier ): bool {
+		try {
+			return $this->has_v2_branch_provider( $this->package( $type, $identifier ) );
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Preview switching an authorized release-managed package to a target branch by downloading,
+	 * validating, and unconditionally discarding the branch archive (PU-024).
+	 *
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function preview_return( string $type, string $identifier, int $expected_source_revision, Package $authorized_package, string $target_branch ): array {
+		$live = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
+		if ( null === $live ) {
+			return self::preview_error( 'source_changed' );
+		}
+		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $live );
+
+		return '' !== $blocker ? self::preview_error( $blocker ) : $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+	}
+
+	/**
+	 * Resolve and verify a target branch (or repository default branch when empty) for the
+	 * Switch to branch panel's Look up action without mutating package state.
+	 *
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, Package $authorized_package, string $target_branch ): array {
+		$live = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
+		if ( null === $live ) {
+			return self::preview_error( 'source_changed' );
+		}
+		$trimmed_branch = trim( $target_branch );
+		if ( '' !== $trimmed_branch && ! self::is_valid_branch_ref( $trimmed_branch ) ) {
+			return self::preview_error( 'invalid_branch' );
+		}
+		$stored_repo_id = (string) $live->get_provider_repository_id();
+		if ( '' === $stored_repo_id || ! $this->has_v2_branch_provider( $live ) ) {
+			return self::preview_error( 'provider_unavailable' );
+		}
+		$provider_code_str = (string) $live->get_provider_code();
+		$repository        = $live->get_repository()->reference;
+		if ( $repository->private && null === $repository->credential_id ) {
+			return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+		}
+
+		$trusted_public_lookup = null;
+		$lookup_reference      = $repository;
+		if ( ! $repository->private && null === $repository->credential_id && null !== $this->public_lookup_profile ) {
+			$profile_id = ( $this->public_lookup_profile )( $provider_code_str );
+			if ( is_string( $profile_id ) && '' !== $profile_id ) {
+				try {
+					$browser = $this->providers->require_capability( $provider_code_str, RepositoryBrowser::class );
+					if ( true === $browser->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
+						$trusted_public_lookup = array( 'profile_id' => $profile_id );
+						$lookup_reference      = $repository->with_credential( $profile_id );
+					}
+				} catch ( Throwable ) {
+					$trusted_public_lookup = null;
+				}
+			}
+		}
+
+		$raw_subdir = $live->get_subdirectory();
+		$request    = array(
+			'provider'               => wp_slash( $provider_code_str ),
+			'repository'             => wp_slash( (string) $live->get_repository() ),
+			'credential_id'          => wp_slash( (string) ( $repository->credential_id ?? '' ) ),
+			'provider_repository_id' => wp_slash( $stored_repo_id ),
+			'subdirectory'           => wp_slash( is_string( $raw_subdir ) ? $raw_subdir : '' ),
+			'branch'                 => wp_slash( $trimmed_branch ),
+			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
+		);
+
+		try {
+			$resolved = null === $this->resolve_branch ? 'unable_to_check' : ( $this->resolve_branch )( $request, $trusted_public_lookup );
+		} catch ( Throwable $failure ) {
+			return $this->branch_preview_provider_failure( $failure, $lookup_reference, $provider_code_str );
+		}
+		if ( is_string( $resolved ) ) {
+			return self::preview_error( $resolved );
+		}
+
+		$branch   = is_string( $resolved['branch'] ?? null ) ? trim( $resolved['branch'] ) : '';
+		$revision = is_string( $resolved['resolved_ref'] ?? null ) ? trim( $resolved['resolved_ref'] ) : '';
+		if ( ! self::is_valid_branch_ref( $branch ) || '' === $revision ) {
+			return self::preview_error( 'unable_to_check' );
+		}
+
+		return array(
+			'successful'   => true,
+			'code'         => 'ready',
+			'branch'       => $branch,
+			'commit'       => $revision,
+			'short_commit' => substr( $revision, 0, 7 ),
+			'is_default'   => '' === $trimmed_branch,
+		);
+	}
+
+	/** Re-read and verify a release-managed package still matches its authorized identity and revision. */
+	public function recheck_return_package( string $type, string $identifier, int $expected_source_revision, Package $authorized_package ): ?Package {
+		try {
+			$live = $this->package( $type, $identifier );
+		} catch ( Throwable ) {
+			return null;
+		}
+		$authorized_token = AdoptionIdentity::of( $authorized_package );
+		$live_token       = AdoptionIdentity::of( $live );
+
+		return null !== $authorized_token && null !== $live_token
+			&& hash_equals( $authorized_token, $live_token )
+			&& PackageSource::RELEASE_ASSET === $live->get_source()
+			&& $expected_source_revision === $live->get_source_revision()
+			? $live
+			: null;
+	}
+
+	/** Evaluate pre-install, policy, layout, updater-lock, and provider blockers before switching to Branch. */
+	public function return_preflight_blocker( string $type, string $identifier, int $expected_source_revision, Package $package, bool $include_expired_lock = true ): string {
+		$slug = (string) $package->get_slug();
+		if ( PackageSource::RELEASE_ASSET !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() ) {
+			return 'source_changed';
+		}
+		try {
+			$blocker = PackageMutationGuard::pre_install_blocker( $type, $slug, PackageSource::BRANCH, $identifier, check_file_mods: true, unresolved_attempt: $this->registrar->has_unresolved_attempt( ... ), check_maintenance: true, maintenance_path: $this->maintenance_path );
+			if ( null !== $blocker ) {
+				return ReturnToBranchHostAdapter::blocker_code( $blocker );
+			}
+			$locked = $this->updater_lock->is_occupied( $include_expired_lock );
+		} catch ( Throwable ) {
+			return 'branch_switch_unavailable';
+		}
+
+		return match ( true ) {
+			DeploymentPolicy::DISABLED === $package->get_deployment_policy() => 'policy_disabled',
+			! PackageDirectory::is_valid_name( $slug ) => 'invalid_request',
+			'plugin' === $type && ! str_contains( $identifier, '/' ) => DeploymentOutcome::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED,
+			$locked => DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+			'' === (string) $package->get_provider_repository_id() || ! $this->has_v2_branch_provider( $package ) => 'provider_unavailable',
+			default => '',
+		};
+	}
+
+	/**
+	 * Download, validate, and unconditionally discard a target branch archive to verify its version and commit.
+	 *
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function resolve_and_preview_branch( string $type, string $identifier, Package $package, string $target_branch, bool $allow_public_lookup_profile ): array {
+		$provider_code_str = (string) $package->get_provider_code();
+		$stored_repo_id    = (string) $package->get_provider_repository_id();
+		$slug              = (string) $package->get_slug();
+		$installed_version = trim( $package->get_version() );
+		if ( '' === $installed_version ) {
+			return self::preview_error( 'version_comparison_unavailable' );
+		}
+		$trimmed_branch = trim( $target_branch );
+		if ( '' !== $trimmed_branch && ! self::is_valid_branch_ref( $trimmed_branch ) ) {
+			return self::preview_error( 'invalid_branch' );
+		}
+
+		$subdirectory = null;
+		$raw_subdir   = $package->get_subdirectory();
+		if ( is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ) {
+			try {
+				$subdirectory = PackageDirectory::normalize( $raw_subdir );
+			} catch ( InvalidArgumentException ) {
+				return self::preview_error( 'invalid_request' );
+			}
+		}
+
+		try {
+			$provider_code = ProviderCode::parse( $provider_code_str );
+			$provider      = $this->providers->get( $provider_code );
+		} catch ( Throwable ) {
+			return self::preview_error( 'provider_unavailable' );
+		}
+
+		$repositories = $allow_public_lookup_profile ? $this->release_browser_repositories( $package ) : array( $package->get_repository()->reference );
+		if ( array() === $repositories ) {
+			return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+		}
+
+		$maximum_artifact_bytes = PackageArtifactLimit::resolve();
+		$last_failure           = self::preview_error( 'unable_to_check' );
+
+		foreach ( $repositories as $repository ) {
+			if ( $repository->private && null === $repository->credential_id ) {
+				return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+			}
+			$branch = $trimmed_branch;
+			if ( '' === $branch ) {
+				try {
+					$descriptor = $provider->resolve_repository( new RepositoryLookupRequest( $repository->locator, $repository->credential_id, ! $repository->private ) );
+				} catch ( Throwable $failure ) {
+					$last_failure = $this->branch_preview_provider_failure( $failure, $repository, $provider_code->value );
+					continue;
+				}
+				if ( ! hash_equals( $stored_repo_id, $descriptor->provider_repository_id ) ) {
+					return self::preview_error( DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED );
+				}
+				$branch = trim( $descriptor->default_branch );
+				if ( ! self::is_valid_branch_ref( $branch ) ) {
+					return self::preview_error( 'invalid_branch' );
+				}
+			}
+
+			$declaration               = new BranchDeploymentDeclaration( 'return-preview', $type, $slug, $repository->locator, $stored_repo_id, $branch, null, 'update', $subdirectory, $identifier );
+			$captured_provider_failure = null;
+			try {
+				$prepared = AdmittedBranchHostAdapter::prepare_validated_archive(
+					$this->providers,
+					$provider_code,
+					new ArchiveRequest( $repository, $branch ),
+					$declaration,
+					$maximum_artifact_bytes,
+					array(
+						'operation' => 'return_to_branch_preview',
+						'provider'  => $provider_code->value,
+					),
+					static function ( Throwable $failure ) use ( &$captured_provider_failure ): never {
+						$captured_provider_failure = $failure;
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome code is transported.
+						throw new AdmittedBranchStageFailure( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
+					},
+					false
+				);
+				$artifact = $prepared['artifact'];
+			} catch ( AdmittedBranchStageFailure $stage ) {
+				if ( null !== $captured_provider_failure ) {
+					$last_failure = $this->branch_preview_provider_failure( $captured_provider_failure, $repository, $provider_code->value );
+					continue;
+				}
+
+				return self::preview_error( $stage->outcome_code );
+			} catch ( Throwable ) {
+				return self::preview_error( 'unable_to_check' );
+			}
+
+			$cleanup_failed = false;
+			try {
+				$resolved_ref   = $artifact->resolved_ref();
+				$branch_version = $artifact->expected_version();
+			} finally {
+				try {
+					$artifact->cleanup();
+				} catch ( Throwable ) {
+					$cleanup_failed = true;
+				}
+			}
+			if ( $cleanup_failed ) {
+				return self::preview_error( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
+			}
+			if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) ) {
+				return self::preview_error( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
+			}
+
+			$cmp = version_compare( $branch_version, $installed_version );
+
+			return array(
+				'successful'        => true,
+				'code'              => 'ready',
+				'branch'            => $branch,
+				'commit'            => $resolved_ref,
+				'branch_version'    => $branch_version,
+				'installed_version' => $installed_version,
+				'relationship'      => $cmp > 0 ? 'newer' : ( $cmp < 0 ? 'older' : 'same' ),
+			);
+		}
+
+		return $last_failure;
+	}
+
+	/** Resolve the effective credential or default public lookup profile ID for a package's reads. */
+	public function effective_lookup_profile_id( Package $package ): ?string {
+		$repository = $package->get_repository()->reference;
+		if ( null !== $repository->credential_id ) {
+			return $repository->credential_id;
+		}
+		if ( ! $repository->private && null !== $this->public_lookup_profile ) {
+			$profile_id = ( $this->public_lookup_profile )( (string) $package->get_provider_code() );
+
+			return is_string( $profile_id ) && '' !== $profile_id ? $profile_id : null;
+		}
+
+		return null;
+	}
+
+	/** Validate a target branch reference against Git ref syntax and credential-shaped ref rejection rules. */
+	public static function is_valid_branch_ref( string $branch ): bool {
+		if ( ! GitReferenceSyntax::is_valid_named_reference( $branch ) ) {
+			return false;
+		}
+		try {
+			CredentialShapedRef::assert_safe( $branch );
+
+			return true;
+		} catch ( CredentialShapedRef ) {
+			return false;
+		}
+	}
+
+	/** @return array{successful:false,code:string} */
+	public static function preview_error( string $code ): array {
+		return array(
+			'successful' => false,
+			'code'       => $code,
+		);
 	}
 
 	/**
@@ -857,76 +1090,51 @@ final readonly class ReleaseTrackingReadService {
 		);
 	}
 
-	/** @return LookupFailure */
-	public static function empty_lookup_failure(): array {
-		return array(
-			'rate_limit'                    => null,
-			'provider_failure'              => null,
-			'anonymous_rate_limit_provider' => null,
-		);
+	/** @return list<RepositoryReference> */
+	private function release_browser_repositories( Package $package ): array {
+		$repository = $package->get_repository()->reference;
+		if ( $repository->private ) {
+			return null === $repository->credential_id ? array() : array( $repository );
+		}
+		$profile_id = null === $this->public_lookup_profile ? null : ( $this->public_lookup_profile )( (string) $package->get_provider_code() );
+		if ( null !== $repository->credential_id ) {
+			return $profile_id === $repository->credential_id || null === $profile_id
+				? array( $repository )
+				: array( $repository, $repository->with_credential( $profile_id ) );
+		}
+
+		return null !== $profile_id ? array( $repository->with_credential( $profile_id ) ) : array( $repository );
 	}
 
-	/**
-	 * @param LookupFailure|null $failure
-	 * @return array{candidates: ?RepositoryReleaseCandidateList, failure: LookupFailure}
-	 */
-	private static function candidates_outcome( ?RepositoryReleaseCandidateList $candidates, ?array $failure = null ): array {
-		return array(
-			'candidates' => $candidates,
-			'failure'    => $failure ?? self::empty_lookup_failure(),
-		);
+	private function has_v2_branch_provider( Package $package ): bool {
+		$provider_code = $package->get_provider_code();
+		if ( null === $provider_code || '' === $provider_code ) {
+			return false;
+		}
+		try {
+			$code = ProviderCode::parse( $provider_code );
+			$this->providers->get( $code );
+			$meta = $this->providers->metadata()[ $code->value ] ?? null;
+
+			return null !== $meta && $meta->archive_api_version >= 2;
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
-	/**
-	 * @param LookupFailure|null $failure
-	 * @return array{preflight: ?ReleaseTrackingPreflight, failure: LookupFailure}
-	 */
-	private static function preflight_outcome( ?ReleaseTrackingPreflight $preflight, ?array $failure = null ): array {
-		return array(
-			'preflight' => $preflight,
-			'failure'   => $failure ?? self::empty_lookup_failure(),
-		);
-	}
+	/** @return array{successful:false,code:string,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string} */
+	private function branch_preview_provider_failure( Throwable $failure, RepositoryReference $repository, string $provider ): array {
+		$code       = DeploymentOutcome::from_provider_failure( $failure )->get_code();
+		$rate_limit = ProviderFailure::from_throwable( $failure )?->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
+		$result     = self::preview_error( null !== $rate_limit ? 'rate_limited' : $code );
+		if ( null !== $rate_limit ) {
+			$result['rate_limit'] = $rate_limit;
+			if ( ! $repository->private && null === $repository->credential_id ) {
+				$result['rate_limited_provider'] = $provider;
+			}
+		}
 
-	/**
-	 * @param SwitchReadinessResult $result
-	 * @param LookupFailure         $failure
-	 * @return array{result: SwitchReadinessResult, failure: LookupFailure}
-	 */
-	private static function switch_readiness_outcome( array $result, array $failure ): array {
-		return array(
-			'result'  => $result,
-			'failure' => $failure,
-		);
-	}
-
-	/**
-	 * @param SwitchReadinessResult $base
-	 * @param LookupFailure         $failure
-	 * @param array{
-	 *   code?: string,
-	 *   release_tag?: string,
-	 *   release_version?: string,
-	 *   failure_code?: string,
-	 *   failure_reason?: string,
-	 *   failure_reasons?: list<string>,
-	 *   failure_detail?: string
-	 * } $overrides
-	 * @return array{result: SwitchReadinessResult, failure: LookupFailure}
-	 */
-	private static function switch_readiness_checked( array $base, array $failure, array $overrides ): array {
-		return self::switch_readiness_outcome(
-			array_merge(
-				$base,
-				array(
-					'successful' => true,
-					'code'       => 'checked',
-					'checked'    => true,
-				),
-				$overrides
-			),
-			$failure
-		);
+		return $result;
 	}
 
 	private function managed_package_for_browser( Package $package, int $revision ): ?Package {
@@ -998,12 +1206,12 @@ final readonly class ReleaseTrackingReadService {
 	}
 
 	/**
-	 * @param SwitchReadinessResult $base
+	 * @param SwitchReadinessResult $checked_base
 	 * @param LookupFailure         $failure
 	 * @return SwitchReadinessResult
 	 */
 	private static function switch_check_access_error_payload(
-		array $base,
+		array $checked_base,
 		array $failure,
 		string $failure_code,
 		string $failure_reason,
@@ -1012,11 +1220,8 @@ final readonly class ReleaseTrackingReadService {
 	): array {
 		$rate_limit = $failure['rate_limit'];
 		$failed     = array_merge(
-			$base,
+			$checked_base,
 			array(
-				'successful'             => true,
-				'code'                   => 'checked',
-				'checked'                => true,
 				'release_tag'            => $release_tag,
 				'release_version'        => $release_version,
 				'failure_code'           => $failure_code,
@@ -1109,63 +1314,42 @@ final readonly class ReleaseTrackingReadService {
 		return $update_uri;
 	}
 
-	/**
-	 * @param LookupFailure|null $failure
-	 * @return array{preflight: ReleaseTrackingPreflight, failure: LookupFailure}
-	 */
-	private static function preflight_unavailable_outcome( string $package_root, string $reason_code, ?array $failure = null ): array {
-		return array(
-			'preflight' => new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: $reason_code ),
-			'failure'   => $failure ?? self::empty_lookup_failure(),
+	private function log_read_failure( Throwable $failure, string $operation, string $provider ): void {
+		BoosterLogger::log_provider_failure(
+			'release read failed',
+			$failure,
+			array(
+				'operation' => $operation,
+				'provider'  => $provider,
+			)
 		);
 	}
 
-	/**
-	 * @return array{preflight: ReleaseTrackingPreflight, failure: LookupFailure}
-	 */
-	private function provider_preflight(
-		string $type,
-		Package $package,
-		string $package_root,
-		string $header_file,
-		string $channel,
-		bool $allow_public_lookup_profile = true
-	): array {
-		$failure       = self::empty_lookup_failure();
+	/** @return array{0: ReleaseTrackingPreflight, 1: LookupFailure} */
+	private function provider_preflight( string $type, Package $package, string $package_root, string $header_file, string $channel, bool $allow_public_lookup_profile = true ): array {
+		$failure       = self::EMPTY_LOOKUP_FAILURE;
 		$provider_code = $package->get_provider_code();
 		if ( null === $provider_code ) {
-			return self::preflight_unavailable_outcome( $package_root, 'provider_unavailable', $failure );
+			return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: 'provider_unavailable' ), $failure );
 		}
 
 		try {
 			$releases     = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
-			$repositories = $allow_public_lookup_profile
-				? ( $this->resolve_repositories )( $package )
-				: array( $package->get_repository()->reference );
+			$repositories = $allow_public_lookup_profile ? $this->release_browser_repositories( $package ) : array( $package->get_repository()->reference );
 
 			foreach ( $repositories as $repository ) {
-				$failure = self::empty_lookup_failure();
+				$failure = self::EMPTY_LOOKUP_FAILURE;
 				try {
-					return array(
-						'preflight' => $this->repository_preflight( $type, $repository, $package_root, $header_file, $channel, $package, $releases ),
-						'failure'   => self::empty_lookup_failure(),
-					);
+					return array( $this->repository_preflight( $type, $repository, $package_root, $header_file, $channel, $package, $releases ), self::EMPTY_LOOKUP_FAILURE );
 				} catch ( Throwable $unavailable ) {
 					if ( ! self::is_provider_read_failure( $unavailable ) ) {
 						throw $unavailable;
 					}
-					BoosterLogger::log_provider_failure(
-						'release read failed',
-						$unavailable,
-						array(
-							'operation' => 'release_preflight',
-							'provider'  => $provider_code,
-						)
-					);
+					$this->log_read_failure( $unavailable, 'release_preflight', $provider_code );
 					if ( 'repository_identity_changed' === ProviderFailure::from_throwable( $unavailable )?->reason ) {
 						$failure['provider_failure'] = 'repository_identity_changed';
 
-						return self::preflight_unavailable_outcome( $package_root, 'repository_identity_changed', $failure );
+						return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: 'repository_identity_changed' ), $failure );
 					}
 					$failure = $this->record_lookup_failure( $unavailable, $repository, $provider_code );
 					continue;
@@ -1178,7 +1362,7 @@ final readonly class ReleaseTrackingReadService {
 				default => 'provider_unavailable',
 			};
 
-			return self::preflight_unavailable_outcome( $package_root, $preflight_reason, $failure );
+			return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: $preflight_reason ), $failure );
 		} catch ( Throwable $exception ) {
 			BoosterLogger::log_exception(
 				'release preflight failed',
@@ -1190,7 +1374,7 @@ final readonly class ReleaseTrackingReadService {
 				)
 			);
 
-			return self::preflight_unavailable_outcome( $package_root, 'provider_unavailable', $failure );
+			return array( new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: 'provider_unavailable' ), $failure );
 		}
 	}
 

@@ -622,10 +622,12 @@ Provider API 16 owns shared helpers for ordinary vendor implementations:
   cleanup lifecycle. Its optional authorizer is consumed only for the exact
   archive URL, and reusable authorization must not survive a redirect.
 - Composable, trait-free helpers under `RAN\RepositoryProvider\Support\*`
-  depend strictly on PHP stdlib, WordPress HTTP primitives and public
-  `RAN\RepositoryProvider\*` contracts (with zero imports from Core-internal
-  namespaces) so bundled and external providers share one implementation of
-  bounded transport and state-machine invariants:
+  depend directly only on PHP stdlib, WordPress HTTP primitives and public
+  `RAN\RepositoryProvider\*` contracts—with no direct Core-internal imports
+  (those public contracts themselves transitively reference
+  `RAN\Provider\ProviderCapability` and `RAN\UpdaterSupport\V1\FailureText`)—so
+  bundled and external providers share one implementation of bounded transport
+  and state-machine invariants:
   - `BoundedHttpClient` — HTTPS origin allowlisting, `redirection: 0`,
     `reject_unsafe_urls: true`, bounded `limit_response_size`,
     `JSON_BIGINT_AS_STRING`, and closed `WP_Error`/HTTP-status to

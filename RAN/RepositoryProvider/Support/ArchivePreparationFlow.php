@@ -230,6 +230,6 @@ final readonly class ArchivePreparationFlow {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone Support SDK helper operates without requiring WordPress bootstrap.
 		$parts = parse_url( $url );
 
-		return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && '' !== ( $parts['host'] ?? '' ) && ! isset( $parts['user'], $parts['pass'], $parts['fragment'] );
+		return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && '' !== ( $parts['host'] ?? '' ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! isset( $parts['fragment'] );
 	}
 }

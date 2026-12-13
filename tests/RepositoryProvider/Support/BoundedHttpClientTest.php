@@ -224,6 +224,41 @@ final class BoundedHttpClientTest extends TestCase {
 		self::assertSame( 'response_invalid', BoundedHttpClient::classify_http_failure( 0 )?->reason );
 	}
 
+	public function test_request_json_classifies_rate_limit_headers_from_header_dictionary_and_clamps_retry_after(): void {
+		$header_bag = new class() {
+			/** @return list<string>|null */
+			// phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Matches WpOrg\Requests\Utility\CaseInsensitiveDictionary::getValues().
+			public function getValues( string $key ): ?array {
+				return match ( strtolower( $key ) ) {
+					'retry-after'           => array( '999999' ),
+					'x-ratelimit-remaining' => array( '0' ),
+					'x-ratelimit-reset'     => array( '1785715500' ),
+					default                 => null,
+				};
+			}
+		};
+
+		$client = new BoundedHttpClient(
+			array( 'https://api.example.test' ),
+			transport: static fn (): array => array(
+				'response' => array( 'code' => 429 ),
+				'headers'  => $header_bag,
+				'body'     => '{"message":"rate-limit-secret-canary"}',
+			)
+		);
+
+		try {
+			$client->request_json( 'GET', 'https://api.example.test/repos' );
+			self::fail( '429 response must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $exception ) {
+			self::assertSame( 'rate_limited', $exception->failure->reason );
+			self::assertSame( 429, $exception->failure->http_status );
+			self::assertSame( 86400, $exception->failure->retry_after );
+			self::assertSame( 1785715500, $exception->failure->reset_at );
+			self::assertStringNotContainsString( 'rate-limit-secret-canary', $exception->getMessage() );
+		}
+	}
+
 	public function test_operation_allowed_guard_aborts_before_and_after_transport(): void {
 		$allowed = false;
 		$called  = false;

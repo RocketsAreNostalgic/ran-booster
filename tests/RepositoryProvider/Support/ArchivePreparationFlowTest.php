@@ -12,6 +12,7 @@ namespace RAN\Tests\RepositoryProvider\Support;
 require_once dirname( __DIR__ ) . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
@@ -267,6 +268,39 @@ final class ArchivePreparationFlowTest extends TestCase {
 				new RepositoryReference( 'acme/plugin', 'repo-100', false, null ),
 				'main'
 			)
+		);
+	}
+
+	#[DataProvider( 'unsafe_archive_url_cases' )]
+	public function test_rejects_archive_urls_with_userinfo_or_fragment( string $unsafe_url ): void {
+		$flow = new ArchivePreparationFlow(
+			resolve_repository_id: static fn (): string => 'repo-100',
+			resolve_branch_head: static fn (): string => self::COMMIT_A,
+			resolve_immutable_ref: static fn (): string => self::COMMIT_A,
+			build_archive_url: static fn (): string => $unsafe_url
+		);
+
+		try {
+			$flow->prepare(
+				new ArchiveRequest(
+					new RepositoryReference( 'acme/plugin', 'repo-100', false, null ),
+					'main'
+				)
+			);
+			self::fail( 'Archive URL with userinfo or fragment must be rejected: ' . $unsafe_url );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The prepared archive URL is invalid.', $exception->getMessage() );
+			self::assertSame( array(), \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function unsafe_archive_url_cases(): array {
+		return array(
+			'user-only'     => array( 'https://tok@host/a' ),
+			'user:pass'     => array( 'https://user:pass@host/a' ),
+			'pass-only'     => array( 'https://:pass@host/a' ),
+			'fragment-only' => array( 'https://host/a#frag' ),
 		);
 	}
 }

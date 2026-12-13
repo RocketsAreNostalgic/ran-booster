@@ -11,6 +11,8 @@ namespace RAN\Tests\RepositoryProvider\Support;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\Support\StatelessWebhookLifecycleRunner;
 use RuntimeException;
@@ -131,6 +133,77 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 		self::assertSame( 'setup_compensation_incomplete', $incomplete->code() );
 	}
 
+	public function test_post_create_and_post_update_readback_exceptions_trigger_compensation_or_ambiguous(): void {
+		// Post-create read_hook throws ProviderRequestFailed -> compensating delete still runs and confirms absence.
+		$read_calls   = 0;
+		$delete_calls = 0;
+		$compensated  = $this->runner(
+			list_hooks: static fn (): array => array(),
+			create_hook: static fn (): string => 'hook-13',
+			read_hook: static function () use ( &$read_calls ): false {
+				++$read_calls;
+				if ( 1 === $read_calls ) {
+					throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+				}
+				return false;
+			},
+			delete_hook: static function () use ( &$delete_calls ): bool {
+				++$delete_calls;
+				return true;
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+
+		self::assertSame( 1, $delete_calls );
+		self::assertSame( 2, $read_calls );
+		self::assertSame( 'failed', $compensated->state() );
+		self::assertSame( 'setup_compensated', $compensated->code() );
+		self::assertSame( 'hook-13', $compensated->hook_id() );
+		self::assertSame( 'absent', $compensated->to_array()['delivery'] );
+
+		// Post-create read_hook throws AND compensating delete throws -> partial instead of uncaught exception.
+		$partial_on_delete_throw = $this->runner(
+			list_hooks: static fn (): array => array(),
+			create_hook: static fn (): string => 'hook-14',
+			read_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 502 ) );
+			},
+			delete_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+
+		self::assertSame( 'partial', $partial_on_delete_throw->state() );
+		self::assertSame( 'setup_compensation_incomplete', $partial_on_delete_throw->code() );
+		self::assertSame( 'hook-14', $partial_on_delete_throw->hook_id() );
+
+		// Post-create read_hook throws, delete succeeds, post-delete confirmation read_hook throws -> partial.
+		$partial_on_confirm_throw = $this->runner(
+			list_hooks: static fn (): array => array(),
+			create_hook: static fn (): string => 'hook-15',
+			read_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+			},
+			delete_hook: static fn (): bool => true
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+
+		self::assertSame( 'partial', $partial_on_confirm_throw->state() );
+		self::assertSame( 'setup_compensation_incomplete', $partial_on_confirm_throw->code() );
+		self::assertSame( 'hook-15', $partial_on_confirm_throw->hook_id() );
+
+		// Post-update read_hook throws -> ambiguous rather than uncaught exception after remote mutation.
+		$reconfigure_ambiguous = $this->runner(
+			list_hooks: fn (): array => array( $this->hook( 'hook-16', self::CALLBACK ) ),
+			update_hook: static fn (): bool => true,
+			read_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+
+		self::assertSame( 'ambiguous', $reconfigure_ambiguous->state() );
+		self::assertSame( 'reconfigure_readback_unavailable', $reconfigure_ambiguous->code() );
+		self::assertSame( 'hook-16', $reconfigure_ambiguous->hook_id() );
+	}
+
 	public function test_upsert_repairs_existing_hook_and_handles_readback_mismatch(): void {
 		$repaired = $this->runner(
 			list_hooks: fn (): array => array( $this->hook( 'hook-20', self::CALLBACK, events: 'mismatched' ) ),
@@ -249,6 +322,20 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 		self::assertSame( 'ambiguous', $readback_failed->state() );
 		self::assertSame( 'remove_readback_unavailable', $readback_failed->code() );
 		self::assertStringContainsString( 'The provider took too long.', $readback_failed->to_array()['remediation'] );
+
+		$readback_threw = $this->runner(
+			list_hooks: function ( string $repo, ?string $cred, bool $nothing_changed ): array {
+				unset( $repo, $cred );
+				if ( $nothing_changed ) {
+					return array( $this->hook( 'hook-53', self::CALLBACK ) );
+				}
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+			},
+			delete_hook: static fn (): bool => true
+		)->delete( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
+		self::assertSame( 'ambiguous', $readback_threw->state() );
+		self::assertSame( 'remove_readback_unavailable', $readback_threw->code() );
+		self::assertSame( 'hook-53', $readback_threw->hook_id() );
 	}
 
 	public function test_operation_allowed_guard_aborts_before_remote_calls(): void {

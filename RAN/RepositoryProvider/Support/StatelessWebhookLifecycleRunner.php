@@ -117,7 +117,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::ambiguous( 'reconfigure_failed_ambiguous', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
 		}
 
-		$readback = ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
+		$readback = $this->safe_read_hook( $repository, $hook_id, $callback_url, $credential_profile_id );
 		if ( ! is_array( $readback ) || ! is_string( $readback['id'] ) || ! hash_equals( $hook_id, $readback['id'] ) ) {
 			return RepositoryWebhookOperationResult::ambiguous( 'reconfigure_readback_unavailable', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
 		}
@@ -200,7 +200,11 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::ambiguous( 'remove_failed_ambiguous', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
 		}
 
-		$remaining = ( $this->list_hooks )( $repository, $credential_profile_id, false );
+		try {
+			$remaining = ( $this->list_hooks )( $repository, $credential_profile_id, false );
+		} catch ( Throwable ) {
+			return RepositoryWebhookOperationResult::ambiguous( 'remove_readback_unavailable', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
+		}
 		if ( $remaining instanceof RepositoryWebhookOperationResult ) {
 			$detail      = $remaining->to_array()['remediation'];
 			$combined    = '' !== $detail ? 'Webhook removal could not be confirmed: ' . $detail : '';
@@ -233,19 +237,32 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::ambiguous( 'setup_response_invalid', self::DEFAULT_AMBIGUOUS_REMEDIATION, observed_at: $this->now() );
 		}
 
-		$readback = ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
+		$readback = $this->safe_read_hook( $repository, $hook_id, $callback_url, $credential_profile_id );
 		if ( is_array( $readback ) && is_string( $readback['id'] ) && hash_equals( $hook_id, $readback['id'] ) ) {
 			return $this->configured_result( $readback, $callback_url, $hook_id, false );
 		}
 
 		// Compensating delete when the newly created hook cannot be read back reliably.
-		$deleted      = ( $this->delete_hook )( $repository, $hook_id, $credential_profile_id );
-		$after_delete = true === $deleted ? ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id ) : null;
+		try {
+			$deleted = ( $this->delete_hook )( $repository, $hook_id, $credential_profile_id );
+		} catch ( Throwable ) {
+			$deleted = false;
+		}
+		$after_delete = true === $deleted ? $this->safe_read_hook( $repository, $hook_id, $callback_url, $credential_profile_id ) : null;
 		if ( true === $deleted && false === $after_delete ) {
 			return RepositoryWebhookOperationResult::failed( 'setup_compensated', 'The unusable remote hook was removed; setup may be tried again.', $hook_id, delivery: 'absent', observed_at: $this->now() );
 		}
 
 		return RepositoryWebhookOperationResult::partial( 'setup_compensation_incomplete', 'Inspect the identified remote hook before retrying.', $hook_id, observed_at: $this->now() );
+	}
+
+	/** @return WebhookHookRecord|false|null */
+	private function safe_read_hook( string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): array|false|null {
+		try {
+			return ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
+		} catch ( Throwable ) {
+			return null;
+		}
 	}
 
 	/**

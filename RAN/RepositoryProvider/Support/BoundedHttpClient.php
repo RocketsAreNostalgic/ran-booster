@@ -27,8 +27,8 @@ use Throwable;
  */
 final readonly class BoundedHttpClient {
 
-	public const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
-	public const MAX_RETRY_AFTER  = 86400;
+	private const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
+	private const MAX_RETRY_AFTER  = 86400;
 
 	/** @var list<int> */
 	private const REDIRECT_STATUSES = array( 301, 302, 303, 307, 308 );
@@ -239,7 +239,7 @@ final readonly class BoundedHttpClient {
 	}
 
 	/** Parse Retry-After as whole seconds (1..86400) from an integer or RFC 9110 IMF-fixdate header. */
-	public static function rate_limit_retry_after( #[\SensitiveParameter] mixed $response, ?int $now = null ): ?int {
+	private static function rate_limit_retry_after( #[\SensitiveParameter] mixed $response, ?int $now = null ): ?int {
 		if ( ! is_array( $response ) ) {
 			return null;
 		}
@@ -260,7 +260,7 @@ final readonly class BoundedHttpClient {
 	}
 
 	/** Parse X-RateLimit-Reset as a positive Unix timestamp when present. */
-	public static function rate_limit_reset_at( #[\SensitiveParameter] mixed $response ): ?int {
+	private static function rate_limit_reset_at( #[\SensitiveParameter] mixed $response ): ?int {
 		if ( ! is_array( $response ) ) {
 			return null;
 		}
@@ -279,7 +279,7 @@ final readonly class BoundedHttpClient {
 	 *
 	 * @return list<string>
 	 */
-	public static function response_header_values( mixed $response, string $header ): array {
+	private static function response_header_values( mixed $response, string $header ): array {
 		if ( ! is_array( $response ) ) {
 			return array();
 		}
@@ -305,16 +305,6 @@ final readonly class BoundedHttpClient {
 		}
 
 		return array();
-	}
-
-	/** Return one normalized header string, collapsing identical duplicate values. */
-	public static function response_header( mixed $response, string $header ): string {
-		$values = array_values( array_filter( self::response_header_values( $response, $header ), static fn ( string $v ): bool => '' !== trim( $v ) ) );
-		if ( array() === $values ) {
-			return '';
-		}
-
-		return 1 === count( array_unique( array_map( 'trim', $values ) ) ) ? $values[0] : implode( ', ', $values );
 	}
 
 	private function assert_operation_allowed(): void {

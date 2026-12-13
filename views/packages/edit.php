@@ -197,11 +197,7 @@ if ( count( $package_field_errors ) > 1 ) {
 		. '<p>' . esc_html__( 'Git provider:', 'ran-booster' ) . ' <code>' . esc_html( $stored_provider_code ) . '</code><br>'
 		. esc_html__( 'Repository:', 'ran-booster' ) . ' <code>' . esc_html( (string) $package->repository ) . '</code><br>'
 		. esc_html__( 'Git provider repository ID:', 'ran-booster' ) . ' <code>' . esc_html( (string) ( $package->get_provider_repository_id() ?? '' ) ) . '</code></p>';
-	\RAN\Admin\Component\AdminNotice::print(
-		'error',
-		$provider_unavailable_body,
-		array( 'title' => __( 'Git provider unavailable.', 'ran-booster' ) )
-	);
+	\RAN\Admin\Component\AdminNotice::print( 'error', $provider_unavailable_body, array( 'title' => __( 'Git provider unavailable.', 'ran-booster' ) ) );
 	?>
 <?php } ?>
 

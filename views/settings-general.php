@@ -64,6 +64,16 @@ $render_numeric_indicator = static function ( string $key ) use ( $field_error, 
 	<p id="<?php echo esc_attr( $numeric_fields[ $key ][1] ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="<?php echo esc_attr( $key ); ?>"<?php echo null === $error ? ' hidden' : ''; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $error ?? '' ); ?></span></p>
 	<?php
 };
+$render_reason       = static function ( string $id, string $intent, string $message ): void {
+	\RAN\Admin\Component\AdminNotice::print_text(
+		$intent,
+		$message,
+		array(
+			'id'      => $id,
+			'classes' => array( 'ran-booster-settings__reason' ),
+		)
+	);
+};
 $value               = static function ( string $key ) use ( $general_attempted, $field ): string {
 	$attempted = $general_attempted[ $key ] ?? null;
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
@@ -327,16 +337,9 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 						?>
 																																																																																																			</div>
 				<?php
-				\RAN\Admin\Component\AdminNotice::print_text(
-					'info',
-					( $source_labels[ $hide['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ) . '. ' . ( $visibility_reasons[ $github_visibility['reason'] ] ?? ( $github_visibility['hidden'] ? __( 'GitHub navigation is currently hidden.', 'ran-booster' ) : __( 'GitHub navigation remains available.', 'ran-booster' ) ) ),
-					array(
-						'id'      => 'ran-booster-hide-github-help',
-						'classes' => array( 'ran-booster-settings__reason' ),
-					)
-				);
+				$render_reason( 'ran-booster-hide-github-help', 'info', ( $source_labels[ $hide['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ) . '. ' . ( $visibility_reasons[ $github_visibility['reason'] ] ?? ( $github_visibility['hidden'] ? __( 'GitHub navigation is currently hidden.', 'ran-booster' ) : __( 'GitHub navigation remains available.', 'ran-booster' ) ) ) );
+				$render_configuration( array( 'hide_github' => 'RAN_BOOSTER_HIDE_GITHUB_UI' ) );
 				?>
-				<?php $render_configuration( array( 'hide_github' => 'RAN_BOOSTER_HIDE_GITHUB_UI' ) ); ?>
 			</fieldset>
 <div class="ran-booster-settings__toggle-actions">
 	<button id="ran-booster-save-hide_github" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $hide_locked ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
@@ -384,16 +387,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					?>
 					</div></div>
 				</div>
-				<?php
-				\RAN\Admin\Component\AdminNotice::print_text(
-					$status_intent,
-					'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ),
-					array(
-						'id'      => 'ran-booster-self-update-discovery-help',
-						'classes' => array( 'ran-booster-settings__reason' ),
-					)
-				);
-				?>
+				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
 				<div class="ran-booster-settings__update-summary">
 					<dl class="ran-booster-settings__update-facts">
 						<div><dt><?php esc_html_e( 'Installed version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $installed_version ?? __( 'Unknown', 'ran-booster' ) ); ?></code></dd></div>
@@ -469,16 +463,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		?>
 		</div>
 		<?php if ( null !== $source_help ) { ?>
-			<?php
-			\RAN\Admin\Component\AdminNotice::print_text(
-				$source_help_intent,
-				$source_help,
-				array(
-					'id'      => $source_id . '-help',
-					'classes' => array( 'ran-booster-settings__reason' ),
-				)
-			);
-			?>
+			<?php $render_reason( $source_id . '-help', $source_help_intent, $source_help ); ?>
 		<?php } ?>
 		<?php
 		$paused_parts = array();

@@ -20,13 +20,9 @@ if ( ! empty( $route_not_found ) && isset( $route_not_found_url ) ) { ?>
 	<?php try { ?>
 		<?php $add_on_tab->render( $add_on_context ); ?>
 	<?php } catch ( \Throwable $failure ) { ?>
-		<?php \RAN\Logging\BoosterLogger::log_exception( 'add-on tab rendering failed', $failure, array( 'step' => 'admin_add_on_render' ) ); ?>
 		<?php
-		\RAN\Admin\Component\AdminNotice::print_text(
-			'error',
-			__( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', 'ran-booster' ),
-			array( 'global' => true )
-		);
+		\RAN\Logging\BoosterLogger::log_exception( 'add-on tab rendering failed', $failure, array( 'step' => 'admin_add_on_render' ) );
+		\RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', 'ran-booster' ), array( 'global' => true ) );
 		?>
 	<?php } ?>
 <?php } else { ?>

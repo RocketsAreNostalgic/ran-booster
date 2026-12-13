@@ -205,7 +205,7 @@ test('no PHP-rendered notice relies on React mounting and all static notices use
 	for (const file of files) {
 		const source = fs.readFileSync(file, 'utf8');
 		helperCalls +=
-			source.match(/AdminNotice::(?:markup|print|text|print_text)\(/g)
+			source.match(/AdminNotice::(?:markup|print|print_text)\(/g)
 				?.length ?? 0;
 		if (file === 'RAN/Admin/Component/AdminNotice.php') {
 			continue;

@@ -240,6 +240,17 @@ $portability_migration             = ( static function (): array {
 	return $migration;
 } )();
 
+$print_apply_result = static function ( string $intent, string $message ): void {
+	\RAN\Admin\Component\AdminNotice::print_text(
+		$intent,
+		$message,
+		array(
+			'classes'    => array( 'ran-booster-portability__apply-result' ),
+			'attributes' => array( 'role' => 'error' === $intent ? 'alert' : 'status' ),
+		)
+	);
+};
+
 ?>
 <section class="ran-booster-page-shell ran-booster-portability" aria-labelledby="ran-booster-portability-heading">
 	<header class="ran-booster-page-shell__header ran-booster-portability__header">
@@ -556,23 +567,11 @@ $portability_migration             = ( static function (): array {
 			</div>
 			<?php
 			if ( '' !== $portability_native_preview_error ) {
-				\RAN\Admin\Component\AdminNotice::print(
-					'error',
-					'<p data-portability-preview-message>' . esc_html( $portability_native_preview_error ) . '</p>',
-					array( 'attributes' => array( 'role' => 'alert' ) )
-				);
+				\RAN\Admin\Component\AdminNotice::print( 'error', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_error ) . '</p>', array( 'attributes' => array( 'role' => 'alert' ) ) );
 			} elseif ( '' !== $portability_native_preview_message ) {
-				\RAN\Admin\Component\AdminNotice::print(
-					'success',
-					'<p data-portability-preview-message>' . esc_html( $portability_native_preview_message ) . '</p>',
-					array( 'attributes' => array( 'role' => 'status' ) )
-				);
+				\RAN\Admin\Component\AdminNotice::print( 'success', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_message ) . '</p>', array( 'attributes' => array( 'role' => 'status' ) ) );
 			} else {
-				\RAN\Admin\Component\AdminNotice::print(
-					'info',
-					'<p data-portability-preview-message hidden></p>',
-					array( 'attributes' => array( 'hidden' => true ) )
-				);
+				\RAN\Admin\Component\AdminNotice::print( 'info', '<p data-portability-preview-message hidden></p>', array( 'attributes' => array( 'hidden' => true ) ) );
 			}
 			?>
 		</form>
@@ -653,49 +652,22 @@ $portability_migration             = ( static function (): array {
 			<?php else : ?>
 			<div data-portability-apply-results>
 				<?php if ( '' !== $portability_native_apply_error ) : ?>
-					<?php
-					\RAN\Admin\Component\AdminNotice::print_text(
-						'error',
-						$portability_native_apply_error,
-						array(
-							'classes'    => array( 'ran-booster-portability__apply-result' ),
-							'attributes' => array( 'role' => 'alert' ),
-						)
-					);
-					?>
+					<?php $print_apply_result( 'error', $portability_native_apply_error ); ?>
 				<?php endif; ?>
 				<?php foreach ( $portability_native_apply_results as $native_apply_result ) : ?>
 					<?php
 					if ( ! is_array( $native_apply_result ) ) {
 						continue;
 					}
-					$native_result_status  = is_string( $native_apply_result['status'] ?? null ) ? $native_apply_result['status'] : 'failed';
-					$native_result_intents = array(
-						'installed'            => 'success',
-						'adopted'              => 'success',
-						'credential_available' => 'success',
-						'lookup_set'           => 'success',
-						'lookup_replaced'      => 'success',
-						'unchanged'            => 'success',
-						'succeeded'            => 'success',
-						'updated'              => 'success',
-						'skipped'              => 'warning',
-						'changed'              => 'warning',
-						'unconfirmed'          => 'warning',
-						'pending'              => 'info',
-					);
-					$native_result_intent  = $native_result_intents[ $native_result_status ] ?? 'error';
-					$native_result_role    = 'error' === $native_result_intent ? 'alert' : 'status';
-					$native_result_label   = is_string( $native_apply_result['label'] ?? null ) ? $native_apply_result['label'] : '';
-					$native_result_text    = is_string( $native_apply_result['message'] ?? null ) ? $native_apply_result['message'] : '';
-					\RAN\Admin\Component\AdminNotice::print_text(
-						$native_result_intent,
-						'' !== $native_result_label ? $native_result_label . ' — ' . $native_result_text : $native_result_text,
-						array(
-							'classes'    => array( 'ran-booster-portability__apply-result' ),
-							'attributes' => array( 'role' => $native_result_role ),
-						)
-					);
+					$native_result_status = is_string( $native_apply_result['status'] ?? null ) ? $native_apply_result['status'] : 'failed';
+					$native_result_intent = in_array( $native_result_status, array( 'installed', 'adopted', 'credential_available', 'lookup_set', 'lookup_replaced', 'unchanged', 'succeeded', 'updated' ), true )
+						? 'success'
+						: ( in_array( $native_result_status, array( 'skipped', 'changed', 'unconfirmed' ), true )
+							? 'warning'
+							: ( 'pending' === $native_result_status ? 'info' : 'error' ) );
+					$native_result_label  = is_string( $native_apply_result['label'] ?? null ) ? $native_apply_result['label'] : '';
+					$native_result_text   = is_string( $native_apply_result['message'] ?? null ) ? $native_apply_result['message'] : '';
+					$print_apply_result( $native_result_intent, '' !== $native_result_label ? $native_result_label . ' — ' . $native_result_text : $native_result_text );
 					?>
 				<?php endforeach; ?>
 			</div>

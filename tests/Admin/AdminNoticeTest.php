@@ -15,8 +15,10 @@ use RAN\Admin\Component\NoticeIcon;
 
 final class AdminNoticeTest extends TestCase {
 
-	public function test_text_renders_inline_static_notice_with_escaped_message_and_icon(): void {
-		$html = AdminNotice::text( 'warning', 'Check <script>alert(1)</script> settings.' );
+	public function test_print_text_renders_inline_static_notice_with_escaped_message_and_icon(): void {
+		ob_start();
+		AdminNotice::print_text( 'warning', 'Check <script>alert(1)</script> settings.' );
+		$html = (string) ob_get_clean();
 
 		self::assertSame(
 			'<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">'
@@ -45,6 +47,7 @@ final class AdminNoticeTest extends TestCase {
 				'attributes'     => array(
 					'data-ran-booster-flag' => true,
 					'data-skipped'          => '0',
+					'data-empty'            => '',
 					'role'                  => 'alert',
 					'tabindex'              => '-1',
 					'data-omitted'          => false,
@@ -56,6 +59,7 @@ final class AdminNoticeTest extends TestCase {
 		self::assertStringContainsString( 'class="notice notice-error is-dismissible ran-booster-custom-notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-flag', $html );
 		self::assertStringContainsString( 'data-skipped="0"', $html );
+		self::assertStringContainsString( 'data-empty=""', $html );
 		self::assertStringContainsString( 'role="alert"', $html );
 		self::assertStringContainsString( 'tabindex="-1"', $html );
 		self::assertStringNotContainsString( 'data-omitted', $html );

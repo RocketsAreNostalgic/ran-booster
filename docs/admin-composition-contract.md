@@ -116,7 +116,7 @@ uses the existing mounted `@wordpress/ui` 0.26.0 `Switch` export through
 `assets/ran-booster-cards.js` as a second allowed host kind
 (`data-ran-booster-ui-switch="release-channel"` alongside
 `data-ran-booster-ui-switch="general-preference"`), staying within the existing
-combined foundation + adapter ceiling (`139,980` raw / `29,900` summed gzip
+combined foundation + adapter ceiling (`114,000` raw / `27,000` summed gzip
 bytes; zero new mounted component families).
 
 - **Control and copy (`#1413`, `#1638` / `#1637`, `#1699`):** one switch
@@ -480,18 +480,26 @@ the background moves. Moving a string keeps its msgid. No `aria-describedby` may
 point at popover text, because the enhanced popover removes it from the page
 while closed.
 
-**Overlay size (owner decision, 4 December 2026).** The full Popover set does
-not fit the earlier overlay cap of 345,000 raw / 90,000 gzip bytes. The owner
-chose to raise the cap rather than grant a native Popover API exception.
-`scripts/build-ui.mjs` and `tests/assets/ui-runtime.test.mjs` now enforce
-375,000 raw / 96,000 gzip bytes. The foundation cap is unchanged.
+**Overlay and foundation size ceilings.** `scripts/build-ui.mjs` and
+`tests/assets/ui-runtime.test.mjs` enforce `114,000` raw / `27,000` summed gzip
+bytes for `foundation + adapter` (`assets/ran-booster-cards.js`) and `382,000`
+raw / `97,000` gzip bytes for `overlay`. The owner previously raised the overlay
+cap to `375,000` raw / `96,000` gzip bytes for the full `Popover` set rather
+than granting a native Popover API exception. Retiring React `Notice` from
+`foundation` reduced total bundled modules from `401` to `395` and shrank
+`foundation + adapter` from `139,716` to `113,358` raw bytes (`-26,358` raw /
+`-3,327` gzip), while Rollup naturally moved ~10.2 KB of shared `@wordpress/ui`
+modules that only `overlay` now imports from `foundation` into `overlay` (net
+`-16,153` raw / `-1,540` gzip bytes across `foundation + adapter + overlay` on
+overlay screens, with `382,000` / `97,000` per-chunk overlay ceiling pending
+owner sign-off).
 
-| Overlay bundle                     | Raw bytes | Gzip bytes | Modules |
-| ---------------------------------- | --------- | ---------- | ------- |
-| Before #783                        | 337,175   | 88,876     | 370     |
-| With `Popover` (Root, Trigger, Popup, Title, Close) | 370,288 | 94,714 | 401 |
+| UI bundle | Raw bytes | Gzip bytes | Modules |
+| --- | --- | --- | --- |
+| `foundation` + `assets/ran-booster-cards.js` | 113,358 (`87,838` + `25,520`) | 26,657 (`19,853` + `6,804`) | — |
+| `overlay` (`AlertDialog`, `Dialog`, `Input`, `Popover`, `Tabs`) | 380,493 | 96,502 | 395 (total across both chunks) |
 
-The added modules are Base UI's popover positioning. They add no third-party
+The `Popover` modules are Base UI's popover positioning. They add no third-party
 package to the bundle, so the shipped licence set is unchanged.
 
 Synthetic headless-Chrome checks covered keyboard, pointer, Escape,

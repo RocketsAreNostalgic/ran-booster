@@ -582,25 +582,15 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		return;
 	}
 	$reason_html = trim( implode( ' ', $webhook_site_reasons ) );
+	$args        = array(
+		'classes'    => array( 'ran-booster-push-deploy__notice' ),
+		'attributes' => array( 'data-ran-booster-assistance-site-notice' => true ),
+	);
 	if ( '' !== $reason_html ) {
-		\RAN\Admin\Component\AdminNotice::print(
-			'warning',
-			'<p>' . wp_kses_post( $reason_html ) . '</p>',
-			array(
-				'title'      => __( 'Push-to-Deploy is not ready.', 'ran-booster' ),
-				'classes'    => array( 'ran-booster-push-deploy__notice' ),
-				'attributes' => array( 'data-ran-booster-assistance-site-notice' => true ),
-			)
-		);
+		$args['title'] = __( 'Push-to-Deploy is not ready.', 'ran-booster' );
+		\RAN\Admin\Component\AdminNotice::print( 'warning', '<p>' . wp_kses_post( $reason_html ) . '</p>', $args );
 	} else {
-		\RAN\Admin\Component\AdminNotice::print_text(
-			'warning',
-			__( 'Push-to-Deploy is not ready.', 'ran-booster' ),
-			array(
-				'classes'    => array( 'ran-booster-push-deploy__notice' ),
-				'attributes' => array( 'data-ran-booster-assistance-site-notice' => true ),
-			)
-		);
+		\RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'Push-to-Deploy is not ready.', 'ran-booster' ), $args );
 	}
 };
 
@@ -616,11 +606,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$render_push_repositories( $rotation_section['repositories'] );
 		}
 	}
-	\RAN\Admin\Component\AdminNotice::print(
-		'warning',
-		(string) ob_get_clean(),
-		array( 'attributes' => array( 'data-ran-booster-webhook-rotation-notice' => true ) )
-	);
+	\RAN\Admin\Component\AdminNotice::print( 'warning', (string) ob_get_clean(), array( 'attributes' => array( 'data-ran-booster-webhook-rotation-notice' => true ) ) );
 	?>
 <?php } ?>
 <?php if ( 'overview' !== $provider_view ) { ?>
@@ -674,19 +660,13 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<?php if ( $github_supplier['available'] ) { ?>
 			<p class="ran-booster-provider__supplier"><?php echo esc_html( $github_supplier['message'] ); ?></p>
 		<?php } else { ?>
-			<?php
-			\RAN\Admin\Component\AdminNotice::print_text(
-				'warning',
-				$github_supplier['message'],
-				array( 'classes' => array( 'ran-booster-provider__notice' ) )
-			);
-			?>
+			<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', $github_supplier['message'], array( 'classes' => array( 'ran-booster-provider__notice' ) ) ); ?>
 		<?php } ?>
 		</section>
 	<?php } ?>
 
-	<?php if ( '' !== $provider_trust_notice && ! $is_repository_detail ) { ?>
-		<?php
+	<?php
+	if ( '' !== $provider_trust_notice && ! $is_repository_detail ) {
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'info',
 			$provider_trust_notice,
@@ -695,11 +675,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				'attributes' => array( 'data-ran-booster-provider-trust-notice' => true ),
 			)
 		);
-		?>
-	<?php } ?>
-
-	<?php if ( $storage_unavailable && ! $is_repository_detail ) { ?>
-		<?php
+	}
+	if ( $storage_unavailable && ! $is_repository_detail ) {
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'error',
 			__( 'Saved credentials are unavailable.', 'ran-booster' ),
@@ -709,11 +686,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				'attributes' => array( 'data-ran-booster-provider-storage-notice' => true ),
 			)
 		);
-		?>
-	<?php } ?>
-
-	<?php if ( $shows_file_mods_notice ) { ?>
-		<?php
+	}
+	if ( $shows_file_mods_notice ) {
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'info',
 			__( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ),
@@ -723,10 +697,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				'attributes' => array( 'data-ran-booster-file-mods-notice' => true ),
 			)
 		);
-		?>
-	<?php } ?>
-
-	<?php
+	}
 	$active_confirm_action = null;
 	if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
 		$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )

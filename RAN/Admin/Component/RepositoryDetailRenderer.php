@@ -59,13 +59,7 @@ final class RepositoryDetailRenderer {
 			<div class="ran-booster-package-settings ran-booster-repository-detail__layout">
 				<div class="ran-booster-package-settings__main ran-booster-repository-detail__main">
 					<?php if ( 'mixed' === $source_key ) { ?>
-						<?php
-						AdminNotice::print_text(
-							'warning',
-							__( 'Review the package settings before using release workflow.', 'ran-booster' ),
-							array( 'title' => __( 'Conflicting sources.', 'ran-booster' ) )
-						);
-						?>
+						<?php AdminNotice::print_text( 'warning', __( 'Review the package settings before using release workflow.', 'ran-booster' ), array( 'title' => __( 'Conflicting sources.', 'ran-booster' ) ) ); ?>
 					<?php } ?>
 
 					<?php $this->render_packages_card( $row, $packages, $omitted, $receiver_ready ); ?>
@@ -214,18 +208,8 @@ final class RepositoryDetailRenderer {
 							)
 						);
 						if ( ! $receiver_ready ) {
-							AdminNotice::print(
-								'info',
-								'<p>' . wp_kses_post( $site_notice ) . '</p>',
-								array(
-									'id'         => 'ran-booster-repository-webhook-site-notice',
-									'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
-									'attributes' => array( 'data-ran-booster-repository-webhook-site-notice' => true ),
-								)
-							);
+							self::print_site_notice( $site_notice );
 						}
-						?>
-						<?php
 						/* translators: %s: repository provider name. */
 						$remove_description = sprintf( __( 'Delete the webhook from %s and clear its local verification state.', 'ran-booster' ), $provider_label );
 						/* translators: %s: repository provider name. */
@@ -249,17 +233,9 @@ final class RepositoryDetailRenderer {
 					<?php } ?>
 				<?php } elseif ( ! $receiver_ready ) { ?>
 					<?php
-					AdminNotice::print(
-						'info',
-						'<p>' . wp_kses_post( $site_notice ) . '</p>',
-						array(
-							'id'         => 'ran-booster-repository-webhook-site-notice',
-							'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
-							'attributes' => array( 'data-ran-booster-repository-webhook-site-notice' => true ),
-						)
-					);
+					self::print_site_notice( $site_notice );
+					self::render_active_webhook_secret( $active_webhook_secret );
 					?>
-					<?php self::render_active_webhook_secret( $active_webhook_secret ); ?>
 				<?php } else { ?>
 					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( WebhookDisplayModel::state_line_html( $has_branch_consumer, $verified_at ), array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 					<?php self::render_active_webhook_secret( $active_webhook_secret ); ?>
@@ -748,6 +724,18 @@ final class RepositoryDetailRenderer {
 		<?php } ?>
 		</div>
 		<?php
+	}
+
+	private static function print_site_notice( string $site_notice ): void {
+		AdminNotice::print(
+			'info',
+			'<p>' . wp_kses_post( $site_notice ) . '</p>',
+			array(
+				'id'         => 'ran-booster-repository-webhook-site-notice',
+				'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
+				'attributes' => array( 'data-ran-booster-repository-webhook-site-notice' => true ),
+			)
+		);
 	}
 
 	private function is_package_or_management_action( mixed $key ): bool {

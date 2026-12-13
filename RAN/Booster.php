@@ -1556,7 +1556,7 @@ class Booster {
 		}
 	}
 
-	/** Load only the existing Notice profile and runtime for an eligible owned host. */
+	/** Load only the static Notice stylesheets and design tokens for an eligible owned off-page notice. */
 	private function load_global_notice_assets(): void {
 		if ( ! $this->service( \RAN\Admin\CredentialExpiryNotice::class )->should_render()
 			&& ! $this->service( \RAN\Admin\DeploymentAdminPresenter::class )->should_render()
@@ -1586,7 +1586,6 @@ class Booster {
 			$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . $path )
 		);
 		wp_enqueue_style( 'ran-booster-25-admin-primitives' );
-		$this->load_ui_assets( false );
 	}
 
 	/**

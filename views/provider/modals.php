@@ -46,6 +46,23 @@ $render_validity_indicator = static function ( string $id, string $field_key, st
 	<?php
 };
 
+$render_modal_error = static function ( string $id, bool $visible = false, string $message = '' ): void {
+	\RAN\Admin\Component\AdminNotice::print(
+		'error',
+		'<p data-ran-booster-ui-notice-primary>' . esc_html( $visible ? $message : '' ) . '</p>',
+		array(
+			'id'         => $id,
+			'global'     => true,
+			'attributes' => array(
+				'data-ran-booster-admin-mutation-error' => true,
+				'tabindex'                              => '-1',
+				'role'                                  => $visible ? 'alert' : null,
+				'hidden'                                => ! $visible,
+			),
+		)
+	);
+};
+
 $credentials_read_only      = isset( $file_mods_disabled ) && true === $file_mods_disabled;
 $shows_storage_setup_note   = isset( $storage_setup_on_save ) && true === $storage_setup_on_save;
 $delete_replacement_options = isset( $delete_replacement_credentials ) && is_array( $delete_replacement_credentials )
@@ -134,22 +151,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			</div>
 			<form id="ran-booster-access-profile-form" method="post" action="#ran-booster-credential-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
 				<?php
-				\RAN\Admin\Component\AdminNotice::print(
-					'error',
-					'<p data-ran-booster-ui-notice-primary>' . esc_html( $has_top_credential_error ? $credential_form_error : '' ) . '</p>',
-					array(
-						'id'         => 'ran-booster-access-profile-error',
-						'global'     => true,
-						'attributes' => array(
-							'data-ran-booster-admin-mutation-error' => true,
-							'tabindex' => '-1',
-							'role'     => $has_top_credential_error ? 'alert' : null,
-							'hidden'   => ! $has_top_credential_error,
-						),
-					)
-				);
-				?>
-				<?php
+				$render_modal_error( 'ran-booster-access-profile-error', $has_top_credential_error, $credential_form_error ?? '' );
 				\RAN\Admin\Component\NonceField::print(
 					\RAN\Admin\ProviderProfileAdminController::nonce_action(
 						'save-access-profile',
@@ -328,21 +330,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<span id="ran-booster-delete-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), $provider['label'] ) ); ?></span>
 			</div>
 			<p data-delete-credential-public-default hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $provider['label'] ) ); ?></p>
-			<?php
-			\RAN\Admin\Component\AdminNotice::print(
-				'error',
-				'<p data-ran-booster-ui-notice-primary></p>',
-				array(
-					'id'         => 'ran-booster-delete-access-profile-error',
-					'global'     => true,
-					'attributes' => array(
-						'data-ran-booster-admin-mutation-error' => true,
-						'tabindex' => '-1',
-						'hidden'   => true,
-					),
-				)
-			);
-			?>
+			<?php $render_modal_error( 'ran-booster-delete-access-profile-error' ); ?>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-delete-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				<button type="submit" form="ran-booster-delete-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-delete-credential-confirm><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
@@ -386,21 +374,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<span id="ran-booster-swap-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), $provider['label'] ) ); ?></span>
 			</div>
 			<p data-swap-credential-public-only hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is currently the default for %1$s public repository lookup. Choosing another saved credential transfers that default without removing this credential.', 'ran-booster' ), $provider['label'] ) ); ?></p>
-			<?php
-			\RAN\Admin\Component\AdminNotice::print(
-				'error',
-				'<p data-ran-booster-ui-notice-primary></p>',
-				array(
-					'id'         => 'ran-booster-swap-access-profile-error',
-					'global'     => true,
-					'attributes' => array(
-						'data-ran-booster-admin-mutation-error' => true,
-						'tabindex' => '-1',
-						'hidden'   => true,
-					),
-				)
-			);
-			?>
+			<?php $render_modal_error( 'ran-booster-swap-access-profile-error' ); ?>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-swap-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				<button type="submit" form="ran-booster-swap-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-swap-credential-confirm><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></button>
@@ -592,22 +566,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Admin\CredentialA
 		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
 		<form id="ran-booster-webhook-profile-form" method="post" action="#ran-booster-webhook-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
 			<?php
-			\RAN\Admin\Component\AdminNotice::print(
-				'error',
-				'<p data-ran-booster-ui-notice-primary>' . esc_html( $has_top_webhook_error ? $webhook_form_error : '' ) . '</p>',
-				array(
-					'id'         => 'ran-booster-webhook-profile-error',
-					'global'     => true,
-					'attributes' => array(
-						'data-ran-booster-admin-mutation-error' => true,
-						'tabindex' => '-1',
-						'role'     => $has_top_webhook_error ? 'alert' : null,
-						'hidden'   => ! $has_top_webhook_error,
-					),
-				)
-			);
-			?>
-			<?php
+			$render_modal_error( 'ran-booster-webhook-profile-error', $has_top_webhook_error, $webhook_form_error );
 			\RAN\Admin\Component\NonceField::print(
 				\RAN\Admin\ProviderProfileAdminController::nonce_action(
 					'save-webhook-profile',

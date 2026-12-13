@@ -32,8 +32,6 @@ ob_start();
 		require __DIR__ . '/source-choices.php';
 	}
 	$package_field_form = $is_package_edit ? 'ran-booster-package-edit-form' : '';
-	?>
-	<?php
 	\RAN\Admin\Component\AdminNotice::print_text(
 		'warning',
 		__( 'Save or revert changes before switching source.', 'ran-booster' ),

@@ -665,8 +665,8 @@ final class RepositoryWebhookManagementControls {
 				</div>
 			</header>
 			<div class="ran-booster-settings-section__body<?php echo $has_footer ? ' ran-booster-settings-section__body--footed' : ''; ?>">
-				<?php if ( null !== $cleanup_notice && '' !== $cleanup_notice ) { ?>
-					<?php
+				<?php
+				if ( null !== $cleanup_notice && '' !== $cleanup_notice ) {
 					AdminNotice::print_text(
 						'info',
 						$cleanup_notice,
@@ -675,10 +675,8 @@ final class RepositoryWebhookManagementControls {
 							'attributes' => array( 'data-ran-booster-repository-webhook-cleanup-notice' => true ),
 						)
 					);
-					?>
-				<?php } ?>
-				<?php if ( null !== $site_notice_html ) { ?>
-					<?php
+				}
+				if ( null !== $site_notice_html ) {
 					AdminNotice::print(
 						'info',
 						'<p>' . wp_kses_post( $site_notice_html ) . '</p>',
@@ -688,8 +686,8 @@ final class RepositoryWebhookManagementControls {
 							'attributes' => array( 'data-ran-booster-repository-webhook-site-notice' => true ),
 						)
 					);
+				} elseif ( null !== $state_line && '' !== $state_line ) {
 					?>
-				<?php } elseif ( null !== $state_line && '' !== $state_line ) { ?>
 					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( $state_line, array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 				<?php } ?>
 				<?php if ( array() !== $notices ) { ?>

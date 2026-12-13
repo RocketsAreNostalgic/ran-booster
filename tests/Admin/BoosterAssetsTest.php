@@ -357,7 +357,7 @@ final class BoosterAssetsTest extends TestCase {
 
 	/** @param class-string $notice */
 	#[DataProvider( 'global_notice_provider' )]
-	public function test_visible_owned_off_page_notices_load_only_the_existing_notice_profile_and_foundation( string $notice ): void {
+	public function test_visible_owned_off_page_notices_load_only_the_static_notice_stylesheets( string $notice ): void {
 		$booster = $this->booster(
 			CredentialExpiryNotice::class === $notice,
 			DeploymentAdminPresenter::class === $notice,
@@ -367,12 +367,15 @@ final class BoosterAssetsTest extends TestCase {
 		$booster->load_scripts( 'plugins.php' );
 
 		self::assertSame( array( 'ran-booster-menu', 'wp-theme', 'ran-booster-25-admin-primitives' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
-		self::assertSame( array( 'ran-booster-cards' ), array_keys( $GLOBALS['ran_booster_asset_test_registered_scripts'] ) );
-		self::assertSame( array( 'ran-booster-ui' ), array_keys( $GLOBALS['ran_booster_asset_test_enqueued_modules'] ) );
-		self::assertSame( array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['dependencies'] );
-		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['footer'] );
+		self::assertArrayHasKey( 'ran-booster-wp-ui-static', $GLOBALS['ran_booster_asset_test_registered_styles'] );
+		self::assertSame(
+			array( 'wp-theme', 'ran-booster-wp-ui-static' ),
+			$GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-25-admin-primitives']['dependencies']
+		);
+		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_registered_scripts'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_modules'] );
 		self::assertArrayNotHasKey( 'ran-booster-admin-shell', $GLOBALS['ran_booster_asset_test_registered_styles'] );
-		self::assertArrayNotHasKey( 'ran-booster-ui-overlay', $GLOBALS['ran_booster_asset_test_enqueued_modules'] );
 	}
 
 	public function test_github_supplier_notice_enqueues_notice_css_on_plugins_without_consuming_its_option(): void {

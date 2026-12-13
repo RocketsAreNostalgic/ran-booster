@@ -268,19 +268,11 @@ function fixture({
 					host.appendChild(panel);
 					panel.appendChild(slot);
 					tree = component;
-				} else if (
-					value.type === 'CardRoot' ||
-					value.type === 'NoticeRoot'
-				) {
+				} else if (value.type === 'CardRoot') {
 					const surface = new Node('surface'),
 						content = new Node('content');
 					content.content = true;
-					content.setAttribute(
-						value.type === 'CardRoot'
-							? 'data-ran-booster-card-content'
-							: 'data-ran-booster-ui-notice-slot',
-						''
-					);
+					content.setAttribute('data-ran-booster-card-content', '');
 					host.appendChild(surface);
 					surface.appendChild(content);
 				} else if (value.type === 'Button') {
@@ -304,8 +296,6 @@ function fixture({
 		ranBoosterUI: runtime
 			? {
 					Button: 'Button',
-					NoticeRoot: 'NoticeRoot',
-					NoticeDescription: 'NoticeDescription',
 				}
 			: null,
 	};

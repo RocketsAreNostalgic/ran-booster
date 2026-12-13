@@ -24,8 +24,4 @@ ob_start();
 		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( true ) . ' ran-wp-ui-notice__action-button' ); ?>"><?php esc_html_e( 'Release', 'ran-booster' ); ?></button>
 	</form>
 <?php
-\RAN\Admin\Component\AdminNotice::print(
-	'warning',
-	(string) ob_get_clean(),
-	array( 'id' => 'ran-booster-updater-lock-owner' )
-);
+\RAN\Admin\Component\AdminNotice::print( 'warning', (string) ob_get_clean(), array( 'id' => 'ran-booster-updater-lock-owner' ) );

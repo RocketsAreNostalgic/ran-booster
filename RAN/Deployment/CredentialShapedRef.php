@@ -1,4 +1,9 @@
 <?php
+/**
+ * Secret-shape screen preventing credential-like strings from entering stored deployment or Activity records.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -9,8 +14,8 @@ use InvalidArgumentException;
 /** A configured ref cannot enter the secret-free execution record. */
 final class CredentialShapedRef extends InvalidArgumentException {
 
-	/** Credentials embedded in a URL, or a credential word followed by a value. */
-	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
+	/** Credentials embedded in a URL, schemeless userinfo, or a credential word followed by a value. */
+	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|[^\s:@\/]+:[^\s@\/]+@[^\s@\/]+|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
 
 	/**
 	 * A structured vendor prefix followed by 16 letters or digits; an ambiguous one (`npm_`, `sk-`, `gh?-`) only when what

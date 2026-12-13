@@ -58,7 +58,7 @@ final readonly class WebhookProcessor {
 			$normalizer           = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
 			$policy               = $normalizer->get_webhook_policy();
 			$input                = $request();
-			$webhook              = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $policy->get_retained_headers() );
+			$webhook              = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $this->retained_headers_for( $policy ) );
 			$verified             = $this->verifier->verify_with_claim( $webhook, $policy );
 			$verification         = $verified['verification'];
 			$release_replay_claim = $verified['release_claim'];
@@ -155,6 +155,17 @@ final readonly class WebhookProcessor {
 			BoosterLogger::capture_webhook( 'processing_failure' );
 			return $this->response( 500, 'Webhook processing failed.' );
 		}
+	}
+
+	/** @return list<string> */
+	private function retained_headers_for( ProviderWebhookPolicy $policy ): array {
+		$headers          = $policy->get_retained_headers();
+		$signature_header = str_replace( '_', '-', strtolower( trim( $policy->get_signature_header() ) ) );
+		if ( '' !== $signature_header && ! in_array( $signature_header, $headers, true ) ) {
+			$headers[] = $signature_header;
+		}
+
+		return $headers;
 	}
 
 	/**

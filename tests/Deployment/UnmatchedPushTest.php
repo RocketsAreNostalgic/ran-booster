@@ -44,11 +44,11 @@ final class UnmatchedPushTest extends TestCase {
 							foreach ( array( 'R_example', 'R_other' ) as $repository_id ) {
 								foreach ( array( 'example/example.php', PackageMutationGuard::BOOSTER_PLUGIN_FILE ) as $file ) {
 									$package = $this->package( $file, $source, $policy, new ManagedRepository( $provider, $repository, $repository_id, $branch ) );
-									// The single expression matching_packages() used before reasons were named.
+									// Candidates match on provider + immutable repository ID (including renamed locators) or on matching locator (to reject recreated-repo ID mismatches).
 									$matched = PackageSource::BRANCH === $source && $policy->allows_webhook_mutation() && ! PackageMutationGuard::is_booster_plugin_file( $file )
-										&& 'gh' === $provider && 'owner/example' === $repository && 'main' === $branch && 'R_example' === $repository_id;
+										&& 'gh' === $provider && 'main' === $branch && 'R_example' === $repository_id;
 									$reason  = match ( true ) {
-										PackageMutationGuard::BOOSTER_PLUGIN_FILE === $file || 'gh' !== $provider || 'owner/example' !== $repository => 'no_candidate',
+										PackageMutationGuard::BOOSTER_PLUGIN_FILE === $file || 'gh' !== $provider || ( 'R_example' !== $repository_id && 'owner/example' !== $repository ) => 'no_candidate',
 										PackageSource::BRANCH !== $source => 'release_source',
 										! $policy->allows_webhook_mutation() => 'policy_not_automatic',
 										'main' !== $branch => 'branch_mismatch',
@@ -77,6 +77,26 @@ final class UnmatchedPushTest extends TestCase {
 		);
 		self::assertSame( array( 0, 'branch_mismatch' ), $this->match( $candidates, $event ) );
 		self::assertSame( array( 0, 'no_candidate' ), $this->match( array(), $event ) );
+	}
+
+	public function test_renamed_repository_matches_by_immutable_provider_repository_id_while_mismatched_id_is_rejected(): void {
+		$event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-repo', 'R_immutable_42', 'main', str_repeat( 'a', 40 ), 'delivery-rename' );
+
+		// Same provider + unchanged immutable repository ID still matches after a remote rename.
+		$renamed = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ) );
+		self::assertSame( 1, $this->match( array( $renamed ), $event )[0] );
+
+		// Renamed repository on another branch reports branch_mismatch instead of silent no_candidate.
+		$renamed_other_branch = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'develop' ) );
+		self::assertSame( array( 0, 'branch_mismatch' ), $this->match( array( $renamed_other_branch ), $event ) );
+
+		// Same immutable ID on a different provider never matches across provider boundaries.
+		$other_provider = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'bb', 'owner/original-repo', 'R_immutable_42', 'main' ) );
+		self::assertSame( array( 0, 'no_candidate' ), $this->match( array( $other_provider ), $event ) );
+
+		// Repo-recreation hijack protection: matching repository name with a different immutable ID must be rejected.
+		$recreated = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/renamed-repo', 'R_original_99', 'main' ) );
+		self::assertSame( array( 0, 'repository_id_mismatch' ), $this->match( array( $recreated ), $event ) );
 	}
 
 	public function test_a_push_that_would_deploy_on_a_paused_site_is_recorded_as_paused(): void {

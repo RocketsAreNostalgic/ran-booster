@@ -25,8 +25,8 @@ use Throwable;
 /**
  * Verifies inbound provider webhooks under Core-owned verification schemes.
  *
- * Supports hub-hmac-sha256 (default) and standard-webhooks (v1) with constant-time
- * signature checks, timestamp window validation, and post-authentication replay protection.
+ * Supports hub-hmac-sha256 (default), raw-hmac-sha256, shared-token, and standard-webhooks (v1)
+ * with constant-time signature checks, timestamp window validation, and post-authentication replay protection.
  */
 final readonly class SignedWebhookVerifier {
 
@@ -76,7 +76,9 @@ final readonly class SignedWebhookVerifier {
 	public function verify_with_claim( WebhookRequest $request, ProviderWebhookPolicy $policy ): array {
 		$release_claim = null;
 		$matches       = match ( $this->resolve_scheme( $policy ) ) {
-			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256   => $this->verify_hub_hmac_sha256( $request, $policy ),
+			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256   => $this->verify_hmac_sha256( $request, $policy, 'sha256=' ),
+			WebhookVerificationSchemePolicy::RAW_HMAC_SHA256   => $this->verify_hmac_sha256( $request, $policy, '' ),
+			WebhookVerificationSchemePolicy::SHARED_TOKEN      => $this->verify_shared_token( $request, $policy ),
 			WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS => $this->verify_standard_webhooks( $request, $release_claim ),
 			default                                            => throw $this->authentication_failed( 'verification_scheme_unsupported' ),
 		};
@@ -108,15 +110,42 @@ final readonly class SignedWebhookVerifier {
 	/**
 	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
 	 */
-	private function verify_hub_hmac_sha256( WebhookRequest $request, ProviderWebhookPolicy $policy ): array {
-		$signature = $this->hub_signature( $request, $policy );
+	private function verify_hmac_sha256( WebhookRequest $request, ProviderWebhookPolicy $policy, string $prefix ): array {
+		$signature = $this->hmac_signature( $request, $policy, $prefix );
 		$materials = $this->load_materials( $request->get_provider() );
 
 		$matches = array();
 		foreach ( $materials as $id => $material ) {
 			$profile  = $this->profile( $id, $material );
-			$expected = 'sha256=' . hash_hmac( 'sha256', $request->get_body(), $profile['secret'] );
+			$expected = $prefix . hash_hmac( 'sha256', $request->get_body(), $profile['secret'] );
 			if ( hash_equals( $expected, $signature ) ) {
+				unset( $profile['secret'] );
+				$matches[] = $profile;
+			}
+		}
+
+		if ( array() === $matches ) {
+			throw $this->authentication_failed( 'signature_mismatch' );
+		}
+
+		return $matches;
+	}
+
+	/**
+	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
+	 */
+	private function verify_shared_token( WebhookRequest $request, ProviderWebhookPolicy $policy ): array {
+		$token     = $this->shared_token( $request, $policy );
+		$materials = $this->load_materials( $request->get_provider() );
+
+		// Keyed fixed-length digests prevent hash_equals() from leaking stored secret lengths.
+		$compare_key  = random_bytes( 32 );
+		$token_digest = hash_hmac( 'sha256', $token, $compare_key, true );
+		$matches      = array();
+		foreach ( $materials as $id => $material ) {
+			$profile         = $this->profile( $id, $material );
+			$expected_digest = hash_hmac( 'sha256', $profile['secret'], $compare_key, true );
+			if ( hash_equals( $expected_digest, $token_digest ) && hash_equals( $profile['secret'], $token ) ) {
 				unset( $profile['secret'] );
 				$matches[] = $profile;
 			}
@@ -213,9 +242,22 @@ final readonly class SignedWebhookVerifier {
 		return $materials;
 	}
 
-	private function hub_signature( WebhookRequest $request, ProviderWebhookPolicy $policy ): string {
+	private function hmac_signature( WebhookRequest $request, ProviderWebhookPolicy $policy, string $prefix ): string {
 		$value = $this->single_raw_header( $request, $policy->get_signature_header() );
-		if ( 1 !== preg_match( '/\Asha256=[a-f0-9]{64}\z/D', $value ) ) {
+		if ( 1 !== preg_match( '/\A' . preg_quote( $prefix, '/' ) . '[a-f0-9]{64}\z/D', $value ) ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+
+		return $value;
+	}
+
+	private function shared_token( WebhookRequest $request, ProviderWebhookPolicy $policy ): string {
+		$value = $this->single_raw_header( $request, $policy->get_signature_header() );
+		if ( '' === trim( $value )
+			|| strlen( $value ) < self::MIN_SECRET_BYTES
+			|| strlen( $value ) > self::MAX_SECRET_BYTES
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $value )
+		) {
 			throw $this->authentication_failed( 'signature_malformed' );
 		}
 
@@ -414,7 +456,7 @@ final readonly class SignedWebhookVerifier {
 	/**
 	 * @return array{id: string, scope: string, target: string, authority_id: string, secret: string}
 	 */
-	private function profile( mixed $id, mixed $material ): array {
+	private function profile( mixed $id, #[\SensitiveParameter] mixed $material ): array {
 		if ( ! is_string( $id ) || '' === $id || ! is_array( $material )
 			|| ! is_string( $material['scope'] ?? null )
 			|| ! is_string( $material['target'] ?? null )

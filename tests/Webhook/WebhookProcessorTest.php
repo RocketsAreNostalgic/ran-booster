@@ -1954,7 +1954,7 @@ final class WebhookProcessorTest extends TestCase {
 						array(
 							new WebhookProcessorProvider(
 								static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
-								$this->scheme_policy( 'gh', 'shared-token' )
+								$this->scheme_policy( 'gh', 'hmac-sha512' )
 							),
 						)
 					),
@@ -2407,11 +2407,213 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
+	public function test_processor_auto_retains_signature_header_when_omitted_from_retained_headers(): void {
+		$secret = 'auto-retain-signature-header-secret-01';
+		$body   = '{"ref":"refs/heads/main"}';
+
+		foreach ( array(
+			'hub-hmac omitted lowercase'       => array(
+				WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+				'x-hub-signature-256',
+				array( 'x-github-event', 'x-github-delivery' ),
+				array(
+					'X-GitHub-Event'      => 'push',
+					'X-GitHub-Delivery'   => 'delivery-hub-omitted',
+					'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'hub-hmac mixed case already kept' => array(
+				WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+				'X-Hub-Signature-256',
+				array( 'x-github-event', 'x-hub-signature-256' ),
+				array(
+					'X-GitHub-Event'      => 'push',
+					'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'raw-hmac omitted mixed case'      => array(
+				WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
+				'X-Forgejo-Signature',
+				array( 'x-forgejo-event' ),
+				array(
+					'X-Forgejo-Event'     => 'push',
+					'X-Forgejo-Signature' => hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'shared-token omitted mixed case'  => array(
+				WebhookVerificationSchemePolicy::SHARED_TOKEN,
+				'X-Gitlab-Token',
+				array( 'x-gitlab-event' ),
+				array(
+					'X-Gitlab-Event' => 'Push Hook',
+					'X-Gitlab-Token' => $secret,
+				),
+			),
+		) as $case => list( $scheme, $signature_header, $retained_headers, $request_headers ) ) {
+			$policy          = $this->custom_scheme_policy( 'gh', $scheme, $signature_header, $retained_headers );
+			$normalizer_runs = 0;
+			$spy             = new WebhookProcessorCoordinatorSpy();
+			$processor       = new WebhookProcessor(
+				new ProviderRegistry(
+					array(
+						new WebhookProcessorProvider(
+							static function ( WebhookRequest $request ) use ( &$normalizer_runs, $case ): WebhookEnvelope {
+								unset( $request );
+								++$normalizer_runs;
+
+								return WebhookEnvelope::events(
+									new PushEvent(
+										ProviderCode::parse( 'gh' ),
+										'owner/repository',
+										'1001',
+										'main',
+										str_repeat( 'a', 40 ),
+										'delivery-' . md5( $case )
+									)
+								);
+							},
+							$policy
+						),
+					)
+				),
+				new WebhookProcessorCoordinator( null, $spy ),
+				new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+			);
+
+			$response = $processor->handle( 'gh', $this->request( $body, $request_headers ) );
+
+			self::assertSame( 202, $response->get_status(), $case );
+			self::assertSame( 1, $normalizer_runs, $case );
+			self::assertSame( 1, $spy->calls, $case );
+		}
+	}
+
+	public function test_processor_rejects_sensitive_signature_header_even_when_auto_retained(): void {
+		$secret    = 'sensitive-signature-header-secret-0001';
+		$policy    = $this->custom_scheme_policy( 'gh', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'Authorization', array( 'x-gitlab-event' ) );
+		$spy       = new WebhookProcessorCoordinatorSpy();
+		$processor = new WebhookProcessor(
+			new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider(
+						static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
+						$policy
+					),
+				)
+			),
+			new WebhookProcessorCoordinator( null, $spy ),
+			new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+		);
+
+		$response = $processor->handle(
+			'gh',
+			$this->request(
+				'{}',
+				array(
+					'X-Gitlab-Event' => 'Push Hook',
+					'Authorization'  => $secret,
+				)
+			)
+		);
+
+		self::assertSame( 400, $response->get_status() );
+		self::assertSame( 0, $spy->calls );
+	}
+
+	public function test_processor_enforces_scope_and_fail_closed_checks_for_raw_hmac_and_shared_token(): void {
+		$secret = 'processor-new-schemes-webhook-secret-1';
+		$body   = '{"object_kind":"push"}';
+
+		foreach ( array(
+			'raw-hmac'     => array(
+				WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
+				'x-forgejo-signature',
+				hash_hmac( 'sha256', $body, $secret ),
+				str_repeat( '0', 64 ),
+				'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+			),
+			'shared-token' => array(
+				WebhookVerificationSchemePolicy::SHARED_TOKEN,
+				'x-gitlab-token',
+				$secret,
+				str_repeat( 'z', strlen( $secret ) ),
+				'too-short-token',
+			),
+		) as $case => list( $scheme, $header, $valid_value, $wrong_value, $malformed_value ) ) {
+			$policy          = $this->custom_scheme_policy( 'gh', $scheme, $header, array( 'x-event' ) );
+			$normalizer_runs = 0;
+			$spy             = new WebhookProcessorCoordinatorSpy();
+			$processor       = new WebhookProcessor(
+				new ProviderRegistry(
+					array(
+						new WebhookProcessorProvider(
+							static function () use ( &$normalizer_runs ): WebhookEnvelope {
+								++$normalizer_runs;
+
+								return WebhookEnvelope::events(
+									new PushEvent(
+										ProviderCode::parse( 'gh' ),
+										'owner/other-repo',
+										'9999',
+										'main',
+										str_repeat( 'b', 40 ),
+										'delivery-scope-check'
+									)
+								);
+							},
+							$policy
+						),
+					)
+				),
+				new WebhookProcessorCoordinator( null, $spy ),
+				new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+			);
+
+			// Wrong or malformed credentials fail closed with 401 before normalization.
+			foreach ( array( $wrong_value, $malformed_value ) as $bad_value ) {
+				$rejected = $processor->handle( 'gh', $this->request( $body, array( $header => $bad_value ) ) );
+				self::assertSame( 401, $rejected->get_status(), $case );
+				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $rejected->get_data(), $case );
+			}
+			self::assertSame( 0, $normalizer_runs, $case );
+
+			// Empty header fails closed before verification.
+			$empty = $processor->handle( 'gh', $this->request( $body, array( $header => '' ) ) );
+			self::assertSame( 400, $empty->get_status(), $case );
+			self::assertSame( 0, $normalizer_runs, $case );
+
+			// Valid credential for another repository fails closed with 401 scope_mismatch.
+			$out_of_scope = $processor->handle( 'gh', $this->request( $body, array( $header => $valid_value ) ) );
+			self::assertSame( 401, $out_of_scope->get_status(), $case );
+			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $out_of_scope->get_data(), $case );
+			self::assertSame( 1, $normalizer_runs, $case );
+			self::assertSame( 0, $spy->calls, $case );
+		}
+	}
+
 	private function scheme_policy( string $provider, string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
-		return new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+		return $this->custom_scheme_policy(
+			$provider,
+			$scheme,
+			'webhook-signature',
+			array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' )
+		);
+	}
+
+	/** @param list<string> $retained_headers */
+	private function custom_scheme_policy(
+		string $provider,
+		string $scheme,
+		string $signature_header,
+		array $retained_headers
+	): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return new class( $provider, $scheme, $signature_header, $retained_headers ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			/** @param list<string> $retained_headers */
 			public function __construct(
 				private string $provider,
-				private string $scheme
+				private string $scheme,
+				private string $signature_header,
+				private array $retained_headers
 			) {
 			}
 
@@ -2420,11 +2622,11 @@ final class WebhookProcessorTest extends TestCase {
 			}
 
 			public function get_retained_headers(): array {
-				return array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+				return $this->retained_headers;
 			}
 
 			public function get_signature_header(): string {
-				return 'webhook-signature';
+				return $this->signature_header;
 			}
 
 			public function get_verification_scheme(): string {

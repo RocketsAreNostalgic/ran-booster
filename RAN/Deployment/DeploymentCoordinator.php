@@ -316,7 +316,7 @@ class DeploymentCoordinator {
 			$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
 		}
 		if ( array() === $attempts ) {
-			return $this->admission( 'duplicate', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
+			return $this->admission( $this->attempts->last_webhook_admission_replayed() ? 'duplicate' : 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
 		$status = count( array_filter( $attempts, static fn ( DeploymentAttempt $attempt ): bool => DeploymentState::QUEUED === $attempt->get_state() ) ) > 0 ? 'accepted' : 'duplicate';
 		return $this->admission( $status, $attempts[0]->get_correlation_id(), count( $attempts ), $this->request_worker() );

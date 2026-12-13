@@ -2297,6 +2297,135 @@ final class PackageStatusProjectionTest extends TestCase {
 			PackageStatusProjection::site_time_html( '2026-02-30T12:00:00+02:00', 'ran-time' )
 		);
 	}
+
+	public function test_list_row_and_reinstall_eligibility_reflect_unresolved_needs_attention_over_drained_stale_event_rows(): void {
+		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+
+		$database                                     = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$token                                        = 'gh:R_alpha:11111111-1111-4111-8111-111111111111';
+		$database->management['alpha/alpha.php']      = $token;
+		$database->management_rows['alpha/alpha.php'] = array(
+			'provider'               => 'gh',
+			'provider_repository_id' => 'R_alpha',
+			'repository'             => 'org/alpha',
+			'branch'                 => 'main',
+			'private'                => 1,
+			'credential_id'          => 'cred-ok',
+			'subdirectory'           => null,
+			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+		);
+		$byte     = 1;
+		$attempts = new \RAN\Deployment\DeploymentAttemptRepository(
+			$database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+			static function ( int $length ) use ( &$byte ): string {
+				return str_repeat( chr( $byte++ ), $length );
+			},
+			$this->createStub( \RAN\Storage\Database::class ),
+			configured_max_attempt_rows: 200
+		);
+		$request  = new \RAN\Deployment\DeploymentRequest(
+			'org/alpha',
+			'cred-ok',
+			true,
+			'main',
+			'alpha',
+			null,
+			DeploymentPolicy::AUTOMATIC,
+			1,
+			null,
+			'alpha/alpha.php',
+			$token
+		);
+		$target   = array(
+			'operation'               => 'update',
+			'package_type'            => 'plugin',
+			'provider_repository_id'  => 'R_alpha',
+			'requested_ref'           => str_repeat( 'a', 40 ),
+			'package_source'          => 'branch',
+			'package_source_revision' => 1,
+			'request'                 => $request,
+		);
+		$first    = $attempts->admit_webhook_batch( 'gh', 'delivery-1', hash( 'sha256', 'delivery-1' ), array( $target ) )[0];
+		$second   = $attempts->admit_webhook_batch( 'gh', 'delivery-2', hash( 'sha256', 'delivery-2' ), array( $target ) )[0];
+		self::assertSame( $first->get_id(), $attempts->claim_next()?->get_id() );
+		$attention = $attempts->finish( $first->get_id(), \RAN\Deployment\DeploymentOutcome::from_code( \RAN\Deployment\DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertGreaterThan( $attention->get_id(), $second->get_id() );
+
+		$package = new ProjectionFixturePlugin( 'alpha/alpha.php', 'Alpha', '1.0.0', false );
+		$package->set_source( PackageSource::BRANCH, 1 );
+		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$package->set_repository( new ManagedRepository( 'gh', 'org/alpha', 'R_alpha', 'main', true, 'cred-ok' ) );
+		$package->set_adoption_token( $token );
+		$provider = $this->provider_row(
+			available: true,
+			deploy: true,
+			webhooks: true,
+			profiles: array(
+				array(
+					'id'         => 'cred-ok',
+					'label'      => 'Valid credential',
+					'kind'       => 'token',
+					'kind_label' => 'Token',
+					'detail'     => '',
+					'source'     => 'sidecar',
+					'configured' => true,
+				),
+			)
+		);
+
+		$summary     = $attempts->package_activity_summaries(
+			'plugin',
+			array(
+				'alpha/alpha.php' => array(
+					'slug'           => 'alpha',
+					'adoption_token' => $token,
+				),
+				'beta/beta.php'   => array(
+					'slug'           => 'beta',
+					'adoption_token' => 'gh:R_beta:11111111-1111-4111-8111-111111111111',
+				),
+			)
+		)['alpha/alpha.php'];
+		$reinstall   = PackageStatusProjection::reinstall_eligibility( $package, $provider, $summary['latest'] );
+		$row         = PackageStatusProjection::list_row(
+			$package,
+			PackagePagePresenter::plugin(),
+			$provider,
+			array(),
+			$summary,
+			array(),
+			array(),
+			false,
+			false,
+			false,
+			null,
+			null,
+			array(),
+			true
+		);
+		$expected_qs = 'attempt=' . $attention->get_id() . '&reference=' . $attention->get_correlation_id();
+
+		self::assertTrue( $reinstall['needs_attention'] );
+		self::assertSame( 'Review the prior deployment in Activity before reinstalling.', $reinstall['disabled_reason'] );
+		self::assertSame( 'Needs attention', $row['prominent_status']['label'] ?? null );
+		self::assertTrue( $row['reinstall_needs_attention'] );
+		self::assertTrue( $row['reinstall_disabled'] );
+		self::assertStringContainsString( 'awaiting operator review', (string) $row['status_line'] );
+		self::assertStringContainsString( str_replace( '&', '&amp;', $expected_qs ), (string) $row['status_line'] );
+		self::assertStringContainsString( $expected_qs, (string) $row['latest_activity_detail_url'] );
+		self::assertSame( 'Needs attention', $row['latest_activity_label'] );
+
+		// After Allow retry resolves the blocking attempt, Reinstall becomes eligible again.
+		$attempts->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		$resolved_summary = $attempts->package_activity_summary( 'plugin', 'alpha', $token );
+		$after_reinstall  = PackageStatusProjection::reinstall_eligibility( $package, $provider, $resolved_summary['latest'] );
+		self::assertFalse( $after_reinstall['needs_attention'] );
+		self::assertSame( '', $after_reinstall['disabled_reason'] );
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.

@@ -603,22 +603,35 @@ namespace RAN\Tests\Deployment {
 				usort( $rows, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
 				$selected = array();
 				if ( isset( $rows[0] ) ) {
-					$selected[] = $rows[0];
+					$selected[ $rows[0]['id'] ] = $rows[0];
 				}
 				foreach ( $rows as $row ) {
-					if ( 'succeeded' === $row['state'] && ( ! isset( $selected[0] ) || $selected[0]['id'] !== $row['id'] ) ) {
-						$selected[] = $row;
+					if ( 'succeeded' === $row['state'] ) {
+						$selected[ $row['id'] ] = $row;
 						break;
 					}
 				}
+				if ( str_contains( $query, 'MAX(attention.id)' )
+					&& str_contains( $query, '(attention.resolved_at IS NULL OR attention.resolved_by IS NULL)' ) ) {
+					foreach ( $rows as $row ) {
+						if ( 'needs_attention' === $row['state']
+							&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) ) {
+							$selected[ $row['id'] ] = $row;
+							break;
+						}
+					}
+				}
+				krsort( $selected, SORT_NUMERIC );
 
-				return array_map( static fn ( array $row ): object => (object) $row, $selected );
+				return array_map( static fn ( array $row ): object => (object) $row, array_values( $selected ) );
 			}
 			if ( str_contains( $query, 'PARTITION BY target_idx' )
 				&& preg_match( "/WHERE package_type = '([^']+)'/", $query, $type_match ) === 1 ) {
 				preg_match_all( "/WHEN package_slug = '([^']+)' AND LOCATE\\(CAST\\('((?:\\\\.|[^'])*)' AS BINARY\\), CAST\\(request_json AS BINARY\\)\\) > 0 THEN (\\d+)/", $query, $case_matches, PREG_SET_ORDER );
-				$type     = stripslashes( $type_match[1] );
-				$selected = array();
+				$type              = stripslashes( $type_match[1] );
+				$include_attention = str_contains( $query, 'attention_rn = 1' )
+					&& str_contains( $query, '(resolved_at IS NULL OR resolved_by IS NULL)' );
+				$selected          = array();
 				foreach ( $case_matches as $case ) {
 					$slug     = stripslashes( $case[1] );
 					$fragment = stripslashes( $case[2] );
@@ -638,6 +651,15 @@ namespace RAN\Tests\Deployment {
 						if ( 'succeeded' === $row['state'] ) {
 							$selected[ $row['id'] ] = $row;
 							break;
+						}
+					}
+					if ( $include_attention ) {
+						foreach ( $matching as $row ) {
+							if ( 'needs_attention' === $row['state']
+								&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) ) {
+								$selected[ $row['id'] ] = $row;
+								break;
+							}
 						}
 					}
 				}

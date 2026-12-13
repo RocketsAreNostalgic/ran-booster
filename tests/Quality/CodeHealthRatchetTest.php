@@ -102,7 +102,7 @@ final class CodeHealthRatchetTest extends TestCase {
 	 * excluded by AST scoping; prune entries as #1047 retires source scanners.
 	 */
 	private const ADMIN_UI_SOURCE_SCANNER_ALLOWLIST = array(
-		'tests/Admin/AdminAssetContractTest.php',
+		'tests/Admin/AdminAssetContractTestCase.php',
 		'tests/Admin/DocumentationViewTest.php',
 		'tests/Admin/ExternalLinkMarkerTest.php',
 		'tests/Admin/Feedback/FeedbackFlashTest.php',

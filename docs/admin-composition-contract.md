@@ -491,8 +491,8 @@ than granting a native Popover API exception. Retiring React `Notice` from
 `-3,327` gzip), while Rollup naturally moved ~10.2 KB of shared `@wordpress/ui`
 modules that only `overlay` now imports from `foundation` into `overlay` (net
 `-16,153` raw / `-1,540` gzip bytes across `foundation + adapter + overlay` on
-overlay screens, with `382,000` / `97,000` per-chunk overlay ceiling pending
-owner sign-off).
+overlay screens, with the `382,000` / `97,000` per-chunk overlay ceiling
+owner-approved).
 
 | UI bundle | Raw bytes | Gzip bytes | Modules |
 | --- | --- | --- | --- |

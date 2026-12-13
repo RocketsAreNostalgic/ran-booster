@@ -455,11 +455,10 @@ class ProviderProfileAdminController {
 			)
 		);
 		if ( in_array( $action, array( 'save-access-profile', 'save-webhook-profile' ), true ) && null === $this->secrets->path() ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			$message = __( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException(
-				/* translators: Keep under 255 bytes (signed interaction notice cap). */
-				__( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' )
-			);
+			throw new CredentialRequestException( $message );
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 		throw new CredentialRequestException( __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ) );

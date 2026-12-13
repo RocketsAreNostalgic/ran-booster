@@ -959,8 +959,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-webhook-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error"', $html );
 		self::assertStringContainsString( 'id="ran-booster-delete-webhook-profile-error"', $html );
-		self::assertStringContainsString( 'value="workspace" data-webhook-profile-id="workspace-hook" disabled>workspace — already configured</option>', $html );
-		self::assertStringContainsString( 'value="workspace/one" data-webhook-profile-id="repository-hook" disabled>workspace/one — already configured</option>', $html );
+		self::assertStringContainsString( 'value="workspace" data-webhook-profile-id="workspace-hook" disabled="disabled">workspace — already configured</option>', $html );
+		self::assertStringContainsString( 'value="workspace/one" data-webhook-profile-id="repository-hook" disabled="disabled">workspace/one — already configured</option>', $html );
 		self::assertStringContainsString( '<option value="other-workspace">other-workspace</option>', $html );
 		self::assertStringContainsString( '<option value="workspace/two">workspace/two</option>', $html );
 		self::assertStringContainsString( 'Remote Git provider webhooks will not be removed.', $html );

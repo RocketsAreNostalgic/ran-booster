@@ -1041,7 +1041,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			$actions_pattern = $links
 				? '\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]*panel=push-to-deploy#ran-booster-webhook-secrets-heading">Push-to-Deploy setting<\/a>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]*tab=documentation#ran-booster-push-to-deploy">Docs<\/a>\s*<\/div>'
 				: '';
-			self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-local-development-warning' . ( $hidden ? ' hidden' : '' ) . '>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>\s*Manual and Automatic can overwrite local changes when an update or reinstall runs\.\s*<\/p>\s*<\/div>' . $actions_pattern . '\s*<svg class="ran-wp-ui-notice__icon"[^>]*>.*?<\/svg>\s*<\/div>/s', $html );
+			self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-local-development-warning' . ( $hidden ? ' hidden' : '' ) . ' data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>\s*Manual and Automatic can overwrite local changes when an update or reinstall runs\.\s*<\/p>\s*<\/div>' . $actions_pattern . '\s*<svg class="ran-wp-ui-notice__icon"[^>]*>.*?<\/svg>\s*<\/div>/s', $html );
 			if ( ! $links ) {
 				self::assertStringNotContainsString( 'ran-wp-ui-notice__actions', $html );
 				self::assertStringNotContainsString( 'Push-to-Deploy setting</a>', $html );
@@ -1215,7 +1215,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 	public function test_operation_layout_hides_the_notice_when_disabled_and_keeps_the_description_first(): void {
 		$html = $this->render_operation_policy( true, 'release_asset', DeploymentPolicy::DISABLED->value );
 
-		self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline[^>]* data-ran-booster-local-development-warning hidden>/', $html );
+		self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline[^>]* data-ran-booster-local-development-warning hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">/', $html );
 		$this->positions_in_order(
 			$html,
 			array(

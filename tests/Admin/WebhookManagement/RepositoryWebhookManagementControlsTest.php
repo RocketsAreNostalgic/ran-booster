@@ -427,7 +427,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-key="webhook_management_removed"', $removed_html );
 		self::assertStringContainsString( 'data-feedback-summary="Webhook removed from GitHub."', $removed_html );
 		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $removed_html );
-		self::assertMatchesRegularExpression( '~<div class="notice notice-success inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-success"[^>]*data-ran-booster-webhook-result="remove">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Webhook removed</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook removed from GitHub\.</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"~', $removed_html );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-success inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-success"[^>]*data-ran-booster-webhook-result="remove"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Webhook removed</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook removed from GitHub\.</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"~', $removed_html );
 		self::assertStringNotContainsString( '<p><strong>Webhook removed</strong></p>', $removed_html );
 
 		// Listening Validate notice: no premature data-feedback-key, carries concise summary for timeout pointer.

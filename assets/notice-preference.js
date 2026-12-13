@@ -50,11 +50,6 @@
 				heading.focus();
 			}
 		}
-		notice.dispatchEvent(
-			new window.CustomEvent('ran-booster:ui-notice-update', {
-				bubbles: true,
-			})
-		);
 		notice.remove();
 	}
 	function initNotices() {

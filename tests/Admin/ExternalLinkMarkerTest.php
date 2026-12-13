@@ -52,6 +52,14 @@ final class ExternalLinkMarkerTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, '(opens in a new tab)' ) );
 	}
 
+	public function test_normaliser_decodes_attribute_entities_and_multi_class_hint_spans_via_tag_processor(): void {
+		$entity_target = ExternalLinkMarker::normalize_html( '<a href="https://e.test" target="&#95;blank">Docs</a>' );
+		self::assertSame( '<a href="https://e.test" target="&#95;blank">Docs ' . ExternalLinkMarker::markup() . '</a>', $entity_target );
+
+		$multi_class_hint = ExternalLinkMarker::normalize_html( '<a href="https://e.test" target="_blank">Docs<span class="extra screen-reader-text"> (opens in a new tab)</span></a>' );
+		self::assertSame( '<a href="https://e.test" target="_blank">Docs <span aria-hidden="true">↗</span><span class="extra screen-reader-text"> (opens in a new tab)</span></a>', $multi_class_hint );
+	}
+
 	public function test_normaliser_keeps_malformed_and_nested_input_intact(): void {
 		self::assertSame( '<p>No anchors &amp; <b>bold</p>', ExternalLinkMarker::normalize_html( '<p>No anchors &amp; <b>bold</p>' ) );
 		self::assertSame( '<a href="x" target="_blank">Unclosed', ExternalLinkMarker::normalize_html( '<a href="x" target="_blank">Unclosed' ) );

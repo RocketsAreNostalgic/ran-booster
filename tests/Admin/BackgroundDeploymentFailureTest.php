@@ -357,9 +357,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 
 		self::assertStringContainsString( 'plugin-update-tr', $html );
 		self::assertStringContainsString( 'notice-error', $html );
-		self::assertStringContainsString( 'class="update-message notice inline notice-error notice-alt" data-ran-booster-ui-notice', $html );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"', $html );
-		self::assertStringContainsString( '<div data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( 'class="notice notice-error update-message inline notice-alt"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $html );
 		self::assertStringContainsString( 'RAN Booster update failed', $html );
 		self::assertStringContainsString( 'Git provider rejected', $html );
 		self::assertStringContainsString( 'Replace credential', $html );

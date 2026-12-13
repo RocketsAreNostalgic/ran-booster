@@ -205,7 +205,7 @@ final class AdminIndexViewTest extends TestCase {
 
 		self::assertSame( 1, substr_count( $overview, 'data-ran-booster-development-safety' ) );
 		self::assertSame( 1, substr_count( $overview, '<template id="ran-booster-notice-icons">' ) );
-		self::assertStringContainsString( 'class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety', $overview );
+		self::assertStringContainsString( 'class="notice notice-info is-dismissible inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety', $overview );
 		self::assertMatchesRegularExpression( '~data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>~', $overview );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $overview );
 		self::assertStringNotContainsString( 'Local development detected', $overview );

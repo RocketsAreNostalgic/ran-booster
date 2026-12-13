@@ -51,9 +51,9 @@ $package_settings_label = 'theme' === $package_type
 	</p>
 	<h3><?php esc_html_e( 'Deployment activity details', 'ran-booster' ); ?></h3>
 	<?php if ( $unavailable ) { ?>
-		<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Deployment activity is temporarily unavailable.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'Deployment activity is temporarily unavailable.', 'ran-booster' ) ); ?>
 	<?php } elseif ( ! $attempt instanceof DeploymentAttempt && null === $detail_record ) { ?>
-		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'That deployment record was not found.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+		<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'That deployment record was not found.', 'ran-booster' ) ); ?>
 		<?php
 	} else {
 		$origin_labels = array(
@@ -70,19 +70,24 @@ $package_settings_label = 'theme' === $package_type
 		<?php } ?>
 		<?php if ( 'restoration_uncertain' === ( $item['outcome_code'] ?? null ) ) { ?>
 			<section aria-labelledby="ran-booster-historical-uncertainty-heading">
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-					<h4 id="ran-booster-historical-uncertainty-heading" class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Before you retry', 'ran-booster' ); ?></h4>
-					<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<?php if ( $later_verified_attempt instanceof DeploymentAttempt ) { ?>
-						<?php $later_verified_data = $later_verified_attempt->safe_data(); ?>
-						<p><?php printf( /* translators: 1: later verified deployment date, 2: later deployment ID. */ esc_html__( 'Booster verified a later deployment on %1$s (activity #%2$d), so the package has since reached a known state.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $later_verified_data['finished_at'] ?? $later_verified_data['created_at'] ?? '' ) ), (int) $later_verified_attempt->get_id() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></p>
-					<?php } else { ?>
-						<p><?php esc_html_e( 'Check that the package is present, has the expected version and activation state, and that the site is not in maintenance mode.', 'ran-booster' ); ?></p>
-					<?php } ?>
-					<p><?php esc_html_e( 'Checking the box only clears the retry block. It does not change the package or prove what happened before.', 'ran-booster' ); ?></p>
-					</div>
-					<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-				</div>
+				<?php
+				if ( $later_verified_attempt instanceof DeploymentAttempt ) {
+					$later_verified_data = $later_verified_attempt->safe_data();
+					/* translators: 1: later verified deployment date, 2: later deployment ID. */
+					$uncertainty_lead = sprintf( esc_html__( 'Booster verified a later deployment on %1$s (activity #%2$d), so the package has since reached a known state.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $later_verified_data['finished_at'] ?? $later_verified_data['created_at'] ?? '' ) ), (int) $later_verified_attempt->get_id() );
+				} else {
+					$uncertainty_lead = esc_html__( 'Check that the package is present, has the expected version and activation state, and that the site is not in maintenance mode.', 'ran-booster' );
+				}
+				\RAN\Admin\Component\AdminNotice::print(
+					'warning',
+					'<p>' . $uncertainty_lead . '</p><p>' . esc_html__( 'Checking the box only clears the retry block. It does not change the package or prove what happened before.', 'ran-booster' ) . '</p>',
+					array(
+						'title'     => __( 'Before you retry', 'ran-booster' ),
+						'title_tag' => 'h4',
+						'title_id'  => 'ran-booster-historical-uncertainty-heading',
+					)
+				);
+				?>
 			</section>
 		<?php } ?>
 		<dl class="ran-booster-activity__details">

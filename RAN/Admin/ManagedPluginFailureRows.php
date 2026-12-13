@@ -99,22 +99,26 @@ final readonly class ManagedPluginFailureRows {
 
 	/** @param list<array{name: string, failure: array<string, int|string|null>}> $affected */
 	private function render_theme_failures( array $affected ): void {
-		?>
-		<div class="notice notice-error" data-ran-booster-background-theme-failure-notice>
-			<?php foreach ( $affected as $item ) { ?>
-				<?php $failure = $item['failure']; ?>
-				<p>
-					<strong><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></strong> —
-					<?php echo esc_html( $item['name'] ); ?>:
-					<?php echo wp_kses_post( $this->detail_html( $failure ) ); ?>
-					<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
-					<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>
-						<a href="<?php echo esc_url( $this->credential_url( $failure ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
-					<?php } ?>
-				</p>
-			<?php } ?>
-		</div>
-		<?php
+		$body = '';
+		foreach ( $affected as $item ) {
+			$failure = $item['failure'];
+			$body   .= '<p><strong>' . esc_html__( 'RAN Booster update failed', 'ran-booster' ) . '</strong> — '
+				. esc_html( $item['name'] ) . ': '
+				. wp_kses_post( $this->detail_html( $failure ) )
+				. ' <a href="' . esc_url( $this->activity_url( $failure ) ) . '">' . esc_html__( 'Review deployment', 'ran-booster' ) . '</a>';
+			if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) {
+				$body .= ' <a href="' . esc_url( $this->credential_url( $failure ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
+			}
+			$body .= '</p>';
+		}
+		wp_admin_notice(
+			$body,
+			array(
+				'type'           => 'error',
+				'attributes'     => array( 'data-ran-booster-background-theme-failure-notice' ),
+				'paragraph_wrap' => false,
+			)
+		);
 	}
 
 	/** @param array<string, int|string|null> $failure */
@@ -125,21 +129,24 @@ final readonly class ManagedPluginFailureRows {
 			? max( 1, (int) $wp_list_table->get_column_count() )
 			: 4;
 		$active  = function_exists( 'is_plugin_active' ) && is_plugin_active( $plugin_file ) ? ' active' : '';
+		$message = '<strong>' . esc_html__( 'RAN Booster update failed', 'ran-booster' ) . '</strong> — '
+			. wp_kses_post( $this->detail_html( $failure ) )
+			. ' <a href="' . esc_url( $this->activity_url( $failure ) ) . '">' . esc_html__( 'Review deployment', 'ran-booster' ) . '</a>';
+		if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) {
+			$message .= ' <a href="' . esc_url( $this->credential_url( $failure ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
+		}
 		?>
 		<tr class="plugin-update-tr<?php echo esc_attr( $active ); ?>" data-plugin="<?php echo esc_attr( $plugin_file ); ?>" data-ran-booster-background-failure-row>
 			<td colspan="<?php echo esc_attr( (string) $columns ); ?>" class="plugin-update colspanchange">
-				<div class="update-message notice inline notice-error notice-alt" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global">
-					<div data-ran-booster-ui-notice-content>
-						<p>
-							<strong><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></strong> —
-							<?php echo wp_kses_post( $this->detail_html( $failure ) ); ?>
-							<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
-							<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>
-								<a href="<?php echo esc_url( $this->credential_url( $failure ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
-							<?php } ?>
-						</p>
-					</div>
-				</div>
+				<?php
+				wp_admin_notice(
+					$message,
+					array(
+						'type'               => 'error',
+						'additional_classes' => array( 'update-message', 'inline', 'notice-alt' ),
+					)
+				);
+				?>
 			</td>
 		</tr>
 		<?php

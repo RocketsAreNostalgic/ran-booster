@@ -51,3 +51,5 @@ function delete_option( string $name ): bool {
 function get_plugins(): array {
 	return $GLOBALS['ran_booster_supplier_plugins'] ?? array( 'alpha/alpha.php' => array( 'Name' => 'Alpha Provider' ) );
 }
+
+require_once dirname( __DIR__ ) . '/Support/AdminNoticeWordPressFunctions.php';

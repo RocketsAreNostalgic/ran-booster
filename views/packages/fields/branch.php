@@ -212,21 +212,44 @@ $branch_autofocus            = $has_branch_error
 			<?php } ?>
 		<?php } ?>
 		<?php if ( $show_branch_change_preview ) { ?>
-			<div id="ran-booster-branch-change-preview" class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-branch-change-preview" data-ran-booster-branch-change-preview data-ran-booster-saved-branch="<?php echo esc_attr( $saved_branch_value ); ?>" data-ran-booster-saved-subdirectory="<?php echo esc_attr( $saved_subdirectory_normalized ); ?>" data-ran-booster-deployed-commit="<?php echo esc_attr( $branch_deployed_commit ?? '' ); ?>" data-ran-booster-branch-paused="<?php echo $branch_paused ? '1' : '0'; ?>" data-ran-booster-branch-working-copy="<?php echo $branch_working_copy ? '1' : '0'; ?>" data-ran-booster-branch-policy-disabled="<?php echo $branch_policy_disabled ? '1' : '0'; ?>" data-ran-booster-branch-policy-automatic="<?php echo $branch_policy_automatic ? '1' : '0'; ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo $branch_preview_visible ? ' role="status" aria-live="polite"' : ' hidden'; ?>>
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p data-ran-booster-branch-change-summary><?php echo esc_html( $branch_preview_summary ); ?></p>
-					<p data-ran-booster-branch-change-warning<?php echo $branch_warnings_hidden ? ' hidden' : ''; ?>><?php esc_html_e( "Booster can't tell whether this is newer than what's installed until it downloads the branch.", 'ran-booster' ); ?></p>
-					<p data-ran-booster-branch-change-warning<?php echo $branch_warnings_hidden ? ' hidden' : ''; ?>><?php esc_html_e( 'Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', 'ran-booster' ); ?></p>
-					<p data-ran-booster-subdirectory-change-warning<?php echo $subdirectory_warning_hidden ? ' hidden' : ''; ?>><?php esc_html_e( 'Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', 'ran-booster' ); ?></p>
-				</div>
-				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-			</div>
-			<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-branch-switch-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $branch_switch_error_message ? ' hidden' : ' role="alert"'; ?>>
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p data-ran-booster-branch-switch-error-message><?php echo $branch_switch_error_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></p>
-				</div>
-				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-			</div>
+			<?php
+			$branch_preview_body = '<p data-ran-booster-branch-change-summary>' . esc_html( $branch_preview_summary ) . '</p>'
+				. '<p data-ran-booster-branch-change-warning' . ( $branch_warnings_hidden ? ' hidden' : '' ) . '>' . esc_html__( "Booster can't tell whether this is newer than what's installed until it downloads the branch.", 'ran-booster' ) . '</p>'
+				. '<p data-ran-booster-branch-change-warning' . ( $branch_warnings_hidden ? ' hidden' : '' ) . '>' . esc_html__( 'Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', 'ran-booster' ) . '</p>'
+				. '<p data-ran-booster-subdirectory-change-warning' . ( $subdirectory_warning_hidden ? ' hidden' : '' ) . '>' . esc_html__( 'Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', 'ran-booster' ) . '</p>';
+			\RAN\Admin\Component\AdminNotice::print(
+				'info',
+				$branch_preview_body,
+				array(
+					'id'         => 'ran-booster-branch-change-preview',
+					'classes'    => array( 'ran-booster-branch-change-preview' ),
+					'attributes' => array(
+						'data-ran-booster-branch-change-preview' => true,
+						'data-ran-booster-saved-branch'    => $saved_branch_value,
+						'data-ran-booster-saved-subdirectory' => $saved_subdirectory_normalized,
+						'data-ran-booster-deployed-commit' => $branch_deployed_commit ?? '',
+						'data-ran-booster-branch-paused'   => $branch_paused ? '1' : '0',
+						'data-ran-booster-branch-working-copy' => $branch_working_copy ? '1' : '0',
+						'data-ran-booster-branch-policy-disabled' => $branch_policy_disabled ? '1' : '0',
+						'data-ran-booster-branch-policy-automatic' => $branch_policy_automatic ? '1' : '0',
+						'role'                             => $branch_preview_visible ? 'status' : null,
+						'aria-live'                        => $branch_preview_visible ? 'polite' : null,
+						'hidden'                           => ! $branch_preview_visible,
+					),
+				)
+			);
+			\RAN\Admin\Component\AdminNotice::print(
+				'error',
+				'<p data-ran-booster-branch-switch-error-message>' . $branch_switch_error_html . '</p>',
+				array(
+					'attributes' => array(
+						'data-ran-booster-branch-switch-error' => true,
+						'hidden' => '' === $branch_switch_error_message,
+						'role'   => '' === $branch_switch_error_message ? null : 'alert',
+					),
+				)
+			);
+			?>
 			<?php if ( $branch_switch_confirm_open ) { ?>
 				<?php
 				$confirm_current_branch = is_string( $branch_field_data['current_branch'] ?? null ) ? $branch_field_data['current_branch'] : $saved_branch_value;
@@ -288,7 +311,7 @@ $branch_autofocus            = $has_branch_error
 						</div>
 					</div>
 					<?php if ( '' !== $confirm_checkbox_err ) { ?>
-						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $confirm_checkbox_err ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+						<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', $confirm_checkbox_err, array( 'attributes' => array( 'role' => 'alert' ) ) ); ?>
 					<?php } ?>
 					<label class="ran-booster-switch-confirmation__consent">
 						<input type="checkbox" name="ran_booster[confirm_branch_switch]" value="1" required data-ran-booster-switch-consent<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>

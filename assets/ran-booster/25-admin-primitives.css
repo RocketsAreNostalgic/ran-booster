@@ -74,114 +74,16 @@
 	background: transparent;
 }
 
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	):not([data-ran-booster-ui-notice-intent]),
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	)[data-ran-booster-ui-notice-intent="error"] {
-	--ran-booster-notice-background: var(
-		--wpds-color-background-surface-error-weak
-	);
-	--ran-booster-notice-border: var(--wpds-color-stroke-surface-error);
-	--ran-booster-notice-text: var(--wpds-color-foreground-content-error);
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	)[data-ran-booster-ui-notice-intent="warning"] {
-	--ran-booster-notice-background: var(
-		--wpds-color-background-surface-warning-weak
-	);
-	--ran-booster-notice-border: var(--wpds-color-stroke-surface-warning);
-	--ran-booster-notice-text: var(--wpds-color-foreground-content-warning);
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	)[data-ran-booster-ui-notice-intent="info"] {
-	--ran-booster-notice-background: var(
-		--wpds-color-background-surface-info-weak
-	);
-	--ran-booster-notice-border: var(--wpds-color-stroke-surface-info);
-	--ran-booster-notice-text: var(--wpds-color-foreground-content-info);
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	)[data-ran-booster-ui-notice-intent="success"] {
-	--ran-booster-notice-background: var(
-		--wpds-color-background-surface-success-weak
-	);
-	--ran-booster-notice-border: var(--wpds-color-stroke-surface-success);
-	--ran-booster-notice-text: var(--wpds-color-foreground-content-success);
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	):is(
-		:not([data-ran-booster-ui-notice-intent]),
-		[data-ran-booster-ui-notice-intent="error"],
-		[data-ran-booster-ui-notice-intent="warning"],
-		[data-ran-booster-ui-notice-intent="info"],
-		[data-ran-booster-ui-notice-intent="success"]
-	):not([data-ran-booster-ui-mounted], .ran-wp-ui-notice) {
-	box-sizing: border-box;
-	padding: var(--wpds-dimension-padding-md);
-	padding-inline-start: calc(
-		var(--wpds-dimension-padding-md) + var(--wpds-dimension-size-sm) +
-			var(--wpds-dimension-gap-xs)
-	);
-	border: 1px solid var(--ran-booster-notice-border);
-	border-radius: var(--wpds-border-radius-lg);
-	box-shadow: none;
-	background-color: var(--ran-booster-notice-background);
-	color: var(--ran-booster-notice-text);
-	font-family: var(--wpds-typography-font-family-body);
-	font-size: var(--wpds-typography-font-size-md);
-	font-weight: var(--wpds-typography-font-weight-default);
-	line-height: var(--wpds-typography-line-height-sm);
-	text-wrap: pretty;
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	):is(
-		:not([data-ran-booster-ui-notice-intent]),
-		[data-ran-booster-ui-notice-intent="error"],
-		[data-ran-booster-ui-notice-intent="warning"],
-		[data-ran-booster-ui-notice-intent="info"],
-		[data-ran-booster-ui-notice-intent="success"]
-	):not([data-ran-booster-ui-mounted], .ran-wp-ui-notice)
-	> [data-ran-booster-ui-notice-content] {
-	box-sizing: border-box;
-	min-block-size: var(--wpds-dimension-size-sm);
+:is(
+		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
+		:where(
+			[data-ran-booster-ui-notice]
+		)[data-ran-booster-ui-notice-scope="global"]
+	)
+	.ran-wp-ui-notice__description {
 	min-inline-size: 0;
-	padding-block: calc(
-		(
-				var(--wpds-dimension-size-sm) -
-					var(--wpds-typography-line-height-sm)
-			) /
-			2
-	);
 	overflow-wrap: anywhere;
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	)[data-ran-booster-ui-mounted] {
-	padding: 0;
-	border: 0;
-	box-shadow: none;
-	background: transparent;
 }
 
 :is(
@@ -191,50 +93,13 @@
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
 	)
-	:is(.ran-booster-ui-notice__description, .ran-wp-ui-notice__description) {
-	min-inline-size: 0;
-	overflow-wrap: anywhere;
-}
-
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	):is(
-		:not([data-ran-booster-ui-notice-intent]),
-		[data-ran-booster-ui-notice-intent="error"],
-		[data-ran-booster-ui-notice-intent="warning"],
-		[data-ran-booster-ui-notice-intent="info"],
-		[data-ran-booster-ui-notice-intent="success"]
-	):not([data-ran-booster-ui-mounted], .ran-wp-ui-notice)
-	> [data-ran-booster-ui-notice-content]
-	p,
-:is(
-		.ran-booster-admin,
-		.ran-booster-ui-dialog-portal,
-		:where(
-			[data-ran-booster-ui-notice]
-		)[data-ran-booster-ui-notice-scope="global"]
-	)
-	:is(.ran-booster-ui-notice__description, .ran-wp-ui-notice__description)
+	.ran-wp-ui-notice__description
 	p {
 	margin: 0;
 	padding: 0;
 	font: inherit;
 }
 
-[data-ran-booster-ui-notice]:is(
-		.ran-booster-admin *,
-		[data-ran-booster-ui-notice-scope="global"]
-	):is(
-		:not([data-ran-booster-ui-notice-intent]),
-		[data-ran-booster-ui-notice-intent="error"],
-		[data-ran-booster-ui-notice-intent="warning"],
-		[data-ran-booster-ui-notice-intent="info"],
-		[data-ran-booster-ui-notice-intent="success"]
-	):not([data-ran-booster-ui-mounted], .ran-wp-ui-notice)
-	> [data-ran-booster-ui-notice-content]
-	p
-	+ p,
 :is(
 		.ran-booster-admin,
 		.ran-booster-ui-dialog-portal,
@@ -242,7 +107,7 @@
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
 	)
-	:is(.ran-booster-ui-notice__description, .ran-wp-ui-notice__description)
+	.ran-wp-ui-notice__description
 	p
 	+ p {
 	margin-block-start: var(
@@ -452,13 +317,6 @@
 	a.ran-wp-ui-button:not([aria-disabled="true"]):is(:hover, :focus, :active) {
 	color: var(--wp-ui-button-foreground-color-active);
 	text-decoration: none;
-}
-
-[data-ran-booster-background-failure-row]
-	.update-message[data-ran-booster-ui-notice][data-ran-booster-ui-notice-scope="global"][data-ran-booster-ui-mounted]
-	[data-ran-booster-ui-notice-content]
-	p::before {
-	content: none;
 }
 
 .ran-booster-admin .ran-booster-card__content {

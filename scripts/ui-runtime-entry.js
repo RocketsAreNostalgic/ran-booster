@@ -1,4 +1,4 @@
-import { Button, CollapsibleCard, Notice, Switch } from '@wordpress/ui';
+import { Button, CollapsibleCard, Switch } from '@wordpress/ui';
 import { createRepositoryNavigationBridge } from './ui-navigation.js';
 import { createSectionNavigation } from '../assets/ran-section-navigation.js';
 
@@ -13,6 +13,4 @@ window.ranBoosterUI = {
 	},
 	Button,
 	Switch,
-	NoticeRoot: Notice.Root,
-	NoticeDescription: Notice.Description,
 };

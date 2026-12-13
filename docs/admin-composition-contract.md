@@ -116,7 +116,7 @@ uses the existing mounted `@wordpress/ui` 0.26.0 `Switch` export through
 `assets/ran-booster-cards.js` as a second allowed host kind
 (`data-ran-booster-ui-switch="release-channel"` alongside
 `data-ran-booster-ui-switch="general-preference"`), staying within the existing
-combined foundation + adapter ceiling (`139,980` raw / `29,900` summed gzip
+combined foundation + adapter ceiling (`114,000` raw / `27,000` summed gzip
 bytes; zero new mounted component families).
 
 - **Control and copy (`#1413`, `#1638` / `#1637`, `#1699`):** one switch
@@ -480,18 +480,26 @@ the background moves. Moving a string keeps its msgid. No `aria-describedby` may
 point at popover text, because the enhanced popover removes it from the page
 while closed.
 
-**Overlay size (owner decision, 4 December 2026).** The full Popover set does
-not fit the earlier overlay cap of 345,000 raw / 90,000 gzip bytes. The owner
-chose to raise the cap rather than grant a native Popover API exception.
-`scripts/build-ui.mjs` and `tests/assets/ui-runtime.test.mjs` now enforce
-375,000 raw / 96,000 gzip bytes. The foundation cap is unchanged.
+**Overlay and foundation size ceilings.** `scripts/build-ui.mjs` and
+`tests/assets/ui-runtime.test.mjs` enforce `114,000` raw / `27,000` summed gzip
+bytes for `foundation + adapter` (`assets/ran-booster-cards.js`) and `382,000`
+raw / `97,000` gzip bytes for `overlay`. The owner previously raised the overlay
+cap to `375,000` raw / `96,000` gzip bytes for the full `Popover` set rather
+than granting a native Popover API exception. Retiring React `Notice` from
+`foundation` reduced total bundled modules from `401` to `395` and shrank
+`foundation + adapter` from `139,716` to `113,358` raw bytes (`-26,358` raw /
+`-3,327` gzip), while Rollup naturally moved ~10.2 KB of shared `@wordpress/ui`
+modules that only `overlay` now imports from `foundation` into `overlay` (net
+`-16,153` raw / `-1,540` gzip bytes across `foundation + adapter + overlay` on
+overlay screens, with the `382,000` / `97,000` per-chunk overlay ceiling
+owner-approved).
 
-| Overlay bundle                     | Raw bytes | Gzip bytes | Modules |
-| ---------------------------------- | --------- | ---------- | ------- |
-| Before #783                        | 337,175   | 88,876     | 370     |
-| With `Popover` (Root, Trigger, Popup, Title, Close) | 370,288 | 94,714 | 401 |
+| UI bundle | Raw bytes | Gzip bytes | Modules |
+| --- | --- | --- | --- |
+| `foundation` + `assets/ran-booster-cards.js` | 113,358 (`87,838` + `25,520`) | 26,657 (`19,853` + `6,804`) | — |
+| `overlay` (`AlertDialog`, `Dialog`, `Input`, `Popover`, `Tabs`) | 380,493 | 96,502 | 395 (total across both chunks) |
 
-The added modules are Base UI's popover positioning. They add no third-party
+The `Popover` modules are Base UI's popover positioning. They add no third-party
 package to the bundle, so the shipped licence set is unchanged.
 
 Synthetic headless-Chrome checks covered keyboard, pointer, Escape,
@@ -898,11 +906,12 @@ status column above stays honest.
 ### Static notices
 
 Booster's server-rendered notices are static markup drawn with the public
-Notice's own CSS from `ran-booster-wp-ui-static.css` instead of a mounted React
-`Notice.Root`. Every `data-ran-booster-ui-notice` host rendered by PHP in `views/`
-and `RAN/` is static except the ones listed below;
-`tests/assets/notice-static-markup.test.mjs` fails when a host lacks the static
-markup and is not on that list.
+Notice's own CSS from `ran-booster-wp-ui-static.css` and built through
+`RAN\Admin\Component\AdminNotice` on top of WordPress Core's
+`wp_get_admin_notice()`. No notice mounts React `Notice.Root`, and
+`assets/ran-booster-cards.js` no longer mounts notices.
+`tests/assets/notice-static-markup.test.mjs` verifies that `AdminNotice` owns
+the static markup contract and that no notice depends on React mounting.
 
 ```html
 <div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice …>
@@ -922,7 +931,7 @@ markup and is not on that list.
     - Multi-field form validation summaries (`assets/ran-booster-secure-inputs.js` inside `views/provider/modals.php`) keep their linked `<ul data-ran-booster-field-error-summary>` inside `.ran-wp-ui-notice__description` beneath `[data-ran-booster-ui-notice-primary]` per `#1445`.
     - Inline prose links that belong to a sentence (for example, `"This site needs a public HTTPS URL to receive webhooks"` in `WebhookDisplayModel`) remain inside their sentence `<p>` rather than moving to `.ran-wp-ui-notice__actions`.
     - Updater-lock release notice (`views/updater-lock-owner.php`) keeps its confirmed-release `<form>` (nonce, hidden fields, required confirmation checkbox, and compact `.ran-wp-ui-notice__action-button` submit button) inside `.ran-wp-ui-notice__description` so native form submission and required-checkbox validation work without JavaScript.
-    - WordPress-screen native failure notices (`RAN/Admin/ManagedPluginFailureRows.php`): the Plugins screen failure row stays a mounted core row (see table below), and the Themes screen fallback notice (`data-ran-booster-background-theme-failure-notice`) renders only when `DeploymentAdminPresenter` is suppressed or unauthorized—where `load_global_notice_assets()` does not guarantee static Notice styles are enqueued—so it stays a plain WordPress core `.notice.notice-error` with one `<p>` per failing theme.
+    - WordPress-screen native failure notices (`RAN/Admin/ManagedPluginFailureRows.php`): the Plugins screen failure row renders as a plain WordPress core `wp_admin_notice()` (`update-message inline notice-error notice-alt`, rewritten in place by `native-update-error.js`), and the Themes screen fallback notice (`data-ran-booster-background-theme-failure-notice`) renders only when `DeploymentAdminPresenter` is suppressed or unauthorized—where `load_global_notice_assets()` does not guarantee static Notice styles are enqueued—so both stay plain WordPress core notices with no `data-ran-booster-ui-notice` hooks.
   - **Credential expiry snooze link exception and Overview deduplication (`#1561`):** Inside `.ran-wp-ui-notice__description`, `CredentialExpiryNotice` ends each expiring-credential entry with its `Replace <label>` link on writable sites, a deployment-configuration note (`"This credential is managed by deployment configuration; update it there."`) when the credential is not editable in Booster, or a `"Review %s credentials"` link when file modifications are disabled. As a deliberate exception to the general `.ran-wp-ui-notice__action-button` rule, when one credential is shown and snooze is available, `"Remind me in 5 days"` renders inline right after that action or note as a link-styled `<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">` behind a `.ran-booster-notice-action-sep` (`|`) separator, leaving `.ran-wp-ui-notice__actions` hidden; when multiple credentials are shown, the link-styled snooze button renders at the inline start of `.ran-wp-ui-notice__actions`. On Overview's dashboard view (`ran_booster_overview_presentation` neither `'onboarding'` nor `'automatic'`), the duplicate banner is suppressed after `snapshot()` so `Needs attention` surfaces expiring credentials once (while onboarding views keep the banner). Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
   - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
@@ -949,21 +958,23 @@ markup and is not on that list.
   `Notice.Root` does: `print_intent()` in templates, `markup()` in string-built
   output. Where the intent comes from a `notice-*` tone, the `is-*` class, the
   icon and `data-ran-booster-ui-notice-intent` are derived from the same value.
-- `ran-booster-cards.js` never mounts a `.ran-wp-ui-notice`, so there is no
+- `ran-booster-cards.js` never mounts notices (`mountNotice()` and the
+  `NoticeRoot`/`NoticeDescription` runtime exports are removed), so there is no
   flash and no focus move, and the page looks the same without JavaScript.
 - A static notice has no `Notice.List` live region and no
   `data-wp-ui-notice-politeness`. Announcements go through `wp.a11y.speak`.
-- The fallback rules in `25-admin-primitives.css` exclude `.ran-wp-ui-notice`,
-  and `design_tokens_handle()` supplies `--wpds-*` via `wp-theme` or the bundled
+- `design_tokens_handle()` supplies `--wpds-*` via `wp-theme` or the bundled
   `assets/lib/ran-booster-wpds-tokens.css` stylesheet wherever Notice styles
   load.
 
-Hosts that stay mounted by `ran-booster-cards.js`:
+WordPress-native notices outside Booster screens (rendered with
+`wp_admin_notice()` and no Booster static Notice classes or mount hooks):
 
 | Host | Why |
 | --- | --- |
 | Unsupported Multisite notice (`RAN/Runtime/UnsupportedMultisiteBootstrap.php`) | The safety bootstrap loads no Booster styles or scripts; it renders as a core notice |
 | Plugins failure rows (`RAN/Admin/ManagedPluginFailureRows.php`) | Their screen loads the Notice assets only while the failure notice is unacknowledged, and `native-update-error.js` rewrites the row |
+| Non-Booster signed interaction and extension-update notices (`SignedAdminInteractionFlow`, `ExtensionUpdates`) | On core screens where static Notice CSS is not guaranteed, they render as plain WordPress admin notices; on Booster screens they use `AdminNotice` |
 
 A static notice whose intent a script changes in place (the Transporter export
 message and preview notice, the repository branch check, the credential
@@ -974,11 +985,8 @@ The helper sets the `is-*` class, core's `notice-*` class and
 one `<template id="ran-booster-notice-icons">` that
 `NoticeIcon::print_template()` prints after the shell on the screens with such a
 host; neutral has no icon. It only redraws: announcements stay with
-`ranBoosterAnnounce` and focus with the calling script. Notices that scripts
-build from strings or templates are still mounted. The signed
-interaction outcome notice and the extension update warning are static on Booster
-screens only, which always load the static sheet; elsewhere they keep the mounted
-markup.
+`ranBoosterAnnounce` and focus with the calling script. Scripts building notices
+dynamically call `window.ranBoosterNotice.create()` rather than mounting React.
 
 ### Static field validity indicator
 

@@ -45,28 +45,48 @@ foreach ( $notice_messages as $message ) {
 		}
 		// Any other coded result is its own record: the notice carries the key and role, and the host reads its text from it.
 		$notice_coded     = '' !== $feedback_key && ( 'success' !== $message['type'] || $is_bulk_queue_notice );
-		$notice_class     = 'error' === $message['type'] ? 'notice-error' : ( 'warning' === $message['type'] ? 'notice-warning' : ( 'info' === $message['type'] ? 'notice-info' : 'notice-success' ) );
 		$notice_intent    = $message['type'];
 		$is_package_saved = 'success' === $message['type'] && ! $is_bulk_queue_notice && ! $notice_qualified
 			&& is_string( $message['saved_package'] ?? null )
 			&& in_array( $message['saved_type'] ?? null, array( 'plugin', 'theme' ), true );
 		$notice_title     = is_string( $message['title'] ?? null ) && '' !== $message['title'] ? $message['title'] : '';
-		?>
-		<div<?php echo $notice_coded ? ' data-feedback-key="' . esc_attr( $feedback_key ) . '"' . ( $is_bulk_queue_notice ? '' : ' role="' . ( 'error' === $message['type'] ? 'alert' : 'status' ) . '"' ) : ''; ?> class="notice <?php echo esc_attr( $notice_class ); ?> inline<?php echo $is_bulk_queue_notice ? ' is-dismissible' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $notice_intent ); ?>"<?php echo 'success' === $message['type'] && ! $is_bulk_queue_notice ? ' data-ran-booster-package-success' : ''; ?><?php echo $is_package_saved ? ' data-ran-booster-package-saved data-ran-booster-saved-package="' . esc_attr( $message['saved_package'] ) . '" data-ran-booster-saved-type="' . esc_attr( $message['saved_type'] ) . '"' : ''; ?><?php echo $is_bulk_queue_notice ? ' data-ran-booster-update-summary data-queued="' . esc_attr( (string) $message['queued_updates'] ) . '" data-skipped="' . esc_attr( (string) $message['skipped_updates'] ) . '"' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $message['type'] ); ?>">
-		<?php if ( '' !== $notice_title ) { ?>
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo wp_kses_post( $notice_title ); ?></div>
-		<?php } ?>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p<?php echo $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : ''; ?>><?php echo wp_kses_post( $message['message'] ); ?></p></div>
-		<?php if ( $is_bulk_queue_notice ) : ?>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></div>
-		<?php endif; ?>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( $notice_intent ); ?>
-		</div>
-		<?php
+		$attributes       = array();
+		if ( $notice_coded ) {
+			$attributes['data-feedback-key'] = $feedback_key;
+			if ( ! $is_bulk_queue_notice ) {
+				$attributes['role'] = 'error' === $message['type'] ? 'alert' : 'status';
+			}
+		}
+		if ( 'success' === $message['type'] && ! $is_bulk_queue_notice ) {
+			$attributes['data-ran-booster-package-success'] = true;
+		}
+		if ( $is_package_saved ) {
+			$attributes['data-ran-booster-package-saved'] = true;
+			$attributes['data-ran-booster-saved-package'] = $message['saved_package'];
+			$attributes['data-ran-booster-saved-type']    = $message['saved_type'];
+		}
+		if ( $is_bulk_queue_notice ) {
+			$attributes['data-ran-booster-update-summary'] = true;
+			$attributes['data-queued']                     = (string) $message['queued_updates'];
+			$attributes['data-skipped']                    = (string) $message['skipped_updates'];
+		}
+		$description = '<p' . ( $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : '' ) . '>' . wp_kses_post( $message['message'] ) . '</p>';
+		$actions     = $is_bulk_queue_notice
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ) . '">' . esc_html__( 'View Activity', 'ran-booster' ) . '</a>'
+			: '';
+		\RAN\Admin\Component\AdminNotice::print(
+			$notice_intent,
+			$description,
+			array(
+				'title_html'  => '' !== $notice_title ? wp_kses_post( $notice_title ) : '',
+				'actions'     => $actions,
+				'dismissible' => $is_bulk_queue_notice,
+				'attributes'  => $attributes,
+			)
+		);
 	}
 }
 echo \RAN\Admin\Feedback\FeedbackFlash::container( $feedback_items ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- container() escapes every dynamic value; the key is a closed code.
 if ( isset( $updater_lock_owner ) && is_array( $updater_lock_owner ) ) {
 	require __DIR__ . '/updater-lock-owner.php';
 }
-?>

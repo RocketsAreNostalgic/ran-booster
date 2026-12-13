@@ -369,35 +369,37 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				</li>
 			</ul>
 			<div class="ran-booster-readiness-actions">
-				<div
-					id="ran-booster-repository-branch-check-error"
-					class="notice notice-<?php echo esc_attr( $repository_branch_check_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_branch_check_intent ); ?>"
-					data-ran-booster-ui-notice
-					data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_branch_check_intent ); ?>"
-					<?php if ( null !== $repository_branch_check_message ) { ?>
-						role="alert"
-						tabindex="-1"
-						data-ran-booster-repository-branch-check
-					<?php } else { ?>
-						tabindex="-1"
-						hidden
-					<?php } ?>
-				><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-						<p data-ran-booster-ui-notice-primary><?php echo esc_html( $repository_branch_check_message ?? '' ); ?></p>
-					</div>
-					<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_branch_check_intent ); ?>
-				</div>
-				<?php if ( null !== $repository_confirm_notice ) { ?>
-					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" role="status" tabindex="-1">
-						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
-						<?php if ( null !== $readopt_url ) { ?>
-							<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and adopt again', 'ran-booster' ); ?></a>
-							</div>
-						<?php } ?>
-						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>
-					</div>
-				<?php } ?>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print(
+					$repository_branch_check_intent,
+					'<p data-ran-booster-ui-notice-primary>' . esc_html( $repository_branch_check_message ?? '' ) . '</p>',
+					array(
+						'id'         => 'ran-booster-repository-branch-check-error',
+						'attributes' => array(
+							'role'     => null !== $repository_branch_check_message ? 'alert' : null,
+							'tabindex' => '-1',
+							'data-ran-booster-repository-branch-check' => null !== $repository_branch_check_message,
+							'hidden'   => null === $repository_branch_check_message,
+						),
+					)
+				);
+				if ( null !== $repository_confirm_notice ) {
+					\RAN\Admin\Component\AdminNotice::print(
+						$repository_confirm_notice['intent'],
+						'<p>' . wp_kses_post( $repository_confirm_notice['html'] ) . '</p>',
+						array(
+							'id'         => 'ran-booster-repository-confirm-result',
+							'actions'    => null !== $readopt_url
+								? '<a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $readopt_url ) . '" data-ran-booster-readopt-shortcut>' . esc_html__( 'Stop managing and adopt again', 'ran-booster' ) . '</a>'
+								: '',
+							'attributes' => array(
+								'role'     => 'status',
+								'tabindex' => '-1',
+							),
+						)
+					);
+				}
+				?>
 				<?php if ( $is_package_edit && is_array( $repository_branch_check_args ?? null ) ) { ?>
 					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-branch-readiness' ); ?>" class="ran-booster-branch-readiness-check-form" data-ran-booster-submit-busy>
 						<?php

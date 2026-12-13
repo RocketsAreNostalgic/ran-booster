@@ -348,9 +348,10 @@ final class ExtensionUpdatesTest extends TestCase {
 			} elseif ( 'plugins' === $screen_id ) {
 				self::assertStringContainsString( 'notice notice-warning', $output );
 				self::assertStringNotContainsString( 'notice notice-warning inline', $output );
-				// The Plugins screen may not load the static Notice CSS; the notice keeps the mounted markup.
+				// The Plugins screen may not load the static Notice CSS; it renders a native WordPress admin notice.
 				self::assertStringNotContainsString( 'ran-wp-ui-notice', $output );
-				self::assertStringContainsString( '<div data-ran-booster-ui-notice-content><p>', $output );
+				self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $output );
+				self::assertStringContainsString( '<p>Native extension updates are unavailable', $output );
 				self::assertSame( '', $deferred );
 			} else {
 				self::assertSame( '', $output );

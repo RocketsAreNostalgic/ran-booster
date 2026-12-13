@@ -259,17 +259,7 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 					if (host.redirectFocus) {
 						host.redirectFocus.focus();
 					}
-					if (value.type === 'NoticeRoot') {
-						const surface = new Node('surface'),
-							content = new Node('content');
-						content.content = true;
-						content.setAttribute(
-							'data-ran-booster-ui-notice-slot',
-							''
-						);
-						host.appendChild(surface);
-						surface.appendChild(content);
-					} else if (value.type === 'Switch') {
+					if (value.type === 'Switch') {
 						const button = new Node('button');
 						button.id = value.props.id;
 						button.type = 'button';
@@ -298,8 +288,6 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 			? {
 					Button: 'Button',
 					Switch: 'Switch',
-					NoticeRoot: 'NoticeRoot',
-					NoticeDescription: 'NoticeDescription',
 				}
 			: null,
 	};
@@ -326,22 +314,6 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 		card.appendChild(form);
 		parent.appendChild(card);
 		return { card, whitespace, form, link };
-	}
-	function notice(parent = doc.body, tag = 'div') {
-		const host = new Node(tag),
-			content = new Node('div'),
-			paragraph = new Node('p'),
-			link = new Node('a');
-		host.setAttribute('data-ran-booster-ui-notice', '');
-		host.setAttribute('id', 'notice');
-		host.setAttribute('role', 'alert');
-		content.setAttribute('data-ran-booster-ui-notice-content', '');
-		paragraph.setAttribute('id', 'notice-message');
-		paragraph.appendChild(link);
-		content.appendChild(paragraph);
-		host.appendChild(content);
-		parent.appendChild(host);
-		return { host, content, paragraph, link };
 	}
 	function presentation() {
 		const form = new Node('form'),
@@ -436,7 +408,6 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 		},
 		make,
 		presentation,
-		notice,
 		unmountOrder,
 		window,
 		run: () => vm.runInContext(source, context),

@@ -9,11 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\PackageRemoval;
 
-use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\AdoptionIdentity;
@@ -37,7 +36,7 @@ final readonly class PackageRemovalService {
 		private ?DeploymentAttemptRepository $attempts,
 		private WordPressUpdaterLock $updater_lock,
 		private ?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		private ?SwitchToReleasesCheckStore $switch_to_releases_checks = null
+		private ?object $switch_to_releases_checks = null
 	) {
 	}
 
@@ -188,7 +187,15 @@ final readonly class PackageRemovalService {
 	private function clear_observations( string $type, string $identifier, string $token ): void {
 		foreach ( array(
 			'branch_evidence'          => fn () => $this->branch_check_evidence?->clear_identity( $type, $identifier, $token ),
-			'switch_to_releases_check' => fn () => $this->switch_to_releases_checks?->clear_identity( $type, $identifier, $token ),
+			'switch_to_releases_check' => function () use ( $type, $identifier, $token ): void {
+				if ( null === $this->switch_to_releases_checks ) {
+					return;
+				}
+				$clear = array( $this->switch_to_releases_checks, 'clear_identity' );
+				if ( is_callable( $clear ) ) {
+					$clear( $type, $identifier, $token );
+				}
+			},
 			'native_cache'             => fn () => $this->wordpress->invalidate_native_target( $type, $identifier ),
 		) as $step => $cleanup ) {
 			try {

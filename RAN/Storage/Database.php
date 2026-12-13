@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Storage;
 
 use RAN\Runtime\RuntimeSupport;
+use RAN\Settings\GeneralPreferenceStore;
 
 class Database {
 
@@ -367,7 +368,7 @@ class Database {
 		}
 		if ( $fresh ) {
 			try {
-				add_option( \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION, 'automatic', '', false );
+				add_option( GeneralPreferenceStore::OVERVIEW_PRESENTATION_OPTION, 'automatic', '', false );
 			} catch ( \Throwable ) {
 				// Presentation is optional and cannot prevent activation.
 				return true;

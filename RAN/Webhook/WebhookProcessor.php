@@ -11,7 +11,6 @@ namespace RAN\Webhook;
 
 use Closure;
 use InvalidArgumentException;
-use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Logging\BoosterLogger;

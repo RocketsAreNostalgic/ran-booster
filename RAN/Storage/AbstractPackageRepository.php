@@ -205,7 +205,7 @@ abstract class AbstractPackageRepository {
 	 * Caller owns the selection transaction when requesting the locking form. Callers supplying
 	 * $execute must verify storage readiness via require_recovery_ready() before starting the transaction.
 	 *
-	 * @param (callable(string, list<int|string>, 'affected'|'var'|'results'): (int|string|list<object>|null))|null $execute
+	 * @param (callable(string, list<int|string>, 'affected'|'var'|'results'): (int|string|list<mixed>|null))|null $execute
 	 * @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string}|null
 	 */
 	public function native_recovery_record( string $identifier, bool $for_update = false, ?callable $execute = null ): ?array {
@@ -242,11 +242,11 @@ abstract class AbstractPackageRepository {
 		if ( array() === $rows ) {
 			return null;
 		}
-		if ( 1 !== count( $rows ) ) {
+		if ( 1 !== count( $rows ) || ! is_object( $rows[0] ) ) {
 			throw PackageStorageFailure::query_failed();
 		}
 
-		return $this->recovery_snapshot( $identifier, $rows );
+		return $this->recovery_snapshot( $identifier, array( $rows[0] ) );
 	}
 
 	/**
@@ -260,12 +260,7 @@ abstract class AbstractPackageRepository {
 		$wpdb     = $storage['connection'];
 		$database = $storage['database'];
 		$table    = $storage['table'];
-		$execute  = AtomicStorage::pinned_session(
-			$wpdb,
-			$storage['handle'],
-			$storage['thread_id'],
-			fn ( \wpdb|SchemaConnection $connection, string $sql ): array => $this->package_query_rows( $connection, $sql )
-		);
+		$execute  = $this->recovery_session( $wpdb, $storage['handle'], $storage['thread_id'] );
 		if ( null === $execute ) {
 			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
 		}
@@ -326,6 +321,69 @@ abstract class AbstractPackageRepository {
 		$rows = $read( 'SELECT DATABASE() AS db_name' );
 		return is_array( $rows ) && 1 === count( $rows ) && ( $rows[0]->db_name ?? null ) === $storage['database']
 			&& ( $storage['connection']->prefix ?? null ) === $storage['prefix'] && ran_booster_table_name() === $storage['table'];
+	}
+
+	/** @return (\Closure(string, bool=): (list<object>|int|bool))|null */
+	private function recovery_session( \wpdb|SchemaConnection $wpdb, mixed $handle, ?string $thread ): ?\Closure {
+		$native = $wpdb instanceof \wpdb && $handle instanceof \mysqli ? $handle : null;
+		if ( $wpdb instanceof \wpdb && ( null === $native || null === $thread ) ) {
+			return null;
+		}
+		$matches = fn (): bool => ( $GLOBALS['wpdb'] ?? null ) === $wpdb && $this->recovery_handle( $wpdb ) === $handle
+			&& ( null === $native || $this->recovery_thread_id( $native ) === $thread );
+		return function ( string $sql, bool $read = false ) use ( $wpdb, $native, $thread, $matches ): array|int|bool {
+			try {
+				$rollback = 'ROLLBACK' === $sql;
+				if ( null !== $native && $wpdb instanceof \wpdb ) {
+					$sql = $rollback ? $sql : $wpdb->remove_placeholder_escape( $sql );
+					// Rollback can use the original session even if WordPress now points elsewhere.
+					if ( $rollback ? $this->recovery_thread_id( $native ) !== $thread : ! $matches() ) {
+						return false;
+					}
+					$result = $this->recovery_mysqli_query( $native, $sql, $read );
+				} else {
+					if ( ! $matches() ) {
+						return false;
+					}
+					// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Only fixed transaction statements and prepared recovery SQL reach the SchemaConnection fallback.
+					$result = $read ? $this->package_query_rows( $wpdb, $sql ) : $wpdb->query( $sql );
+				}
+				return $rollback || $matches() ? $result : false;
+			} catch ( Throwable ) {
+				return false;
+			}
+		};
+	}
+
+	private function recovery_handle( \wpdb|SchemaConnection $wpdb ): mixed {
+		$properties = get_mangled_object_vars( $wpdb );
+		return $properties["\0*\0dbh"] ?? $properties['dbh'] ?? null;
+	}
+
+	private function recovery_thread_id( \mysqli $handle ): ?string {
+		try {
+			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Read the native server session ID without WordPress callbacks or queries.
+			$id = (string) mysqli_thread_id( $handle );
+			return 1 === preg_match( '/\A[1-9][0-9]*\z/', $id ) ? $id : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	/** @return list<object>|int|bool */
+	private function recovery_mysqli_query( \mysqli $handle, string $sql, bool $read ): array|int|bool {
+		// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- Execute prepared or fixed SQL on the original session without wpdb filters or reconnect retries.
+		$result = mysqli_query( $handle, $sql );
+		if ( $result instanceof \mysqli_result ) {
+			try {
+				return $read ? array_map( static fn ( array $row ): object => (object) $row, $result->fetch_all( MYSQLI_ASSOC ) ) : false;
+			} finally {
+				$result->free();
+			}
+		}
+		// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_affected_rows -- Read the affected row count from the pinned session that executed the statement.
+		$affected = mysqli_affected_rows( $handle );
+		return ! $read && true === $result && is_int( $affected ) ? $affected : false;
 	}
 
 	/**

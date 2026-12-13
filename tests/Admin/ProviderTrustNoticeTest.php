@@ -49,7 +49,7 @@ final class ProviderTrustNoticeTest extends TestCase {
 		self::assertIsArray( $bundled_build['provider'] );
 		self::assertNull( $bundled_build['provider']['trust_notice'] );
 
-		$bundled_projection = $bundled_presenter->build_profile_list_projection(
+		$bundled_projection = $bundled_presenter->profile_list()->project(
 			$bundled_build + array(
 				'provider_list_state' => array(
 					'orderby'  => 'name',

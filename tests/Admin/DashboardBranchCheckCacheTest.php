@@ -23,7 +23,6 @@ use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Dashboard;
 use RAN\AbstractPackage;
 use RAN\PackageSource;
-use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
 
@@ -248,9 +247,18 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 			branch_check_evidence: $evidence,
 			branch_check_lock: $lock
 		);
-		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
-		( new ReflectionProperty( Dashboard::class, 'provider_settings' ) )->setValue( $dashboard, $presenter );
-		$_GET = array(
+		$dashboard = new Dashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			$presenter,
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $this->createStub( \RAN\Secrets\SecretsFile::class ) ),
+				new \RAN\RepositoryProvider\ProviderRegistry()
+			)
+		);
+		$_GET      = array(
 			'ran_booster_repository_branch_check'  => '1',
 			'_ran_booster_repository_branch_nonce' => \RAN\wp_create_nonce( PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ),
 		);

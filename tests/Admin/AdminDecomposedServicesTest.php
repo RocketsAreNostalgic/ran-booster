@@ -260,7 +260,10 @@ final class AdminDecomposedServicesTest extends TestCase {
 	}
 
 	public function test_general_settings_admin_service_rejects_malformed_saves_and_projects_storage(): void {
-		$service = new GeneralSettingsAdminService();
+		$service = new GeneralSettingsAdminService(
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class )
+		);
 
 		$invalid = $service->save( array( 'scope' => 'unknown' ), dirname( __DIR__, 2 ) . '/ran-booster.php', '1.0.0' );
 		self::assertFalse( $invalid['saved'] );
@@ -297,12 +300,19 @@ final class AdminDecomposedServicesTest extends TestCase {
 			)
 		);
 
-		$presenter   = new ProviderSettingsPresenter(
+		$presenter = new ProviderSettingsPresenter(
 			new ProviderRegistry(),
 			$this->createStub( SecretsFile::class ),
 			new CredentialUsageReader()
 		);
-		$coordinator = new PackageEditCheckCoordinator( $presenter );
+		$plugins   = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willThrowException( new \RAN\Storage\PluginNotFound() );
+		$coordinator = new PackageEditCheckCoordinator(
+			$presenter->branch_checks(),
+			$presenter->inventory(),
+			$plugins,
+			$this->createStub( ThemeRepository::class )
+		);
 
 		self::assertSame(
 			array( 'repo-1', 'repo-3' ),

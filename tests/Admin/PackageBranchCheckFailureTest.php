@@ -114,7 +114,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			array( 7 => $row )
 		);
 
-		$evidence = $presenter->package_repository_branch_evidence( 'plugin', $package );
+		$evidence = $presenter->branch_checks()->evidence( 'plugin', $package );
 		self::assertSame(
 			array(
 				'outcome'        => 'verified',
@@ -147,7 +147,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
@@ -168,7 +168,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		);
 		foreach ( $cases as $label => $row ) {
 			$presenter = $this->presenter_with_evidence( null, array( 7 => $row ) );
-			self::assertNull( $presenter->package_repository_branch_evidence( 'plugin', $package ), $label );
+			self::assertNull( $presenter->branch_checks()->evidence( 'plugin', $package ), $label );
 		}
 	}
 
@@ -197,7 +197,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
@@ -243,7 +243,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 		self::assertCount( 1, $paused_db->queries, 'SQL outcome filtering should skip all 25 source_paused rows in one query.' );
 
@@ -288,7 +288,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$paged_presenter->package_repository_branch_evidence( 'plugin', $package )
+			$paged_presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 		self::assertCount( 2, $paged_db->queries, 'Bounded paging should continue past 20 ineligible eligible-code rows to find row 1.' );
 	}
@@ -319,7 +319,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				'outcome'    => 'verified',
 				'checked_at' => '2026-11-21T10:00:00Z',
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
@@ -368,7 +368,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:10:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 
 		// Tuple (completed_at, id) paging must continue across >20 ineligible rows even when row 1 sits at the end of page 1 and the matching attempt has a higher id.
@@ -414,7 +414,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$paged_presenter->package_repository_branch_evidence( 'plugin', $package )
+			$paged_presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 		self::assertCount( 2, $paged_db->queries );
 	}
@@ -431,7 +431,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:05:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 
 		$network   = $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:06:00', 'main', true, 'cred-a' );
@@ -443,7 +443,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					'at'      => '2026-11-21T10:06:00Z',
 				),
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
@@ -463,7 +463,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				),
 				current_generation: 2
 			);
-			self::assertNull( $presenter->package_repository_branch_evidence( 'plugin', $package ), $label );
+			self::assertNull( $presenter->branch_checks()->evidence( 'plugin', $package ), $label );
 
 			$fresh_gen = $this->attempt_row( $code, $state, '2026-11-21 10:08:00', 'main', true, 'cred-a', id: 3, credential_generation: 2 );
 			$presenter = $this->presenter_with_evidence(
@@ -474,7 +474,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				),
 				current_generation: 2
 			);
-			$evidence  = $presenter->package_repository_branch_evidence( 'plugin', $package );
+			$evidence  = $presenter->branch_checks()->evidence( 'plugin', $package );
 			self::assertSame( '2026-11-21T10:08:00Z', $evidence['update_attempt']['at'] ?? null, $label );
 		}
 	}
@@ -529,7 +529,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					array( 7 => $row )
 				);
 
-				$evidence = $presenter->package_repository_branch_evidence( 'plugin', $package );
+				$evidence = $presenter->branch_checks()->evidence( 'plugin', $package );
 				self::assertSame(
 					array(
 						'outcome'        => 'verified',
@@ -561,7 +561,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				credential_id: 'cred-a'
 			);
 			self::assertNull(
-				$this->presenter_with_evidence( null, array( 8 => $invalid_row ) )->package_repository_branch_evidence( 'plugin', $package )
+				$this->presenter_with_evidence( null, array( 8 => $invalid_row ) )->branch_checks()->evidence( 'plugin', $package )
 			);
 		} finally {
 			unset( $GLOBALS['ran_booster_test_wp_timezone'] );
@@ -588,7 +588,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				'outcome'    => 'verified',
 				'checked_at' => '2026-11-21T10:00:00Z',
 			),
-			$presenter->package_repository_branch_evidence( 'plugin', $package )
+			$presenter->branch_checks()->evidence( 'plugin', $package )
 		);
 		self::assertNotEmpty( $database->queries, 'Storage-failure degradation test must reach the attempt SQL read path.' );
 	}

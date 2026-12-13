@@ -26,7 +26,7 @@ use Throwable;
 /**
  * Executes General Settings saves, Core update checks, paused-package counts, and storage status projections independent of HTTP transport.
  *
- * @internal Shared by RAN\Dashboard and future headless adapters.
+ * @internal Owned by RAN\Dashboard.
  */
 final readonly class GeneralSettingsAdminService {
 	/** @var list<string> */
@@ -39,8 +39,8 @@ final readonly class GeneralSettingsAdminService {
 	);
 
 	public function __construct(
-		private ?PluginRepository $plugins = null,
-		private ?ThemeRepository $themes = null,
+		private PluginRepository $plugins,
+		private ThemeRepository $themes,
 		private ?GeneralPreferenceStore $general_preferences = null,
 		private ?GitHubVisibility $github_visibility = null,
 		private ?CoreSelfUpdateStatus $core_updates = null,
@@ -130,8 +130,8 @@ final readonly class GeneralSettingsAdminService {
 		}
 		try {
 			$managed = array(
-				'plugin' => $this->plugins?->all_booster_plugins() ?? array(),
-				'theme'  => $this->themes?->all_booster_themes() ?? array(),
+				'plugin' => $this->plugins->all_booster_plugins(),
+				'theme'  => $this->themes->all_booster_themes(),
 			);
 			foreach ( $managed as $type => $packages ) {
 				foreach ( $packages as $package ) {

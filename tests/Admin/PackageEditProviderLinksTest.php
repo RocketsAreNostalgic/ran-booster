@@ -666,7 +666,7 @@ final class PackageEditProviderLinksTest extends TestCase {
 		);
 
 		self::assertNull(
-			$settings->build_package_branch_readiness( $managed_plugins[0] ),
+			$settings->inventory()->build_package_branch_readiness( $managed_plugins[0] ),
 			'Non-webhook providers must not emit webhook branch readiness.'
 		);
 

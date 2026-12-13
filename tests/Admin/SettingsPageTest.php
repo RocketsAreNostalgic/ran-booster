@@ -18,7 +18,6 @@ use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
-use ReflectionClass;
 use ReflectionProperty;
 
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
@@ -1454,28 +1453,34 @@ final class SettingsPageTest extends TestCase {
 
 	/** @param list<\RAN\Plugin> $plugins */
 	private function settings_dashboard( SecretsStorageProvisioner $storage, array $plugins = array() ): SettingsPageDashboard {
-		$dashboard = ( new ReflectionClass( SettingsPageDashboard::class ) )->newInstanceWithoutConstructor();
-		foreach ( array(
-			'general_preferences' => new GeneralPreferenceStore(),
-			'secrets_storage'     => $storage,
-			'plugins'             => new class( $plugins ) extends PluginRepository {
-				/** @param list<\RAN\Plugin> $packages */
-				public function __construct( private array $packages ) {}
-				public function all_booster_plugins(): array {
-					return $this->packages;
-				}
-			},
-			'themes'              => new class() extends ThemeRepository {
-				public function __construct() {}
-				public function all_booster_themes(): array {
-					return array();
-				}
-			},
-		) as $property => $value ) {
-			( new ReflectionProperty( Dashboard::class, $property ) )->setValue( $dashboard, $value );
-		}
+		$secrets    = $this->createStub( SecretsFile::class );
+		$plugin_rep = new class( $plugins ) extends PluginRepository {
+			/** @param list<\RAN\Plugin> $packages */
+			public function __construct( private array $packages ) {}
+			public function all_booster_plugins(): array {
+				return $this->packages;
+			}
+		};
+		$theme_rep  = new class() extends ThemeRepository {
+			public function __construct() {}
+			public function all_booster_themes(): array {
+				return array();
+			}
+		};
 
-		return $dashboard;
+		return new SettingsPageDashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$plugin_rep,
+			$this->createStub( \RAN\Booster::class ),
+			$theme_rep,
+			new \RAN\Admin\ProviderSettingsPresenter( new ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ),
+				new ProviderRegistry()
+			),
+			secrets_storage: $storage,
+			general_preferences: new GeneralPreferenceStore()
+		);
 	}
 
 	public function test_general_preferences_and_limits_share_one_heading_style_and_inline_alignment(): void {

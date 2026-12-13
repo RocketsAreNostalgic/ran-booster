@@ -53,9 +53,10 @@ final readonly class PackageEditCheckCoordinator {
 	);
 
 	public function __construct(
-		private ProviderSettingsPresenter $provider_settings,
-		private ?PluginRepository $plugins = null,
-		private ?ThemeRepository $themes = null,
+		private PackageRepositoryBranchCheckService $branch_checks,
+		private ProviderRepositoryInventoryPresenter $inventory,
+		private PluginRepository $plugins,
+		private ThemeRepository $themes,
 		private ?DeploymentAttemptRepository $deployment_attempts = null,
 		private ?PackageRemovalService $removals = null,
 		private ?ProviderTabLinks $tab_links = null
@@ -140,7 +141,7 @@ final readonly class PackageEditCheckCoordinator {
 			? $raw_outcome
 			: null;
 		if ( null !== $cached_outcome
-			&& ( ! in_array( $cached_outcome, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) ) {
+			&& ( ! in_array( $cached_outcome, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->branch_checks->evidence( $type, $package )['outcome'] ?? null ) ) ) {
 			$raw_at = is_array( $completed ) && is_string( $completed['checked_at'] ?? null ) ? $completed['checked_at'] : null;
 
 			return array(
@@ -157,14 +158,14 @@ final readonly class PackageEditCheckCoordinator {
 			function () use ( $type, $package, $marker, $has_identity_conflict ): array {
 				WordPressUpdaterLock::take_refusal();
 				$checked_at        = null;
-				$outcome           = $this->provider_settings->check_package_repository_branch( $type, $package, $checked_at );
+				$outcome           = $this->branch_checks->check( $type, $package, $checked_at );
 				$lock_owner_holder = 'unable_to_check' === $outcome ? WordPressUpdaterLock::take_refusal() : null;
 				// Run the read-only identity lookup only when identity looks wrong, skipping auth/rate-limit/unreachable/404 failures.
 				$confirm = null;
 				if ( '' !== AdminRoutes::repository_id( $package->get_provider_repository_id() )
 					&& ( 'repository_changed' === $outcome
 						|| ( $has_identity_conflict && ! in_array( $outcome, self::CONFIRM_SKIP_OUTCOMES, true ) ) ) ) {
-					$confirm = $this->provider_settings->confirm_package_repository( $package );
+					$confirm = $this->branch_checks->confirm_repository( $package );
 				}
 				$cached_payload = array(
 					'outcome'    => $outcome,
@@ -220,7 +221,7 @@ final readonly class PackageEditCheckCoordinator {
 			return $cached;
 		}
 
-		$result = $this->provider_settings->confirm_package_repository( $package );
+		$result = $this->branch_checks->confirm_repository( $package );
 		set_transient( $marker, $result, 3600 );
 
 		return $result;
@@ -303,7 +304,7 @@ final readonly class PackageEditCheckCoordinator {
 				if ( $has_identity_conflict
 					&& '' !== AdminRoutes::repository_id( $package->get_provider_repository_id() )
 					&& ReleaseManagementControls::is_identity_checkable_refresh_code( $code ) ) {
-					$confirm = $this->provider_settings->confirm_package_repository( $package );
+					$confirm = $this->branch_checks->confirm_repository( $package );
 				}
 				set_transient(
 					$marker,
@@ -573,7 +574,7 @@ final readonly class PackageEditCheckCoordinator {
 
 		$evidence = array();
 		foreach ( $representatives as $code => $representative ) {
-			$readiness      = $this->provider_settings->build_package_branch_readiness( $representative );
+			$readiness      = $this->inventory->build_package_branch_readiness( $representative );
 			$receiver_ready = is_array( $readiness )
 				&& is_array( $readiness['site'] ?? null )
 				&& 'ready' === ( $readiness['site']['status'] ?? null );
@@ -627,19 +628,12 @@ final readonly class PackageEditCheckCoordinator {
 				new PackageModel( array( 'package' => $identifier ) );
 				$package = null;
 				if ( null === $failure && ! $unregistered ) {
-					$repository = 'plugin' === $type ? $this->plugins : $this->themes;
-					if ( null === $repository ) {
-						throw new LogicException( 'The package repository is unavailable.' );
-					}
 					try {
 						$package = 'plugin' === $type
-							? $this->plugins?->booster_plugin_from_file( $identifier )
-							: $this->themes?->booster_theme_from_stylesheet( $identifier );
-						if ( ! $package instanceof Package ) {
-							throw new LogicException( 'The management record is unavailable.' );
-						}
+							? $this->plugins->booster_plugin_from_file( $identifier )
+							: $this->themes->booster_theme_from_stylesheet( $identifier );
 					} catch ( PluginNotFound | ThemeNotFound $missing ) {
-						if ( $repository->has_management_record( $identifier ) ) {
+						if ( ( 'plugin' === $type ? $this->plugins : $this->themes )->has_management_record( $identifier ) ) {
 							$unregistered = true;
 						} else {
 							throw $missing;
@@ -784,7 +778,7 @@ final readonly class PackageEditCheckCoordinator {
 
 	private function check_cache_key( string $prefix, string $action, string $nonce, Package $package, ?string $token = null ): string {
 		$parts = array_filter(
-			array( (string) get_current_user_id(), $action, $nonce, $token, $this->provider_settings->package_repository_branch_check_access_fingerprint( $package ) ),
+			array( (string) get_current_user_id(), $action, $nonce, $token, $this->branch_checks->access_fingerprint( $package ) ),
 			static fn ( ?string $part ): bool => null !== $part
 		);
 

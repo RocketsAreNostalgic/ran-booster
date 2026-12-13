@@ -54,8 +54,6 @@ use Throwable;
  *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
  * }
  * @phpstan-type PackageProviderSettings array{default_provider: string, providers: list<PackageProviderChoice>, restore_args?: array<string, string>}
- * @phpstan-import-type StoredBranchCheckOutcome from RepositoryBranchCheckEvidenceStore
- * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  */
 final readonly class ProviderSettingsPresenter {
 	private PublicRepositoryLookupProfileStore $public_lookup_profiles;
@@ -383,80 +381,6 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Build display-only branch readiness for one managed package.
-	 *
-	 * @return array{
-	 *     provider_code: string,
-	 *     retained: bool,
-	 *     site: array{status: string, reason_codes: list<string>, callback_url: string},
-	 *     repository: array<string, mixed>|null,
-	 *     webhook_settings_url: string,
-	 *     identity_conflicts?: list<array{display_name: string, settings_url: string}>
-	 * }|null
-	 */
-	public function build_package_branch_readiness( Package $package ): ?array {
-		return $this->inventory()->build_package_branch_readiness( $package );
-	}
-
-	/**
-	 * Whether another managed package on the same provider disagrees with this package's saved repository identity.
-	 */
-	public function has_repository_identity_conflict( Package $package ): bool {
-		return $this->inventory()->has_repository_identity_conflict( $package );
-	}
-
-	/**
-	 * @param string|null $checked_at Populated with the exact UTC ISO-8601 timestamp bound to this check.
-	 * @return BranchCheckOutcome
-	 */
-	public function check_package_repository_branch( string $type, Package $package, ?string &$checked_at = null ): string {
-		return $this->branch_checks()->check( $type, $package, $checked_at );
-	}
-
-	/**
-	 * Confirm repository: look the saved address up on the provider and compare its ID with the saved one.
-	 *
-	 * @return array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}
-	 */
-	public function confirm_package_repository( Package $package ): array {
-		return $this->branch_checks()->confirm_repository( $package );
-	}
-
-	/**
-	 * Returns the current non-secret access state for a one-time branch-check result.
-	 */
-	public function package_repository_branch_check_access_fingerprint( Package $package ): string {
-		return $this->branch_checks()->access_fingerprint( $package );
-	}
-
-	/**
-	 * @return array{
-	 *   outcome?: StoredBranchCheckOutcome,
-	 *   checked_at?: string,
-	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string}
-	 * }|null
-	 */
-	public function package_repository_branch_evidence( string $type, Package $package ): ?array {
-		return $this->branch_checks()->evidence( $type, $package );
-	}
-
-	/**
-	 * Build display-only evidence for webhook setup retained by a release package.
-	 *
-	 * @return array{
-	 *   available: bool,
-	 *   provider_code: string,
-	 *   repository_id: string,
-	 *   repository: string,
-	 *   local_secret_coverage: string,
-	 *   provider_webhooks_url: string
-	 * }|null
-	 */
-	public function build_package_webhook_retention( Package $package ): ?array {
-		return $this->inventory()->build_package_webhook_retention( $package );
-	}
-
-	/**
 	 * Build the provider capability summary used by managed-package lists.
 	 *
 	 * @return list<PackageProviderChoice>
@@ -519,38 +443,31 @@ final readonly class ProviderSettingsPresenter {
 		return $groups;
 	}
 
-	/**
-	 * Project credential and webhook-profile lists for the provider page.
-	 *
-	 * @param array<string, mixed> $data Provider settings and normalized list state.
-	 * @return array<string, mixed>
-	 */
-	public function build_profile_list_projection( array $data ): array {
-		return $this->profile_list()->project( $data );
-	}
-
-	private function branch_checks(): PackageRepositoryBranchCheckService {
+	/** @internal Exposed for Core admin coordinators and tests. */
+	public function branch_checks(): PackageRepositoryBranchCheckService {
 		return new PackageRepositoryBranchCheckService(
 			$this->providers,
 			$this->public_lookup_profiles,
 			$this->branch_check_evidence,
 			$this->branch_check_lock,
-			$this->deployment_attempts ?? null
+			$this->deployment_attempts
 		);
 	}
 
-	private function inventory(): ProviderRepositoryInventoryPresenter {
+	/** @internal Exposed for Core admin coordinators and tests. */
+	public function inventory(): ProviderRepositoryInventoryPresenter {
 		return new ProviderRepositoryInventoryPresenter(
 			$this->providers,
 			$this->secrets,
-			$this->plugins ?? null,
-			$this->themes ?? null,
-			$this->webhook_assistance ?? null
+			$this->plugins,
+			$this->themes,
+			$this->webhook_assistance
 		);
 	}
 
-	private function profile_list(): ProviderProfileListPresenter {
-		return new ProviderProfileListPresenter( $this->interaction ?? null );
+	/** @internal Exposed for Core admin coordinators and tests. */
+	public function profile_list(): ProviderProfileListPresenter {
+		return new ProviderProfileListPresenter( $this->interaction );
 	}
 
 	/**

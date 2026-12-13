@@ -11,8 +11,8 @@ use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\ProviderProfileListPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
-use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Package;
 use RAN\PackageSource;
@@ -1595,8 +1595,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param array<string, mixed> $overrides
 	 */
 	private function render_provider_view( array $overrides ): string {
-		$presenter = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$data      = array_merge(
+		$data = array_merge(
 			array(
 				'provider'                     => $this->provider(),
 				'credential_profiles'          => array(),
@@ -1633,7 +1632,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 		$projected = array_merge(
 			$data,
-			$presenter->build_profile_list_projection( $data ),
+			( new ProviderProfileListPresenter() )->project( $data ),
 			array(
 				'webhook_management'                 => $overrides['webhook_management'] ?? null,
 				'status_summary_renderer'            => new AdminStatusSummaryRenderer(),

@@ -596,7 +596,7 @@ $data      = array(
 
 $view_data = array_merge(
 	$data,
-	$presenter->build_profile_list_projection( $data ),
+	$presenter->profile_list()->project( $data ),
 	( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ),
 	array(
 		'webhook_management'                 => null,
@@ -807,7 +807,7 @@ PHP;
 
 		$view_data = array_merge(
 			$data,
-			$presenter->build_profile_list_projection( $data ),
+			$presenter->profile_list()->project( $data ),
 			( new ProviderRepositoryRowsNormalizer() )->project_page( $data ),
 			array(
 				'webhook_management'                 => null,

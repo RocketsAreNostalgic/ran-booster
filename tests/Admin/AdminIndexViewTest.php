@@ -306,7 +306,7 @@ final class AdminIndexViewTest extends TestCase {
 		$tab_view                           = 'provider.php';
 		$messages                           = array();
 		$provider_management_table_renderer = new \RAN\Admin\Component\ProviderManagementTableRenderer();
-		$presenter                          = ( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
+		$profile_list                       = new \RAN\Admin\ProviderProfileListPresenter();
 		foreach ( array(
 			'gh'      => 'GitHub',
 			'bb'      => 'Bitbucket',
@@ -343,7 +343,7 @@ final class AdminIndexViewTest extends TestCase {
 						'per_page' => 20,
 					),
 				);
-				$data = array_merge( $data, $presenter->build_profile_list_projection( $data ), ( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
+				$data = array_merge( $data, $profile_list->project( $data ), ( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 				// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed fixture locals mirror the real Dashboard provider presentation.
 				extract( $data );
 				ob_start();
@@ -376,7 +376,7 @@ final class AdminIndexViewTest extends TestCase {
 		$provider_management_table_renderer = new \RAN\Admin\Component\ProviderManagementTableRenderer();
 		$repository_detail_renderer         = new \RAN\Admin\Component\RepositoryDetailRenderer();
 		$webhook_management                 = null;
-		$presenter                          = ( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
+		$profile_list                       = new \RAN\Admin\ProviderProfileListPresenter();
 		foreach ( array(
 			'gh'      => 'GitHub',
 			'fixture' => 'Forge & <Fixture>',
@@ -413,7 +413,7 @@ final class AdminIndexViewTest extends TestCase {
 						'per_page' => 20,
 					),
 				);
-				$data = array_merge( $data, $presenter->build_profile_list_projection( $data ), ( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
+				$data = array_merge( $data, $profile_list->project( $data ), ( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 				if ( $has_row ) {
 					$data['selected_repository_row'] = array(
 						'repository'    => 'owner/repository',

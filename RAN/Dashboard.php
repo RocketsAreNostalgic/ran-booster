@@ -224,6 +224,7 @@ class Dashboard {
 	/**
 	 * Run WordPress's own update check for the install form's package type when an installed,
 	 * unmanaged package with no `Update URI` is missing from the record (#1424).
+	 * Skips multisite subsites outside network admin so a subsite never overwrites the network-wide record.
 	 */
 	public function refresh_install_update_record( string $type ): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only request-method gate; the check changes no Booster state.
@@ -374,7 +375,7 @@ class Dashboard {
 					$checks->repository_ids_from_inventory( $data['provider_repositories'] ?? null )
 				);
 			$data                                       = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, $this->webhook_management ) );
-			$data                                       = array_merge( $data, $this->provider_settings->build_profile_list_projection( $data ) );
+			$data                                       = array_merge( $data, $this->provider_settings->profile_list()->project( $data ) );
 			$data['webhook_management']                 = $this->webhook_management;
 			$data['status_summary_renderer']            = new AdminStatusSummaryRenderer();
 			$data['provider_management_table_renderer'] = new ProviderManagementTableRenderer();
@@ -453,6 +454,7 @@ class Dashboard {
 
 	/**
 	 * Render the one Core-owned region affected by a public repository lookup preference mutation.
+	 * Dispatcher returns this fragment only after capability and nonce checks.
 	 */
 	public function render_public_lookup_profile_region( string $provider_code, ?string $error = null ): string {
 		$settings                                = $this->provider_settings->build( $provider_code );
@@ -757,9 +759,9 @@ class Dashboard {
 						// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence check only; each check handler verifies its own capability and action nonce before use.
 						|| isset( $_GET['ran_booster_release_identity_check'] );
 					$has_repository_identity_conflict = $identity_check_requested
-						&& $this->provider_settings->has_repository_identity_conflict( $package );
+						&& $this->provider_settings->inventory()->has_repository_identity_conflict( $package );
 					$repository_branch_check_outcome  = $this->requested_package_repository_branch_check( $package, $type, $has_repository_identity_conflict );
-					$repository_branch_check_evidence = $this->provider_settings->package_repository_branch_evidence( $type, $package );
+					$repository_branch_check_evidence = $this->provider_settings->branch_checks()->evidence( $type, $package );
 					$package_provider_settings        = CredentialAuthority::package_choices(
 						$this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ),
 						(string) ( $package->get_provider_code() ?? '' ),
@@ -807,7 +809,7 @@ class Dashboard {
 							$this->add_message( $release_message );
 						}
 					}
-					$package_branch_readiness = $this->provider_settings->build_package_branch_readiness( $package );
+					$package_branch_readiness = $this->provider_settings->inventory()->build_package_branch_readiness( $package );
 					if ( is_array( $package_branch_readiness ) && PackageSource::BRANCH === $package->get_source() ) {
 						$verified_push = $checks->package_verified_push_delivery( $package, $package_branch_readiness );
 						if ( $verified_push['available'] ) {
@@ -838,7 +840,7 @@ class Dashboard {
 					$edit_repository_identity_conflict                = $has_repository_identity_conflict
 						|| ( null === $package_branch_readiness
 							&& current_user_can( 'manage_options' )
-							&& $this->provider_settings->has_repository_identity_conflict( $package ) );
+							&& $this->provider_settings->inventory()->has_repository_identity_conflict( $package ) );
 					$submitted_package                                = $this->requested_package_submission();
 					$edit_data                                        = $package_view->edit(
 						$package,
@@ -959,7 +961,7 @@ class Dashboard {
 			self::requested_package_list_state(),
 			$this->deployment_admin,
 			$this->package_edit_checks()->package_push_delivery_evidence( $packages, $providers ),
-			fn ( Package $package ): ?array => $this->provider_settings->package_repository_branch_evidence( $type, $package ),
+			fn ( Package $package ): ?array => $this->provider_settings->branch_checks()->evidence( $type, $package ),
 			$provider_restore_args,
 			PackageEditCheckCoordinator::prefix_return_args( $type, self::package_list_query_arguments() )
 		);
@@ -1420,11 +1422,9 @@ class Dashboard {
 
 	/** @return array<string, Package> */
 	private function managed_packages_for_type( string $type ): array {
-		if ( 'plugin' === $type ) {
-			return $this->plugins instanceof PluginRepository ? $this->plugins->all_booster_plugins() : array();
-		}
-
-		return $this->themes instanceof ThemeRepository ? $this->themes->all_booster_themes() : array();
+		return 'plugin' === $type
+			? $this->plugins->all_booster_plugins()
+			: $this->themes->all_booster_themes();
 	}
 
 	/**
@@ -1845,23 +1845,24 @@ class Dashboard {
 
 	private function general_settings_service(): GeneralSettingsAdminService {
 		return new GeneralSettingsAdminService(
-			$this->plugins instanceof PluginRepository ? $this->plugins : null,
-			$this->themes instanceof ThemeRepository ? $this->themes : null,
-			$this->general_preferences ?? null,
-			$this->github_visibility ?? null,
-			$this->core_updates ?? null,
-			$this->secrets_storage ?? null
+			$this->plugins,
+			$this->themes,
+			$this->general_preferences,
+			$this->github_visibility,
+			$this->core_updates,
+			$this->secrets_storage
 		);
 	}
 
 	private function package_edit_checks(): PackageEditCheckCoordinator {
 		return new PackageEditCheckCoordinator(
-			$this->provider_settings,
-			$this->plugins instanceof PluginRepository ? $this->plugins : null,
-			$this->themes instanceof ThemeRepository ? $this->themes : null,
-			$this->deployment_attempts ?? null,
-			$this->removals ?? null,
-			isset( $this->admin_tabs ) ? $this->tab_links() : null
+			$this->provider_settings->branch_checks(),
+			$this->provider_settings->inventory(),
+			$this->plugins,
+			$this->themes,
+			$this->deployment_attempts,
+			$this->removals,
+			null !== $this->admin_tabs ? $this->tab_links() : null
 		);
 	}
 }

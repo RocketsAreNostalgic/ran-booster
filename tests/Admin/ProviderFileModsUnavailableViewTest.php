@@ -53,7 +53,6 @@ use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
-use ReflectionClass;
 
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -102,7 +101,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				),
 			) as $request
 		) {
-			$projection = $presenter->build_profile_list_projection(
+			$projection = $presenter->profile_list()->project(
 				$base + array(
 					'provider_view'           => 'credentials',
 					'provider_list_state'     => $this->list_state(),
@@ -1206,7 +1205,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				themes: $themes
 			);
 
-			return $presenter->build_profile_list_projection(
+			return $presenter->profile_list()->project(
 				$presenter->build( 'fixture' ) + array(
 					'provider_list_state' => array(
 						'status' => $status,
@@ -1258,7 +1257,18 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	}
 
 	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {
-		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$secrets   = $this->createStub( SecretsFile::class );
+		$dashboard = new Dashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			new ProviderSettingsPresenter( new ProviderRegistry(), $secrets, new CredentialUsageReader() ),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ),
+				new ProviderRegistry()
+			)
+		);
 		$dashboard->set_secrets_storage_provisioning_result(
 			SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' )
 		);
@@ -1629,7 +1639,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$data = $adjust( $data );
 		}
 		$data = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
-		$data = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
+		$data = array_merge( $data, $presenter->profile_list()->project( $data ) );
 
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed presenter projection to its production view.
 		extract( $data );

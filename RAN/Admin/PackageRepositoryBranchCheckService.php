@@ -34,7 +34,7 @@ use Throwable;
 /**
  * Runs locked branch reachability checks, confirms repository identity, and reads matching evidence without HTTP transport coupling.
  *
- * @internal Shared between Core admin presenters and future headless callers.
+ * @internal Owned by ProviderSettingsPresenter and PackageEditCheckCoordinator.
  * @phpstan-import-type StoredBranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  */

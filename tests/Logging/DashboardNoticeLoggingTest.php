@@ -111,7 +111,10 @@ final class DashboardNoticeLoggingTest extends TestCase {
 	}
 
 	public function test_storage_attention_logs_only_stable_pathless_diagnostic_context(): void {
-		( new \RAN\Admin\GeneralSettingsAdminService() )->log_secrets_storage_diagnostic(
+		( new \RAN\Admin\GeneralSettingsAdminService(
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class )
+		) )->log_secrets_storage_diagnostic(
 			SecretsStorageProvisioningResult::storage_needs_attention(
 				'/private/path-canary/secrets.json',
 				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,

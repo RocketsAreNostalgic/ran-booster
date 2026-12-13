@@ -18,7 +18,18 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 	public function test_legacy_file_constant_takes_precedence_even_with_nonstring_value(): void {
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/configured' );
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', false );
-		$dashboard = ( new \ReflectionClass( \RAN\Dashboard::class ) )->newInstanceWithoutConstructor();
+		$secrets   = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$dashboard = new \RAN\Dashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ),
+				new \RAN\RepositoryProvider\ProviderRegistry()
+			)
+		);
 		$details   = $dashboard->storage_installation_projection()['details'] ?? array();
 		self::assertSame( array( 'configuration' => 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ), $details );
 	}
@@ -37,8 +48,19 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 				);
 			}
 		};
-		$dashboard   = ( new \ReflectionClass( \RAN\Dashboard::class ) )->newInstanceWithoutConstructor();
-		( new \ReflectionProperty( \RAN\Dashboard::class, 'secrets_storage' ) )->setValue( $dashboard, $provisioner );
+		$secrets     = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$dashboard   = new \RAN\Dashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ),
+				new \RAN\RepositoryProvider\ProviderRegistry()
+			),
+			secrets_storage: $provisioner
+		);
 		foreach ( array( 'manage_options', 'activate_plugins' ) as $denied ) {
 			$GLOBALS['ran_booster_test_capabilities'] = array( $denied => false );
 			self::assertArrayNotHasKey( 'details', $dashboard->storage_installation_projection() );

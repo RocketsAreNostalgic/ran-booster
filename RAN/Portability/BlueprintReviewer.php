@@ -1,9 +1,15 @@
 <?php
+/**
+ * Local target-state classification for Transporter Blueprint packages before provider verification.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Portability;
 
+use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\WordPress\ManagedReleaseStore;
@@ -25,9 +31,29 @@ final readonly class BlueprintReviewer {
 	) {
 	}
 
-	/** @return list<BlueprintPlanItem> */
+	/**
+	 * Classifies every Blueprint package before remote verification, blocking actionable
+	 * Branch rows when Branch sources are turned off on this site while keeping already-managed
+	 * credential recovery and published Releases unaffected.
+	 *
+	 * @return list<BlueprintPlanItem>
+	 */
 	public function review( PackageBlueprint $blueprint ): array {
-		return array_map( fn ( BlueprintPackage $package ): BlueprintPlanItem => $this->review_package( $package ), $blueprint->packages );
+		$branch_paused = PackageSourceGate::pauses( PackageSource::BRANCH );
+
+		return array_map(
+			function ( BlueprintPackage $package ) use ( $branch_paused ): BlueprintPlanItem {
+				$item = $this->review_package( $package );
+				if ( $branch_paused
+					&& null === $package->release_configuration
+					&& in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
+					return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
+				}
+
+				return $item;
+			},
+			$blueprint->packages
+		);
 	}
 
 	/**

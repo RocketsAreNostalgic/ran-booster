@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable action-and-reason pairing produced for a Blueprint package row.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\Portability;
 use InvalidArgumentException;
 use RAN\RepositoryProvider\RepositoryLocator;
 
+/** Validated Blueprint target classification enforcing closed action/reason invariants. */
 final readonly class BlueprintPlanItem {
 	/** @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $release_review */
 	public function __construct(
@@ -29,6 +35,7 @@ final readonly class BlueprintPlanItem {
 				TargetPackageReason::PREVIEW_RATE_LIMITED,
 				TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED,
 				TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION,
+				TargetPackageReason::BRANCH_SOURCES_PAUSED,
 				TargetPackageReason::CREDENTIAL_REQUIRED,
 				TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE,
 				TargetPackageReason::REPOSITORY_ACCESS_FAILED,

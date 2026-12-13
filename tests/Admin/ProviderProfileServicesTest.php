@@ -1,0 +1,282 @@
+<?php
+/**
+ * Headless unit tests for the extracted provider credential, webhook, and storage collaborators.
+ *
+ * @package RAN\Booster
+ */
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\{CredentialProfileService, CredentialRequestException, CredentialStorageBootstrapper, ManagedPackageWebhookAuthorityResolver, RepositoryBranchCheckEvidenceStore, WebhookProfileService};
+use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PublicRepositoryBrowseMetadata, RepositoryBrowser, RepositoryBrowseRequest, RepositoryBrowseResult, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
+use RAN\RepositoryProvider\Admin\{ProviderAdminMetadata, WebhookScopeMetadata};
+use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
+use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
+use RAN\Tests\Support\{InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\WordPress\WordPressUpdaterLock;
+
+final class ProviderProfileServicesTest extends TestCase {
+	public function test_storage_bootstrapper_saves_directly_when_storage_is_ready(): void {
+		$secrets     = $this->createMock( SecretsFile::class );
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::never() )->method( 'status' );
+		$provisioner->expects( self::never() )->method( 'provision' );
+		$secrets->expects( self::never() )->method( 'bind_provisioned_path' );
+
+		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
+		$result       = $bootstrapper->save_with_bootstrap( static fn (): string => 'cred_123' );
+
+		self::assertSame(
+			array(
+				'id'              => 'cred_123',
+				'storage_created' => false,
+			),
+			$result
+		);
+	}
+
+	public function test_storage_bootstrapper_provisions_once_when_path_is_unconfigured(): void {
+		$secrets     = $this->createMock( SecretsFile::class );
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::once() )
+			->method( 'status' )
+			->willReturn( SecretsStorageProvisioningResult::setup_available( '/private/ran-secrets.php' ) );
+		$provisioner->expects( self::once() )
+			->method( 'provision' )
+			->willReturn( SecretsStorageProvisioningResult::pending_verification( '/private/ran-secrets.php' ) );
+		$secrets->expects( self::once() )
+			->method( 'bind_provisioned_path' )
+			->with( '/private/ran-secrets.php' );
+
+		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
+		$attempts     = 0;
+		$result       = $bootstrapper->save_with_bootstrap(
+			static function () use ( &$attempts ): string {
+				++$attempts;
+				if ( 1 === $attempts ) {
+					throw new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+				}
+
+				return 'cred_bootstrapped';
+			}
+		);
+
+		self::assertSame( 2, $attempts );
+		self::assertSame(
+			array(
+				'id'              => 'cred_bootstrapped',
+				'storage_created' => true,
+			),
+			$result
+		);
+	}
+
+	public function test_storage_bootstrapper_rethrows_non_unconfigured_storage_failures(): void {
+		$secrets     = $this->createMock( SecretsFile::class );
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::never() )->method( 'status' );
+
+		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
+
+		$this->expectException( SecretsStorageUnavailable::class );
+		$bootstrapper->save_with_bootstrap(
+			static function (): string {
+				throw new SecretsStorageUnavailable( 'Auth failed.', SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED );
+			}
+		);
+	}
+
+	public function test_storage_bootstrapper_maps_unwritable_wp_config_status_to_actionable_error(): void {
+		$secrets     = $this->createMock( SecretsFile::class );
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::once() )
+			->method( 'status' )
+			->willReturn( SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'Not writable.' ) );
+		$provisioner->expects( self::never() )->method( 'provision' );
+
+		$bootstrapper = new CredentialStorageBootstrapper( $secrets, $provisioner );
+
+		$this->expectException( CredentialRequestException::class );
+		$this->expectExceptionMessage( 'Nothing was saved. wp-config.php is not writable' );
+		$bootstrapper->save_with_bootstrap(
+			static function (): string {
+				throw new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+			}
+		);
+	}
+
+	public function test_webhook_profile_service_enforces_removable_profiles_and_reports_rotation(): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider ) ) );
+		$secrets  = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn(
+			array(
+				'hook_immutable' => array(
+					'source'     => 'constant',
+					'immutable'  => true,
+					'configured' => true,
+				),
+				'hook_saved'     => array(
+					'label'        => 'Owner hook',
+					'scope'        => 'owner',
+					'target'       => 'acme',
+					'authority_id' => '',
+					'origin'       => 'manual',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			)
+		);
+		$secrets->expects( self::once() )
+			->method( 'save_webhook' )
+			->willReturnCallback(
+				static function ( ProviderCode $code, ?string $id, array $profile, string $secret, ?bool &$value_changed ): string {
+					unset( $code, $id, $profile, $secret );
+					$value_changed = true;
+
+					return 'hook_saved';
+				}
+			);
+
+		$service = new WebhookProfileService(
+			$registry,
+			$secrets,
+			new ManagedPackageWebhookAuthorityResolver(
+				$this->createStub( PluginRepository::class ),
+				$this->createStub( ThemeRepository::class )
+			),
+			new CredentialStorageBootstrapper( $secrets )
+		);
+
+		$saved = $service->save( $provider, null, 'Owner hook', 'owner', 'acme', str_repeat( 's', 32 ) );
+		self::assertSame( 'Webhook secret saved.', $saved['message'] );
+		self::assertSame( 'hook_saved', $saved['rotated_webhook'] );
+		self::assertSame( 'hook_saved', $service->assert_removable( $provider, 'hook_saved' ) );
+
+		$this->expectException( CredentialRequestException::class );
+		$this->expectExceptionMessage( 'Choose a saved webhook secret to remove.' );
+		$service->assert_removable( $provider, 'hook_immutable' );
+	}
+
+	public function test_credential_profile_service_validates_urls_and_saves_public_lookup_headlessly(): void {
+		self::assertTrue( CredentialProfileService::is_valid_credential_url( 'https://git.example.com/api/v3' ) );
+		self::assertTrue( CredentialProfileService::is_valid_credential_url( 'https://git.example.com/org%20space' ) );
+		self::assertFalse( CredentialProfileService::is_valid_credential_url( 'https://user:pass@git.example.com' ) );
+		self::assertFalse( CredentialProfileService::is_valid_credential_url( 'ftp://git.example.com' ) );
+		self::assertFalse( CredentialProfileService::is_valid_credential_url( '' ) );
+
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider ) ) );
+		$secrets  = $this->createMock( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn(
+			array(
+				'cred_active' => array(
+					'source'     => 'file',
+					'immutable'  => false,
+					'configured' => true,
+				),
+			)
+		);
+		$lookup_store = new InMemoryPublicRepositoryLookupProfileStore();
+		$evidence     = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$evidence->expects( self::exactly( 2 ) )->method( 'bump_provider_generation' )->with( 'fixture' );
+
+		$service = new CredentialProfileService(
+			$registry,
+			$secrets,
+			$this->createStub( WordPressUpdaterLock::class ),
+			new CredentialUsageReader(),
+			$lookup_store,
+			new InMemoryCredentialExpiryObservationStore(),
+			$evidence,
+			new CredentialStorageBootstrapper( $secrets )
+		);
+
+		self::assertSame( 'Default public repository lookup profile saved.', $service->save_public_lookup_profile( $provider, 'cred_active' ) );
+		self::assertSame( 'cred_active', $lookup_store->get( 'fixture' ) );
+		self::assertSame( 'Public repository lookup will use anonymous access.', $service->save_public_lookup_profile( $provider, '' ) );
+		self::assertNull( $lookup_store->get( 'fixture' ) );
+		self::assertSame( 'cred_active', $service->assert_removable( $provider, 'cred_active' ) );
+		self::assertSame( 'cred_active', $service->assert_swappable( $provider, 'cred_active' ) );
+
+		$this->expectException( CredentialRequestException::class );
+		$this->expectExceptionMessage( 'Choose a saved repository credential to swap.' );
+		$service->assert_swappable( $provider, 'cred_missing' );
+	}
+
+	private function webhook_and_browser_provider( ProviderCode $code ): RepositoryProvider {
+		$admin       = new ProviderAdminMetadata(
+			array(),
+			array(
+				new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'acme', 'Owner scope.', false ),
+			)
+		);
+		$diagnostics = $this->createStub( ProviderDiagnostics::class );
+		$policy      = $this->createStub( ProviderWebhookPolicy::class );
+		$policy->method( 'get_provider' )->willReturn( $code );
+
+		return new class( $code, $admin, $diagnostics, $policy ) implements RepositoryProvider, WebhookNormalizer, RepositoryBrowser {
+			public function __construct(
+				private readonly ProviderCode $code,
+				private readonly ProviderAdminMetadata $admin,
+				private readonly ProviderDiagnostics $diagnostics,
+				private readonly ProviderWebhookPolicy $policy
+			) {}
+
+			#[\Override]
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( $this->code, 'Fixture', 'https://fixture.example', 'Owner', $this->admin );
+			}
+
+			#[\Override]
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return $this->diagnostics;
+			}
+
+			#[\Override]
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				return $this->policy;
+			}
+
+			#[\Override]
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( true );
+			}
+		};
+	}
+}

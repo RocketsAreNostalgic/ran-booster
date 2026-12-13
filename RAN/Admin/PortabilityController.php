@@ -1786,10 +1786,11 @@ final readonly class PortabilityController {
 						'type' => 'plugin' === $package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
 					);
 					$packages[] = $projected;
-					$action     = $items[ $package_row ]->action->value ?? null;
+					$item       = $items[ $package_row ] ?? null;
+					$action     = $item?->action->value;
 					if ( 'managed' === $action ) {
 						++$recovery_count;
-					} elseif ( 'protected' !== $action ) {
+					} elseif ( 'protected' !== $action && TargetPackageReason::BRANCH_SOURCES_PAUSED !== $item?->reason ) {
 						++$proposed_count;
 					}
 				}

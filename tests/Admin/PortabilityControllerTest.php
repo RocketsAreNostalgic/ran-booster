@@ -38,15 +38,11 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
@@ -293,11 +289,7 @@ final class PortabilityControllerTest extends TestCase {
 		$release_provider = $this->createMockForIntersectionOfInterfaces(
 			array(
 				RepositoryProvider::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
+				RepositoryReleaseSupport::class,
 			)
 		);
 		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
@@ -676,11 +668,7 @@ final class PortabilityControllerTest extends TestCase {
 		$release_provider = $this->createMockForIntersectionOfInterfaces(
 			array(
 				RepositoryProvider::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
+				RepositoryReleaseSupport::class,
 			)
 		);
 		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
@@ -708,7 +696,7 @@ final class PortabilityControllerTest extends TestCase {
 		$release_provider->method( 'acquire_release' )->willReturnCallback(
 			static function () use ( &$install_calls ): never {
 				++$install_calls;
-				throw RepositoryReleaseAcquisitionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 		);
 		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
@@ -1725,7 +1713,7 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$themes   = $this->createStub( ThemeRepository::class );
 		$policy   = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repo-public' ) )->get_credential_policy();
-		$provider = new class( $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+		$provider = new class( $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			public function __construct( private readonly \RAN\RepositoryProvider\ProviderCredentialPolicy $policy ) {
@@ -2189,7 +2177,7 @@ final class PortabilityControllerTest extends TestCase {
 		);
 
 		$policy   = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repo-public' ) )->get_credential_policy();
-		$provider = new class( $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+		$provider = new class( $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			public function __construct( private readonly \RAN\RepositoryProvider\ProviderCredentialPolicy $policy ) {
@@ -5712,7 +5700,7 @@ PHP;
 				throw new \RuntimeException( 'Fixture evidence store unavailable.' );
 			}
 		};
-		$provider          = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+		$provider          = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

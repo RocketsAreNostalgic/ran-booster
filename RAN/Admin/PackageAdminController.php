@@ -2904,8 +2904,8 @@ final class PackageAdminController {
 			return null;
 		}
 		$provider = $this->providers?->all()[ $provider_code ] ?? null;
-		$profile  = $provider instanceof \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser
-			&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
+		$profile  = $provider instanceof \RAN\RepositoryProvider\RepositoryBrowser
+			&& true === $provider->get_public_repository_browse_metadata()?->supports_provider_default_profile
 				? $this->public_lookup_profiles?->get( $provider_code )
 				: null;
 

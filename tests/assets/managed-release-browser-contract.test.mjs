@@ -3390,3 +3390,46 @@ for (const [code, expectedText] of [
 		assert.equal(links.length, code === 'self_target' ? 1 : 0);
 	});
 }
+
+for (const [reason, expectedText] of [
+	[
+		'archive_php_requirement_incompatible',
+		'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.',
+	],
+	[
+		'archive_wordpress_requirement_incompatible',
+		'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.',
+	],
+	[
+		'package_compatibility_invalid',
+		'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
+	],
+]) {
+	test(`review dialog displays distinct managed inspection copy for ${reason}`, async () => {
+		const harness = createHarness([
+			...installedAndNewer,
+			{
+				successful: false,
+				code: 'unable_to_check',
+				data: {
+					rejection_reason: reason,
+				},
+			},
+		]);
+		harness.initialize(harness.browser);
+		await flush();
+		await harness.nodes.get('review').dispatch('click');
+		await flush();
+
+		const dialog = harness.dialogs.at(-1);
+		assert.equal(dialogText(harness), expectedText);
+		assert.equal(
+			descendants(dialog.body).some((node) => node.tagName === 'form'),
+			false
+		);
+		const statusNode = descendants(dialog.body).find(
+			(node) => node.getAttribute?.('role') === 'status'
+		);
+		assert.equal(statusNode?.textContent, expectedText);
+	});
+}

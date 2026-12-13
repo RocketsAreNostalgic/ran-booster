@@ -863,6 +863,10 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 						'secret'        => (string) $secret,
 					);
 				}
+
+				public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+					unset( $metadata, $secret );
+				}
 			},
 			null
 		);
@@ -1669,6 +1673,10 @@ final readonly class RecordingCredentialPolicy implements ProviderCredentialPoli
 			'secret'        => $secret,
 		);
 	}
+
+	public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+		unset( $metadata, $secret );
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep this private fixture beside the only test/provider double that consumes it.
@@ -1714,6 +1722,11 @@ final readonly class RecordingWebhookPolicy implements ProviderWebhookPolicy {
 
 	public function get_constant_names(): array {
 		return array( 'RAN_BOOSTER_' . strtoupper( $this->provider ) . '_WEBHOOK_SECRET' );
+	}
+
+	public function repository_webhook_settings_url( string $locator ): ?string {
+		unset( $locator );
+		return null;
 	}
 
 	public function webhook_from_constants( array $constants ): ?array {

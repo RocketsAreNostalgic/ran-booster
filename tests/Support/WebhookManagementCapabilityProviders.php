@@ -17,7 +17,6 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
@@ -89,11 +88,14 @@ trait SuppliesWebhookLifecycle {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class CompleteWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookLifecycle, RepositoryWebhookSettingsLink, WebhookNormalizer {
+final class CompleteWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookLifecycle, WebhookNormalizer {
 	use SuppliesWebhookLifecycle;
 
 	public function get_webhook_policy(): ProviderWebhookPolicy {
-		return new InertWebhookPolicy( $this->get_metadata()->code );
+		return new InertWebhookPolicy(
+			$this->get_metadata()->code,
+			settings_url: static fn ( string $locator ): string => 'https://fixture-provider.example.test/' . rawurlencode( $locator ) . '/settings/hooks'
+		);
 	}
 
 	public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
@@ -104,10 +106,6 @@ final class CompleteWebhookManagementCapabilityProvider extends WebhookManagemen
 		unset( $request );
 
 		return WebhookEnvelope::ignored();
-	}
-
-	public function repository_webhook_settings_url( string $locator ): string {
-		return 'https://fixture-provider.example.test/' . rawurlencode( $locator ) . '/settings/hooks';
 	}
 }
 

@@ -38,20 +38,14 @@ use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
@@ -329,10 +323,10 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertSame( 0, $executor->install_calls );
 	}
 
-	public function test_api_15_provider_without_one_shot_capability_fails_closed_while_reviewed_install_works(): void {
+	public function test_provider_without_release_support_fails_closed_for_one_shot_and_reviewed_install(): void {
 		$plugins  = new OneShotPluginRepository();
 		$executor = new OneShotExecutor( $plugins );
-		$provider = new Api15OnlyReleaseProvider();
+		$provider = new NonReleaseProvider();
 		$facade   = $this->facade( $plugins, $executor, $provider );
 
 		$one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
@@ -343,18 +337,11 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertSame( 0, $provider->resolve_calls );
 		self::assertSame( 0, $executor->install_calls );
 
-		// Existing inspect-then-install remains supported on the same API 15 provider.
-		$provider->artifact = $this->create_artifact( 'example', 'example.php', '1.2.3' );
-		$reviewed           = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
-		self::assertTrue( $reviewed->successful() );
-		self::assertSame( 'installed', $reviewed->code() );
-		self::assertSame(
-			array(
-				'identifier' => 'example/example.php',
-				'version'    => '1.2.3',
-			),
-			$reviewed->data()
-		);
+		$reviewed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		self::assertFalse( $reviewed->successful() );
+		self::assertSame( 'unsupported_provider', $reviewed->code() );
+		self::assertSame( 0, $provider->resolve_calls );
+		self::assertSame( 0, $executor->install_calls );
 	}
 
 	public function test_reassigned_repository_identity_and_source_conflicts_fail_closed_before_one_shot_acquisition(): void {
@@ -481,51 +468,59 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	/**
-	 * @return iterable<string, array{Throwable, string, array<string, string>}>
+	 * @return iterable<string, array{Throwable, string, array<string, mixed>}>
 	 */
 	public static function verification_failure_cases(): iterable {
 		yield 'missing digest' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'digest_missing' ),
+			RepositoryReleaseRejected::for_reason( 'digest_missing' ),
 			'release_invalid',
 			array( 'rejection_reason' => 'digest_missing' ),
 		);
 		yield 'digest mismatch' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'download_digest_mismatch' ),
+			RepositoryReleaseRejected::for_reason( 'download_digest_mismatch' ),
 			'release_invalid',
 			array( 'rejection_reason' => 'download_digest_mismatch' ),
 		);
 		yield 'unsafe archive path' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'package_archive_path_unsafe' ),
+			RepositoryReleaseRejected::for_reason( 'package_archive_path_unsafe' ),
 			'release_invalid',
 			array( 'rejection_reason' => 'package_archive_path_unsafe' ),
 		);
 		yield 'header version mismatch' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'release_version_mismatch' ),
+			RepositoryReleaseRejected::for_reason( 'release_version_mismatch' ),
 			'release_invalid',
 			array( 'rejection_reason' => 'release_version_mismatch' ),
 		);
-		yield 'carried package_asset_missing takes precedence' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing', new ProviderFailure( 'package_asset_missing' ) ),
+		yield 'primary failure leads ordered multi-rejection list' => array(
+			RepositoryReleaseRejected::from_failures(
+				array(
+					new ProviderFailure( 'package_asset_missing' ),
+					new ProviderFailure( 'package_header_missing' ),
+				)
+			),
 			'release_invalid',
-			array( 'rejection_reason' => 'package_asset_missing' ),
+			array(
+				'rejection_reason'  => 'package_asset_missing',
+				'rejection_reasons' => array( 'package_asset_missing', 'package_header_missing' ),
+			),
 		);
-		yield 'unknown detail dropped' => array(
-			RepositoryReleaseAcquisitionRejected::incompatible( 'unlisted_provider_reason' ),
+		yield 'generic release incompatible has no detail key' => array(
+			RepositoryReleaseRejected::for_reason( 'release_incompatible' ),
 			'release_invalid',
 			array(),
 		);
 		yield 'release changed' => array(
-			RepositoryReleaseAcquisitionRejected::changed(),
+			RepositoryReleaseRejected::for_reason( 'release_changed' ),
 			'release_changed',
 			array(),
 		);
 		yield 'cleanup failed' => array(
-			RepositoryReleaseAcquisitionRejected::cleanup_failed(),
+			RepositoryReleaseRejected::for_reason( 'cleanup_failed' ),
 			'installation_cleanup_failed',
 			array(),
 		);
 		yield 'invalid release' => array(
-			RepositoryReleaseAcquisitionRejected::invalid_release(),
+			RepositoryReleaseRejected::for_reason( 'release_invalid' ),
 			'release_invalid',
 			array(),
 		);
@@ -536,7 +531,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 	}
 
-	/** @param array<string, string> $expected_data */
+	/** @param array<string, mixed> $expected_data */
 	#[DataProvider( 'verification_failure_cases' )]
 	public function test_verification_failures_install_nothing_report_bounded_checks_and_log_codes_only(
 		Throwable $failure,
@@ -600,7 +595,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$plugins                   = new OneShotPluginRepository();
 		$executor                  = new OneShotExecutor( $plugins );
 		$provider                  = new OneShotReleaseProvider();
-		$provider->one_shot_result = RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing' );
+		$provider->one_shot_result = RepositoryReleaseRejected::for_reason( 'package_header_missing' );
 		$provider->inspect_result  = $this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'style.css', self::FINGERPRINT );
 
 		$facade  = $this->facade( $plugins, $executor, $provider );
@@ -812,7 +807,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotReleaseProvider implements RepositoryProvider, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseAcquirer, RepositoryReleaseOneShotAcquirer, RepositoryReleaseMetadata, RepositoryReleaseNativeTargets {
+final class OneShotReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
 	public int $resolve_calls          = 0;
 	public int $inspection_calls       = 0;
 	public int $reviewed_acquire_calls = 0;
@@ -863,7 +858,7 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 		if ( $this->inspect_result instanceof RepositoryReleaseInspection ) {
 			return $this->inspect_result;
 		}
-		throw RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' );
+		throw RepositoryReleaseRejected::for_reason( 'package_header_missing' );
 	}
 
 	public function acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
@@ -923,12 +918,11 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class Api15OnlyReleaseProvider implements RepositoryProvider, RepositoryReleaseAcquirer {
-	public int $resolve_calls                   = 0;
-	public ?RepositoryReleaseArtifact $artifact = null;
+final class NonReleaseProvider implements RepositoryProvider {
+	public int $resolve_calls = 0;
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'API 15 provider', 'https://github.com/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release provider', 'https://github.com/', 'Owner' );
 	}
 
 	public function get_provider_diagnostics(): ProviderDiagnostics {
@@ -948,14 +942,6 @@ final class Api15OnlyReleaseProvider implements RepositoryProvider, RepositoryRe
 	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
 		unset( $request );
 		throw new RuntimeException( 'Unused.' );
-	}
-
-	public function acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
-		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
-		if ( null === $this->artifact ) {
-			throw new RuntimeException( 'No artifact configured.' );
-		}
-		return $this->artifact;
 	}
 }
 

@@ -71,4 +71,10 @@ final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 	public function repository_target_matches( string $target, string $repository_locator ): bool {
 		return 0 === strcasecmp( trim( $target, '/' ), trim( $repository_locator, '/' ) );
 	}
+
+	public function repository_webhook_settings_url( string $locator ): ?string {
+		unset( $locator );
+
+		return null;
+	}
 }

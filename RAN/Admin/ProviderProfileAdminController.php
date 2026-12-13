@@ -12,7 +12,7 @@ namespace RAN\Admin;
 use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
+use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability, WebhookNormalizer};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -539,11 +539,11 @@ class ProviderProfileAdminController {
 		try {
 			$provider = $this->provider_code( $request );
 			try {
-				$browser = $this->providers->require_capability( $provider, CredentialedPublicRepositoryBrowser::class );
+				$browser = $this->providers->require_capability( $provider, RepositoryBrowser::class );
 			} catch ( UnsupportedProviderCapability ) {
 				throw new CredentialRequestException( __( 'A default public repository lookup profile is unavailable for this Git provider.', 'ran-booster' ) );
 			}
-			if ( ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+			if ( true !== $browser->get_public_repository_browse_metadata()?->supports_provider_default_profile ) {
 				throw new CredentialRequestException( __( 'A default public repository lookup profile is unavailable for this Git provider.', 'ran-booster' ) );
 			}
 			if ( ! array_key_exists( 'profile_id', $request ) || ! is_string( $request['profile_id'] ) ) {

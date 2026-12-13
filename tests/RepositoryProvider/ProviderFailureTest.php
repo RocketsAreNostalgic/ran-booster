@@ -17,16 +17,12 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RuntimeException;
 
 #[CoversClass( ProviderFailure::class )]
 #[CoversClass( ProviderRequestFailed::class )]
-#[CoversClass( RepositoryReleaseReadUnavailable::class )]
-#[CoversClass( RepositoryReleaseInspectionRejected::class )]
-#[CoversClass( RepositoryReleaseAcquisitionRejected::class )]
+#[CoversClass( RepositoryReleaseRejected::class )]
 #[CoversClass( CredentialValidationResult::class )]
 final class ProviderFailureTest extends TestCase {
 
@@ -67,8 +63,8 @@ final class ProviderFailureTest extends TestCase {
 	}
 
 	public function test_the_vocabulary_is_the_contract_set(): void {
-		self::assertCount( 33, ProviderFailure::REASONS );
-		self::assertCount( 33, array_unique( ProviderFailure::REASONS ) );
+		self::assertCount( 60, ProviderFailure::REASONS );
+		self::assertCount( 60, array_unique( ProviderFailure::REASONS ) );
 		self::assertSame( array(), array_intersect( ProviderFailure::REQUEST_REASONS, ProviderFailure::RELEASE_REASONS ) );
 	}
 
@@ -149,9 +145,6 @@ final class ProviderFailureTest extends TestCase {
 		self::assertSame( $rate, ProviderFailure::within( $rate, ProviderFailure::REQUEST_REASONS ) );
 		self::assertNull( ProviderFailure::within( $rate, ProviderFailure::RELEASE_REASONS ) );
 		self::assertNull( ProviderFailure::within( null, ProviderFailure::REQUEST_REASONS ) );
-		self::assertNull( ( new RepositoryReleaseReadUnavailable( failure: new ProviderFailure( 'release_changed' ) ) )->failure );
-		self::assertNull( RepositoryReleaseInspectionRejected::no_releases( $rate )->failure );
-		self::assertNull( RepositoryReleaseAcquisitionRejected::changed( $rate )->failure );
 		self::assertNull( CredentialValidationResult::invalid( new ProviderFailure( 'site_zip_unavailable' ) )->failure );
 	}
 
@@ -197,19 +190,15 @@ final class ProviderFailureTest extends TestCase {
 
 	public function test_a_carried_failure_wins_over_the_legacy_code_on_every_carrier(): void {
 		$failure = new ProviderFailure( 'rate_limited_secondary', 403, 30, source_code: 'abuse_detected' );
+		$carrier = new ProviderRequestFailed( $failure );
 
-		foreach (
-			array(
-				new ProviderRequestFailed( $failure ),
-				new RepositoryReleaseReadUnavailable( 'x', 404, null, $failure ),
-			) as $carrier
-		) {
-			self::assertSame( $failure, ProviderFailure::carried( $carrier ) );
-			self::assertSame( $failure, ProviderFailure::from_throwable( $carrier ) );
-		}
-		$release = new ProviderFailure( 'release_changed', source_code: 'abuse_detected' );
-		self::assertSame( $release, ProviderFailure::carried( RepositoryReleaseAcquisitionRejected::changed( $release ) ) );
-		self::assertSame( $release, ProviderFailure::carried( RepositoryReleaseInspectionRejected::invalid_release( $release ) ) );
+		self::assertSame( $failure, ProviderFailure::carried( $carrier ) );
+		self::assertSame( $failure, ProviderFailure::from_throwable( $carrier ) );
+
+		$release  = new ProviderFailure( 'release_changed', source_code: 'abuse_detected' );
+		$rejected = new RepositoryReleaseRejected( $release );
+		self::assertSame( $release, ProviderFailure::carried( $rejected ) );
+		self::assertSame( $release, ProviderFailure::from_throwable( $rejected ) );
 	}
 
 	public function test_request_failed_code_is_the_status_else_the_reason_default(): void {
@@ -246,15 +235,14 @@ final class ProviderFailureTest extends TestCase {
 		}
 	}
 
-	public function test_old_style_read_unavailable_calls_are_unchanged(): void {
+	public function test_request_failed_preserves_previous_exception(): void {
 		$previous = new RuntimeException( 'earlier' );
-		$read     = new RepositoryReleaseReadUnavailable( 'message', 503, $previous );
+		$failed   = new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ), $previous );
 
-		self::assertSame( 'message', $read->getMessage() );
-		self::assertSame( 503, $read->getCode() );
-		self::assertSame( $previous, $read->getPrevious() );
-		self::assertNull( $read->failure );
-		self::assertNull( ( new RepositoryReleaseReadUnavailable() )->failure );
+		self::assertSame( 'The repository provider request failed.', $failed->getMessage() );
+		self::assertSame( 503, $failed->getCode() );
+		self::assertSame( $previous, $failed->getPrevious() );
+		self::assertSame( 'http_5xx', $failed->failure->reason );
 	}
 
 	/** @return array<string, array{string, string}> */
@@ -290,7 +278,7 @@ final class ProviderFailureTest extends TestCase {
 	}
 
 	public function test_a_provider_reason_beats_a_misleading_exception_code_for_the_outcome(): void {
-		$carrier = new RepositoryReleaseReadUnavailable( 'x', 404, null, new ProviderFailure( 'credential_expired' ) );
+		$carrier = new ProviderRequestFailed( new ProviderFailure( 'credential_expired', 404 ) );
 
 		self::assertSame( 'provider_credential_rejected', DeploymentOutcome::from_provider_failure( $carrier )->get_code() );
 		self::assertSame( 'provider_failed', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 0 ) )->get_code() );
@@ -416,24 +404,80 @@ final class ProviderFailureTest extends TestCase {
 		self::assertNull( CredentialValidationResult::valid()->failure );
 	}
 
-	public function test_the_acquisition_changed_factory_has_its_own_reason(): void {
-		$changed = RepositoryReleaseAcquisitionRejected::changed();
+	public function test_release_rejected_carries_ordered_deduplicated_immutable_failures(): void {
+		$first    = new ProviderFailure( 'package_update_uri_invalid', source_code: 'uri_mismatch' );
+		$second   = new ProviderFailure( 'release_version_mismatch' );
+		$dup      = new ProviderFailure( 'package_update_uri_invalid' );
+		$third    = new ProviderFailure( 'archive_php_requirement_incompatible' );
+		$previous = new RuntimeException( 'underlying' );
 
-		self::assertSame( 'release_changed', $changed->reason );
-		self::assertNull( $changed->failure );
-		self::assertSame( 'invalid_release', RepositoryReleaseAcquisitionRejected::invalid_release()->reason );
-		self::assertSame( 'cleanup_failed', RepositoryReleaseAcquisitionRejected::cleanup_failed()->reason );
+		$rejected = RepositoryReleaseRejected::from_failures( array( $first, $second, $dup, $third ), $previous );
+
+		self::assertSame( array( $first, $second, $third ), $rejected->failures() );
+		self::assertSame( $first, $rejected->failure );
+		self::assertSame( $first, $rejected->primary_failure() );
+		self::assertSame( 'package_update_uri_invalid', $rejected->primary_reason() );
+		self::assertSame(
+			array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
+			$rejected->reasons()
+		);
+		self::assertSame( $first, ProviderFailure::carried( $rejected ) );
+		self::assertSame( $previous, $rejected->getPrevious() );
+		self::assertSame( 'The repository release was rejected.', $rejected->getMessage() );
 	}
 
-	public function test_inspection_rejection_keeps_its_coarse_reason_detail_and_adds_the_failure(): void {
-		$failure  = new ProviderFailure( 'package_asset_missing' );
-		$rejected = RepositoryReleaseInspectionRejected::incompatible( 'package_asset_ambiguous', $failure );
+	public function test_release_rejected_for_reason_and_max_failures_cap(): void {
+		$single = RepositoryReleaseRejected::for_reason( 'cleanup_failed', 'disk_busy' );
+		self::assertSame( 'cleanup_failed', $single->primary_reason() );
+		self::assertSame( array( 'cleanup_failed' ), $single->reasons() );
+		self::assertSame( 'disk_busy', $single->primary_failure()->source_code );
 
-		self::assertSame( 'incompatible', $rejected->reason );
-		self::assertSame( 'package_asset_ambiguous', $rejected->detail );
-		self::assertSame( $failure, $rejected->failure );
-		self::assertNull( RepositoryReleaseInspectionRejected::incompatible( 'Bad detail' )->detail );
-		self::assertSame( 'no_releases', RepositoryReleaseInspectionRejected::no_releases()->reason );
+		$many = array();
+		foreach ( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES + 4 ) as $reason ) {
+			$many[] = new ProviderFailure( $reason );
+		}
+		$capped = new RepositoryReleaseRejected( $many );
+		self::assertCount( RepositoryReleaseRejected::MAX_FAILURES, $capped->failures() );
+		self::assertSame(
+			array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ),
+			$capped->reasons()
+		);
+
+		// Elements past MAX_FAILURES must still be validated rather than skipped on early break.
+		$sixteen = array();
+		foreach ( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ) as $reason ) {
+			$sixteen[] = new ProviderFailure( $reason );
+		}
+		foreach ( array(
+			'non-release failure after cap' => array_merge( $sixteen, array( new ProviderFailure( 'http_5xx' ) ) ),
+			'non-object after cap'          => array_merge( $sixteen, array( 'invalid' ) ),
+		) as $label => $input ) {
+			try {
+				// @phpstan-ignore argument.type (Intentionally passes an invalid trailing element past MAX_FAILURES to prove full validation.)
+				new RepositoryReleaseRejected( $input );
+				self::fail( 'Expected InvalidArgumentException for ' . $label );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_release_rejected_rejects_empty_associative_or_non_release_inputs(): void {
+		$invalid_inputs = array(
+			'empty'          => array(),
+			'non-list'       => array( 'a' => new ProviderFailure( 'no_releases' ) ),
+			'request-reason' => array( new ProviderFailure( 'rate_limited' ) ),
+			'mixed'          => array( new ProviderFailure( 'no_releases' ), new ProviderFailure( 'http_5xx' ) ),
+		);
+		foreach ( $invalid_inputs as $label => $input ) {
+			try {
+				// @phpstan-ignore argument.type (Intentionally passes malformed inputs to prove RepositoryReleaseRejected rejects invalid lists and non-release reasons at runtime.)
+				new RepositoryReleaseRejected( $input );
+				self::fail( 'Expected InvalidArgumentException for ' . $label );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_package_asset_reasons_have_dedicated_operator_messages(): void {

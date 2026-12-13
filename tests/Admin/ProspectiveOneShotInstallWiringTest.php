@@ -29,19 +29,13 @@ use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
@@ -89,12 +83,12 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		);
 	}
 
-	public function test_one_shot_provider_codes_and_localized_config_distinguish_one_shot_and_two_step_providers(): void {
-		$gh_provider   = $this->create_two_step_provider( 'gh', 'GitHub' );
+	public function test_one_shot_provider_codes_and_localized_config_distinguish_release_and_non_release_providers(): void {
+		$gh_provider   = $this->create_non_release_provider( 'gh', 'GitHub' );
 		$acme_provider = $this->create_one_shot_provider( 'acme', 'Acme' );
 		$env           = $this->build_environment( array( $gh_provider, $acme_provider ) );
 
-		self::assertSame( array( 'acme', 'gh' ), $env['operations']->supported_provider_codes( 'plugin' ) );
+		self::assertSame( array( 'acme' ), $env['operations']->supported_provider_codes( 'plugin' ) );
 		self::assertSame( array( 'acme' ), $env['operations']->one_shot_provider_codes( 'plugin' ) );
 		self::assertSame( array( 'acme' ), $env['operations']->one_shot_provider_codes( 'theme' ) );
 		self::assertSame( array(), $env['operations']->one_shot_provider_codes( 'invalid' ) );
@@ -104,7 +98,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 
 		$localized = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
 		self::assertIsArray( $localized );
-		self::assertSame( array( 'acme', 'gh' ), $localized['supportedProviders'] );
+		self::assertSame( array( 'acme' ), $localized['supportedProviders'] );
 		self::assertSame( array( 'acme' ), $localized['oneShotProviders'] );
 		self::assertSame(
 			array(
@@ -115,39 +109,21 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			$localized['nonces']['installOneShot']
 		);
 
-		// When only non-one-shot providers are registered (e.g. github-provider beta.32), oneShotProviders and nonces stay empty.
+		// When only non-release providers are registered, supportedProviders, oneShotProviders, and nonces stay empty.
 		ReleaseManagementFixture::reset_word_press();
-		$two_step_only = $this->build_environment( array( $this->create_two_step_provider( 'gh', 'GitHub' ) ) );
-		$_GET['page']  = 'ran-booster-themes-create'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test screen fixture.
-		$two_step_only['controls']->enqueue_prospective_assets();
+		$non_release_only = $this->build_environment( array( $this->create_non_release_provider( 'gh', 'GitHub' ) ) );
+		$_GET['page']     = 'ran-booster-themes-create'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test screen fixture.
+		$non_release_only['controls']->enqueue_prospective_assets();
 
-		$localized_two_step = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
-		self::assertIsArray( $localized_two_step );
-		self::assertSame( array( 'gh' ), $localized_two_step['supportedProviders'] );
-		self::assertSame( array(), $localized_two_step['oneShotProviders'] );
-		self::assertSame( array(), $localized_two_step['nonces']['installOneShot'] );
+		$localized_non_release = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+		self::assertIsArray( $localized_non_release );
+		self::assertSame( array(), $localized_non_release['supportedProviders'] );
+		self::assertSame( array(), $localized_non_release['oneShotProviders'] );
+		self::assertSame( array(), $localized_non_release['nonces']['installOneShot'] );
 	}
 
-	public function test_partial_provider_with_one_shot_acquirer_but_missing_prospective_capabilities_is_rejected_everywhere(): void {
-		$one_shot_calls = 0;
-		$partial        = $this->createStubForIntersectionOfInterfaces(
-			array(
-				RepositoryProvider::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseOneShotAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
-			)
-		);
-		$this->configure_provider_basics( $partial, 'partial', 'Partial' );
-		$partial->method( 'acquire_release_one_shot' )->willReturnCallback(
-			static function () use ( &$one_shot_calls ): never {
-				++$one_shot_calls;
-				throw new \RuntimeException( 'partial provider must never be admitted for one-shot install' );
-			}
-		);
-		self::assertInstanceOf( RepositoryProvider::class, $partial );
+	public function test_provider_without_release_support_is_rejected_everywhere(): void {
+		$partial = $this->create_non_release_provider( 'partial', 'Partial' );
 
 		$env = $this->build_environment( array( $partial ) );
 
@@ -178,7 +154,6 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 
 		self::assertFalse( $outcome['successful'] );
 		self::assertSame( 'unsupported_provider', $outcome['code'] );
-		self::assertSame( 0, $one_shot_calls );
 	}
 
 	public function test_enqueue_prospective_assets_withholds_one_shot_nonces_without_install_capability_or_when_file_mods_disabled(): void {
@@ -225,7 +200,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				);
 			}
 		);
-		$gh             = $this->create_two_step_provider( 'gh', 'GitHub' );
+		$gh             = $this->create_non_release_provider( 'gh', 'GitHub' );
 		$env            = $this->build_environment( array( $gh, $acme ) );
 		$repo           = array(
 			'provider'               => 'acme',
@@ -351,10 +326,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'acme',
 			'Acme',
 			on_one_shot: static function () use ( $reason, $carried_failure ): never {
-				throw RepositoryReleaseAcquisitionRejected::incompatible(
-					$reason,
-					null === $carried_failure ? null : new ProviderFailure( $carried_failure )
-				);
+				throw RepositoryReleaseRejected::for_reason( $carried_failure ?? $reason );
 			}
 		);
 		$env  = $this->build_environment( array( $acme ) );
@@ -507,9 +479,9 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'Acme',
 			on_inspect: static fn ( string $type ): RepositoryReleaseInspection => 'theme' === $type
 				? new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'd', 40 ), 'example-theme', 'style.css', self::FINGERPRINT )
-				: throw RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ),
+				: throw RepositoryReleaseRejected::for_reason( 'package_header_missing' ),
 			on_one_shot: static function (): never {
-				throw RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing' );
+				throw RepositoryReleaseRejected::for_reason( 'package_header_missing' );
 			}
 		);
 		$env_mismatch  = $this->build_environment( array( $acme_mismatch ) );
@@ -585,7 +557,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'acme',
 			'Acme',
 			on_one_shot: static function (): never {
-				throw RepositoryReleaseAcquisitionRejected::incompatible( 'download_digest_mismatch' );
+				throw RepositoryReleaseRejected::for_reason( 'download_digest_mismatch' );
 			}
 		);
 		$env_digest  = $this->build_environment( array( $acme_digest ) );
@@ -713,19 +685,9 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		);
 	}
 
-	private function create_two_step_provider( string $code, string $label ): RepositoryProvider {
-		$provider = $this->createStubForIntersectionOfInterfaces(
-			array(
-				RepositoryProvider::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
-			)
-		);
+	private function create_non_release_provider( string $code, string $label ): RepositoryProvider {
+		$provider = $this->createStub( RepositoryProvider::class );
 		$this->configure_provider_basics( $provider, $code, $label );
-		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
 		return $provider;
 	}
@@ -744,12 +706,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		$provider = $this->createStubForIntersectionOfInterfaces(
 			array(
 				RepositoryProvider::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseOneShotAcquirer::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
+				RepositoryReleaseSupport::class,
 			)
 		);
 		$this->configure_provider_basics( $provider, $code, $label );
@@ -812,7 +769,9 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		$provider->method( 'resolve_repository' )->willReturn(
 			new RepositoryDescriptor( $provider_code, 'owner/example', 'example', 'repo-42', false, 'main', null )
 		);
-		$provider->method( 'release_details_url' )->willReturn( 'https://' . $code . '.example.test/owner/example/releases/tag/v1.2.3' );
+		if ( $provider instanceof RepositoryReleaseSupport ) {
+			$provider->method( 'release_details_url' )->willReturn( 'https://' . $code . '.example.test/owner/example/releases/tag/v1.2.3' );
+		}
 	}
 
 	private function make_artifact( string $root, string $main_file, string $version ): RepositoryReleaseArtifact {

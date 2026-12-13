@@ -149,7 +149,7 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		self::assertLessThan( $guard, $registrar );
 		self::assertLessThan( $admission, $guard );
 		self::assertStringContainsString( 'new CoreSelfUpdateNativeTarget( $core_updater )', $bootstrap );
-		self::assertStringNotContainsString( 'RepositoryReleaseNativeTargets', $bootstrap );
+		self::assertStringNotContainsString( 'RepositoryReleaseSupport', $bootstrap );
 		self::assertStringNotContainsString( 'RepositoryReference', $bootstrap );
 
 		// Managed packages remain provider-capability-owned after Core self-update is decoupled.
@@ -157,7 +157,7 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		$managed = file_get_contents( $root . '/RAN/WordPress/ManagedReleaseTargetRegistrar.php' );
 		self::assertIsString( $managed );
 		self::assertStringContainsString(
-			'$this->providers->require_capability( $provider_code, RepositoryReleaseNativeTargets::class );',
+			'$this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );',
 			$managed
 		);
 	}

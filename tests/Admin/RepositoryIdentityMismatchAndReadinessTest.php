@@ -32,7 +32,6 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -76,13 +75,7 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 
 	public function test_inspect_candidate_surfaces_repository_identity_changed_and_fails_closed_for_other_errors(): void {
 		$identity_failures = array(
-			'release read unavailable' => new RepositoryReleaseReadUnavailable(
-				'Repository identity mismatch.',
-				409,
-				null,
-				new ProviderFailure( 'repository_identity_changed', 409 )
-			),
-			'provider request failed'  => new ProviderRequestFailed(
+			'provider request failed' => new ProviderRequestFailed(
 				new ProviderFailure( 'repository_identity_changed', 409 )
 			),
 		);
@@ -104,17 +97,10 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 		}
 
 		$fail_closed_exceptions = array(
-			'generic runtime'       => new RuntimeException( 'Unexpected provider error.' ),
-			'read unavailable 5xx'  => new RepositoryReleaseReadUnavailable(
-				'Upstream failure.',
-				502,
-				null,
+			'generic runtime'    => new RuntimeException( 'Unexpected provider error.' ),
+			'request failed 5xx' => new ProviderRequestFailed(
 				new ProviderFailure( 'http_5xx', 502 )
 			),
-			'request failed 5xx'    => new ProviderRequestFailed(
-				new ProviderFailure( 'http_5xx', 502 )
-			),
-			'malformed unavailable' => new RepositoryReleaseReadUnavailable( 'No structured failure.' ),
 		);
 
 		foreach ( $fail_closed_exceptions as $label => $exception ) {
@@ -302,10 +288,11 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			);
 
 			self::assertFalse( $readiness['is_ready'], $label );
-			self::assertSame( '0 of 8 ready', $readiness['badge_label'], $label );
+			self::assertSame( '1 of 8 ready', $readiness['badge_label'], $label );
 			self::assertSame( 'high', $readiness['badge_intent'], $label );
 			self::assertSame( 'repository_access', $readiness['gates'][0]['key'], $label );
 			self::assertSame( 'is-error', $readiness['gates'][0]['state'], $label );
+			self::assertSame( 'is-ok', $readiness['gates'][1]['state'], $label );
 			self::assertSame(
 				'The live repository no longer matches the saved repository identity.',
 				$readiness['gates'][0]['message'],

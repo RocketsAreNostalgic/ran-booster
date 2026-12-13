@@ -386,6 +386,11 @@ final class WebhookProfileStorageTest extends TestCase {
 					return array();
 				}
 
+				public function repository_webhook_settings_url( string $locator ): ?string {
+					unset( $locator );
+					return null;
+				}
+
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_from_constants retains the production method contract; these inputs do not affect this controlled result.
 				public function webhook_from_constants( array $constants ): ?array {
 					return null;

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Provider-neutral sidecar secrets document codec and policy-delegated normalization boundary.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -12,7 +17,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\SubmittedCredentialValidator;
 use RuntimeException;
 
 /**
@@ -261,7 +265,7 @@ final class SecretsDocumentCodec {
 			'configuration' => $record['configuration'],
 			'secret'        => $this->required_string( $record['secret'] ?? null, 'Credential secret' ),
 		);
-		if ( $submitted && $policy instanceof SubmittedCredentialValidator ) {
+		if ( $submitted && null !== $policy ) {
 			try {
 				$policy->validate_submitted_credential(
 					array(
@@ -376,16 +380,14 @@ final class SecretsDocumentCodec {
 
 			foreach ( $records as $record ) {
 				$validated = $this->revalidate_stored_credential( $provider, $record );
-				if ( $policy instanceof SubmittedCredentialValidator ) {
-					$policy->validate_submitted_credential(
-						array(
-							'label'         => $validated['label'],
-							'kind'          => $validated['kind'],
-							'configuration' => $validated['configuration'],
-						),
-						$validated['secret']
-					);
-				}
+				$policy->validate_submitted_credential(
+					array(
+						'label'         => $validated['label'],
+						'kind'          => $validated['kind'],
+						'configuration' => $validated['configuration'],
+					),
+					$validated['secret']
+				);
 			}
 		}
 	}

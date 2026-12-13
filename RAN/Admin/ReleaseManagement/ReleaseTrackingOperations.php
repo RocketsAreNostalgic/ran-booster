@@ -33,7 +33,7 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null */
 	private readonly ?\Closure $confirmed_enable;
 
-	/** @var (\Closure(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null */
+	/** @var (\Closure(string,string):(array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null))|null */
 	private readonly ?\Closure $stored_check;
 
 	/** @var (\Closure(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):ReleaseTrackingResult)|null */
@@ -62,7 +62,7 @@ final class ReleaseTrackingOperations {
 
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
-	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null))|null $last_check The stored release check reader.
 	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):ReleaseTrackingResult)|null $confirmed_return
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
@@ -229,7 +229,7 @@ final class ReleaseTrackingOperations {
 	/**
 	 * The newest stored release check: the one record both the Check releases notice and the Release status row read.
 	 *
-	 * @return array{id:int,status:string,reason:string,checked_at:int}|false|null False when it cannot be read; null when none is stored.
+	 * @return array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null False when it cannot be read; null when none is stored.
 	 */
 	public function last_check( string $type, string $identifier ): array|false|null {
 		if ( null === $this->stored_check ) {

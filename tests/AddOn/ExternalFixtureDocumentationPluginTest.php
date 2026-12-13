@@ -15,7 +15,7 @@ final class ExternalFixtureDocumentationPluginTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_plugin_registers_one_structured_provider_documentation_filter(): void {
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 		$this->load_fixture_plugin();
 		$this->run_hook( 'plugins_loaded' );
 
@@ -58,7 +58,7 @@ final class ExternalFixtureDocumentationPluginTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_plugin_registers_a_chapter_and_multiple_articles(): void {
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 		$this->load_fixture_plugin();
 		$this->run_hook( 'plugins_loaded' );
 		$chapters = $this->run_filter( 'ran_booster_documentation_chapters', array(), 'https://example.test/documentation', 'site' );

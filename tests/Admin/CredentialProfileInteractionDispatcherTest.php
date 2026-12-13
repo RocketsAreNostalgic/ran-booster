@@ -4348,6 +4348,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 						unset( $constants );
 						return null;
 					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
+					}
 				};
 			}
 		};
@@ -4725,6 +4729,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					public function credential_from_constants( array $constants ): ?array {
 						unset( $constants );
 						return null;
+					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
 					}
 				};
 			}

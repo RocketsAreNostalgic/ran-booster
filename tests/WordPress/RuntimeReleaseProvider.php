@@ -8,16 +8,15 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 
-final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseNativeTargets {
+final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 	private \Closure $list_releases;
@@ -80,6 +79,31 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		string $channel
 	): RepositoryReleaseInspection {
 		return ( $this->inspect )( $package_type, $repository, $provider_release_id, $tag, $channel );
+	}
+
+	public function acquire_release(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $expected_fingerprint,
+		string $channel
+	): RepositoryReleaseArtifact {
+		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
+
+		throw new \RuntimeException( 'Archive acquisition is outside this runtime release fixture.' );
+	}
+
+	public function acquire_release_one_shot(
+		string $package_type,
+		RepositoryReference $repository,
+		string $provider_release_id,
+		string $tag,
+		string $channel
+	): RepositoryReleaseOneShotAcquisition {
+		unset( $package_type, $repository, $provider_release_id, $tag, $channel );
+
+		throw new \RuntimeException( 'One-shot acquisition is outside this runtime release fixture.' );
 	}
 
 	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {

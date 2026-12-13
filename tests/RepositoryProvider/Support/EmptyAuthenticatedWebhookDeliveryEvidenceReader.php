@@ -12,4 +12,8 @@ final class EmptyAuthenticatedWebhookDeliveryEvidenceReader implements Authentic
 	public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 		return null;
 	}
+
+	public function has_webhook_profile(): bool {
+		return false;
+	}
 }

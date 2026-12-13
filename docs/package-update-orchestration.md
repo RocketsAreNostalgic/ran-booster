@@ -71,7 +71,7 @@ retirement program.
 
 The archived README's Add-on API 15 and optional public Prospective Release
 API 5 requirements describe that historical add-on line. Current Core uses
-Add-on API 17 and publishes neither old release-facade ready action nor the
+Add-on API 18 and publishes neither old release-facade ready action nor the
 prospective-release marker. Changing the add-on's required version would not
 restore those contracts. The
 [internal prospective facade](admin-composition-contract.md#add-on-generation-and-service-delivery)
@@ -916,7 +916,7 @@ The current contracts are implemented in:
 - `RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php`
 - `RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php`
 - `RAN/WordPress/ManagedReleaseTargetRegistrar.php`
-- `RAN/RepositoryProvider/RepositoryReleaseAcquirer.php`
+- `RAN/RepositoryProvider/RepositoryReleaseSupport.php`
 - `RAN/RepositoryProvider/RepositoryReleaseArtifact.php`
 - `vendor/ran/booster-github-provider/src/GitHubReleaseArtifact.php`
 - `RAN/Deployment/PreparedArtifact.php`

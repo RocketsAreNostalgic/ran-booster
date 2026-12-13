@@ -48,4 +48,8 @@ final readonly class ExternalFixtureCredentialPolicy implements ProviderCredenti
 	public function credential_from_constants( array $constants ): ?array {
 		return null;
 	}
+
+	public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+		unset( $metadata, $secret );
+	}
 }

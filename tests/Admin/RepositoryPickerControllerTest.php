@@ -9,7 +9,6 @@ require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
@@ -369,6 +368,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 					429
 				);
 			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
+			}
 		};
 		$_POST    = array(
 			'provider'      => 'gh',
@@ -413,6 +416,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 				public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
 					++$this->calls;
 					throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', retry_after: 3540 ) );
+				}
+
+				public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+					return null;
 				}
 			};
 			$_POST      = array(
@@ -486,6 +493,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 			public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
 				throw new ProviderRequestFailed( $this->failure );
 			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
+			}
 		};
 		$_POST    = array(
 			'provider'      => 'gh',
@@ -517,6 +528,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of browse_repositories retains the production method contract.
 			public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
 				throw new RuntimeException( 'sentinel-provider-message ghp_abcdefghijklmnop1234', 404 );
+			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
 			}
 		};
 		$_POST    = array(
@@ -555,6 +570,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 					\RAN\RepositoryProvider\RepositoryBrowseResult::RATE_LIMIT
 				);
 			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
+			}
 		};
 		$_POST    = array(
 			'provider'      => 'gh',
@@ -588,6 +607,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of browse_repositories retains the production method contract; these inputs do not affect this controlled result.
 			public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
 				return new \RAN\RepositoryProvider\RepositoryBrowseResult( array(), \RAN\RepositoryProvider\RepositoryBrowseResult::RATE_LIMIT );
+			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
 			}
 		};
 		$_POST    = array(
@@ -859,7 +882,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 	}
 
 	public function test_owner_query_with_chosen_credential_lists_that_owners_public_repositories(): void {
-		$provider   = new class() implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+		$provider   = new class() implements RepositoryProvider, RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			/** @var list<RepositoryBrowseRequest> */
@@ -902,7 +925,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertSame( 'scoped_cred', $provider->requests[0]->get_credential_id() );
 		self::assertSame( 'outside-owner/public-plugin', $result['data']['repositories'][0]['locator'] );
 
-		// Provider without CredentialedPublicRepositoryBrowser falls back to anonymous public owner browse.
+		// Provider returning null public browse metadata falls back to anonymous public owner browse.
 		$basic_provider   = new class() implements RepositoryProvider, RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -929,6 +952,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 						),
 					)
 				);
+			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
 			}
 		};
 		$basic_controller = $this->controller( $basic_provider, array( 'bb_cred' ) );
@@ -1223,13 +1250,13 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 	/**
 	 * @param \Closure(RepositoryBrowseRequest): \RAN\RepositoryProvider\RepositoryBrowseResult $handler
-	 * @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{requests: list<RepositoryBrowseRequest>}
+	 * @return RepositoryProvider&RepositoryBrowser&object{requests: list<RepositoryBrowseRequest>}
 	 */
 	private function dual_browser_provider(
 		ProviderCode $code,
 		\Closure $handler
-	): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class( $code, $handler ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	): RepositoryProvider&RepositoryBrowser {
+		return new class( $code, $handler ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -1261,14 +1288,14 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 	/**
 	 * @param \Closure(RepositoryLookupRequest): RepositoryDescriptor $resolver
-	 * @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{lookups: list<RepositoryLookupRequest>}
+	 * @return RepositoryProvider&RepositoryBrowser&object{lookups: list<RepositoryLookupRequest>}
 	 */
 	private function lookup_provider(
 		ProviderCode $code,
 		\Closure $resolver,
 		bool $supports_default
-	): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class( $code, $resolver, $supports_default ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	): RepositoryProvider&RepositoryBrowser {
+		return new class( $code, $resolver, $supports_default ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -1334,27 +1361,31 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 				return new \RAN\RepositoryProvider\RepositoryBrowseResult( $this->repositories );
 			}
+
+			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
+				return null;
+			}
 		};
 	}
 
 	/**
 	 * @param list<RepositoryDescriptor> $repositories
-	 * @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{request: ?RepositoryBrowseRequest}
+	 * @return RepositoryProvider&RepositoryBrowser&object{request: ?RepositoryBrowseRequest}
 	 */
-	private function credentialed_public_browser_provider( ProviderCode $code, array $repositories ): RepositoryProvider&CredentialedPublicRepositoryBrowser {
+	private function credentialed_public_browser_provider( ProviderCode $code, array $repositories ): RepositoryProvider&RepositoryBrowser {
 		return $this->credentialed_public_browser_provider_with_default_support( $code, $repositories, true );
 	}
 
 	/**
 	 * @param list<RepositoryDescriptor> $repositories
-	 * @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{request: ?RepositoryBrowseRequest}
+	 * @return RepositoryProvider&RepositoryBrowser&object{request: ?RepositoryBrowseRequest}
 	 */
 	private function credentialed_public_browser_provider_with_default_support(
 		ProviderCode $code,
 		array $repositories,
 		bool $supports_default
-	): RepositoryProvider&CredentialedPublicRepositoryBrowser {
-		return new class( $code, $repositories, $supports_default ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+	): RepositoryProvider&RepositoryBrowser {
+		return new class( $code, $repositories, $supports_default ) implements RepositoryProvider, RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 

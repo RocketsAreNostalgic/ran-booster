@@ -1125,6 +1125,12 @@ final class SignedWebhookVerifierTest extends TestCase {
 				return array();
 			}
 
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+
+				return null;
+			}
+
 			public function webhook_from_constants( array $constants ): ?array {
 				unset( $constants );
 

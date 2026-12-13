@@ -1,4 +1,9 @@
 <?php
+/**
+ * Provider-bound read-only credential store contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,7 +12,7 @@ namespace RAN\RepositoryProvider;
 /**
  * Read-only credentials bound to the provider being registered.
  */
-interface ProviderCredentialStore extends ProviderWebhookProfileReader {
+interface ProviderCredentialStore {
 
 	/**
 	 * Return display-safe credential profiles for this provider.

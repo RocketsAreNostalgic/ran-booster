@@ -39,6 +39,8 @@ final class ShippedSecretPolicyCatalog {
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The fixture implementation of credential_from_constants retains the production method contract; these inputs do not affect this controlled result.
 				public function credential_from_constants( array $constants ): ?array {
 					return null; }
+				public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+					unset( $metadata, $secret ); }
 			},
 			new class() implements ProviderWebhookPolicy {
 				public function get_provider(): ProviderCode {
@@ -67,6 +69,9 @@ final class ShippedSecretPolicyCatalog {
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of repository_target_matches retains the production method contract; these inputs do not affect this controlled result.
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
 					return false; }
+				public function repository_webhook_settings_url( string $locator ): ?string {
+					unset( $locator );
+					return null; }
 			}
 		);
 

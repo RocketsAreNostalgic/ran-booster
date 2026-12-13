@@ -25,7 +25,7 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 		);
 		$this->load_fixture_plugin();
 		self::assertFalse( defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) );
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 
 		$registry = $this->register();
 		$tab      = $registry->get( 'fixture-tab' );
@@ -44,7 +44,7 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_plugin_loaded_after_core_uses_the_same_tab_contract(): void {
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 		$this->load_fixture_plugin();
 
 		$registry = $this->register();
@@ -74,7 +74,7 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 
 	private function register(): AdminAddOnRegistry {
 		$this->run_hook( 'plugins_loaded' );
-		$registry = new AdminAddOnRegistry( 7 );
+		$registry = new AdminAddOnRegistry( 18 );
 		$this->run_hook( 'ran_booster_register_admin_tabs', $registry );
 		$registry->seal();
 

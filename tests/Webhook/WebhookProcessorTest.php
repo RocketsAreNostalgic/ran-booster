@@ -893,7 +893,7 @@ final class WebhookProcessorTest extends TestCase {
 				return array();
 			}
 		};
-		$normalizer  = new GitHubWebhookNormalizer( $secrets->credentials_for( 'gh' ), new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+		$normalizer  = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
 		$spy         = new WebhookProcessorCoordinatorSpy();
 		$coordinator = new WebhookProcessorCoordinator( null, $spy );
 		$processor   = $this->processor(
@@ -1408,9 +1408,7 @@ final class WebhookProcessorTest extends TestCase {
 			}
 
 			// 2. Real locked GitHub WebhookNormalizer (which passes only repository_id on ping) authorizes owner-scoped and repo-scoped pings via Core's trusted managed storage and rejects out-of-scope or spoofed pings.
-			$github_secrets    = new SecretsFile( '/unused/github-ping-secrets.php', array() );
 			$github_normalizer = new GitHubWebhookNormalizer(
-				$github_secrets->credentials_for( 'gh' ),
 				new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 			);
 			$github_registry   = new ProviderRegistry(
@@ -1615,6 +1613,10 @@ final class WebhookProcessorTest extends TestCase {
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
 					return $target === $repository_locator;
 				}
+
+				public function repository_webhook_settings_url( string $locator ): string {
+					return $this->inner->repository_webhook_settings_url( $locator );
+				}
 			};
 			$case_materials        = array(
 				'case_owner' => array(
@@ -1685,6 +1687,10 @@ final class WebhookProcessorTest extends TestCase {
 
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
 					return $this->inner->repository_target_matches( $target, $repository_locator );
+				}
+
+				public function repository_webhook_settings_url( string $locator ): string {
+					return $this->inner->repository_webhook_settings_url( $locator );
 				}
 			};
 			$same_bytes_profiles = array(
@@ -2398,6 +2404,11 @@ final class WebhookProcessorTest extends TestCase {
 
 			public function repository_target_matches( string $target, string $repository_locator ): bool {
 				return 0 === strcasecmp( $target, $repository_locator );
+			}
+
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+				return null;
 			}
 		};
 	}

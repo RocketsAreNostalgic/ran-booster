@@ -148,7 +148,7 @@ final class AdminAssetContractTest extends TestCase {
 	 * and preserves the no-JS `:target` details fallback. Rendered narrow/wide
 	 * card geometry and non-overlap are verified live in J02.
 	 */
-	public function test_extensions_card_layout_follows_card_width_and_stays_within_the_plugin_card_overrides(): void {
+	public function test_extensions_card_overrides_stay_within_approved_plugin_card_scope(): void {
 		$extensions = $this->asset( 'ran-booster/55-extensions.css' );
 		$bare       = (string) preg_replace( '#/\*.*?\*/#s', '', $extensions );
 
@@ -1204,6 +1204,31 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'margin-inline: var(--ran-booster-storage-field-inset) 0;', $note[1] );
 		// Only the path rows stay stacked, so the view marks the short rows rather than the long ones.
 		self::assertSame( 2, substr_count( $this->view( 'settings-storage.php' ), 'ran-booster-onboarding__storage-fact--inline' ) );
+	}
+
+	public function test_narrow_card_headers_give_the_strapline_the_full_header_width(): void {
+		$css = $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' );
+		self::assertMatchesRegularExpression( '/\.ran-booster-troubleshooting__installation-entry \{\s*container-type: inline-size;/', $css );
+		if ( 1 !== preg_match( '/@container \(max-width: 40rem\) \{(.*?)\n\}\n/s', $css, $narrow ) ) {
+			self::fail( 'The narrow Card header container query is missing.' );
+		}
+		$narrow = $narrow[1];
+		// The mounted button, the native summary and the body-less row become one grid.
+		self::assertMatchesRegularExpression( '/\[role="button"\],[^{]*> summary,[^{]*__entry-row \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto auto;/', $narrow );
+		// The wrappers stop generating boxes so title, badge, chevron and strapline are the grid items.
+		self::assertMatchesRegularExpression( '/:first-child,[^{]*> \[aria-hidden="true"\],[^{]*__entry-heading \{\s*display: contents;/', $narrow );
+		self::assertMatchesRegularExpression( '/__entry-title \{\s*grid-row: 1;\s*grid-column: 1;/', $narrow );
+		self::assertMatchesRegularExpression( '/__entry-meta\s*\) \{\s*grid-row: 1;\s*grid-column: 2;/', $narrow );
+		// The native chevron takes the mounted chevron's column, so nothing moves on mount.
+		self::assertMatchesRegularExpression( '/> :last-child,[^{]*> summary::after \{\s*grid-row: 1;\s*grid-column: 3;/', $narrow );
+		// The native summary outranks the shared fallback summary flex rule.
+		self::assertStringContainsString( "__installation-entry[data-ran-booster-ui-disclosure]\n\t\t> details[data-ran-booster-ui-disclosure-fallback]\n\t\t> summary,", $narrow );
+		// The strapline spans every column on its own row under the title, badge and chevron.
+		self::assertMatchesRegularExpression( '/__entry-description \{\s*grid-row: 2;\s*grid-column: 1 \/ -1;/', $narrow );
+		// The padding belongs to the header rules (16px Installation, 24px Settings), never to the narrow rule.
+		self::assertStringNotContainsString( 'padding', $narrow );
+		// The wide layout and the markup stay as they were: no viewport media query carries these rules.
+		self::assertDoesNotMatchRegularExpression( '/@media[^{]*\{[^@]*display: contents/', $css );
 	}
 
 	public function test_settings_cards_leave_no_orphaned_panel_card_or_storage_details_rules(): void {
@@ -2860,6 +2885,31 @@ final class AdminAssetContractTest extends TestCase {
 		}
 
 		return $found;
+	}
+
+	/**
+	 * The Advanced settings summary stacks on narrow screens through the shared
+	 * prominent Disclosure header: it wraps, then the status line takes its own
+	 * start-aligned row while the chevron stays on the title row.
+	 */
+	public function test_advanced_settings_summary_stacks_on_narrow_screens(): void {
+		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
+
+		if ( 1 !== preg_match( '/disclosure-density(?:="prominent")?\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
+			self::fail( 'The shared Disclosure header content rule is missing.' );
+		}
+		self::assertStringContainsString( 'flex-wrap: wrap;', $header[1] );
+
+		if ( 1 !== preg_match( '/@media screen and \(max-width: 480px\) \{\s*\.ran-booster-admin\s*\[data-ran-booster-ui-disclosure="package-advanced-settings"\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*\.ran-booster-ui-disclosure__meta \{([^}]*)\}(.*?)\n\}/s', $primitives, $narrow ) ) {
+			self::fail( 'The narrow Advanced settings summary rule is missing.' );
+		}
+		self::assertStringContainsString( 'flex: 1 1 100%;', $narrow[1] );
+		self::assertStringContainsString( 'margin-inline: 0;', $narrow[1] );
+		// The native fallback keeps its chevron on the title row; the note wraps in the first column like the mounted header.
+		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) auto;', $narrow[2] );
+		self::assertStringContainsString( 'grid-column: 1;', $narrow[2] );
+		self::assertStringContainsString( 'grid-row: 1;', $narrow[2] );
+		self::assertDoesNotMatchRegularExpression( '/margin-(?:left|right)\s*:/', $narrow[0] );
 	}
 
 	/**

@@ -9836,6 +9836,7 @@ function assertShippedEntryPointLifecycle(assetSource, readyState) {
 
 test('shipped asset entry point boots on DOMContentLoaded and when already ready, wiring submitter busy state and announcements', () => {
 	assertShippedEntryPointLifecycle(source, 'loading');
+	assertShippedEntryPointLifecycle(source, 'interactive');
 	assertShippedEntryPointLifecycle(source, 'complete');
 });
 
@@ -9849,10 +9850,20 @@ test('returning early from onDomReady fails the shipped entry-point startup cont
 		source,
 		'Fault injection must modify onDomReady in memory.'
 	);
-	assert.throws(() =>
-		assertShippedEntryPointLifecycle(brokenStartup, 'loading')
+	const expectedError = {
+		name: 'AssertionError',
+		message: /must initialize/,
+	};
+	assert.throws(
+		() => assertShippedEntryPointLifecycle(brokenStartup, 'loading'),
+		expectedError
 	);
-	assert.throws(() =>
-		assertShippedEntryPointLifecycle(brokenStartup, 'complete')
+	assert.throws(
+		() => assertShippedEntryPointLifecycle(brokenStartup, 'interactive'),
+		expectedError
+	);
+	assert.throws(
+		() => assertShippedEntryPointLifecycle(brokenStartup, 'complete'),
+		expectedError
 	);
 });

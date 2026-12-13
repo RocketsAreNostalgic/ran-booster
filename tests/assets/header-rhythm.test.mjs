@@ -1,18 +1,35 @@
-/**
- * Cross-stylesheet header-rhythm token and inline-padding anti-bypass contract.
- *
- * Rendered disclosure and header layout across desktop, mobile, and no-JS states
- * is verified in real browsers by #1046 Playwright journeys (J01–J14). This suite
- * retains only the unreplaced cross-stylesheet token invariants documented in
- * docs/admin-composition-contract.md (without a custom CSS specificity engine).
- */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
+
+/*
+ * Header rhythm: a section header (Card title or prominent disclosure trigger)
+ * and a nested panel header each take their inset and block padding from one
+ * shared token pair, and a prominent disclosure's body takes the same inline
+ * inset. See "Header rhythm" in docs/admin-composition-contract.md.
+ *
+ * These are CSS-structure tests. The repository has no CSS parser or DOM in its
+ * dependencies, so cascade order is checked with a small specificity counter
+ * over the selectors, and the measured header and body edges, mounted and
+ * native fallback, desktop and 375px, are recorded in the pull request.
+ */
 
 const root = new URL('../../assets/', import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, root), 'utf8');
 const foundations = read('ran-booster/00-foundations.css');
+const primitives = read('ran-booster/25-admin-primitives.css');
+const packageSettings = read('ran-booster/65-package-settings.css');
+const troubleshooting = read('ran-booster/50-troubleshooting-and-activity.css');
+const wpdsTokens = read('lib/ran-booster-wpds-tokens.css');
+const createView = fs.readFileSync(
+	new URL('../../views/packages/create.php', import.meta.url),
+	'utf8'
+);
+const editView = fs.readFileSync(
+	new URL('../../views/packages/edit.php', import.meta.url),
+	'utf8'
+);
 
 const parse = (css) =>
 	[...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)]
@@ -22,9 +39,6 @@ const parse = (css) =>
 		}))
 		.filter((r) => r.selector);
 
-const branches = (selector) =>
-	selector.split(/,(?![^(]*\))/).map((x) => x.trim());
-
 const space = (name) => {
 	const m = foundations.match(
 		new RegExp(`${name}:\\s*var\\(--ran-booster-space-(\\d+)\\)`)
@@ -32,6 +46,425 @@ const space = (name) => {
 	assert.ok(m, `${name} must be defined from a space token`);
 	return Number(m[1]);
 };
+
+/* [ids, classes/attributes/pseudo-classes, elements]; :not() counts its argument. */
+const specificity = (selector) => {
+	const s = selector.replace(/\s+/g, ' ');
+	const flat = s.replace(/:not\(/g, '(').replace(/:is\(|:where\(/g, '(');
+	const ids = (flat.match(/#[\w-]+/g) || []).length;
+	const classes = (flat.match(/\.[\w-]+|\[[^\]]*\]|:[a-z-]+(?!\()/g) || [])
+		.length;
+	const elements = (
+		flat
+			.replace(/\[[^\]]*\]|\.[\w-]+|#[\w-]+/g, ' ')
+			.match(/(?:^|[\s>+~(])[a-z][\w-]*/g) || []
+	).length;
+	return [ids, classes, elements];
+};
+const outranks = (a, b) => {
+	for (let i = 0; i < 3; i += 1) {
+		if (a[i] !== b[i]) {
+			return a[i] > b[i];
+		}
+	}
+	return false;
+};
+const branches = (selector) =>
+	selector.split(/,(?![^(]*\))/).map((x) => x.trim());
+
+const rules = parse(primitives);
+const withBody = (needle) => rules.filter((r) => r.body.includes(needle));
+const sectionTrigger = withBody(
+	'padding: var(--ran-booster-header-trigger-inset-block) var(--ran-booster-header-inset-inline)'
+);
+const nestedTrigger = withBody(
+	'padding: var(--ran-booster-panel-header-inset-block) var(--ran-booster-panel-header-inset-inline)'
+);
+const prominent = '[data-ran-booster-ui-disclosure-density="prominent"]';
+const depth = (r) => r.selector.split(',')[0].split(prominent).length - 1;
+const createScope = '.ran-booster-package-settings--create';
+
+const narrowMedia = () => {
+	const start = primitives.indexOf('@media screen and (max-width: 480px) {');
+	assert.notEqual(start, -1, 'the 480px media block is missing');
+	const open = primitives.indexOf('{', start);
+	let nesting = 1;
+	for (let i = open + 1; i < primitives.length; i += 1) {
+		if (primitives[i] === '{') {
+			nesting += 1;
+		}
+		if (primitives[i] === '}') {
+			nesting -= 1;
+		}
+		if (nesting === 0) {
+			return primitives.slice(open + 1, i);
+		}
+	}
+	assert.fail('the 480px media block is not closed');
+};
+
+test('Install lays out the native summary and mounted trigger on the same grid', () => {
+	const grid = rules.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.selector.includes(':is(summary, [role="button"])') &&
+			r.selector.includes(':has(.ran-booster-advanced-source-summary)')
+	);
+	assert.ok(grid);
+	assert.match(grid.body, /display: grid/);
+	assert.match(grid.body, /fit-content\(50%\) minmax\(0, 1fr\) auto/);
+	assert.match(grid.body, /align-items: start/);
+	assert.match(
+		grid.body,
+		/gap: var\(--ran-booster-space-4\) var\(--wpds-dimension-gap-sm\)/
+	);
+	const wrappers = rules.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.body.includes('display: contents')
+	);
+	assert.ok(wrappers);
+	assert.match(wrappers.selector, /\[role="button"\] > :first-child/);
+	assert.match(wrappers.selector, /, \.ran-booster-ui-disclosure__meta\)/);
+});
+
+test('Install uses the same note typography and title line height at every width', () => {
+	const note = rules.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.selector.endsWith('.ran-booster-advanced-source-summary')
+	);
+	assert.ok(note);
+	assert.match(note.body, /display: flex/);
+	assert.match(note.body, /margin: 0/);
+	assert.match(note.body, /font-size: var\(--ran-booster-font-size-sm\)/);
+	assert.match(note.body, /overflow-wrap: anywhere/);
+	const title = rules.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.selector.endsWith('> .ran-booster-section__title')
+	);
+	assert.ok(title);
+	assert.match(title.body, /line-height: inherit/);
+	assert.ok(
+		!parse(narrowMedia()).some(
+			(r) => r.selector === note.selector || r.selector === title.selector
+		)
+	);
+});
+
+test('the narrow Install grid puts the note under the title and keeps the chevron beside it', () => {
+	const narrow = parse(narrowMedia());
+	const grid = narrow.find((r) => r.body.includes('display: grid'));
+	assert.ok(grid);
+	assert.match(
+		grid.selector,
+		/details\[data-ran-booster-ui-disclosure-fallback\] > summary/
+	);
+	assert.match(
+		grid.selector,
+		/\[role="button"\]:has\(\.ran-booster-advanced-source-summary\)/
+	);
+	assert.match(grid.body, /grid-template-columns: minmax\(0, 1fr\) auto/);
+	const icon = narrow.find((r) => r.selector.includes('summary::after'));
+	assert.ok(icon);
+	assert.match(icon.selector, /> :last-child$/);
+	assert.match(icon.body, /grid-column: 2; grid-row: 1;/);
+	const note = narrow.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.body.includes('justify-self: start')
+	);
+	assert.ok(note);
+	assert.match(note.body, /grid-column: 1;/);
+});
+
+test('Settings anchors the native chevron to the first title line even with a strapline or badge', () => {
+	const icon = parse(packageSettings).find(
+		(r) =>
+			r.selector.includes('"settings-card"') &&
+			r.selector.endsWith('> summary::after')
+	);
+	assert.ok(icon);
+	assert.match(icon.selector, /"settings-configuration"/);
+	assert.match(icon.selector, /"settings-storage"/);
+	assert.match(icon.body, /align-self: start/);
+});
+
+test('wide Settings keeps the configured_path_unsafe message and Storage needs attention badge on one flex row', () => {
+	const message =
+		'Booster could not verify this configured storage location. Review the manual storage instructions and the path against your server configuration before continuing.';
+	const storage = execFileSync(
+		'php',
+		[
+			'-r',
+			`require 'tests/Support/WordPressTestStubs.php';
+			require 'RAN/Admin/Component/StatusBadge.php';
+			$secrets_storage = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+			$credential_storage_documentation_url = '/documentation';
+			require 'views/settings-storage.php';`,
+		],
+		{
+			cwd: new URL('../../', import.meta.url),
+			encoding: 'utf8',
+			input: JSON.stringify({
+				status: 'storage_needs_attention',
+				reason_code: 'configured_path_unsafe',
+				message,
+				can_provision: false,
+				config_alternatives: null,
+				candidate_path: null,
+			}),
+		}
+	);
+	const [header] = storage.split('</summary>');
+	assert.match(header, /data-ran-booster-ui-disclosure="settings-card"/);
+	assert.ok(header.includes(message));
+	assert.match(
+		header,
+		/data-ran-booster-storage-status="storage_needs_attention">Storage needs attention</
+	);
+
+	// The storage description wraps within the heading. The badge must never
+	// wrap onto a new flex line when the prominent disclosure mounts.
+	const wide = packageSettings.match(
+		/@container \(width > 40rem\)\s*\{([^{}]*\{[^{}]*\})\s*\}/
+	);
+	assert.ok(wide, 'Settings needs a wide-container header rule');
+	const [mounted] = parse(wide[1]);
+	assert.equal(
+		mounted.selector,
+		'.ran-booster-admin [data-ran-booster-ui-disclosure="settings-card"] > * > .ran-booster-ui-disclosure > .ran-booster-ui-disclosure__header > [role="button"] > :first-child'
+	);
+	assert.match(mounted.body, /flex-wrap: nowrap;/);
+	const native = parse(troubleshooting).find((r) =>
+		r.selector.endsWith(
+			'.ran-booster-troubleshooting__installation-entry > details[data-ran-booster-ui-disclosure-fallback] > summary'
+		)
+	);
+	assert.ok(native);
+	for (const row of [native, mounted]) {
+		assert.match(row.body, /gap: var\(--ran-booster-space-8\);/);
+	}
+});
+
+test('Edit retains its original fallback grid and meta rules', () => {
+	assert.match(
+		createView,
+		/class="ran-booster-package-settings ran-booster-package-settings--create"/
+	);
+	assert.match(editView, /class="ran-booster-package-settings"/);
+	assert.doesNotMatch(editView, /ran-booster-package-settings--create/);
+	const narrow = parse(narrowMedia());
+	const originalGrid = narrow.find(
+		(r) =>
+			r.selector.includes('package-advanced-settings') &&
+			branches(r.selector).some(
+				(s) => !s.includes(createScope) && s.endsWith('> summary')
+			) &&
+			r.body.includes('grid-template-columns:')
+	);
+	const originalMeta = narrow.find(
+		(r) =>
+			r.selector.includes('package-advanced-settings') &&
+			!r.selector.includes(createScope) &&
+			r.selector.endsWith('> [data-ran-booster-ui-disclosure-meta]')
+	);
+	assert.ok(originalGrid);
+	assert.match(
+		originalGrid.body,
+		/grid-template-columns: minmax\(0, 1fr\) auto/
+	);
+	assert.ok(originalMeta);
+	assert.match(originalMeta.body, /grid-column: 1 \/ -1/);
+	assert.doesNotMatch(originalMeta.body, /display: flex|margin-block-start/);
+});
+
+test('the header rhythm tokens are defined once, from the space scale', () => {
+	assert.equal(space('--ran-booster-header-inset-inline'), 24);
+	assert.equal(space('--ran-booster-header-trigger-inset-block'), 18);
+	assert.equal(space('--ran-booster-panel-header-inset-inline'), 18);
+	assert.equal(space('--ran-booster-panel-header-inset-block'), 16);
+});
+
+test('the section inset narrows once, at the compact boundary, for every consumer', () => {
+	const narrow = foundations.match(
+		/@media screen and \(max-width: 480px\)\s*\{\s*:root\s*\{([^}]*)\}/
+	);
+	assert.ok(narrow, 'the 480px token override is missing');
+	assert.match(
+		narrow[1],
+		/--ran-booster-header-inset-inline:\s*var\(--ran-booster-space-16\)/
+	);
+});
+
+test('a prominent trigger is as tall as a section header without a fixed height', () => {
+	const section = parse(packageSettings).find(
+		(r) =>
+			r.selector ===
+			'.ran-booster-admin .ran-booster-settings-section__header'
+	);
+	assert.ok(section, 'the section header rule is missing');
+	const pad = section.body.match(
+		/padding-block: var\(--ran-booster-card-inset-block-start\) var\(--ran-booster-space-(\d+)\)/
+	);
+	assert.ok(pad, 'the section header block padding must use the Card tokens');
+	const lineFactor = Number(
+		parse(primitives)
+			.find(
+				(r) =>
+					r.selector ===
+					'.ran-booster-admin .ran-booster-section__title'
+			)
+			.body.match(/line-height: ([\d.]+)/)[1]
+	);
+	const titleSize = Number(
+		wpdsTokens.match(/--wpds-typography-font-size-lg: (\d+)px/)[1]
+	);
+	const sectionHeader =
+		space('--ran-booster-card-inset-block-start') +
+		Number(pad[1]) +
+		lineFactor * titleSize;
+	const triggerLine = Number(
+		sectionTrigger[0].body.match(/line-height: (\d+)px/)[1]
+	);
+	const trigger =
+		space('--ran-booster-header-trigger-inset-block') * 2 + triggerLine;
+	assert.ok(
+		Math.abs(sectionHeader - trigger) <= 1,
+		`trigger ${trigger}px must be within 1px of the section header ${sectionHeader}px`
+	);
+	for (const r of rules.filter((x) => x.selector.includes(prominent))) {
+		assert.doesNotMatch(
+			r.body,
+			/(?:^|[\s;])(?:min-|max-)?(?:block-size|height)\s*:/,
+			'the prominent profile must not fix a height'
+		);
+	}
+});
+
+test('Card headers and bodies take their inline inset from the shared token', () => {
+	for (const part of ['__header', '__body']) {
+		const rule = parse(packageSettings).find(
+			(r) =>
+				r.selector ===
+				`.ran-booster-admin .ran-booster-settings-section${part}`
+		);
+		assert.ok(rule, `settings-section${part} rule is missing`);
+		assert.match(
+			rule.body,
+			/padding-inline: var\(--ran-booster-header-inset-inline\)/
+		);
+	}
+});
+
+test('section triggers cover the mounted button and the native fallback', () => {
+	const sections = sectionTrigger.filter((r) => depth(r) === 1);
+	assert.ok(sections.some((r) => r.selector.endsWith('> [role="button"]')));
+	assert.ok(sections.some((r) => r.selector.endsWith('> summary')));
+	assert.deepEqual(
+		sectionTrigger.filter((r) => depth(r) > 2).map((r) => r.selector),
+		[]
+	);
+});
+
+test('a nested prominent disclosure takes the panel pair and outranks the section rules', () => {
+	const nested = nestedTrigger.filter((r) => depth(r) === 2);
+	assert.equal(nested.length, 1, 'one rule covers the nested trigger');
+	assert.match(
+		nested[0].body,
+		/font-size: var\(--ran-booster-font-size-md\)/
+	);
+	const [mounted, fallback] = branches(nested[0].selector);
+	assert.ok(mounted.endsWith('> [role="button"]'));
+	assert.ok(fallback.endsWith('> summary'));
+	const sectionMounted = sectionTrigger.find((r) =>
+		r.selector.endsWith('> [role="button"]')
+	);
+	const sectionFallback = sectionTrigger.find((r) =>
+		r.selector.endsWith('> summary')
+	);
+	assert.ok(
+		outranks(specificity(mounted), specificity(sectionMounted.selector)),
+		'the nested mounted trigger must outrank the section trigger'
+	);
+	assert.ok(
+		outranks(specificity(fallback), specificity(sectionFallback.selector)),
+		'the nested fallback summary must outrank the section summary'
+	);
+	assert.ok(
+		rules.indexOf(nested[0]) > rules.indexOf(sectionTrigger[0]),
+		'the nested rule must follow the section rules'
+	);
+});
+
+test('the nested fallback title follows the summary size and outranks the section title', () => {
+	const title = rules.find(
+		(r) =>
+			r.selector.endsWith('> summary .ran-booster-section__title') &&
+			depth(r) === 2
+	);
+	assert.ok(title, 'the nested fallback title rule is missing');
+	assert.match(title.body, /^font-size: inherit;?$/);
+	assert.ok(
+		outranks(
+			specificity(title.selector),
+			specificity('.ran-booster-admin .ran-booster-section__title')
+		)
+	);
+});
+
+test('a prominent body shares its trigger text edge and a compact body keeps its own', () => {
+	const bodies = rules.filter(
+		(r) =>
+			r.selector.includes(prominent) &&
+			r.selector.includes('ran-booster-disclosure__body')
+	);
+	const section = bodies.find((r) => depth(r) === 1);
+	const nested = bodies.find((r) => depth(r) === 2);
+	assert.match(
+		section.body,
+		/^padding-inline: var\(--ran-booster-header-inset-inline\);?$/
+	);
+	assert.match(
+		nested.body,
+		/^padding-inline: var\(--ran-booster-panel-header-inset-inline\);?$/
+	);
+	for (const r of [section, nested]) {
+		assert.match(
+			r.selector,
+			/:not\( ?\[data-ran-booster-ui-disclosure-density="compact"\] \*/,
+			'a compact disclosure inside keeps its own body padding'
+		);
+	}
+	const base = rules.find(
+		(r) => r.selector === '.ran-booster-admin .ran-booster-disclosure__body'
+	);
+	assert.ok(
+		outranks(specificity(section.selector), specificity(base.selector)),
+		'the prominent body must outrank the generic 16px body'
+	);
+	assert.ok(
+		outranks(specificity(nested.selector), specificity(section.selector))
+	);
+});
+
+test('the nested panel header matches the readiness panel header', () => {
+	const top = parse(packageSettings).find(
+		(r) =>
+			r.selector ===
+			'.ran-booster-admin .ran-booster-readiness-panel__top'
+	);
+	assert.ok(top, 'readiness panel header rule is missing');
+	assert.match(
+		top.body,
+		/padding-block: var\(--ran-booster-panel-header-inset-block\)/
+	);
+	assert.match(
+		top.body,
+		/padding-inline: var\(--ran-booster-panel-header-inset-inline\)/
+	);
+});
 
 const TOKENS =
 	/--ran-booster-(?:header-inset-inline|panel-header-inset-inline|settings-card-inset|receiver-inset)\b/;
@@ -74,7 +507,10 @@ const inlineValues = (property, value) => {
 			if (parts.length === 1) {
 				return parts;
 			}
-			if (parts.length === 2 || parts.length === 3) {
+			if (parts.length === 2) {
+				return [parts[1]];
+			}
+			if (parts.length === 3) {
 				return [parts[1]];
 			}
 			return [parts[1], parts[3]];
@@ -104,24 +540,6 @@ const bypasses = (css) => {
 	}
 	return found;
 };
-
-test('the header rhythm tokens are defined once, from the space scale', () => {
-	assert.equal(space('--ran-booster-header-inset-inline'), 24);
-	assert.equal(space('--ran-booster-header-trigger-inset-block'), 18);
-	assert.equal(space('--ran-booster-panel-header-inset-inline'), 18);
-	assert.equal(space('--ran-booster-panel-header-inset-block'), 16);
-});
-
-test('the section inset narrows once, at the compact boundary, for every consumer', () => {
-	const narrow = foundations.match(
-		/@media screen and \(max-width: 480px\)\s*\{\s*:root\s*\{([^}]*)\}/
-	);
-	assert.ok(narrow, 'the 480px token override is missing');
-	assert.match(
-		narrow[1],
-		/--ran-booster-header-inset-inline:\s*var\(--ran-booster-space-16\)/
-	);
-});
 
 test('a header or body inline-padding bypass is detected whatever its spelling', () => {
 	const bypass = [
@@ -177,4 +595,57 @@ test('no stylesheet gives a Card or disclosure header or body its own inline ins
 		bypasses(read(sheet)).map((d) => `${sheet.split('/').pop()} :: ${d}`)
 	);
 	assert.deepEqual(found, exceptions);
+});
+
+test('no page re-compensates the shared header inset', () => {
+	const offenders = [
+		...parse(packageSettings),
+		...parse(troubleshooting),
+	].filter(
+		(r) =>
+			/package-operation-settings[^,]*settings-section__header/.test(
+				r.selector
+			) ||
+			(/settings-card/.test(r.selector) &&
+				/ui-disclosure__header|summary/.test(r.selector) &&
+				/padding-inline/.test(r.body))
+	);
+	assert.deepEqual(
+		offenders.map((r) => r.selector),
+		[]
+	);
+	assert.match(
+		packageSettings,
+		/--ran-booster-settings-card-inset: var\(--ran-booster-header-inset-inline\)/
+	);
+});
+
+test('Installation and Settings headers keep 16px block padding and take only the shared inset', () => {
+	assert.match(
+		troubleshooting,
+		/\[data-ran-booster-ui-disclosure="settings-card"\][^{]*\{\s*padding-block:\s*16px;/
+	);
+});
+
+test('a sub-heading inside a section uses the shared sub-heading modifier', () => {
+	const title = rules.findIndex(
+		(r) => r.selector === '.ran-booster-admin .ran-booster-section__title'
+	);
+	const sub = rules.findIndex(
+		(r) =>
+			r.selector === '.ran-booster-admin .ran-booster-section__title--sub'
+	);
+	assert.ok(sub > title, 'the modifier must follow the section title rule');
+	assert.match(
+		rules[sub].body,
+		/font-size: var\(--ran-booster-font-size-md\)/
+	);
+	const view = fs.readFileSync(
+		new URL('../../views/packages/source-settings.php', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		view,
+		/<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title">/
+	);
 });

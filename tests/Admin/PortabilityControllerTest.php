@@ -44,6 +44,9 @@ use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageFailure;
@@ -6010,6 +6013,307 @@ PHP;
 				unlink( $path );
 			}
 		}
+	}
+
+	#[DataProvider( 'non_provisionable_storage_review_cases' )]
+	public function test_import_review_blocks_package_rows_and_public_lookup_cards_with_settings_link_when_storage_cannot_auto_provision(
+		bool $file_mods_allowed,
+		?string $provisioner_outcome,
+		?string $provisioner_code,
+		?string $storage_exception_reason
+	): void {
+		$previous_file_mods                                      = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods_allowed;
+
+		try {
+			$package    = $this->blueprint_package();
+			$credential = new BlueprintCredential(
+				'gh',
+				'Dual-use token',
+				'classic',
+				array( 'owner' => '' ),
+				'ghp_' . str_repeat( 'a', 36 ),
+				array(
+					array(
+						'type'       => $package->type,
+						'identifier' => $package->identifier,
+					),
+				),
+				true
+			);
+			$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+			$catalog    = new ProviderSecretPolicyCatalog();
+
+			$constant_available = false;
+			$secrets            = new class( $catalog, $storage_exception_reason, $constant_available ) extends SecretsFile {
+				private bool $constant_available_ref;
+
+				public function __construct(
+					ProviderSecretPolicyCatalog $catalog,
+					private readonly ?string $failure_reason,
+					bool &$constant_available
+				) {
+					$this->constant_available_ref = &$constant_available;
+					parent::__construct( null, array(), $catalog );
+				}
+
+				public function assert_managed_storage_ready(): void {
+					if ( null !== $this->failure_reason ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixture exception mirrors SecretsFile typed failure.
+						throw new SecretsStorageUnavailable( 'Configured storage needs attention.', $this->failure_reason );
+					}
+					parent::assert_managed_storage_ready();
+				}
+
+				/** @return array<string, array<string, mixed>> */
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture returns optional constant profile for lookup fallback testing.
+				public function credential_profiles( ProviderCode|string $provider ): array {
+					if ( ! $this->constant_available_ref ) {
+						return array();
+					}
+					return array(
+						SecretsFile::CONSTANT_PROFILE => array(
+							'id'            => SecretsFile::CONSTANT_PROFILE,
+							'provider'      => 'gh',
+							'label'         => 'From wp-config',
+							'kind'          => 'classic',
+							'configuration' => array(),
+							'source'        => 'constant',
+							'immutable'     => true,
+							'configured'    => true,
+							'self_destruct' => false,
+							'destroy_on'    => null,
+						),
+					);
+				}
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed -- Fixture accepts only the constant profile when enabled.
+				public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
+					return $this->constant_available_ref && SecretsFile::CONSTANT_PROFILE === $id;
+				}
+			};
+
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			if ( ! $file_mods_allowed || null !== $storage_exception_reason ) {
+				$provisioner->expects( self::never() )->method( 'status' );
+			} else {
+				$provisioner_status = match ( $provisioner_outcome ) {
+					'manual_required' => SecretsStorageProvisioningResult::manual_required( (string) $provisioner_code, 'Manual storage setup required.' ),
+					'storage_needs_attention' => SecretsStorageProvisioningResult::storage_needs_attention( '/tmp/existing/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, (string) $provisioner_code ),
+					default => self::fail( 'Unexpected provisioner outcome fixture.' ),
+				};
+				$provisioner->method( 'status' )->willReturn( $provisioner_status );
+			}
+			$provisioner->expects( self::never() )->method( 'provision' );
+
+			$controller = $this->storage_guidance_review_controller( $secrets, $provisioner, $catalog );
+			$build      = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'build_review_data' );
+			$expected   = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+
+			// 1. Initial review (no decisions yet): public-lookup import is already disabled with Settings link and no dead native lookup apply.
+			$initial = $build->invoke( $controller, $blueprint, array(), array() );
+			self::assertIsArray( $initial );
+			self::assertSame( array(), $initial['lookups'] );
+			$initial_xpath = $this->xpath_for_html( (string) $initial['html'] );
+			self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-credential-lookup-storage-0"])' ) );
+			self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//p[@id="ran-booster-portability-credential-lookup-storage-0"]/a[@href="' . $expected . '" and .="Review Secure credential storage in Settings"])' ) );
+			self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked])' ) );
+
+			// 2. Review choosing IMPORT on package and lookup: package row is blocked with Settings link, and lookup stays disabled/defaulted to leave.
+			$with_import = $build->invoke(
+				$controller,
+				$blueprint,
+				array(
+					0 => array(
+						'action'    => BlueprintCredentialAction::IMPORT,
+						'target_id' => null,
+					),
+				),
+				array(),
+				array(
+					0 => array(
+						'action'    => BlueprintCredentialAction::IMPORT,
+						'target_id' => null,
+						'expected'  => '',
+					),
+				)
+			);
+			self::assertIsArray( $with_import );
+			self::assertSame( array(), $with_import['lookups'] );
+			$import_xpath = $this->xpath_for_html( (string) $with_import['html'] );
+			self::assertSame( 1.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0" and @data-portability-action="blocked"])' ) );
+			self::assertSame( 0.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//input[@data-portability-select])' ) );
+			self::assertStringContainsString( 'Target credential storage is unavailable. Configure secure storage, then review and apply this row again.', (string) $with_import['html'] );
+			self::assertSame( 1.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/p[@class="description"]/a[@href="' . $expected . '" and .="Review Secure credential storage in Settings"])' ) );
+			self::assertSame( 1.0, $import_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked)])' ) );
+			self::assertSame( 1.0, $import_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked])' ) );
+
+			// 3. When a constant-backed saved credential exists, lookup import stays disabled with the Settings link while target remains selectable.
+			$constant_available = true;
+			$with_constant      = $build->invoke( $controller, $blueprint, array(), array() );
+			self::assertIsArray( $with_constant );
+			self::assertSame( array( 0 => '' ), $with_constant['lookups'] );
+			$constant_xpath = $this->xpath_for_html( (string) $with_constant['html'] );
+			self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled])' ) );
+			self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="target" and not(@disabled)])' ) );
+			self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//select[@name="lookup_decisions[0][target_id]"]/option[@value="constant" and .="From wp-config"])' ) );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+		}
+	}
+
+	/** @return iterable<string, array{bool, ?string, ?string, ?string}> */
+	public static function non_provisionable_storage_review_cases(): iterable {
+		yield 'DISALLOW_FILE_MODS' => array( false, null, null, null );
+		yield 'unwritable parent (location_unavailable)' => array( true, 'manual_required', 'location_unavailable', null );
+		yield 'wp-config not writable' => array( true, 'manual_required', 'wp_config_not_writable', null );
+		yield 'invalid configured path' => array( true, 'manual_required', 'configured_path_invalid', null );
+		yield 'storage needs attention (provisioner status)' => array( true, 'storage_needs_attention', 'storage_key_missing', null );
+		yield 'storage needs attention (configured store broken)' => array( true, null, null, SecretsStorageUnavailable::REASON_KEY_MISSING );
+	}
+
+	public function test_import_review_keeps_package_and_public_lookup_import_enabled_when_auto_provisioning_is_available(): void {
+		$previous_file_mods                                      = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		try {
+			$package    = $this->blueprint_package();
+			$credential = new BlueprintCredential(
+				'gh',
+				'Fresh-site dual-use token',
+				'classic',
+				array( 'owner' => '' ),
+				'ghp_' . str_repeat( 'a', 36 ),
+				array(
+					array(
+						'type'       => $package->type,
+						'identifier' => $package->identifier,
+					),
+				),
+				true
+			);
+			$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+			$catalog    = new ProviderSecretPolicyCatalog();
+			$secrets    = new SecretsFile( null, array(), $catalog );
+
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$provisioner->expects( self::atLeastOnce() )
+				->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( '/tmp/ran-booster-fresh/secrets.json' ) );
+			$provisioner->expects( self::never() )->method( 'provision' );
+
+			$controller = $this->storage_guidance_review_controller( $secrets, $provisioner, $catalog );
+			$build      = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'build_review_data' );
+			$built      = $build->invoke(
+				$controller,
+				$blueprint,
+				array(
+					0 => array(
+						'action'    => BlueprintCredentialAction::IMPORT,
+						'target_id' => null,
+					),
+				),
+				array()
+			);
+
+			self::assertIsArray( $built );
+			self::assertSame( array( 0 => '' ), $built['lookups'] );
+			$xpath = $this->xpath_for_html( (string) $built['html'] );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0" and @data-portability-action="install"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and not(@disabled) and not(@aria-describedby)])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//a[contains(@href,"ran-booster-settings#ran-booster-storage")])' ) );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+		}
+	}
+
+	private function storage_guidance_review_controller( SecretsFile $secrets, SecretsStorageProvisioner $provisioner, ?ProviderSecretPolicyCatalog $catalog = null ): PortabilityController {
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'is_installed' )->willReturn( false );
+		$themes->method( 'has_management_record' )->willReturn( false );
+
+		$catalog ??= new ProviderSecretPolicyCatalog();
+		$inner     = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', 'ghp_' . str_repeat( 'a', 36 ) );
+		$provider  = new class( $inner ) implements RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryBrowser {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly TemporaryCredentialProvider $inner ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'gh' ),
+					'GitHub',
+					'https://example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(
+							new \RAN\RepositoryProvider\Admin\CredentialKindMetadata( 'classic', 'Classic token', 'Classic', '', array() ),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+				return $this->inner->get_credential_policy();
+			}
+
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor {
+				return $this->inner->resolve_repository( $request );
+			}
+
+			public function get_public_repository_browse_metadata(): \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata {
+				return new \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata( true );
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the production browse contract.
+			public function browse_repositories( \RAN\RepositoryProvider\RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				return new \RAN\RepositoryProvider\RepositoryBrowseResult( array() );
+			}
+		};
+		$registry  = new ProviderRegistry( array( $provider ), $catalog );
+		$lookups   = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
+		$presenter = new ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			$lookups,
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+
+		return new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets,
+				providers: $registry,
+				public_lookup_profiles: $lookups,
+				secrets_storage: $provisioner
+			),
+			$presenter
+		);
+	}
+
+	private function xpath_for_html( string $html ): \DOMXPath {
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new \DOMXPath( $document );
 	}
 
 	private function controller(): PortabilityController {

@@ -287,13 +287,19 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 	<?php endforeach; ?>
 	<?php foreach ( $portability_lookup_rows as $lookup ) : ?>
 		<?php
-		$ordinal                   = max( 0, (int) ( $lookup['ordinal'] ?? 0 ) );
-		$current_id                = (string) ( $lookup['current_id'] ?? '' );
-		$current_label             = '' !== (string) ( $lookup['current_label'] ?? '' ) ? (string) $lookup['current_label'] : __( 'Unavailable saved credential', 'ran-booster' );
-		$selected_lookup_action    = is_string( $lookup['action'] ?? null ) && '' !== $lookup['action'] ? $lookup['action'] : 'leave';
+		$ordinal                = max( 0, (int) ( $lookup['ordinal'] ?? 0 ) );
+		$current_id             = (string) ( $lookup['current_id'] ?? '' );
+		$current_label          = '' !== (string) ( $lookup['current_label'] ?? '' ) ? (string) $lookup['current_label'] : __( 'Unavailable saved credential', 'ran-booster' );
+		$import_unavailable     = ! empty( $lookup['import_unavailable'] );
+		$storage_settings_url   = is_string( $lookup['storage_settings_url'] ?? null ) ? $lookup['storage_settings_url'] : '';
+		$selected_lookup_action = is_string( $lookup['action'] ?? null ) && '' !== $lookup['action'] ? $lookup['action'] : 'leave';
+		if ( $import_unavailable && 'import' === $selected_lookup_action ) {
+			$selected_lookup_action = 'leave';
+		}
 		$selected_lookup_target_id = (string) ( $lookup['target_id'] ?? '' );
 		$target_choices            = is_array( $lookup['target_choices'] ?? null ) ? $lookup['target_choices'] : array();
 		$target_id                 = 'ran-booster-portability-credential-lookup-target-' . $ordinal;
+		$import_unavailable_id     = 'ran-booster-portability-credential-lookup-storage-' . $ordinal;
 		$ajax_lookup_review_nonce  = ! empty( $lookup['decision_required'] ) && is_string( $lookup['lookup_review_nonce'] ?? null )
 			? $lookup['lookup_review_nonce']
 			: '';
@@ -337,12 +343,26 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<?php endif; ?>
 				<div class="ran-booster-portability__credential-actions">
 					<?php foreach ( $lookup_actions as $lookup_action => $lookup_label ) : ?>
+						<?php
+						$import_action_unavailable = 'import' === $lookup_action && $import_unavailable;
+						$action_disabled           = $import_action_unavailable || ( 'target' === $lookup_action && array() === $target_choices );
+						?>
 					<div class="ran-booster-portability__credential-action<?php echo 'target' === $lookup_action ? ' ran-booster-portability__credential-action--target' : ''; ?>">
 						<label>
-							<input type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( 'target' === $lookup_action && array() === $target_choices ); ?>>
+							<input type="radio" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="<?php echo esc_attr( $lookup_action ); ?>" data-portability-lookup-action<?php checked( $selected_lookup_action, $lookup_action ); ?><?php disabled( $action_disabled ); ?>
+							<?php
+							if ( $import_action_unavailable ) :
+								?>
+								aria-describedby="<?php echo esc_attr( $import_unavailable_id ); ?>"<?php endif; ?>>
 							<span><strong><?php echo esc_html( $lookup_label ); ?></strong></span>
 						</label>
-						<?php if ( 'target' === $lookup_action && array() !== $target_choices ) : ?>
+						<?php if ( $import_action_unavailable ) : ?>
+							<p id="<?php echo esc_attr( $import_unavailable_id ); ?>" class="description ran-booster-portability__credential-unavailable"><?php esc_html_e( 'Target credential storage is unavailable and cannot be set up automatically on this site. Configure or recover secure storage, then review the Blueprint again.', 'ran-booster' ); ?>
+							<?php
+							if ( '' !== $storage_settings_url ) :
+								?>
+								<a href="<?php echo esc_url( $storage_settings_url ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a><?php endif; ?></p>
+						<?php elseif ( 'target' === $lookup_action && array() !== $target_choices ) : ?>
 							<div class="ran-booster-portability__credential-target">
 								<label for="<?php echo esc_attr( $target_id ); ?>"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?></label>
 								<select id="<?php echo esc_attr( $target_id ); ?>" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][target_id]" data-portability-lookup-target>
@@ -470,6 +490,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					</td>
 					<td data-label="<?php esc_attr_e( 'Type', 'ran-booster' ); ?>"><?php echo esc_html( $row['type'] ?? '' ); ?></td>
 					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $portability_action_labels[ $review_action ][0], $portability_action_pills[ $review_action ] ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
+					<?php if ( is_string( $row['storage_settings_url'] ?? null ) && '' !== $row['storage_settings_url'] ) : ?>
+						<p class="description"><a href="<?php echo esc_url( $row['storage_settings_url'] ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>
+					<?php endif; ?>
 					<?php if ( null !== $release_review ) : ?>
 						<?php /* translators: 1: reviewed release version, 2: reviewed release tag. */ ?>
 						<p class="description"><?php echo esc_html( sprintf( __( 'Reviewed release %1$s (%2$s). Booster installs the Git provider’s first candidate, which may not be the newest. The package stays inactive with deployment Disabled.', 'ran-booster' ), (string) ( $release_review['version'] ?? '' ), (string) ( $release_review['tag'] ?? '' ) ) ); ?></p>

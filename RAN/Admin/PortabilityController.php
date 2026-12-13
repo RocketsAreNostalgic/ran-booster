@@ -1027,7 +1027,10 @@ final readonly class PortabilityController {
 			: $this->credential_rows( $blueprint, $credential_decisions, $items, $provider_list, $lookup_decisions );
 		$lookups     = array();
 		foreach ( $credentials as $credential ) {
-			if ( 'lookup' === ( $credential['role'] ?? null ) && ! empty( $credential['decision_required'] ) && is_int( $credential['ordinal'] ?? null ) ) {
+			if ( 'lookup' === ( $credential['role'] ?? null )
+				&& ! empty( $credential['decision_required'] )
+				&& ( empty( $credential['import_unavailable'] ) || ! empty( $credential['target_choices'] ) )
+				&& is_int( $credential['ordinal'] ?? null ) ) {
 				$lookups[ $credential['ordinal'] ] = is_string( $credential['current_id'] ?? null ) ? $credential['current_id'] : '';
 			}
 		}
@@ -1568,6 +1571,9 @@ final readonly class PortabilityController {
 		if ( $credential_recovery ) {
 			$row['credential_recovery'] = true;
 		}
+		if ( TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE === $item->reason ) {
+			$row['storage_settings_url'] = $this->storage_settings_url();
+		}
 
 		if ( null === $credential_ordinal
 			&& ( TargetPackageReason::CREDENTIAL_REQUIRED === $item->reason
@@ -1723,7 +1729,14 @@ final readonly class PortabilityController {
 				$providers[ $provider['code'] ] = $provider;
 			}
 		}
-		$rows = array();
+		$rows          = array();
+		$storage_ready = null;
+		foreach ( $items as $item ) {
+			if ( TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE === $item->reason ) {
+				$storage_ready = false;
+				break;
+			}
+		}
 		foreach ( $blueprint->credentials as $ordinal => $credential ) {
 			$provider    = $providers[ $credential->provider ] ?? array();
 			$kind_labels = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
@@ -1742,22 +1755,32 @@ final readonly class PortabilityController {
 				$current           = (string) ( $lookup['configured_id'] ?? '' );
 				$lookup_decision   = $lookup_decisions[ $ordinal ] ?? null;
 				$decision_required = ! empty( $provider['provider_default_public_lookup_profile'] );
-				$reviewed_action   = $lookup_decision['action'] ?? BlueprintCredentialAction::LEAVE;
-				$reviewed_target   = BlueprintCredentialAction::TARGET === $reviewed_action ? ( $lookup_decision['target_id'] ?? null ) : null;
-				$rows[]            = $identity + array(
-					'role'                => 'lookup',
-					'decision_required'   => $decision_required,
-					'current_id'          => $current,
-					'current_label'       => (string) ( $lookup['configured_label'] ?? '' ),
-					'action'              => $lookup_decision['action']->value ?? null,
-					'target_id'           => $lookup_decision['target_id'] ?? null,
-					'review_nonce'        => $decision_required
+				if ( $decision_required ) {
+					$storage_ready ??= $this->application->credential_storage_ready();
+				}
+				$import_unavailable = $decision_required && false === $storage_ready;
+				$submitted_action   = $lookup_decision['action'] ?? null;
+				if ( $import_unavailable && BlueprintCredentialAction::IMPORT === $submitted_action ) {
+					$submitted_action = null;
+				}
+				$reviewed_action = $submitted_action ?? BlueprintCredentialAction::LEAVE;
+				$reviewed_target = BlueprintCredentialAction::TARGET === $reviewed_action ? ( $lookup_decision['target_id'] ?? null ) : null;
+				$rows[]          = $identity + array(
+					'role'                 => 'lookup',
+					'decision_required'    => $decision_required,
+					'import_unavailable'   => $import_unavailable,
+					'storage_settings_url' => $import_unavailable ? $this->storage_settings_url() : null,
+					'current_id'           => $current,
+					'current_label'        => (string) ( $lookup['configured_label'] ?? '' ),
+					'action'               => $submitted_action?->value,
+					'target_id'            => $lookup_decision['target_id'] ?? null,
+					'review_nonce'         => $decision_required
 						? wp_create_nonce( $this->lookup_review_nonce_action( $blueprint, $ordinal, $credential, $reviewed_action, $reviewed_target, $current ) )
 						: null,
-					'lookup_review_nonce' => $decision_required
+					'lookup_review_nonce'  => $decision_required
 						? wp_create_nonce( $this->ajax_lookup_review_nonce_action( $blueprint, $ordinal, $credential, $current ) )
 						: null,
-					'target_choices'      => array_values(
+					'target_choices'       => array_values(
 						array_filter(
 							$provider['credential_profiles'] ?? array(),
 							fn ( array $candidate ): bool => ! empty( $candidate['configured'] ) && ( $candidate['id'] ?? null ) !== $current
@@ -1830,5 +1853,9 @@ final readonly class PortabilityController {
 
 	private function admin_base_url(): string {
 		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+	}
+
+	private function storage_settings_url(): string {
+		return $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage';
 	}
 }

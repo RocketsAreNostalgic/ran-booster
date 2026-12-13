@@ -1129,7 +1129,7 @@ final class ManagedReleaseTargetRegistrar {
 		if ( null === $this->activity ) {
 			return;
 		}
-		$capture = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, 'release.check' );
+		$capture = ( new \RAN\Deployment\RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, 'release.check' );
 		$id      = $this->activity->begin( (string) $package->get_provider_code(), new \RAN\Activity\ActivityRequest( 'release.check', $package->get_repository()->reference, $type, $identifier ), $capture );
 		if ( null !== $id ) {
 			$this->activity_checks[ $event['check_id'] ] = $id;
@@ -1233,7 +1233,7 @@ final class ManagedReleaseTargetRegistrar {
 			if ( PackageSource::RELEASE_ASSET !== $package->get_source() || null === \RAN\AdoptionIdentity::of( $package ) ) {
 				return null;
 			}
-			$capture = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, 'release.check' );
+			$capture = ( new \RAN\Deployment\RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, 'release.check' );
 			$summary = $this->activity->summary( $type, $capture['subject_identity'], (string) $capture['adoption_token'], $capture['context'], 'release.check' );
 		} catch ( Throwable ) {
 			return false;

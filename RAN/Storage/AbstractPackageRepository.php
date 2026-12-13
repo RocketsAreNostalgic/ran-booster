@@ -996,7 +996,7 @@ abstract class AbstractPackageRepository {
 		if ( $complete_presentation ) {
 			try {
 				AtomicStorage::compare_and_swap_raw_option(
-					\RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION,
+					GeneralPreferenceStore::OVERVIEW_PRESENTATION_OPTION,
 					'automatic',
 					'dashboard',
 					false

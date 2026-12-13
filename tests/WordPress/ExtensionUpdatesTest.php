@@ -15,6 +15,7 @@ use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\Admin\BoosterNoticeScope;
+use RAN\Booster;
 use RAN\WordPress\ExtensionUpdates;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 
@@ -462,11 +463,55 @@ final class ExtensionUpdatesTest extends TestCase {
 		self::assertSame( 1, $ownership_checks, 'Post-latch suppression must drop offers without querying managed package ownership again.' );
 	}
 
+	#[RunInSeparateProcess]
+	public function test_unavailable_registrar_stays_headless_without_callback_and_invokes_callback_once(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_extension_update_actions'] = array();
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
+
+		$second           = $this->extension( 'Active' );
+		$second['plugin'] = 'second/second.php';
+		$headless         = new ExtensionUpdates(
+			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
+			static fn ( string $plugin ): bool => '' === $plugin && false,
+			fn (): array => array( $this->extension( 'Active' ), $second )
+		);
+		$headless->register();
+
+		self::assertSame( array(), $GLOBALS['ran_booster_extension_update_actions'] );
+		$offer = (object) array( 'new_version' => '1.2.4' );
+		self::assertSame(
+			array(),
+			$this->read_offers(
+				array(
+					'example/example.php' => $offer,
+					'second/second.php'   => $offer,
+				)
+			)
+		);
+
+		$calls     = 0;
+		$with_hook = new ExtensionUpdates(
+			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
+			static fn ( string $plugin ): bool => '' === $plugin && false,
+			fn (): array => array( $this->extension( 'Active' ), $second ),
+			null,
+			static function () use ( &$calls ): void {
+				++$calls;
+			}
+		);
+		$with_hook->register();
+
+		self::assertSame( 1, $calls );
+	}
+
 	private function unavailable_updates(): ExtensionUpdates {
 		return new ExtensionUpdates(
 			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
 			static fn ( string $plugin ): bool => '' === $plugin && false,
-			fn (): array => array( $this->extension( 'Active' ) )
+			fn (): array => array( $this->extension( 'Active' ) ),
+			null,
+			Booster::register_extension_updates_unavailable_notice( ... )
 		);
 	}
 

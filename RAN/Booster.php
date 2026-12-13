@@ -484,8 +484,32 @@ class Booster {
 			fn ( string $plugin ): bool => null !== $this->service( 'RAN\\Storage\\PluginRepository' )->native_recovery_record( $plugin ),
 			// Registers during plugin load, so it must not translate display text.
 			fn (): array => $this->extension_cards( get_plugins(), false ),
-			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... )
+			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... ),
+			self::register_extension_updates_unavailable_notice( ... )
 		) )->register();
+	}
+
+	/** Register the admin-shell warning shown when native extension updates are unavailable in this build. */
+	public static function register_extension_updates_unavailable_notice(): void {
+		if ( ! function_exists( 'add_action' ) ) {
+			return;
+		}
+		add_action(
+			'admin_notices',
+			static function (): void {
+				$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+				if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-extensions' ) ), true ) ) {
+					return;
+				}
+				\RAN\Admin\BoosterNoticeScope::render(
+					static function (): void {
+						// The Extensions screen always loads the static Notice CSS; Plugins keeps the mounted markup.
+						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
+						echo '<div class="' . esc_attr( 'notice notice-warning' . ( $booster ? ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning' : '' ) ) . '" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-ui-notice-scope="global"><div' . ( $booster ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : '' ) . ' data-ran-booster-ui-notice-content><p>' . esc_html__( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' ) . '</p></div>' . ( $booster ? \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) : '' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+					}
+				);
+			}
+		);
 	}
 
 	/**

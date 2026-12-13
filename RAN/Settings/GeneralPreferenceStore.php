@@ -1,4 +1,9 @@
 <?php
+/**
+ * Site-wide non-secret preferences shared across Settings and Core policies.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -10,6 +15,9 @@ use RAN\PackageArtifactLimit;
 final class GeneralPreferenceStore {
 
 	public const OPTION_NAME = 'ran_booster_general_settings';
+
+	/** Non-autoloaded option recording whether Overview opens in onboarding or dashboard mode. */
+	public const OVERVIEW_PRESENTATION_OPTION = 'ran_booster_overview_presentation';
 
 	private const BYTES_PER_MIB = 1024 * 1024;
 

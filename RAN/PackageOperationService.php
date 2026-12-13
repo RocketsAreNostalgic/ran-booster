@@ -11,7 +11,6 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
-use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;

@@ -99,7 +99,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			);
 
 			self::assertSame( 0, substr_count( $html, 'data-ran-booster-package-saved' ), $intent );
-			self::assertStringContainsString( 'data-feedback-key="package_branch_check" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '" class="notice notice-' . $intent . ' inline', $html, $intent );
+			self::assertStringContainsString( 'class="notice notice-' . $intent . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-feedback-key="package_branch_check" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '"', $html, $intent );
 			self::assertStringContainsString( '<p>Plugin was successfully saved.</p>', $html, $intent );
 			self::assertStringContainsString( '<p><a href="#ran-booster-branch-readiness">Not saved as expected.</a></p>', $html, $intent );
 		}
@@ -168,7 +168,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 
 		self::assertStringContainsString( '<p>Plugin was successfully saved.</p>', $html );
 		self::assertStringNotContainsString( 'data-intent="success"', $html );
-		self::assertStringContainsString( 'data-feedback-key="package_edit_unverified" role="status" class="notice notice-warning inline', $html );
+		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-feedback-key="package_edit_unverified" role="status"', $html );
 		self::assertSame( 1, substr_count( $html, 'package_edit_unverified' ), 'The warning is one element, not a notice and a pointer.' );
 
 		$qualified = $this->notices(
@@ -200,7 +200,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		);
 
 		// The inline record is the one element: it carries the key and the announcement.
-		self::assertStringContainsString( 'data-feedback-key="bulk_error" role="alert" class="notice notice-error inline', $html );
+		self::assertStringContainsString( 'class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-feedback-key="bulk_error" role="alert"', $html );
 		self::assertSame( 1, substr_count( $html, 'bulk_error' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
 	}
@@ -217,7 +217,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		);
 
 		// Without JavaScript this is the only visible result, and no stylesheet rule has to hide a duplicate.
-		self::assertStringContainsString( 'data-feedback-key="bulk_plugin_state" role="status" class="notice notice-info inline', $html );
+		self::assertStringContainsString( 'class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-feedback-key="bulk_plugin_state" role="status"', $html );
 		self::assertSame( 1, substr_count( $html, 'bulk_plugin_state' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
 	}
@@ -239,7 +239,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			);
 
 			// One element: the progress notice carries the key; no container item repeats it and no second live region is added.
-			self::assertStringContainsString( 'data-feedback-key="bulk_update_queue" class="notice notice-' . $type . ' inline is-dismissible', $html, $type );
+			self::assertStringContainsString( 'class="notice notice-' . $type . ' is-dismissible inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $type . '" data-feedback-key="bulk_update_queue"', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-update-summary', $html, $type );
 			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( $activity ) . '">View Activity</a></div>', $html, $type );
 			self::assertStringNotContainsString( '<p><a class="ran-booster-feedback__activity"', $html, $type );

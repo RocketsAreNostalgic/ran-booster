@@ -401,7 +401,16 @@ class Booster {
 			?>
 			<div class="wrap ran-booster-admin">
 				<h1><?php esc_html_e( 'Booster Extensions', 'ran-booster' ); ?></h1>
-				<div class="notice notice-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'error',
+					__( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ),
+					array(
+						'inline' => false,
+						'global' => true,
+					)
+				);
+				?>
 			</div>
 			<?php
 		}

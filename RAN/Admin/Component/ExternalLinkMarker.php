@@ -33,28 +33,35 @@ final class ExternalLinkMarker {
 			return $html;
 		}
 
-		$hint = '#<span\b[^>]*\bclass\s*=\s*["\'][^"\']*\bscreen-reader-text\b[^"\']*["\'][^>]*>\s*(?:\(opens in a new tab\)|'
-			. preg_quote( trim( esc_html__( ' (opens in a new tab)', 'ran-booster' ) ), '#' )
-			. ')\s*</span>#i';
+		$translated_hint = strtolower( trim( esc_html__( ' (opens in a new tab)', 'ran-booster' ) ) );
 
 		$normalized = preg_replace_callback(
 			'#<a\b((?:"[^"]*"|\'[^\']*\'|[^\'">])*)>((?:(?!<a\b|</a>).)*)</a>#is',
-			static function ( array $found ) use ( $hint ): string {
+			static function ( array $found ) use ( $translated_hint ): string {
 				$attributes = $found[1];
 				$inner      = $found[2];
 
+				$anchor = new \WP_HTML_Tag_Processor( '<a' . $attributes . '>' );
+				if ( ! $anchor->next_tag() ) {
+					return $found[0];
+				}
+				$target = $anchor->get_attribute( 'target' );
+				$class  = $anchor->get_attribute( 'class' );
+
 				if (
-					1 !== preg_match( '#(?<![\w-])target\s*=\s*(["\']?)_blank\1(?=[\s/]|$)#i', $attributes )
-					|| 1 === preg_match( '#(?<![\w-])class\s*=\s*(?:"[^"]*|\'[^\']*)button#i', $attributes )
+					! is_string( $target )
+					|| '_blank' !== strtolower( $target )
+					|| ( is_string( $class ) && str_contains( strtolower( $class ), 'button' ) )
 					|| str_contains( $inner, '↗' )
 				) {
 					return $found[0];
 				}
 
-				if ( 1 === preg_match( $hint, $inner, $hint_match, PREG_OFFSET_CAPTURE ) ) {
-					$before = substr( $inner, 0, $hint_match[0][1] );
+				$hint_offset = self::hint_span_offset( $inner, $translated_hint );
+				if ( null !== $hint_offset ) {
+					$before = substr( $inner, 0, $hint_offset );
 					$gap    = ( '' === $before || 1 === preg_match( '/\s\z/', $before ) ) ? '' : ' ';
-					$inner  = $before . $gap . self::ARROW . substr( $inner, $hint_match[0][1] );
+					$inner  = $before . $gap . self::ARROW . substr( $inner, $hint_offset );
 				} else {
 					$inner .= ( 1 === preg_match( '/\s\z|\A\z/', $inner ) ? '' : ' ' ) . self::markup();
 				}
@@ -65,6 +72,25 @@ final class ExternalLinkMarker {
 		);
 
 		return is_string( $normalized ) ? $normalized : $html;
+	}
+
+	/** Locate an existing screen-reader-text new-tab hint span via WP_HTML_Tag_Processor. */
+	private static function hint_span_offset( string $inner, string $translated_hint ): ?int {
+		if ( 1 > preg_match_all( '#(<span\b(?:"[^"]*"|\'[^\']*\'|[^\'">])*>)(.*?)</span>#is', $inner, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+			return null;
+		}
+		foreach ( $matches as $match ) {
+			$span = new \WP_HTML_Tag_Processor( $match[1][0] );
+			if ( ! $span->next_tag() || true !== $span->has_class( 'screen-reader-text' ) ) {
+				continue;
+			}
+			$text = strtolower( trim( $match[2][0] ) );
+			if ( '(opens in a new tab)' === $text || $translated_hint === $text ) {
+				return $match[0][1];
+			}
+		}
+
+		return null;
 	}
 
 	/** Print the marker markup. */

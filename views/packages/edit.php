@@ -182,33 +182,27 @@ if ( count( $package_field_errors ) > 1 ) {
 <?php } ?>
 
 <?php if ( $provider_unavailable ) { ?>
-	<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
-		<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Git provider unavailable.', 'ran-booster' ); ?></div>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-		<p>
-			<?php
-			if ( isset( $selected_provider_option['unavailable_message'] ) ) {
-				echo esc_html( $selected_provider_option['unavailable_message'] );
-			} else {
-				echo wp_kses_post(
-					sprintf(
-						/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
-						esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
-						current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '',
-						current_user_can( 'manage_options' ) ? '</a>' : ''
-					)
-				);
-			}
-			?>
-		</p>
-		<p>
-			<?php esc_html_e( 'Git provider:', 'ran-booster' ); ?> <code><?php echo esc_html( $stored_provider_code ); ?></code><br>
-			<?php esc_html_e( 'Repository:', 'ran-booster' ); ?> <code><?php echo esc_html( (string) $package->repository ); ?></code><br>
-			<?php esc_html_e( 'Git provider repository ID:', 'ran-booster' ); ?> <code><?php echo esc_html( (string) ( $package->get_provider_repository_id() ?? '' ) ); ?></code>
-		</p>
-		</div>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-	</div>
+	<?php
+	$provider_unavailable_lead = isset( $selected_provider_option['unavailable_message'] )
+		? esc_html( $selected_provider_option['unavailable_message'] )
+		: wp_kses_post(
+			sprintf(
+				/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
+				esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
+				current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '',
+				current_user_can( 'manage_options' ) ? '</a>' : ''
+			)
+		);
+	$provider_unavailable_body = '<p>' . $provider_unavailable_lead . '</p>'
+		. '<p>' . esc_html__( 'Git provider:', 'ran-booster' ) . ' <code>' . esc_html( $stored_provider_code ) . '</code><br>'
+		. esc_html__( 'Repository:', 'ran-booster' ) . ' <code>' . esc_html( (string) $package->repository ) . '</code><br>'
+		. esc_html__( 'Git provider repository ID:', 'ran-booster' ) . ' <code>' . esc_html( (string) ( $package->get_provider_repository_id() ?? '' ) ) . '</code></p>';
+	\RAN\Admin\Component\AdminNotice::print(
+		'error',
+		$provider_unavailable_body,
+		array( 'title' => __( 'Git provider unavailable.', 'ran-booster' ) )
+	);
+	?>
 <?php } ?>
 
 <div class="ran-booster-package-settings">
@@ -220,23 +214,19 @@ if ( count( $package_field_errors ) > 1 ) {
 					<p class="ran-booster-section__description"><?php esc_html_e( 'The package remains linked, but its update source controls require an add-on that is not currently available.', 'ran-booster' ); ?></p>
 				</header>
 				<div class="ran-booster-settings-section__body">
-					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-						<p>
-						<?php
-						echo wp_kses_post(
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'warning',
+						'<p>' . wp_kses_post(
 							sprintf(
 								/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
 								esc_html__( 'Booster will not reinterpret this package as a branch deployment. Restore the update source %1$sadd-on%2$s to manage updates or unlink the package.', 'ran-booster' ),
 								current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( 'page', 'ran-booster-extensions', $admin_url ) ) . '">' : '',
 								current_user_can( 'manage_options' ) ? '</a>' : ''
 							)
-						);
-						?>
-						</p>
-						</div>
-						<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-					</div>
+						) . '</p>'
+					);
+					?>
 					<div class="ran-booster-settings-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 					</div>
@@ -245,17 +235,24 @@ if ( count( $package_field_errors ) > 1 ) {
 		<?php } else { ?>
 			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
 						<?php if ( array() !== $package_summary_errors ) { ?>
-							<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
-								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-									<p data-ran-booster-ui-notice-primary><?php esc_html_e( 'Review the highlighted fields before saving.', 'ran-booster' ); ?></p>
-									<ul data-ran-booster-field-error-summary>
-										<?php foreach ( $package_summary_errors as $error_target_id => $summary_message ) { ?>
-											<li><a href="#<?php echo esc_attr( $error_target_id ); ?>"><?php echo esc_html( $summary_message ); ?></a></li>
-										<?php } ?>
-									</ul>
-								</div>
-								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-							</div>
+							<?php
+							$package_error_items = '';
+							foreach ( $package_summary_errors as $error_target_id => $summary_message ) {
+								$package_error_items .= '<li><a href="#' . esc_attr( $error_target_id ) . '">' . esc_html( $summary_message ) . '</a></li>';
+							}
+							\RAN\Admin\Component\AdminNotice::print(
+								'error',
+								'<p data-ran-booster-ui-notice-primary>' . esc_html__( 'Review the highlighted fields before saving.', 'ran-booster' ) . '</p><ul data-ran-booster-field-error-summary>' . $package_error_items . '</ul>',
+								array(
+									'id'         => 'ran-booster-package-error-summary',
+									'attributes' => array(
+										'role'     => 'alert',
+										'tabindex' => '-1',
+										'data-ran-booster-package-error-summary' => true,
+									),
+								)
+							);
+							?>
 						<?php } ?>
 						<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'edit' ), $identifier_value ) ); ?>
 						<?php if ( $show_branch_operations ) { ?>
@@ -295,7 +292,10 @@ if ( count( $package_field_errors ) > 1 ) {
 					$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 					$package_operation_notice_html = '';
 					if ( $package_paused ) {
-						$package_operation_notice_html = '<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . wp_kses_post( $package_paused_text ) . ' ' . esc_html__( 'Changes here are saved and apply only when re-enabled.', 'ran-booster' ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) . '</div>';
+						$package_operation_notice_html = \RAN\Admin\Component\AdminNotice::markup(
+							'warning',
+							'<p>' . wp_kses_post( $package_paused_text ) . ' ' . esc_html__( 'Changes here are saved and apply only when re-enabled.', 'ran-booster' ) . '</p>'
+						);
 					}
 					require __DIR__ . '/fields/deployment-policy.php';
 					unset( $package_field_form, $package_operation_layout, $package_policy_labelled_by, $package_operation_notice_html );

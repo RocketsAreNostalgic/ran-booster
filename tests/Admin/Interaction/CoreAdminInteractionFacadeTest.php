@@ -406,7 +406,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertStringContainsString( 'Could not verify &lt;the hook&gt;.', $html );
 		self::assertStringNotContainsString( '<the hook>', $html );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="error"', $html );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-scope="global"', $html );
+		self::assertStringContainsString( 'role="alert" tabindex="-1"', $html );
 		self::assertStringContainsString( 'class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error', $html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>Could not verify &lt;the hook&gt;\.</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $html );
 	}
@@ -434,10 +435,10 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			ob_start();
 			$notices[0]['callback']();
 			$html = (string) ob_get_clean();
-			self::assertStringContainsString( 'notice notice-' . $intent, $html );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="' . $intent . '"', $html );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-scope="global" role="' . $role . '"', $html );
-			self::assertStringContainsString( '<div data-ran-booster-ui-notice-content><p>' . $message . '</p></div></div>', $html );
+			self::assertStringContainsString( 'class="notice notice-' . $intent . '"', $html );
+			self::assertStringContainsString( 'role="' . $role . '"', $html );
+			self::assertStringContainsString( '<p>' . $message . '</p></div>', $html );
+			self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $html );
 		}
 	}
 

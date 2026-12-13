@@ -41,7 +41,7 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 		);
 
 		self::assertStringContainsString( 'id="ran-booster-release-not-immutable-warning"', $automatic_html );
-		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning>', $automatic_html );
+		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $automatic_html );
 		self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $automatic_html );
 		self::assertStringContainsString( 'Automatic won&#039;t install v3.1.0: the release isn&#039;t immutable.', $automatic_html );
 		self::assertStringContainsString(
@@ -65,7 +65,7 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 			);
 
 			self::assertStringContainsString( 'id="ran-booster-release-not-immutable-warning"', $hidden_html, $policy );
-			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden>', $hidden_html, $policy );
+			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $hidden_html, $policy );
 			self::assertStringContainsString( 'Automatic won&#039;t install v3.1.0: the release isn&#039;t immutable.', $hidden_html, $policy );
 			self::assertStringContainsString(
 				'aria-describedby="ran-booster-deployment-policy-description"',
@@ -119,10 +119,10 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 		}
 
 		if ( $expects_hidden ) {
-			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden>', $html );
+			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $html );
 			self::assertStringContainsString( 'aria-describedby="ran-booster-deployment-policy-description"', $html );
 		} else {
-			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning>', $html );
+			self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $html );
 			self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $html );
 			self::assertStringContainsString(
 				'aria-describedby="ran-booster-deployment-policy-description ran-booster-release-not-immutable-warning"',
@@ -286,9 +286,10 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden>', $manual_html );
+		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $manual_html );
 		self::assertStringNotContainsString( 'aria-describedby=', $manual_html );
-		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning>', $automatic_html );
+		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $automatic_html );
+		self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $automatic_html );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-release-not-immutable-warning"', $automatic_html );
 	}
 

@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\ButtonClasses;
-use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\Component\AdminNotice;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
 use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
@@ -84,22 +84,27 @@ final class DeploymentAdminPresenter {
 		$detail_html     = 'running' === $primary['state']
 			? esc_html__( 'Still running. Review it in Activity.', 'ran-booster' )
 			: DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ), (string) $primary['provider_label'] );
-		?>
-		<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>">
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></div>
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php echo esc_html( $summary ); ?> <?php echo esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ); ?><?php echo wp_kses_post( $detail_html ); ?></p>
-			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-				<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $this->activity_url( $primary ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
-				<?php if ( $show_credential ) { ?>
-					<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $this->credential_url( $primary ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
-				<?php } ?>
-			</div>
-			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-			<?php NoticeIcon::print_intent( 'error' ); ?>
-		</div>
-		<?php
+		$actions         = '<a class="' . esc_attr( ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $this->activity_url( $primary ) ) . '">' . esc_html__( 'Review deployment', 'ran-booster' ) . '</a>';
+		if ( $show_credential ) {
+			$actions .= '<a class="' . esc_attr( ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $this->credential_url( $primary ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
+		}
+		AdminNotice::print(
+			'error',
+			'<p>' . esc_html( $summary ) . ' ' . esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ) . wp_kses_post( $detail_html ) . '</p>',
+			array(
+				'title'          => __( 'RAN Booster update failed', 'ran-booster' ),
+				'actions'        => $actions,
+				'inline'         => false,
+				'dismissible'    => true,
+				'dismiss_button' => true,
+				'global'         => true,
+				'attributes'     => array(
+					'data-ran-booster-background-failure-notice' => true,
+					'data-ran-booster-notice-preference' => 'failure',
+					'data-ran-booster-notice-state'      => $state,
+				),
+			)
+		);
 	}
 
 	/**

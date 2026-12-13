@@ -567,7 +567,7 @@ test('pending development dismissal retains focus and blocks duplicate activatio
 	assert.equal(button.getAttribute('aria-disabled'), null);
 });
 
-test('owned dismissal schedules Notice cleanup while the host remains connected', async () => {
+test('owned dismissal removes the static Notice without dispatching a React remount event', async () => {
 	const state = setup(
 		'credential-expiry',
 		async () => ({
@@ -578,13 +578,7 @@ test('owned dismissal schedules Notice cleanup while the host remains connected'
 	);
 	state.click();
 	await flush();
-	assert.deepEqual(state.lifecycle, [
-		{
-			type: 'ran-booster:ui-notice-update',
-			bubbles: true,
-			connected: true,
-		},
-	]);
+	assert.deepEqual(state.lifecycle, []);
 	assert.equal(state.notice.removed, true);
 });
 

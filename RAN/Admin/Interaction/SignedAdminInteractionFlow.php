@@ -12,7 +12,7 @@ namespace RAN\Admin\Interaction;
 use Closure;
 use InvalidArgumentException;
 use RAN\Admin\Component\NonceField;
-use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
@@ -232,24 +232,44 @@ final class SignedAdminInteractionFlow {
 		add_action(
 			'admin_notices',
 			function () use ( $outcome ): void {
-				$class = $outcome['fallback'] ? 'notice notice-info' : match ( $outcome['kind'] ) {
-					AdminInteractionOutcome::SUCCESS            => 'notice notice-success',
-					AdminInteractionOutcome::ACCEPTED           => 'notice notice-info',
+				$intent = $outcome['fallback'] ? 'info' : match ( $outcome['kind'] ) {
+					AdminInteractionOutcome::SUCCESS            => 'success',
+					AdminInteractionOutcome::ACCEPTED           => 'info',
 					AdminInteractionOutcome::VALIDATION_FAILURE,
-					AdminInteractionOutcome::UNEXPECTED_FAILURE => 'notice notice-error',
+					AdminInteractionOutcome::UNEXPECTED_FAILURE => 'error',
 				};
 				$role = $outcome['fallback'] || $this->has_success_feedback( $outcome['kind'] ) ? 'status' : 'alert';
 				\RAN\Admin\BoosterNoticeScope::render(
-					static function () use ( $class, $role, $outcome ): void {
-						// Booster screens always load the static Notice CSS; elsewhere the notice keeps the mounted markup.
+					static function () use ( $intent, $role, $outcome ): void {
+						// Booster screens load static Notice CSS; elsewhere emit a native WordPress admin notice.
 						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
-						$intent  = substr( $class, 14 );
 						if ( $booster && ! $outcome['fallback'] && 'error' !== $intent ) {
 							// The static form of the snackbar: the host converts it, and without JavaScript it stays a notice (#755 R14).
 							echo FeedbackFlash::container( FeedbackFlash::item( 'interaction_' . $outcome['kind'], $intent, $outcome['message'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- item() escapes every value.
 							return;
 						}
-						echo '<div class="' . esc_attr( $class . ( $booster ? ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent : '' ) ) . '"' . ( 'error' === $intent ? ' data-feedback-key="interaction_' . esc_attr( $outcome['kind'] ) . '"' : '' ) . ' data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . esc_attr( $intent ) . '" data-ran-booster-ui-notice-scope="global" role="' . esc_attr( $role ) . '"><div' . ( $booster ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : '' ) . ' data-ran-booster-ui-notice-content><p>' . esc_html( $outcome['message'] ) . '</p></div>' . ( $booster ? NoticeIcon::markup( $intent ) : '' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+						$attributes = array( 'role' => $role );
+						if ( 'error' === $intent ) {
+							$attributes['data-feedback-key'] = 'interaction_' . $outcome['kind'];
+						}
+						if ( $booster ) {
+							AdminNotice::print_text(
+								$intent,
+								$outcome['message'],
+								array(
+									'global'     => true,
+									'attributes' => $attributes,
+								)
+							);
+						} else {
+							wp_admin_notice(
+								esc_html( $outcome['message'] ),
+								array(
+									'type'       => $intent,
+									'attributes' => $attributes,
+								)
+							);
+						}
 						self::render_lock_owner( $outcome['lock'] );
 					}
 				);

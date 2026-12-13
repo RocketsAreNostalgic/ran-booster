@@ -85,55 +85,56 @@ $policy_described_by = implode( ' ', $policy_described_by_ids );
 
 $render_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $hide_release_immutability_warning, $release_immutability_warning_id ): void {
 	if ( null !== $resolved_release_immutability_warning ) {
-		?>
-	<div id="<?php echo esc_attr( $release_immutability_warning_id ); ?>" class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-release-not-immutable-warning<?php echo $hide_release_immutability_warning ? ' hidden' : ''; ?>>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $resolved_release_immutability_warning['message'] ); ?></p>
-		</div>
-		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $resolved_release_immutability_warning['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $resolved_release_immutability_warning['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
-		</div>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-	</div>
-		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			$resolved_release_immutability_warning['message'],
+			array(
+				'id'         => $release_immutability_warning_id,
+				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $resolved_release_immutability_warning['docs_url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $resolved_release_immutability_warning['docs_label'] ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>',
+				'attributes' => array(
+					'data-ran-booster-release-not-immutable-warning' => true,
+					'hidden' => $hide_release_immutability_warning,
+				),
+			)
+		);
 	}
 };
 
 $render_create_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $release_immutability_warning_id, $policy_source_toggle ): void {
 	if ( null === $resolved_release_immutability_warning && $policy_source_toggle ) {
-		?>
-	<div id="<?php echo esc_attr( $release_immutability_warning_id ); ?>" class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-create-release-not-immutable-warning hidden>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p data-ran-booster-create-release-not-immutable-message></p>
-		</div>
-		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Immutable releases documentation', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
-		</div>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-	</div>
-		<?php
+		\RAN\Admin\Component\AdminNotice::print(
+			'warning',
+			'<p data-ran-booster-create-release-not-immutable-message></p>',
+			array(
+				'id'         => $release_immutability_warning_id,
+				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Immutable releases documentation', 'ran-booster' ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>',
+				'attributes' => array(
+					'data-ran-booster-create-release-not-immutable-warning' => true,
+					'hidden' => true,
+				),
+			)
+		);
 	}
 };
 
 $render_development_safety_notice = static function () use ( $show_development_safety_notice, $hide_development_safety_notice, $release_automation, $provider_webhook_available, $push_to_deploy_provider_url, $push_to_deploy_documentation_url ): void {
 	if ( $show_development_safety_notice ) {
-		?>
-	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-local-development-warning<?php echo $hide_development_safety_notice ? ' hidden' : ''; ?>>
-		<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Making local edits? Choose Disabled.', 'ran-booster' ); ?></div>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-		<p>
-			<?php esc_html_e( 'Manual and Automatic can overwrite local changes when an update or reinstall runs.', 'ran-booster' ); ?>
-		</p>
-		</div>
-		<?php if ( ! $release_automation && $provider_webhook_available ) { ?>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $push_to_deploy_provider_url ); ?>"><?php esc_html_e( 'Push-to-Deploy setting', 'ran-booster' ); ?></a>
-				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Docs', 'ran-booster' ); ?></a>
-			</div>
-		<?php } ?>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-	</div>
-		<?php
+		$actions = ! $release_automation && $provider_webhook_available
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $push_to_deploy_provider_url ) . '">' . esc_html__( 'Push-to-Deploy setting', 'ran-booster' ) . '</a>'
+				. '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $push_to_deploy_documentation_url ) . '">' . esc_html__( 'Docs', 'ran-booster' ) . '</a>'
+			: '';
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			__( 'Manual and Automatic can overwrite local changes when an update or reinstall runs.', 'ran-booster' ),
+			array(
+				'title'      => __( 'Making local edits? Choose Disabled.', 'ran-booster' ),
+				'actions'    => $actions,
+				'attributes' => array(
+					'data-ran-booster-local-development-warning' => true,
+					'hidden' => $hide_development_safety_notice,
+				),
+			)
+		);
 	}
 };
 

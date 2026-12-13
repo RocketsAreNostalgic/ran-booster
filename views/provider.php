@@ -582,38 +582,46 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		return;
 	}
 	$reason_html = trim( implode( ' ', $webhook_site_reasons ) );
-	?>
-	<div class="notice notice-warning inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-		<?php if ( '' !== $reason_html ) { ?>
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></div>
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php echo wp_kses_post( $reason_html ); ?></p>
-			</div>
-		<?php } else { ?>
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></p>
-			</div>
-		<?php } ?>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-	</div>
-	<?php
+	if ( '' !== $reason_html ) {
+		\RAN\Admin\Component\AdminNotice::print(
+			'warning',
+			'<p>' . wp_kses_post( $reason_html ) . '</p>',
+			array(
+				'title'      => __( 'Push-to-Deploy is not ready.', 'ran-booster' ),
+				'classes'    => array( 'ran-booster-push-deploy__notice' ),
+				'attributes' => array( 'data-ran-booster-assistance-site-notice' => true ),
+			)
+		);
+	} else {
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			__( 'Push-to-Deploy is not ready.', 'ran-booster' ),
+			array(
+				'classes'    => array( 'ran-booster-push-deploy__notice' ),
+				'attributes' => array( 'data-ran-booster-assistance-site-notice' => true ),
+			)
+		);
+	}
 };
 
 ?>
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
 <?php if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) { ?>
-	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-rotation-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<?php foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) { ?>
-				<p><?php echo esc_html( $rotation_section['message'] ); ?></p>
-				<?php if ( array() !== $rotation_section['repositories'] ) { ?>
-					<?php $render_push_repositories( $rotation_section['repositories'] ); ?>
-				<?php } ?>
-			<?php } ?>
-		</div>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-	</div>
+	<?php
+	ob_start();
+	foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) {
+		echo '<p>' . esc_html( $rotation_section['message'] ) . '</p>';
+		if ( array() !== $rotation_section['repositories'] ) {
+			$render_push_repositories( $rotation_section['repositories'] );
+		}
+	}
+	\RAN\Admin\Component\AdminNotice::print(
+		'warning',
+		(string) ob_get_clean(),
+		array( 'attributes' => array( 'data-ran-booster-webhook-rotation-notice' => true ) )
+	);
+	?>
 <?php } ?>
 <?php if ( 'overview' !== $provider_view ) { ?>
 	<header class="ran-booster-action-row ran-booster-provider-management__header">
@@ -666,33 +674,56 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<?php if ( $github_supplier['available'] ) { ?>
 			<p class="ran-booster-provider__supplier"><?php echo esc_html( $github_supplier['message'] ); ?></p>
 		<?php } else { ?>
-			<div class="notice notice-warning inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php echo esc_html( $github_supplier['message'] ); ?></p>
-			</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'warning',
+				$github_supplier['message'],
+				array( 'classes' => array( 'ran-booster-provider__notice' ) )
+			);
+			?>
 		<?php } ?>
 		</section>
 	<?php } ?>
 
 	<?php if ( '' !== $provider_trust_notice && ! $is_repository_detail ) { ?>
-		<div class="notice notice-info inline ran-booster-provider__trust-notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $provider_trust_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'info',
+			$provider_trust_notice,
+			array(
+				'classes'    => array( 'ran-booster-provider__trust-notice' ),
+				'attributes' => array( 'data-ran-booster-provider-trust-notice' => true ),
+			)
+		);
+		?>
 	<?php } ?>
 
 	<?php if ( $storage_unavailable && ! $is_repository_detail ) { ?>
-		<div class="notice notice-error inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php esc_html_e( 'Saved credentials are unavailable.', 'ran-booster' ); ?></p>
-			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a>
-			</div>
-			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-		</div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'error',
+			__( 'Saved credentials are unavailable.', 'ran-booster' ),
+			array(
+				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Review Secure credential storage in Settings', 'ran-booster' ) . '</a>',
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-provider-storage-notice' => true ),
+			)
+		);
+		?>
 	<?php } ?>
 
 	<?php if ( $shows_file_mods_notice ) { ?>
-		<div id="<?php echo esc_attr( $file_mods_notice_id ); ?>" class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-file-mods-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ); ?></p>
-		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'info',
+			__( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ),
+			array(
+				'id'         => $file_mods_notice_id,
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-file-mods-notice' => true ),
+			)
+		);
+		?>
 	<?php } ?>
 
 	<?php
@@ -960,7 +991,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<header class="ran-booster-page-shell__header ran-booster-provider__header">
 				<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php esc_html_e( 'Repository unavailable', 'ran-booster' ); ?></h2>
 			</header>
-			<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'That managed repository is no longer available. Return to the repository list and choose a current repository.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'That managed repository is no longer available. Return to the repository list and choose a current repository.', 'ran-booster' ) ); ?>
 		<?php } ?>
 	<?php } elseif ( 'overview' === $provider_view ) { ?>
 		<?php if ( ! empty( $provider['credential_kinds'] ) ) { ?>
@@ -1054,9 +1085,20 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<span class="screen-reader-text"><?php esc_html_e( 'Loading Git provider details…', 'ran-booster' ); ?></span>
 							</p>
 						</nav>
-						<div class="notice notice-error inline ran-booster-provider-task-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-task-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p><?php esc_html_e( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ); ?></p>
-						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+						<?php
+						\RAN\Admin\Component\AdminNotice::print_text(
+							'error',
+							__( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ),
+							array(
+								'classes'    => array( 'ran-booster-provider-task-error' ),
+								'attributes' => array(
+									'data-ran-booster-provider-task-error' => true,
+									'tabindex' => '-1',
+									'hidden'   => true,
+								),
+							)
+						);
+						?>
 
 						<?php if ( 'push-to-deploy' === $provider_task ) { ?>
 							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="push-to-deploy" aria-labelledby="ran-booster-provider-task-tab-push-to-deploy">
@@ -1341,14 +1383,14 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 						</div>
 							<?php
 							foreach ( is_array( $repository_enrichment_warnings ?? null ) ? $repository_enrichment_warnings : array() as $enrichment_warning ) {
-								?>
-							<div class="notice notice-warning inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-repository-enrichment-warning="<?php echo esc_attr( $enrichment_warning['step'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-									<p><?php echo wp_kses_post( $enrichment_warning['message_html'] ); ?></p>
-								</div>
-								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-							</div>
-								<?php
+								\RAN\Admin\Component\AdminNotice::print(
+									'warning',
+									'<p>' . wp_kses_post( $enrichment_warning['message_html'] ) . '</p>',
+									array(
+										'classes'    => array( 'ran-booster-provider__notice' ),
+										'attributes' => array( 'data-ran-booster-repository-enrichment-warning' => $enrichment_warning['step'] ),
+									)
+								);
 							}
 							?>
 							<?php if ( array() !== $repository_table_rows ) { ?>
@@ -1431,12 +1473,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<?php } ?>
 	<?php } elseif ( 'signing-secrets' === $provider_view ) { ?>
 		<?php if ( $has_webhook_settings && ! $credential_authority_held ) { ?>
-			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-secrets-restricted data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p><?php esc_html_e( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' ); ?></p>
-				</div>
-				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-			</div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'info',
+				__( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' ),
+				array(
+					'classes'    => array( 'ran-booster-provider__notice' ),
+					'attributes' => array( 'data-ran-booster-webhook-secrets-restricted' => true ),
+				)
+			);
+			?>
 			<?php
 			$status_summary_renderer->render(
 				$webhook_summary['tone'],
@@ -1448,7 +1494,21 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			);
 			?>
 		<?php } elseif ( $has_webhook_settings ) { ?>
-			<div id="ran-booster-delete-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print(
+				'error',
+				'<p data-ran-booster-ui-notice-primary></p>',
+				array(
+					'id'         => 'ran-booster-delete-webhook-profile-error',
+					'global'     => true,
+					'attributes' => array(
+						'data-ran-booster-admin-mutation-error' => true,
+						'tabindex' => '-1',
+						'hidden'   => true,
+					),
+				)
+			);
+			?>
 			<?php
 			$render_secret_toolbar = static function () use ( $provider, $provider_list_action_url, $provider_list_state ): void {
 				?>
@@ -1482,25 +1542,23 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php
 			$provider_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
 				. '?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
+			\RAN\Admin\Component\AdminNotice::print(
+				'info',
+				'<p>' . wp_kses_post(
+					sprintf(
+						/* translators: 1: Git provider name, 2: opening link tag to Push-to-Deploy documentation, 3: closing link tag. */
+						esc_html__( '%1$s does not support webhook secrets in Booster. %2$sRead Push-to-Deploy documentation%3$s.', 'ran-booster' ),
+						esc_html( (string) $provider['label'] ),
+						'<a href="' . esc_url( $provider_docs_url ) . '">',
+						'</a>'
+					)
+				) . '</p>',
+				array(
+					'classes'    => array( 'ran-booster-provider__notice' ),
+					'attributes' => array( 'data-ran-booster-webhook-settings-unsupported' => true ),
+				)
+			);
 			?>
-			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-settings-unsupported data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p>
-						<?php
-						echo wp_kses_post(
-							sprintf(
-								/* translators: 1: Git provider name, 2: opening link tag to Push-to-Deploy documentation, 3: closing link tag. */
-								esc_html__( '%1$s does not support webhook secrets in Booster. %2$sRead Push-to-Deploy documentation%3$s.', 'ran-booster' ),
-								esc_html( (string) $provider['label'] ),
-								'<a href="' . esc_url( $provider_docs_url ) . '">',
-								'</a>'
-							)
-						);
-						?>
-					</p>
-				</div>
-				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-			</div>
 		<?php } ?>
 	<?php } ?>
 <?php if ( $provider_is_card ) { ?>

@@ -64,5 +64,6 @@ require __DIR__ . '/Support/PackageSourceGateWordPressFunctions.php';
 // PHPUnit stdin ('Standard input code') and stay clean-slate for bootstrap/early-translation tests.
 if ( 'Standard input code' !== ( $_SERVER['PHP_SELF'] ?? '' ) ) {
 	require_once __DIR__ . '/Support/WPError.php';
+	require_once __DIR__ . '/Support/WPHTMLTagProcessor.php';
 	require_once __DIR__ . '/Support/WordPressTestStubs.php';
 }

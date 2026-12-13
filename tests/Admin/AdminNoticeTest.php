@@ -1,0 +1,85 @@
+<?php
+/**
+ * Unit tests for the shared AdminNotice WordPress-backed static notice helper.
+ *
+ * @package RAN\Booster\Tests
+ */
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\Component\NoticeIcon;
+
+final class AdminNoticeTest extends TestCase {
+
+	public function test_text_renders_inline_static_notice_with_escaped_message_and_icon(): void {
+		$html = AdminNotice::text( 'warning', 'Check <script>alert(1)</script> settings.' );
+
+		self::assertSame(
+			'<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">'
+			. '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Check &lt;script&gt;alert(1)&lt;/script&gt; settings.</p></div>'
+			. NoticeIcon::markup( 'warning' )
+			. '</div>',
+			$html
+		);
+	}
+
+	public function test_markup_renders_structured_title_description_actions_dismiss_button_and_zero_attributes(): void {
+		$html = AdminNotice::markup(
+			'error',
+			'<p>Body copy.</p>',
+			array(
+				'id'             => 'ran-booster-test-notice',
+				'title'          => 'Update failed',
+				'title_tag'      => 'h3',
+				'title_id'       => 'ran-booster-test-heading',
+				'actions'        => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="#retry">Retry</a>',
+				'dismissible'    => true,
+				'dismiss_button' => true,
+				'global'         => true,
+				'inline'         => false,
+				'classes'        => array( 'ran-booster-custom-notice' ),
+				'attributes'     => array(
+					'data-ran-booster-flag' => true,
+					'data-skipped'          => '0',
+					'role'                  => 'alert',
+					'tabindex'              => '-1',
+					'data-omitted'          => false,
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'id="ran-booster-test-notice"', $html );
+		self::assertStringContainsString( 'class="notice notice-error is-dismissible ran-booster-custom-notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error"', $html );
+		self::assertStringContainsString( 'data-ran-booster-flag', $html );
+		self::assertStringContainsString( 'data-skipped="0"', $html );
+		self::assertStringContainsString( 'role="alert"', $html );
+		self::assertStringContainsString( 'tabindex="-1"', $html );
+		self::assertStringNotContainsString( 'data-omitted', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-test-heading" class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Update failed</h3>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Body copy.</p></div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="#retry">Retry</a></div>', $html );
+		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
+		self::assertStringEndsWith( NoticeIcon::markup( 'error' ) . '</div>', $html );
+	}
+
+	public function test_hidden_actions_container_and_neutral_intent(): void {
+		$html = AdminNotice::markup(
+			'neutral',
+			'<p data-ran-booster-ui-notice-primary></p>',
+			array(
+				'actions_hidden' => true,
+				'attributes'     => array( 'hidden' => true ),
+			)
+		);
+
+		self::assertStringContainsString( 'class="notice inline ran-wp-ui-notice ran-wp-ui-box-sizing is-neutral"', $html );
+		self::assertStringContainsString( ' hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="neutral"', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden></div></div>', $html );
+		self::assertStringNotContainsString( '<svg', $html );
+	}
+}

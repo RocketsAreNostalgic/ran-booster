@@ -42,29 +42,52 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 				$feedback_key = null === $listen && is_string( $notice['key'] ?? null ) && '' !== $notice['key'] ? $notice['key'] : null;
 				$summary      = is_string( $notice['summary'] ?? null ) && '' !== $notice['summary'] ? $notice['summary'] : null;
 				$notice_title = is_string( $notice['heading'] ?? null ) && '' !== $notice['heading'] ? $notice['heading'] : '';
+				$attributes   = array(
+					'role'      => $role,
+					'aria-live' => 'off',
+					'tabindex'  => '-1',
+				);
+				if ( null !== $feedback_key ) {
+					$attributes['data-feedback-key'] = $feedback_key;
+				}
+				if ( null !== $summary ) {
+					$attributes['data-feedback-summary'] = $summary;
+				}
+				if ( null === $listen ) {
+					$attributes['data-ran-booster-webhook-result'] = $operation;
+				} else {
+					$attributes['data-ran-booster-webhook-listen']       = esc_url_raw( $listen['status'] );
+					$attributes['data-ran-booster-webhook-settle']       = esc_url_raw( $listen['settle'] );
+					$attributes['data-ran-booster-webhook-listen-label'] = $listen['label'];
+					$attributes['data-ran-booster-webhook-operation']    = $operation;
+				}
+				$description = '';
+				if ( isset( $notice['lines'] ) ) {
+					foreach ( $notice['lines'] as $index => $line ) {
+						if ( null !== $listen && array_key_last( $notice['lines'] ) === $index ) {
+							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> <span data-ran-booster-webhook-listen-text>' . esc_html( $line['text'] ) . '</span></p>';
+						} else {
+							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> ' . esc_html( $line['text'] ) . '</p>';
+						}
+					}
+				} elseif ( is_string( $notice['link_sentence'] ?? null ) ) {
+					$description .= '<p>' . wp_kses_post( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $notice['link_sentence'], $webhooks_url, true ) ) . '</p>';
+				} else {
+					$description .= '<p' . ( null !== $listen ? ' data-ran-booster-webhook-listen-text' : '' ) . '>' . esc_html( $notice['message'] ) . '</p>';
+				}
+				foreach ( $notice['details'] ?? array() as $detail ) {
+					$description .= '<p>' . esc_html( $detail ) . '</p>';
+				}
+				\RAN\Admin\Component\AdminNotice::print(
+					$intent,
+					$description,
+					array(
+						'title'      => $notice_title,
+						'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
+						'attributes' => $attributes,
+					)
+				);
 				?>
-				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="<?php echo esc_attr( $role ); ?>" aria-live="off" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $feedback_key ? '' : ' data-feedback-key="' . esc_attr( $feedback_key ) . '"'; ?><?php echo null === $summary ? '' : ' data-feedback-summary="' . esc_attr( $summary ) . '"'; ?><?php echo null === $listen ? ' data-ran-booster-webhook-result="' . esc_attr( $operation ) . '"' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '" data-ran-booster-webhook-operation="' . esc_attr( $operation ) . '"'; ?>>
-				<?php if ( '' !== $notice_title ) : ?>
-					<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $notice_title ); ?></div>
-				<?php endif; ?>
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<?php if ( isset( $notice['lines'] ) ) : ?>
-						<?php foreach ( $notice['lines'] as $index => $line ) : ?>
-							<?php if ( null !== $listen && array_key_last( $notice['lines'] ) === $index ) : ?>
-								<p><strong><?php echo esc_html( $line['label'] ); ?>:</strong> <span data-ran-booster-webhook-listen-text><?php echo esc_html( $line['text'] ); ?></span></p>
-							<?php else : ?>
-								<p><strong><?php echo esc_html( $line['label'] ); ?>:</strong> <?php echo esc_html( $line['text'] ); ?></p>
-							<?php endif; ?>
-						<?php endforeach; ?>
-					<?php elseif ( is_string( $notice['link_sentence'] ?? null ) ) : ?>
-						<p><?php echo wp_kses_post( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $notice['link_sentence'], $webhooks_url, true ) ); ?></p>
-					<?php else : ?>
-						<p<?php echo null !== $listen ? ' data-ran-booster-webhook-listen-text' : ''; ?>><?php echo esc_html( $notice['message'] ); ?></p>
-					<?php endif; ?>
-					<?php foreach ( $notice['details'] ?? array() as $detail ) : ?>
-						<p><?php echo esc_html( $detail ); ?></p>
-					<?php endforeach; ?>
-				</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?></div>
 			<?php endforeach; ?>
 			</div>
 		<?php endif; ?>

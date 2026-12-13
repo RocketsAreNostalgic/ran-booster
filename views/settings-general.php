@@ -229,25 +229,42 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
 		<input type="hidden" name="ran_booster[scope]" value="<?php echo esc_attr( $scope ); ?>">
 		<input type="hidden" name="ran_booster[token]" value="<?php echo esc_attr( $general_tokens[ $scope ] ?? '' ); ?>">
-		<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice<?php echo $failed ? ' data-ran-booster-general-failed' : ''; ?><?php echo $has_save_level_error ? ' data-ran-booster-save-level-error' : ''; ?><?php echo $field_summary_only ? ' data-ran-booster-field-summary-only' : ''; ?><?php echo $has_error && $failed && ! $global_failure ? ' role="alert" tabindex="-1"' : ''; ?><?php echo $has_error ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $notice_primary ); ?></p>
-			<p data-ran-booster-ui-notice-detail<?php echo $failed ? '' : ' hidden'; ?>>
-			<?php
-			if ( $failed ) {
-				?>
-				<?php esc_html_e( 'Current saved value:', 'ran-booster' ); ?> <?php echo esc_html( $is_numeric ? sprintf( /* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */ __( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ), (string) $field( 'history_rows' )['value'], (string) $field( 'history_days' )['value'], $mib_value( $download_bytes ) ) : ( $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) ); ?><?php } ?></p>
-			<?php if ( $numeric_summary ) { ?>
-				<ul data-ran-booster-field-error-summary<?php echo $numeric_has_request_error ? ' data-ran-booster-ui-notice-request-field' : ''; ?>>
-					<?php foreach ( $numeric_error_items as $error_item ) { ?>
-						<li data-field-id="<?php echo esc_attr( $error_item['input_id'] ); ?>"><a href="#<?php echo esc_attr( $error_item['input_id'] ); ?>"><?php echo esc_html( $error_item['label'] . ': ' . $error_item['message'] ); ?></a></li>
-					<?php } ?>
-				</ul>
-			<?php } ?>
-			<?php foreach ( $fields as $field_key => $presentation ) { ?>
-				<?php if ( null !== $field_error( $field_key ) ) { ?>
-					<p id="<?php echo esc_attr( $presentation[0] ); ?>" data-ran-booster-ui-notice-field<?php echo array_key_exists( $field_key, $general_errors ) ? ' data-ran-booster-ui-notice-request-field' : ''; ?>><?php echo esc_html( $presentation[1] . ': ' . $field_error( $field_key ) ); ?></p>
-				<?php } ?>
-			<?php } ?>
-		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<?php
+		$scope_error_body = '<p data-ran-booster-ui-notice-primary>' . esc_html( $notice_primary ) . '</p>'
+			. '<p data-ran-booster-ui-notice-detail' . ( $failed ? '' : ' hidden' ) . '>'
+			. ( $failed
+				? esc_html__( 'Current saved value:', 'ran-booster' ) . ' ' . esc_html( $is_numeric ? sprintf( /* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */ __( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ), (string) $field( 'history_rows' )['value'], (string) $field( 'history_days' )['value'], $mib_value( $download_bytes ) ) : ( $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) )
+				: '' )
+			. '</p>';
+		if ( $numeric_summary ) {
+			$scope_error_body .= '<ul data-ran-booster-field-error-summary' . ( $numeric_has_request_error ? ' data-ran-booster-ui-notice-request-field' : '' ) . '>';
+			foreach ( $numeric_error_items as $error_item ) {
+				$scope_error_body .= '<li data-field-id="' . esc_attr( $error_item['input_id'] ) . '"><a href="#' . esc_attr( $error_item['input_id'] ) . '">' . esc_html( $error_item['label'] . ': ' . $error_item['message'] ) . '</a></li>';
+			}
+			$scope_error_body .= '</ul>';
+		}
+		foreach ( $fields as $field_key => $presentation ) {
+			if ( null !== $field_error( $field_key ) ) {
+				$scope_error_body .= '<p id="' . esc_attr( $presentation[0] ) . '" data-ran-booster-ui-notice-field' . ( array_key_exists( $field_key, $general_errors ) ? ' data-ran-booster-ui-notice-request-field' : '' ) . '>' . esc_html( $presentation[1] . ': ' . $field_error( $field_key ) ) . '</p>';
+			}
+		}
+		\RAN\Admin\Component\AdminNotice::print(
+			'error',
+			$scope_error_body,
+			array(
+				'id'         => 'ran-booster-general-' . $scope . '-error',
+				'attributes' => array(
+					'data-ran-booster-admin-mutation-error' => true,
+					'data-ran-booster-general-failed'     => $failed,
+					'data-ran-booster-save-level-error'   => $has_save_level_error,
+					'data-ran-booster-field-summary-only' => $field_summary_only,
+					'role'                                => $has_error && $failed && ! $global_failure ? 'alert' : null,
+					'tabindex'                            => $has_error && $failed && ! $global_failure ? '-1' : null,
+					'hidden'                              => ! $has_error,
+				),
+			)
+		);
+		?>
 	<?php
 };
 ?>
@@ -258,9 +275,34 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		if ( ! empty( $general_saved ) && null === $general_feedback ) {
 			echo \RAN\Admin\Feedback\FeedbackFlash::container( \RAN\Admin\Feedback\FeedbackFlash::item( 'general_saved', 'success', __( 'Settings saved.', 'ran-booster' ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- item() escapes every value in the static fallback.
 		} elseif ( null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) ) {
-			?>
-		<div id="ran-booster-general-error" class="notice notice-info inline<?php echo $general_error_notice ? ' ran-wp-ui-notice ran-wp-ui-box-sizing is-error' : ''; ?>" data-ran-booster-admin-mutation-error<?php echo $general_error_notice ? ' data-ran-booster-ui-notice role="alert" tabindex="-1"' : ''; ?>><div<?php echo $general_error_notice ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : ''; ?> data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $general_feedback ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $general_error_notice ? 'error' : 'neutral' ); ?></div>
-		<?php } ?>
+			if ( $general_error_notice ) {
+				\RAN\Admin\Component\AdminNotice::print(
+					'error',
+					'<p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p>',
+					array(
+						'id'          => 'ran-booster-general-error',
+						'notice_type' => 'info',
+						'attributes'  => array(
+							'data-ran-booster-admin-mutation-error' => true,
+							'role'     => 'alert',
+							'tabindex' => '-1',
+						),
+					)
+				);
+			} else {
+				wp_admin_notice(
+					'<div data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p></div>',
+					array(
+						'type'               => 'info',
+						'id'                 => 'ran-booster-general-error',
+						'additional_classes' => array( 'inline' ),
+						'attributes'         => array( 'data-ran-booster-admin-mutation-error' ),
+						'paragraph_wrap'     => false,
+					)
+				);
+			}
+		}
+		?>
 		<noscript><p><?php esc_html_e( 'JavaScript is unavailable. Use Save setting beside each switch, and Save changes for numeric settings. Each save reloads Settings; save one group before editing another.', 'ran-booster' ); ?></p></noscript>
 <?php } ?>
 <?php if ( 'all' === $general_scope || 'hide_github' === $general_scope ) { ?>
@@ -284,7 +326,16 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 						);
 						?>
 																																																																																																			</div>
-				<div id="ran-booster-hide-github-help" class="notice notice-info inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_labels[ $hide['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?>. <?php echo esc_html( $visibility_reasons[ $github_visibility['reason'] ] ?? ( $github_visibility['hidden'] ? __( 'GitHub navigation is currently hidden.', 'ran-booster' ) : __( 'GitHub navigation remains available.', 'ran-booster' ) ) ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'info',
+					( $source_labels[ $hide['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ) . '. ' . ( $visibility_reasons[ $github_visibility['reason'] ] ?? ( $github_visibility['hidden'] ? __( 'GitHub navigation is currently hidden.', 'ran-booster' ) : __( 'GitHub navigation remains available.', 'ran-booster' ) ) ),
+					array(
+						'id'      => 'ran-booster-hide-github-help',
+						'classes' => array( 'ran-booster-settings__reason' ),
+					)
+				);
+				?>
 				<?php $render_configuration( array( 'hide_github' => 'RAN_BOOSTER_HIDE_GITHUB_UI' ) ); ?>
 			</fieldset>
 <div class="ran-booster-settings__toggle-actions">
@@ -333,7 +384,16 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					?>
 					</div></div>
 				</div>
-				<div id="ran-booster-self-update-discovery-help" class="notice notice-<?php echo esc_attr( $status_intent ); ?> inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $status_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $status_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $status_intent ); ?></div>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					$status_intent,
+					'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ),
+					array(
+						'id'      => 'ran-booster-self-update-discovery-help',
+						'classes' => array( 'ran-booster-settings__reason' ),
+					)
+				);
+				?>
 				<div class="ran-booster-settings__update-summary">
 					<dl class="ran-booster-settings__update-facts">
 						<div><dt><?php esc_html_e( 'Installed version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $installed_version ?? __( 'Unknown', 'ran-booster' ) ); ?></code></dd></div>
@@ -409,7 +469,16 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		?>
 		</div>
 		<?php if ( null !== $source_help ) { ?>
-		<div id="<?php echo esc_attr( $source_id ); ?>-help" class="notice notice-<?php echo esc_attr( $source_help_intent ); ?> inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $source_help_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $source_help_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_help ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $source_help_intent ); ?></div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				$source_help_intent,
+				$source_help,
+				array(
+					'id'      => $source_id . '-help',
+					'classes' => array( 'ran-booster-settings__reason' ),
+				)
+			);
+			?>
 		<?php } ?>
 		<?php
 		$paused_parts = array();

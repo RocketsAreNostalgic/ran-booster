@@ -104,7 +104,7 @@ final class CoreSelfUpdateDevelopmentNoticeTest extends TestCase {
 		$booster_notice->render_shell_inline();
 		$booster_html = (string) ob_get_clean();
 		self::assertSame( 1, substr_count( $booster_html, 'data-ran-booster-core-development-notice' ) );
-		self::assertStringContainsString( 'class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info"', $booster_html );
+		self::assertStringContainsString( 'class="notice notice-info is-dismissible inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info"', $booster_html );
 	}
 
 	public function test_unverified_non_source_unauthorized_and_unrelated_screens_render_nothing(): void {

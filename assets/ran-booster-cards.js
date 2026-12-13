@@ -1,4 +1,4 @@
-// Mounts @wordpress/ui Switch, Disclosure, and Notice hosts; static Cards/Badges stay unmounted.
+// Mounts @wordpress/ui Switch, Disclosure, and Button hosts; static Cards, Badges, and Notices stay unmounted.
 (function () {
 	'use strict';
 
@@ -22,10 +22,6 @@
 			}
 		},
 	};
-	// A static Notice (ran-wp-ui-notice) is drawn with the public Notice's CSS
-	// and is never mounted; its intent icon is server-rendered markup.
-	const staticNotice = '.ran-wp-ui-notice';
-	const noticeSelector = '[data-ran-booster-ui-notice]';
 	const disclosureSelector = '[data-ran-booster-ui-disclosure]';
 	const buttonSelector = '[data-ran-booster-ui-button]';
 	const switchSelector = '[data-ran-booster-ui-switch]';
@@ -119,27 +115,16 @@
 			}
 			entry.mount.replaceWith(entry.button);
 		}
-		if (entry.content) {
-			while (entry.content.firstChild) {
-				host.insertBefore(entry.content.firstChild, entry.mount);
-			}
-		}
 		try {
 			entry.root.unmount();
 		} catch {
 			// Native content remains authoritative if React cleanup fails.
 		}
-		if (entry.content) {
+		entry.mount.replaceChildren();
+		if (entry.disclosure) {
 			entry.mount.remove();
-		} else {
-			entry.mount.replaceChildren();
-			if (entry.disclosure) {
-				entry.mount.remove();
-			} else if (entry.button) {
-				host.appendChild(entry.mount);
-			} else {
-				entry.fallback.hidden = false;
-			}
+		} else if (entry.button) {
+			host.appendChild(entry.mount);
 		}
 		host.removeAttribute(mounted);
 		roots.delete(host);
@@ -171,102 +156,6 @@
 				(!roots.get(host).navigation && host.contains(target))
 		);
 		restoreAll(affected);
-	}
-
-	function mountNotice(notice) {
-		if (
-			notice.matches(staticNotice) ||
-			notice.querySelector(`:scope > ${staticNotice}__description`)
-		) {
-			return;
-		}
-		const intent =
-			notice.getAttribute('data-ran-booster-ui-notice-intent') ?? 'error';
-		const validIntent = ['error', 'warning', 'info', 'success'].includes(
-			intent
-		);
-		const current = roots.get(notice);
-		if (current && (!validIntent || current.intent !== intent)) {
-			restoreAll(
-				Array.from(roots.keys()).filter((host) => notice.contains(host))
-			);
-			initialize(notice);
-			return;
-		}
-		if (!validIntent) {
-			return;
-		}
-		const nativeContent = notice.querySelector(
-			'[data-ran-booster-ui-notice-content]'
-		);
-		if (
-			roots.has(notice) ||
-			!notice.isConnected ||
-			(!notice.closest('.ran-booster-admin') &&
-				notice.getAttribute('data-ran-booster-ui-notice-scope') !==
-					'global') ||
-			notice.parentElement?.closest(noticeSelector) ||
-			notice.querySelector(noticeSelector) ||
-			notice.tagName !== 'DIV' ||
-			nativeContent?.parentElement !== notice
-		) {
-			return;
-		}
-		const element = window.wp?.element;
-		const Surface = window.ranBoosterUI?.NoticeRoot;
-		const Description = window.ranBoosterUI?.NoticeDescription;
-		if (
-			!element?.createRoot ||
-			!element.createElement ||
-			!element.flushSync ||
-			!Surface ||
-			!Description
-		) {
-			return;
-		}
-		const original = Array.from(notice.childNodes);
-		const active = notice.contains(notice.ownerDocument.activeElement)
-			? notice.ownerDocument.activeElement
-			: null;
-		const host = document.createElement('div');
-		host.className = 'ran-booster-card__mount';
-		notice.appendChild(host);
-		let root;
-		try {
-			const h = element.createElement;
-			root = element.createRoot(host);
-			element.flushSync(() =>
-				root.render(
-					h(
-						Surface,
-						{ intent, className: 'ran-booster-ui-notice' },
-						h(Description, {
-							render: h('div'),
-							className: 'ran-booster-ui-notice__description',
-							'data-ran-booster-ui-notice-slot': '',
-						})
-					)
-				)
-			);
-			const content = host.querySelector(
-				'[data-ran-booster-ui-notice-slot]'
-			);
-			if (!content) {
-				throw new Error('Missing component content');
-			}
-			original.forEach((node) => content.appendChild(node));
-			roots.set(notice, { root, mount: host, content, intent });
-			notice.setAttribute(mounted, '');
-		} catch {
-			original.forEach((node) => notice.insertBefore(node, host));
-			try {
-				root?.unmount();
-			} catch {
-				// Keep all original native children on failed enhancement.
-			}
-			host.remove();
-		}
-		focusAfterMove(notice, active);
 	}
 
 	function switchParts(host, current) {
@@ -926,7 +815,6 @@
 				}
 				scope.querySelectorAll?.(selector).forEach(fn);
 			};
-			visit(noticeSelector, mountNotice);
 			visit(disclosureSelector, (host) =>
 				mountDisclosure(host, host === restoredDisclosure)
 			);
@@ -1044,12 +932,6 @@
 		}
 	});
 
-	document.addEventListener('ran-booster:ui-notice-update', (event) => {
-		const host = event.target.closest?.(noticeSelector);
-		if (host) {
-			initialize(host);
-		}
-	});
 	document.addEventListener('ran-booster:ui-switch-update', (event) => {
 		const host = event.target.closest?.(switchSelector);
 		if (host) {

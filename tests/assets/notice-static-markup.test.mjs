@@ -8,26 +8,38 @@ const icons = path.join(
 	'../icons/build-module/library'
 );
 
-test('the Settings error host renders the static public Notice', () => {
-	const view = fs.readFileSync('views/settings-general.php', 'utf8');
-	const host = view.match(
-		/<div id="ran-booster-general-<\?php echo esc_attr\( \$scope \); \?>-error"[\s\S]*?NoticeIcon::print_intent\( 'error' \); \?><\/div>/
+test('AdminNotice wraps wp_get_admin_notice() and emits the static public Notice structure', () => {
+	const helper = fs.readFileSync(
+		'RAN/Admin/Component/AdminNotice.php',
+		'utf8'
 	);
-	assert.ok(host, 'scope error host');
+	assert.match(helper, /wp_get_admin_notice\(/);
+	assert.match(helper, /'ran-wp-ui-notice'/);
+	assert.match(helper, /'ran-wp-ui-box-sizing'/);
 	assert.match(
-		host[0],
-		/^<div id="[^"]*" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice/
+		helper,
+		/ran-wp-ui-text is-heading-md ran-wp-ui-notice__title/
 	);
 	assert.match(
-		host[0],
-		/><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>/
+		helper,
+		/<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>/
+	);
+	assert.match(
+		helper,
+		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions/
+	);
+	assert.match(
+		helper,
+		/<button type="button" class="notice-dismiss" hidden style="display:none">/
 	);
 	// The icon follows the content, as Notice.Root draws it after children.
-	assert.match(
-		host[0],
-		/<\/div><\?php \\RAN\\Admin\\Component\\NoticeIcon::print_intent\( 'error' \); \?><\/div>$/
-	);
-	assert.doesNotMatch(host[0], /politeness|notice-list|aria-live/);
+	assert.match(helper, /NoticeIcon::markup\( \$intent \)/);
+	assert.doesNotMatch(helper, /politeness|notice-list|aria-live/);
+
+	const settingsView = fs.readFileSync('views/settings-general.php', 'utf8');
+	assert.match(settingsView, /AdminNotice::print\(/);
+	assert.match(settingsView, /'ran-booster-general-' \. \$scope \. '-error'/);
+	assert.match(settingsView, /data-ran-booster-admin-mutation-error/);
 });
 
 test('NoticeIcon draws the glyphs the installed Notice.Root uses', () => {
@@ -63,16 +75,16 @@ test('NoticeIcon draws the glyphs the installed Notice.Root uses', () => {
 	}
 });
 
-test('static notices hand their frame to the layer and are never a fallback', () => {
+test('static notices hand their frame to the layer and no fallback or React mount code remains', () => {
 	const primitives = fs.readFileSync(
 		'assets/ran-booster/25-admin-primitives.css',
 		'utf8'
 	);
 	// Inside .ran-booster-admin or a dialog portal, and for a global notice wherever it renders.
 	for (const suffix of [
-		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\) \\{',
-		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\)\\n\\tp \\{',
-		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\)\\n\\tp\\n\\t\\+ p \\{',
+		'\\.ran-wp-ui-notice__description \\{',
+		'\\.ran-wp-ui-notice__description\\n\\tp \\{',
+		'\\.ran-wp-ui-notice__description\\n\\tp\\n\\t\\+ p \\{',
 	]) {
 		assert.match(
 			primitives,
@@ -135,89 +147,47 @@ test('static notices hand their frame to the layer and are never a fallback', ()
 		primitives,
 		/\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s+a\.ran-wp-ui-button \{[^}]*color: var\(--wp-ui-button-foreground-color\);/
 	);
+	assert.doesNotMatch(
+		primitives,
+		/data-ran-booster-ui-mounted|\.ran-booster-ui-notice|--ran-booster-notice-/,
+		'assets/ran-booster/25-admin-primitives.css must not keep mounted or fallback notice rules'
+	);
+	assert.match(
+		primitives,
+		/\.ran-wp-ui-notice__description\n\tp\n\t\+ p \{[^}]*margin-block-start:\s*var\(\s*--ran-booster-space-8,\s*var\(--wpds-dimension-gap-sm\)\s*\)/
+	);
+	assert.match(
+		primitives,
+		/\.notice\.ran-wp-ui-notice\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
+	);
+
+	const cardsJs = fs.readFileSync('assets/ran-booster-cards.js', 'utf8');
+	assert.doesNotMatch(
+		cardsJs,
+		/mountNotice|NoticeRoot|NoticeDescription|ui-notice-update|data-ran-booster-ui-notice/
+	);
 	const expiryNotice = fs.readFileSync(
 		'RAN/Admin/CredentialExpiryNotice.php',
 		'utf8'
 	);
-	assert.match(
-		expiryNotice,
-		/is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing/
-	);
-	assert.match(
-		expiryNotice,
-		/<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">/
-	);
-	assert.match(
-		expiryNotice,
-		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions/
-	);
-	assert.match(
-		expiryNotice,
-		/<button type="button" class="notice-dismiss" hidden style="display:none">/
-	);
+	assert.match(expiryNotice, /AdminNotice::print\(/);
+	assert.match(expiryNotice, /'dismissible'\s*=>\s*true/);
+	assert.match(expiryNotice, /'dismiss_button'\s*=>\s*true/);
 	assert.doesNotMatch(expiryNotice, /Dismiss this reminder/);
+
 	const failureNotice = fs.readFileSync(
 		'RAN/Admin/DeploymentAdminPresenter.php',
 		'utf8'
 	);
-	assert.match(
-		failureNotice,
-		/<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">/
-	);
-	assert.match(
-		failureNotice,
-		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>/
-	);
-	assert.match(
-		failureNotice,
-		/<button type="button" class="notice-dismiss" hidden style="display:none">/
-	);
+	assert.match(failureNotice, /AdminNotice::print\(/);
+	assert.match(failureNotice, /'dismiss_button'\s*=>\s*true/);
 	assert.doesNotMatch(failureNotice, /Acknowledge this incident/);
-	const baseView = fs.readFileSync('views/base.php', 'utf8');
-	assert.match(
-		baseView,
-		/id="ran-booster-package-mutation-error"[^>]*><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><\/p><\/div><div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden><\/div><\?php \\RAN\\Admin\\Component\\NoticeIcon::print_intent\( 'error' \); \?><\/div>/
-	);
-	const primitivesCss = fs.readFileSync(
-		'assets/ran-booster/25-admin-primitives.css',
-		'utf8'
-	);
-	assert.doesNotMatch(
-		primitivesCss,
-		/:not\(\[data-ran-booster-ui-mounted\]\)/,
-		'assets/ran-booster/25-admin-primitives.css: a fallback rule would style a static notice'
-	);
-	assert.match(
-		primitivesCss,
-		/:not\(\[data-ran-booster-ui-mounted\], \.ran-wp-ui-notice\)/
-	);
-	assert.match(
-		primitivesCss,
-		/\.ran-wp-ui-notice__description\)\s+p\s+\+\s+p\s*\{[^}]*margin-block-start:\s*var\(\s*--ran-booster-space-8,\s*var\(--wpds-dimension-gap-sm\)\s*\)/
-	);
-	assert.match(
-		primitivesCss,
-		/\.notice\.ran-wp-ui-notice\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
-	);
-});
 
-/*
- * PHP-rendered notice hosts that stay mounted by ran-booster-cards.js, each
- * found by a marker inside its opening tag. They render where the static
- * Notice CSS is not guaranteed to load.
- */
-const leftMounted = [
-	{
-		file: 'RAN/Runtime/UnsupportedMultisiteBootstrap.php',
-		marker: 'data-ran-booster-unsupported-multisite-notice',
-		reason: 'the Multisite safety bootstrap loads no Booster styles or scripts',
-	},
-	{
-		file: 'RAN/Admin/ManagedPluginFailureRows.php',
-		marker: 'class="update-message notice inline notice-error notice-alt"',
-		reason: 'Plugins rows load the Notice styles only while the failure notice is unacknowledged, and native-update-error.js rewrites them',
-	},
-];
+	const baseView = fs.readFileSync('views/base.php', 'utf8');
+	assert.match(baseView, /AdminNotice::print\(/);
+	assert.match(baseView, /'ran-booster-package-mutation-error'/);
+	assert.match(baseView, /'actions_hidden'\s*=>\s*true/);
+});
 
 function phpFiles(dir) {
 	return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -229,75 +199,70 @@ function phpFiles(dir) {
 	});
 }
 
-function noticeHosts() {
-	const hosts = [];
-	for (const file of [...phpFiles('views'), ...phpFiles('RAN')]) {
+test('no PHP-rendered notice relies on React mounting and all static notices use the shared markup contract', () => {
+	const files = [...phpFiles('views'), ...phpFiles('RAN')];
+	let helperCalls = 0;
+	for (const file of files) {
 		const source = fs.readFileSync(file, 'utf8');
+		helperCalls +=
+			source.match(/AdminNotice::(?:markup|print|text|print_text)\(/g)
+				?.length ?? 0;
+		if (file === 'RAN/Admin/Component/AdminNotice.php') {
+			continue;
+		}
 		const markers = Array.from(
 			source.matchAll(/data-ran-booster-ui-notice(?![-\w])/g),
 			(found) => found.index
 		);
-		markers.forEach((at, index) => {
+		for (let index = 0; index < markers.length; index++) {
+			const at = markers[index];
 			const open = source.lastIndexOf('<div', at);
 			const content = source.indexOf(
 				'data-ran-booster-ui-notice-content',
 				at
 			);
 			const next = markers[index + 1] ?? source.length;
-			hosts.push({
-				file,
-				tag: source.slice(open, at),
-				attributes: source.slice(at, content),
-				content: source.slice(Math.max(at, content - 160), content),
-				body: source.slice(content, next),
-			});
-		});
-	}
-	return hosts;
-}
-
-test('every PHP-rendered notice host is a static Notice unless left mounted', () => {
-	const hosts = noticeHosts();
-	assert.ok(hosts.length > 60, `found ${hosts.length} hosts`);
-	const allowed = new Set();
-	for (const host of hosts) {
-		const entry = leftMounted.find(
-			(item) =>
-				item.file === host.file &&
-				(host.tag + host.attributes).includes(item.marker)
-		);
-		const label = `${host.file}: ${host.tag.slice(0, 120)}`;
-		if (entry) {
-			allowed.add(entry);
-			assert.doesNotMatch(host.tag, /ran-wp-ui-notice/, label);
-			continue;
+			const tag = source.slice(open, at);
+			const contentSlice = source.slice(
+				Math.max(at, content - 160),
+				content
+			);
+			const body = source.slice(content, next);
+			const label = `${file}: ${tag.slice(0, 120)}`;
+			assert.match(
+				tag,
+				/ran-wp-ui-notice ran-wp-ui-box-sizing (?:is-|<\?php)/,
+				label
+			);
+			assert.match(
+				contentSlice,
+				/class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"/,
+				label
+			);
+			assert.match(
+				body,
+				/NoticeIcon::(?:print_intent|markup)\(/,
+				`${label}: intent icon`
+			);
+			assert.doesNotMatch(
+				tag + body,
+				/data-wp-ui-notice-(?:politeness|list)/,
+				label
+			);
 		}
-		assert.match(
-			host.tag,
-			/ran-wp-ui-notice ran-wp-ui-box-sizing (?:is-|<\?php)/,
-			label
-		);
-		assert.match(
-			host.content,
-			/class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"/,
-			label
-		);
-		assert.match(
-			host.body,
-			/NoticeIcon::(?:print_intent|markup)\(/,
-			`${label}: intent icon`
-		);
-		assert.doesNotMatch(
-			host.tag + host.body,
-			/data-wp-ui-notice-(?:politeness|list)/,
-			label
-		);
 	}
-	// Every allowlisted host still exists, so the list cannot go stale.
-	assert.deepEqual(
-		leftMounted.filter((item) => !allowed.has(item)),
-		[]
+	assert.ok(
+		helperCalls >= 60,
+		`expected shared AdminNotice calls across views and RAN/, found ${helperCalls}`
 	);
+	for (const nativeFile of [
+		'RAN/Runtime/UnsupportedMultisiteBootstrap.php',
+		'RAN/Admin/ManagedPluginFailureRows.php',
+	]) {
+		const source = fs.readFileSync(nativeFile, 'utf8');
+		assert.doesNotMatch(source, /data-ran-booster-ui-notice/, nativeFile);
+		assert.match(source, /wp_admin_notice\(/, nativeFile);
+	}
 });
 
 /*

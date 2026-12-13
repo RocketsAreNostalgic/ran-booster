@@ -10,7 +10,7 @@ declare( strict_types = 1 );
 namespace RAN\Admin\WebhookManagement;
 
 use RAN\Admin\AdminRoutes;
-use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\CredentialAuthority;
@@ -666,28 +666,50 @@ final class RepositoryWebhookManagementControls {
 			</header>
 			<div class="ran-booster-settings-section__body<?php echo $has_footer ? ' ran-booster-settings-section__body--footed' : ''; ?>">
 				<?php if ( null !== $cleanup_notice && '' !== $cleanup_notice ) { ?>
-					<div class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-cleanup-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $cleanup_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+					<?php
+					AdminNotice::print_text(
+						'info',
+						$cleanup_notice,
+						array(
+							'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
+							'attributes' => array( 'data-ran-booster-repository-webhook-cleanup-notice' => true ),
+						)
+					);
+					?>
 				<?php } ?>
 				<?php if ( null !== $site_notice_html ) { ?>
-					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice_html ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+					<?php
+					AdminNotice::print(
+						'info',
+						'<p>' . wp_kses_post( $site_notice_html ) . '</p>',
+						array(
+							'id'         => 'ran-booster-repository-webhook-site-notice',
+							'classes'    => array( 'ran-booster-repository-webhook-management__notice' ),
+							'attributes' => array( 'data-ran-booster-repository-webhook-site-notice' => true ),
+						)
+					);
+					?>
 				<?php } elseif ( null !== $state_line && '' !== $state_line ) { ?>
 					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( $state_line, array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 				<?php } ?>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">
 					<?php foreach ( $notices as $notice ) { ?>
-						<?php $notice_title = isset( $notice['heading'] ) && '' !== $notice['heading'] ? $notice['heading'] : ''; ?>
-						<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>">
-							<?php if ( '' !== $notice_title ) : ?>
-								<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $notice_title ); ?></div>
-							<?php endif; ?>
-							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p><?php echo isset( $notice['message_html'] ) ? wp_kses_post( $notice['message_html'] ) : esc_html( $notice['message'] ); ?></p>
-							<?php
-							foreach ( $notice['details'] ?? array() as $detail ) :
-								?>
-								<p><?php echo esc_html( $detail ); ?></p><?php endforeach; ?>
-						</div><?php NoticeIcon::print_intent( substr( $notice['class'], 7 ) ); ?></div>
+						<?php
+						$notice_title = isset( $notice['heading'] ) && '' !== $notice['heading'] ? $notice['heading'] : '';
+						$description  = '<p>' . ( isset( $notice['message_html'] ) ? wp_kses_post( $notice['message_html'] ) : esc_html( $notice['message'] ) ) . '</p>';
+						foreach ( $notice['details'] ?? array() as $detail ) {
+							$description .= '<p>' . esc_html( $detail ) . '</p>';
+						}
+						AdminNotice::print(
+							substr( $notice['class'], 7 ),
+							$description,
+							array(
+								'title'   => $notice_title,
+								'classes' => array( 'ran-booster-repository-webhook-management__notice' ),
+							)
+						);
+						?>
 					<?php } ?>
 				</div>
 				<?php } ?>

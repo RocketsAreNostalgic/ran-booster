@@ -131,7 +131,7 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 <?php } ?>
 		<?php // An installed package keeps its repository: the input is read-only (still focusable and copyable) and lookup is omitted. ?>
 		<div class="ran-booster-repository-field<?php echo $repository_read_only ? ' ran-booster-repository-field--readonly' : ''; ?>">
-			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512" aria-describedby="<?php echo esc_attr( $repository_described_by ); ?>"<?php echo $repository_read_only ? ' readonly' : ' required'; ?><?php echo $repository_update_uri_locked ? ' data-ran-booster-update-uri-locked="1"' : ''; ?><?php echo $has_repository_error ? ' aria-invalid="true"' : ''; ?><?php echo $repository_autofocus ? ' autofocus' : ''; ?>>
+			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512" aria-describedby="<?php echo esc_attr( $repository_described_by ); ?>"<?php wp_readonly( $repository_read_only ); ?><?php echo $repository_read_only ? '' : ' required'; ?><?php echo $repository_update_uri_locked ? ' data-ran-booster-update-uri-locked="1"' : ''; ?><?php echo $has_repository_error ? ' aria-invalid="true"' : ''; ?><?php echo $repository_autofocus ? ' autofocus' : ''; ?>>
 			<?php if ( ! $repository_read_only ) { ?>
 				<button type="submit" name="ran_booster[lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>" data-ran-booster-repository-lookup data-ran-booster-browse-available="<?php echo $provider_browse_available ? '1' : '0'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 			<?php } ?>
@@ -197,34 +197,33 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 					<?php if ( $lookup_success ) { ?>
 						<p class="ran-booster-repository-lookup__found"><?php esc_html_e( 'Repository found.', 'ran-booster' ); ?></p>
 						<?php if ( null !== $lookup_match ) { ?>
-							<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-repository-lookup__match" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>
-								<?php if ( 'managed' === $lookup_match[0] ) { ?>
-									<?php esc_html_e( 'Already managed by Booster.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $lookup_match[2] ); ?>"><?php echo esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ); ?></a>
-								<?php } else { ?>
-									<?php
-									$lookup_match_auto_selected = isset( $selected_connect ) && is_string( $selected_connect ) && '' !== $selected_connect && isset( $lookup_match[3] ) && $selected_connect === $lookup_match[3];
-									if ( '' !== (string) $lookup_match[1] ) {
-										echo esc_html(
-											sprintf(
-												/* translators: %s: installed plugin or theme name. */
-												__( '%s is already on this site. Continuing will connect the installed copy instead of installing a new one.', 'ran-booster' ),
-												$lookup_match[1]
-											)
-										);
-									} else {
-										esc_html_e( 'Already on this site. Continuing will connect the installed copy instead of installing a new one.', 'ran-booster' );
-									}
-									?>
-									<?php if ( $lookup_match_auto_selected ) { ?>
-										<a href="#ran-booster-connect"><?php esc_html_e( 'Choose a different package', 'ran-booster' ); ?></a>
-									<?php } else { ?>
-										<a href="<?php echo esc_url( $lookup_match[2] ); ?>"><?php esc_html_e( 'Connect it instead', 'ran-booster' ); ?></a>
-									<?php } ?>
-								<?php } ?>
-							</p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+							<?php
+							if ( 'managed' === $lookup_match[0] ) {
+								$lookup_match_html = esc_html__( 'Already managed by Booster.', 'ran-booster' ) . ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ) . '</a>';
+							} else {
+								$lookup_match_auto_selected = isset( $selected_connect ) && is_string( $selected_connect ) && '' !== $selected_connect && isset( $lookup_match[3] ) && $selected_connect === $lookup_match[3];
+								$lookup_match_html          = '' !== (string) $lookup_match[1]
+									? esc_html(
+										sprintf(
+											/* translators: %s: installed plugin or theme name. */
+											__( '%s is already on this site. Continuing will connect the installed copy instead of installing a new one.', 'ran-booster' ),
+											$lookup_match[1]
+										)
+									)
+									: esc_html__( 'Already on this site. Continuing will connect the installed copy instead of installing a new one.', 'ran-booster' );
+								$lookup_match_html .= $lookup_match_auto_selected
+									? ' <a href="#ran-booster-connect">' . esc_html__( 'Choose a different package', 'ran-booster' ) . '</a>'
+									: ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html__( 'Connect it instead', 'ran-booster' ) . '</a>';
+							}
+							\RAN\Admin\Component\AdminNotice::print(
+								'info',
+								'<p>' . $lookup_match_html . '</p>',
+								array( 'classes' => array( 'ran-booster-repository-lookup__match' ) )
+							);
+							?>
 						<?php } ?>
 					<?php } else { ?>
-						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( is_string( $lookup_data['message'] ?? null ) ? $lookup_data['message'] : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+						<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', is_string( $lookup_data['message'] ?? null ) ? $lookup_data['message'] : '' ); ?>
 					<?php } ?>
 				<?php } ?>
 			</div>

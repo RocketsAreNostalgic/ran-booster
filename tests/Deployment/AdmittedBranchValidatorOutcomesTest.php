@@ -11,7 +11,7 @@ namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
-use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -22,14 +22,14 @@ use ReflectionClassConstant;
 use ReflectionMethod;
 use RuntimeException;
 
-#[CoversClass( AdmittedBranchHostAdapter::class )]
+#[CoversClass( BranchArchiveTransfer::class )]
 final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 
 	private const UNMAPPED = array( 1010 );
 
 	/** @return array<int, string> */
 	private static function table(): array {
-		$table = ( new ReflectionClassConstant( AdmittedBranchHostAdapter::class, 'VALIDATOR_OUTCOMES' ) )->getValue();
+		$table = ( new ReflectionClassConstant( BranchArchiveTransfer::class, 'VALIDATOR_OUTCOMES' ) )->getValue();
 		self::assertIsArray( $table );
 		$result = array();
 		foreach ( $table as $code => $outcome ) {
@@ -92,7 +92,7 @@ final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 	}
 
 	public function test_failures_resolve_to_mapped_cleanup_or_generic_outcomes(): void {
-		$resolve = new ReflectionMethod( AdmittedBranchHostAdapter::class, 'archive_failure_outcome' );
+		$resolve = new ReflectionMethod( BranchArchiveTransfer::class, 'archive_failure_outcome' );
 		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Rejected archive could not be cleaned safely.', 0, new RuntimeException( 'primary', 1001 ) ) ) );
 		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Rejected archive replacement could not be cleaned safely.', 0, new RuntimeException( 'primary', 1001 ) ) ) );
 		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Cannot safely remove archive.' ) ) );

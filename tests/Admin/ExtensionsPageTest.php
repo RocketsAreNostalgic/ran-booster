@@ -10,6 +10,7 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\ExtensionsController;
 use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Internal\CoreContainer;
@@ -18,6 +19,7 @@ require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contrac
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
 require_once __DIR__ . '/ExtensionsPageWordPressFunctions.php';
+require_once __DIR__ . '/ExtensionsControllerWordPressFunctions.php';
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
@@ -110,7 +112,10 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			array_diff_key( $GLOBALS['ran_booster_extensions_page_submenus'][6], array( 'callback' => true ) )
 		);
-		self::assertSame( array( $booster, 'render_extensions_page' ), $GLOBALS['ran_booster_extensions_page_submenus'][6]['callback'] );
+		self::assertIsCallable( $GLOBALS['ran_booster_extensions_page_submenus'][6]['callback'] );
+		ob_start();
+		( $GLOBALS['ran_booster_extensions_page_submenus'][6]['callback'] )();
+		self::assertStringContainsString( 'Bitbucket Cloud', (string) ob_get_clean() );
 		self::assertSame(
 			array(
 				'parent_slug' => 'ran-booster',
@@ -156,7 +161,7 @@ final class ExtensionsPageTest extends TestCase {
 				array( 'ran-booster', 'Installer une apparence', 'Installer une apparence', 'manage_options', 'ran-booster-themes-create', 'get_themes_create' ),
 				array( 'ran-booster', 'Apparences gérées', 'Apparences', 'manage_options', 'ran-booster-themes', 'get_themes' ),
 				array( 'ran-booster', 'Transfert', 'Transfert', 'manage_options', 'ran-booster-transporter', 'get_transporter' ),
-				array( 'ran-booster', 'Modules', 'Modules', 'manage_options', 'ran-booster-extensions', 'render_extensions_page' ),
+				array( 'ran-booster', 'Modules', 'Modules', 'manage_options', 'ran-booster-extensions', 'extensions_page_callable' ),
 				array( 'ran-booster', 'Settings', 'Settings', 'manage_options', 'ran-booster-settings', 'get_settings' ),
 				array( 'ran-booster', 'Dépannage', 'Dépannage', 'manage_options', 'admin.php?page=ran-booster&tab=troubleshooting', null ),
 			),
@@ -167,9 +172,11 @@ final class ExtensionsPageTest extends TestCase {
 					$submenu['menu_title'],
 					$submenu['capability'],
 					$submenu['menu_slug'],
-					is_array( $submenu['callback'] )
-						? ( $submenu['callback'][1] ?? null )
-						: ( is_callable( $submenu['callback'] ) ? ( $submenu['callback'] )() : null ),
+					'ran-booster-extensions' === $submenu['menu_slug'] && is_callable( $submenu['callback'] )
+						? 'extensions_page_callable'
+						: ( is_array( $submenu['callback'] )
+							? ( $submenu['callback'][1] ?? null )
+							: ( is_callable( $submenu['callback'] ) ? ( $submenu['callback'] )() : null ) ),
 				),
 				$GLOBALS['ran_booster_extensions_page_submenus']
 			)
@@ -1036,17 +1043,26 @@ final class ExtensionsPageTest extends TestCase {
 	}
 
 	private function render( ?string $booster_path = null ): string {
-		$booster = $this->booster();
-		if ( null !== $booster_path ) {
-			$booster->booster_path = $booster_path;
-		}
+		$controller = new ExtensionsController(
+			$this->container(),
+			$booster_path ?? dirname( __DIR__, 2 ),
+			'https://example.test/wp-content/plugins/ran-booster'
+		);
 		ob_start();
-		$booster->render_extensions_page();
+		$controller->render_page();
 
 		return (string) ob_get_clean();
 	}
 
 	private function booster(): Booster {
+		$booster               = new Booster( $this->container() );
+		$booster->booster_path = dirname( __DIR__, 2 );
+		$booster->booster_url  = 'https://example.test/wp-content/plugins/ran-booster';
+
+		return $booster;
+	}
+
+	private function container(): CoreContainer {
 		$container = new CoreContainer();
 		$container->bind(
 			'RAN\\Dashboard',
@@ -1079,10 +1095,7 @@ final class ExtensionsPageTest extends TestCase {
 				}
 			}
 		);
-		$booster               = new Booster( $container );
-		$booster->booster_path = dirname( __DIR__, 2 );
-		$booster->booster_url  = 'https://example.test/wp-content/plugins/ran-booster';
 
-		return $booster;
+		return $container;
 	}
 }

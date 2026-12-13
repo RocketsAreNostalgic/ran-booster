@@ -1369,7 +1369,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			);
 
 			$registrar->register();
-			$runtime->register_extension_updates();
+			( new \RAN\Admin\ExtensionsController( $container, (string) $runtime->booster_path, (string) $runtime->booster_url ) )->register_updates();
 			$this->do_wp_action( 'after_setup_theme' );
 
 			self::assertTrue( $registrar->status( 'plugin', 'managed-private/managed-private.php' )?->active );

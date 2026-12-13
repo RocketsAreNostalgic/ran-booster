@@ -46,6 +46,7 @@ require __DIR__ . '/autoload.php';
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
+use RAN\Admin\ExtensionsController;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
@@ -269,7 +270,7 @@ $ran_booster_core_development_notice->register();
 					array( 'step' => 'managed_release_target_registration' )
 				);
 			}
-			$ran_booster_runtime->register_extension_updates();
+			( new ExtensionsController( $ran_booster_container, (string) $ran_booster_runtime->booster_path, (string) $ran_booster_runtime->booster_url ) )->register_updates();
 
 			$portability       = $ran_booster_container->make( PortabilityFacade::class );
 			$admin_interaction = $ran_booster_container->make( AdminInteractionFacade::class );

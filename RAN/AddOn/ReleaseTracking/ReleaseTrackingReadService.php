@@ -11,7 +11,7 @@ namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
 use RAN\AdoptionIdentity;
-use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
@@ -966,7 +966,7 @@ final readonly class ReleaseTrackingReadService {
 			$declaration               = new BranchDeploymentDeclaration( 'return-preview', $type, $slug, $repository->locator, $stored_repo_id, $branch, null, 'update', $subdirectory, $identifier );
 			$captured_provider_failure = null;
 			try {
-				$prepared = AdmittedBranchHostAdapter::prepare_validated_archive(
+				$prepared = BranchArchiveTransfer::prepare_validated_archive(
 					$this->providers,
 					$provider_code,
 					new ArchiveRequest( $repository, $branch ),

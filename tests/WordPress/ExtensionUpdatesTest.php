@@ -15,7 +15,7 @@ use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\Admin\BoosterNoticeScope;
-use RAN\Booster;
+use RAN\Admin\ExtensionsController;
 use RAN\WordPress\ExtensionUpdates;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 
@@ -512,7 +512,7 @@ final class ExtensionUpdatesTest extends TestCase {
 			static fn ( string $plugin ): bool => '' === $plugin && false,
 			fn (): array => array( $this->extension( 'Active' ) ),
 			null,
-			Booster::register_extension_updates_unavailable_notice( ... )
+			ExtensionsController::register_updates_unavailable_notice( ... )
 		);
 	}
 

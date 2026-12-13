@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use RAN\AdoptionIdentity;
-use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
@@ -90,7 +90,7 @@ final class ReturnToBranchHostAdapter implements AdmittedAttemptJournal, Admitte
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- AdmittedArchiveSource requires the baseline parameter.
 	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		$prepared               = AdmittedBranchHostAdapter::prepare_validated_archive(
+		$prepared               = BranchArchiveTransfer::prepare_validated_archive(
 			$this->providers,
 			$this->provider_code,
 			new ArchiveRequest( $this->reference, $this->confirmed['commit'], null, selected_commit: $this->confirmed['commit'] ),

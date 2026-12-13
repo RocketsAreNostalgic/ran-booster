@@ -227,7 +227,12 @@ Every refusal before a remote change has state `failed`, never `ambiguous` or
 only after a `failed` result. Once a remote change is attempted, an unconfirmed
 outcome is `partial` or `ambiguous` unless the provider proves that no remote
 change remains or that it was undone.
-Results reuse `RepositoryWebhookOperationResult` with its existing bounds. No
+Results reuse `RepositoryWebhookOperationResult` with its existing bounds and
+also expose type-safe static named factories (`configuration()`, `created()`,
+`repaired()`, `confirmed()`, `drift()`, `absent()`, `ping_requested()`,
+`failed()`, `partial()`, and `ambiguous()`) that enforce valid
+state/code/configuration/delivery combinations by construction alongside the
+preserved 7-argument constructor. No
 action reports `verified`: only an authenticated inbound delivery verifies the
 signing secret. There are no read-only assessment methods; a credential that
 lacks webhook permission fails the action itself with the provider's bounded
@@ -583,7 +588,11 @@ nested namespaces may therefore accept locators such as
 
 Lookup, browse and archive-reference inputs are receiver-bound and therefore do
 not repeat the selected provider code. Core selects one registered provider
-before constructing them. Provider identity remains mandatory on descriptors,
+before constructing them. `RepositoryLookupRequest` accepts an optional trailing
+`?float $timeout = null` (positive finite seconds up to
+`RepositoryLookupRequest::MAX_TIMEOUT_SECONDS = 30.0`) so `ProviderDiagnostics`
+and other budgeted callers can pass a call-budget timeout directly through
+`resolve_repository()`. Provider identity remains mandatory on descriptors,
 webhook events and stored package/deployment data because those values cross
 back into provider-neutral Core. Core rejects a descriptor whose provider does
 not match the selected aggregate; add-ons must not dispatch these input values
@@ -604,7 +613,7 @@ archive into its private preflight file; WordPress receives only that verified
 local file. Providers remain responsible for any stricter origin, path and
 signed query policy required by their service.
 
-Provider API 16 owns two shared helpers for ordinary vendor implementations:
+Provider API 16 owns shared helpers for ordinary vendor implementations:
 
 - `GitReferenceSyntax::is_valid_named_reference()` applies Core's bounded generic
   branch/ref syntax check without assuming a particular hosting vendor.
@@ -612,6 +621,33 @@ Provider API 16 owns two shared helpers for ordinary vendor implementations:
   one-request authentication, redirect scrubbing, current-head verification and
   cleanup lifecycle. Its optional authorizer is consumed only for the exact
   archive URL, and reusable authorization must not survive a redirect.
+- Composable, trait-free helpers under `RAN\RepositoryProvider\Support\*`
+  depend strictly on PHP stdlib, WordPress HTTP primitives and public
+  `RAN\RepositoryProvider\*` contracts (with zero imports from Core-internal
+  namespaces) so bundled and external providers share one implementation of
+  bounded transport and state-machine invariants:
+  - `BoundedHttpClient` — HTTPS origin allowlisting, `redirection: 0`,
+    `reject_unsafe_urls: true`, bounded `limit_response_size`,
+    `JSON_BIGINT_AS_STRING`, and closed `WP_Error`/HTTP-status to
+    `ProviderFailure` classification without echoing remote response text.
+  - `StandardCredentialPolicy` — validates credential kinds, declared fields,
+    required values and control characters directly from
+    `CredentialKindMetadata[]` with optional host configuration, submission and
+    constant closures.
+  - `StandardWebhookPolicy` — parameterized `ProviderWebhookPolicy` for
+    retained/signature headers, `#[\SensitiveParameter]` secret bounds,
+    `InvalidWebhookInput`, scope authorization and settings URLs.
+  - `ArchivePreparationFlow` — runs the three-mode `prepare_archive()` flow
+    (`selected_commit`, `expected_branch`, manual `ref`), enforces permanent
+    repository-ID verification on prepare and `verify_current_head()`, throws
+    `StaleDeployment`, and wires `AuthenticatedPreparedArchive` with
+    `operation_allowed`.
+  - `PaginatedBrowser` — runs bounded browse pagination (`has_capacity()`,
+    `MAX_RESULTS`, partial-reason mapping, `public_only` filtering and
+    case-insensitive deduplication/sorting) around one host page-fetch closure.
+  - `StatelessWebhookLifecycleRunner` — runs the `RepositoryWebhookLifecycle`
+    v4 preflight, verbatim callback-URL matching, mutation, readback and
+    compensating-delete state machine around host CRUD closures.
 
 Providers may enforce stricter vendor syntax and archive-origin policy. Core's
 `AdmittedBranchHostAdapter` downloads the prepared URL into its private local

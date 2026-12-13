@@ -1177,13 +1177,28 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				`	function home_url() { return 'http://127.0.0.1:41234'; }`,
 				`	final class FakeFaultWpdb {`,
 				`		public string $prefix = 'wp_';`,
-				`		public string $last_error = '';`,
+				`		public $last_error = '';`,
 				`		public $last_result = array();`,
 				`		private string $logPath;`,
 				`		private array $plan;`,
 				`		public function __construct( string $logPath, array $plan ) {`,
 				`			$this->logPath = $logPath;`,
 				`			$this->plan    = $plan;`,
+				`		}`,
+				`		private function materializeRows( array $spec ) {`,
+				`			$rows = $spec['rows'] ?? array();`,
+				`			if ( ! empty( $spec['asObjects'] ) && is_array( $rows ) ) {`,
+				`				$rows = array_map(`,
+				`					static function ( $row ) {`,
+				`						return is_array( $row ) ? (object) $row : $row;`,
+				`					},`,
+				`					$rows`,
+				`				);`,
+				`			}`,
+				`			return $rows;`,
+				`		}`,
+				`		private function applyError( array $spec ): void {`,
+				`			$this->last_error = array_key_exists( 'error', $spec ) ? $spec['error'] : '';`,
 				`		}`,
 				`		public function esc_like( string $text ): string {`,
 				`			return addcslashes( $text, '_%\\\\' );`,
@@ -1204,34 +1219,25 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				`			file_put_contents( $this->logPath, $sql . "\\n", FILE_APPEND );`,
 				`			if ( str_starts_with( $sql, 'SHOW TABLES LIKE ' ) ) {`,
 				`				$spec = $this->plan['probe'] ?? array();`,
-				`				$this->last_error = (string) ( $spec['error'] ?? '' );`,
-				`				$rows             = $spec['rows'] ?? array();`,
-				`				if ( ! empty( $spec['asObjects'] ) && is_array( $rows ) ) {`,
-				`					$rows = array_map(`,
-				`						static function ( $row ) {`,
-				`							return is_array( $row ) ? (object) $row : $row;`,
-				`						},`,
-				`						$rows`,
-				`					);`,
-				`				}`,
-				`				$this->last_result = $rows;`,
+				`				$this->applyError( $spec );`,
+				`				$this->last_result = $this->materializeRows( $spec );`,
 				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`			}`,
 				`			if ( str_starts_with( $sql, 'SELECT COALESCE(MAX(id), 0)' ) ) {`,
 				`				$spec = $this->plan['maxId'] ?? array();`,
-				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
-				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				$this->applyError( $spec );`,
+				`				$this->last_result = $this->materializeRows( $spec );`,
 				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`			}`,
 				`			if ( str_starts_with( $sql, 'SELECT ' ) ) {`,
 				`				$spec = $this->plan['select'] ?? array();`,
-				`				$this->last_error  = (string) ( $spec['error'] ?? '' );`,
-				`				$this->last_result = $spec['rows'] ?? array();`,
+				`				$this->applyError( $spec );`,
+				`				$this->last_result = $this->materializeRows( $spec );`,
 				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`			}`,
 				`			if ( str_starts_with( $sql, 'DELETE ' ) ) {`,
 				`				$spec = $this->plan['deleteQuery'] ?? array();`,
-				`				$this->last_error = (string) ( $spec['error'] ?? '' );`,
+				`				$this->applyError( $spec );`,
 				`				return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`			}`,
 				`			throw new RuntimeException( 'Unexpected SQL in fake wpdb: ' . $sql );`,
@@ -1239,7 +1245,13 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				`		public function delete( string $table, array $where, ?array $where_format = null ) {`,
 				`			file_put_contents( $this->logPath, 'WPDB_DELETE ' . $table . "\\n", FILE_APPEND );`,
 				`			$spec = $this->plan['deleteMethod'] ?? array();`,
-				`			$this->last_error = (string) ( $spec['error'] ?? '' );`,
+				`			$this->applyError( $spec );`,
+				`			return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
+				`		}`,
+				`		public function insert( string $table, array $data, ?array $format = null ) {`,
+				`			file_put_contents( $this->logPath, 'WPDB_INSERT ' . $table . "\\n", FILE_APPEND );`,
+				`			$spec = $this->plan['insertMethod'] ?? array();`,
+				`			$this->applyError( $spec );`,
 				`			return array_key_exists( 'return', $spec ) ? $spec['return'] : 0;`,
 				`		}`,
 				`	}`,
@@ -1322,6 +1334,18 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			{ return: false, rows: [], error: '' },
 			{ return: null, rows: [], error: '' },
 			{ return: 0, rows: [], error: 'Lost connection to MySQL server' },
+			{ return: 0, rows: [], error: '  ' },
+			{ return: 0, rows: [], error: null },
+			{
+				return: 1,
+				rows: [{ Tables_in_test: 'wp_ran_booster_activity' }],
+				error: '  ',
+			},
+			{
+				return: 1,
+				rows: [{ Tables_in_test: 'wp_ran_booster_activity' }],
+				error: null,
+			},
 			{ return: 1, rows: [], error: '' },
 			{ return: 1, rows: [{ Tables_in_test: null }], error: '' },
 			{
@@ -1337,6 +1361,27 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			{ return: 1, rows: [{}], asObjects: true, error: '' },
 			{
 				return: 1,
+				rows: [
+					{
+						Tables_in_test: 'wp_ran_booster_activity',
+						Extra: null,
+					},
+				],
+				error: '',
+			},
+			{
+				return: 1,
+				rows: [
+					{
+						Tables_in_test: 'wp_ran_booster_activity',
+						Extra: 'wp_other_table',
+					},
+				],
+				asObjects: true,
+				error: '',
+			},
+			{
+				return: 1,
 				rows: [{ Tables_in_test: 'wp_other_table' }],
 				error: '',
 			},
@@ -1344,6 +1389,14 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				return: 1,
 				rows: [{ Tables_in_test: 'wp_other_table' }],
 				asObjects: true,
+				error: '',
+			},
+			{
+				return: 2,
+				rows: [
+					{ Tables_in_test: 'wp_ran_booster_activity' },
+					{ Tables_in_test: 'wp_ran_booster_activity' },
+				],
 				error: '',
 			},
 			{
@@ -1397,15 +1450,27 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			);
 		}
 
-		// 3. Failed Activity max-ID query (false, null, last_error, or non-integer cell) fails closed and never coerces to 0.
+		// 3. Failed Activity max-ID query (false, null, last_error, multi-cell row, or non-integer cell) fails closed and never coerces to 0.
 		for (const faultyMaxId of [
 			{ return: false, rows: [], error: '' },
 			{ return: null, rows: [], error: '' },
+			{ return: 0, rows: [], error: '  ' },
+			{ return: 0, rows: [], error: null },
 			{
 				return: 1,
 				rows: [{ max_id: '0' }],
 				error: 'Query execution was interrupted',
 			},
+			{ return: 1, rows: [{ max_id: '0' }], error: '  ' },
+			{ return: 1, rows: [{ max_id: '73' }], error: null },
+			{ return: 1, rows: [{ max_id: '73', extra: null }], error: '' },
+			{
+				return: 1,
+				rows: [{ max_id: '73', extra: '99' }],
+				asObjects: true,
+				error: '',
+			},
+			{ return: 1, rows: [{ max_id: '73\n' }], error: '' },
 			{ return: 1, rows: [{ max_id: null }], error: '' },
 			{ return: 1, rows: [{ max_id: false }], error: '' },
 			{ return: 1, rows: [{ max_id: '' }], error: '' },
@@ -1446,13 +1511,17 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			false
 		);
 
-		// 6. Non-integer DELETE query results (null, false, -1) or non-empty last_error fail closed; integer 0 and positive ints succeed.
+		// 6. Non-integer DELETE query results (null, false, -1) or non-empty/non-string last_error fail closed; integer 0 and positive ints succeed.
 		for (const faultyDelete of [
 			{ return: null, error: '' },
 			{ return: false, error: '' },
 			{ return: -1, error: '' },
 			{ return: '0', error: '' },
 			{ return: 0, error: 'Deadlock found when trying to get lock' },
+			{ return: 0, error: '  ' },
+			{ return: 0, error: null },
+			{ return: 2, error: '  ' },
+			{ return: 2, error: null },
 		]) {
 			assert.throws(
 				() =>
@@ -1485,12 +1554,16 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			);
 		}
 
-		// 7. $wpdb_delete_rows rejects null, false, -1, and non-empty last_error while accepting int 0 and positive ints.
+		// 7. $wpdb_delete_rows rejects null, false, -1, and non-empty/non-string last_error while accepting int 0 and positive ints.
 		for (const faultyDeleteMethod of [
 			{ return: null, error: '' },
 			{ return: false, error: '' },
 			{ return: -1, error: '' },
 			{ return: 0, error: 'Lock wait timeout exceeded' },
+			{ return: 0, error: '  ' },
+			{ return: 0, error: null },
+			{ return: 2, error: '  ' },
+			{ return: 2, error: null },
 		]) {
 			assert.throws(
 				() =>
@@ -1523,11 +1596,15 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 			assert.equal(result, String(validCount));
 		}
 
-		// 8. $wpdb_select_rows rejects false/null even with empty last_error and never silently returns [].
+		// 8. $wpdb_select_rows rejects false/null and non-empty/non-string last_error and never silently returns [].
 		for (const faultySelect of [
 			{ return: false, rows: [], error: '' },
 			{ return: null, rows: [], error: '' },
 			{ return: 0, rows: [], error: 'Server has gone away' },
+			{ return: 0, rows: [], error: '  ' },
+			{ return: 0, rows: [], error: null },
+			{ return: 1, rows: [{ id: 1 }], error: '  ' },
+			{ return: 1, rows: [{ id: 1 }], error: null },
 		]) {
 			assert.throws(
 				() =>
@@ -1544,6 +1621,44 @@ test('fail-closed wpdb probes, Activity max-ID baselines, and delete checks reje
 				/query failed/i
 			);
 		}
+
+		// 9. $wpdb_insert_row rejects non-positive/non-int returns and non-empty/non-string last_error while accepting >= 1 with empty last_error.
+		for (const faultyInsertMethod of [
+			{ return: null, error: '' },
+			{ return: false, error: '' },
+			{ return: 0, error: '' },
+			{ return: 1, error: 'Duplicate entry' },
+			{ return: 1, error: '  ' },
+			{ return: 1, error: null },
+		]) {
+			assert.throws(
+				() =>
+					withWpdbPlan({ insertMethod: faultyInsertMethod }, () =>
+						wpEval(
+							`
+								${FAIL_CLOSED_WPDB_HELPERS_PHP}
+								$wpdb_insert_row( 'wp_ran_booster', array( 'package' => 'a/a.php' ), 'Test insert' );
+								`,
+							{},
+							{ runtime: validRuntime }
+						)
+					),
+				/insert failed/i
+			);
+		}
+		assert.equal(
+			withWpdbPlan({ insertMethod: { return: 1, error: '' } }, () =>
+				wpEval(
+					`
+					${FAIL_CLOSED_WPDB_HELPERS_PHP}
+					echo (string) $wpdb_insert_row( 'wp_ran_booster', array( 'package' => 'a/a.php' ), 'Test insert' );
+					`,
+					{},
+					{ runtime: validRuntime }
+				)
+			),
+			'1'
+		);
 	} finally {
 		fixture.cleanup();
 	}

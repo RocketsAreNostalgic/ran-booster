@@ -344,29 +344,44 @@ export const OWNED_SITE_CUSTODY_GUARD_PHP = `
  * max-ID baseline reads, SELECT queries, and DELETE/INSERT mutations.
  *
  * Uses `$wpdb->query()` directly (requiring strict non-negative `int` return
- * values, consistent `$wpdb->last_result`, and empty `$wpdb->last_error`) so
- * DB failures with empty `$wpdb->last_error` never collapse into `null`, `0`,
- * or empty result sets.
+ * values, consistent `$wpdb->last_result`, single-cell probe/max-ID rows, and
+ * strict `'' === $wpdb->last_error`) so DB failures never collapse into `null`,
+ * `0`, or empty result sets.
  */
 export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
 	global $wpdb;
 	if ( ! is_object( $wpdb ) ) {
 		throw new RuntimeException( 'WordPress $wpdb global is unavailable.' );
 	}
-	$wpdb_table_exists = static function ( string $table, string $context ) use ( $wpdb ): bool {
+	$wpdb_format_last_error = static function () use ( $wpdb ): string {
+		if ( ! is_string( $wpdb->last_error ) ) {
+			return ': non-string last_error (' . get_debug_type( $wpdb->last_error ) . ').';
+		}
+		if ( '' === $wpdb->last_error ) {
+			return '.';
+		}
+		if ( '' === trim( $wpdb->last_error ) ) {
+			return ': whitespace-only last_error.';
+		}
+		return ': ' . $wpdb->last_error;
+	};
+	$wpdb_table_exists = static function ( string $table, string $context ) use ( $wpdb, $wpdb_format_last_error ): bool {
 		if ( '' === $table ) {
 			throw new RuntimeException( $context . ': table name must be non-empty.' );
 		}
 		$wpdb->last_error = '';
 		$like             = method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $table ) : $table;
-		$sql              = $wpdb->prepare( 'SHOW TABLES LIKE %s', $like );
+		if ( ! is_string( $like ) || '' === $like ) {
+			throw new RuntimeException( $context . ': failed to escape table name for table probe query.' );
+		}
+		$sql = $wpdb->prepare( 'SHOW TABLES LIKE %s', $like );
 		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
 			throw new RuntimeException( $context . ': failed to prepare table probe query.' );
 		}
 		$count = $wpdb->query( $sql );
-		if ( ! is_int( $count ) || $count < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+		if ( ! is_int( $count ) || $count < 0 || '' !== $wpdb->last_error ) {
 			throw new RuntimeException(
-				$context . ': table probe failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+				$context . ': table probe failed' . $wpdb_format_last_error()
 			);
 		}
 		if ( 0 === $count ) {
@@ -375,38 +390,37 @@ export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
 			}
 			return false;
 		}
-		if ( ! is_array( $wpdb->last_result ) || count( $wpdb->last_result ) !== $count ) {
+		if ( 1 !== $count || ! is_array( $wpdb->last_result ) || 1 !== count( $wpdb->last_result ) || ! array_is_list( $wpdb->last_result ) ) {
 			throw new RuntimeException( $context . ': table probe returned inconsistent result set.' );
 		}
-		foreach ( $wpdb->last_result as $row ) {
-			if ( is_object( $row ) ) {
-				$values = array_values( get_object_vars( $row ) );
-			} elseif ( is_array( $row ) ) {
-				$values = array_values( $row );
-			} else {
-				throw new RuntimeException( $context . ': table probe returned malformed row.' );
-			}
-			if ( array() === $values || ! is_string( $values[0] ) || '' === $values[0] ) {
-				throw new RuntimeException( $context . ': table probe returned malformed table name cell.' );
-			}
-			if ( $values[0] !== $table ) {
-				throw new RuntimeException( $context . ': table probe returned unexpected table name.' );
-			}
+		$row = $wpdb->last_result[0];
+		if ( is_object( $row ) ) {
+			$values = array_values( get_object_vars( $row ) );
+		} elseif ( is_array( $row ) ) {
+			$values = array_values( $row );
+		} else {
+			throw new RuntimeException( $context . ': table probe returned malformed row.' );
+		}
+		if ( 1 !== count( $values ) || ! is_string( $values[0] ) || '' === $values[0] ) {
+			throw new RuntimeException( $context . ': table probe returned malformed table name cell.' );
+		}
+		if ( $values[0] !== $table ) {
+			throw new RuntimeException( $context . ': table probe returned unexpected table name.' );
 		}
 		return true;
 	};
-	$wpdb_select_rows = static function ( $sql, string $context ) use ( $wpdb ): array {
+	$wpdb_select_rows = static function ( $sql, string $context ) use ( $wpdb, $wpdb_format_last_error ): array {
 		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
 			throw new RuntimeException( $context . ': empty or invalid SQL query.' );
 		}
 		$wpdb->last_error = '';
 		$count            = $wpdb->query( $sql );
-		if ( ! is_int( $count ) || $count < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+		if ( ! is_int( $count ) || $count < 0 || '' !== $wpdb->last_error ) {
 			throw new RuntimeException(
-				$context . ': query failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+				$context . ': query failed' . $wpdb_format_last_error()
 			);
 		}
-		if ( ! is_array( $wpdb->last_result ) || count( $wpdb->last_result ) !== $count ) {
+		if ( ! is_array( $wpdb->last_result ) || ! array_is_list( $wpdb->last_result ) || count( $wpdb->last_result ) !== $count ) {
 			throw new RuntimeException( $context . ': query returned inconsistent result set.' );
 		}
 		$rows = array();
@@ -426,8 +440,8 @@ export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
 			return '0';
 		}
 		$rows = $wpdb_select_rows( "SELECT COALESCE(MAX(id), 0) AS max_id FROM {$table}", $context );
-		if ( 1 !== count( $rows ) || ! array_key_exists( 'max_id', $rows[0] ) ) {
-			throw new RuntimeException( $context . ': max ID query did not return a single max_id row.' );
+		if ( 1 !== count( $rows ) || 1 !== count( $rows[0] ) || ! array_key_exists( 'max_id', $rows[0] ) ) {
+			throw new RuntimeException( $context . ': max ID query did not return a single max_id cell.' );
 		}
 		$raw_max = $rows[0]['max_id'];
 		if ( is_int( $raw_max ) ) {
@@ -436,47 +450,47 @@ export const FAIL_CLOSED_WPDB_HELPERS_PHP = `
 			}
 			return (string) $raw_max;
 		}
-		if ( is_string( $raw_max ) && 1 === preg_match( '/^\\d+$/', $raw_max ) ) {
+		if ( is_string( $raw_max ) && 1 === preg_match( '/\\A\\d+\\z/', $raw_max ) ) {
 			return $raw_max;
 		}
 		throw new RuntimeException( $context . ': max ID query returned non-integer value.' );
 	};
-	$wpdb_exec_mutation = static function ( $sql, string $context ) use ( $wpdb ): int {
+	$wpdb_exec_mutation = static function ( $sql, string $context ) use ( $wpdb, $wpdb_format_last_error ): int {
 		if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
 			throw new RuntimeException( $context . ': empty or invalid SQL mutation.' );
 		}
 		$wpdb->last_error = '';
 		$affected         = $wpdb->query( $sql );
-		if ( ! is_int( $affected ) || $affected < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+		if ( ! is_int( $affected ) || $affected < 0 || '' !== $wpdb->last_error ) {
 			throw new RuntimeException(
-				$context . ': mutation failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+				$context . ': mutation failed' . $wpdb_format_last_error()
 			);
 		}
 		return $affected;
 	};
-	$wpdb_delete_rows = static function ( string $table, array $where, string $context, ?array $where_format = null ) use ( $wpdb ): int {
+	$wpdb_delete_rows = static function ( string $table, array $where, string $context, ?array $where_format = null ) use ( $wpdb, $wpdb_format_last_error ): int {
 		$wpdb->last_error = '';
 		$deleted          = $wpdb->delete( $table, $where, $where_format );
-		if ( ! is_int( $deleted ) || $deleted < 0 || '' !== trim( (string) $wpdb->last_error ) ) {
+		if ( ! is_int( $deleted ) || $deleted < 0 || '' !== $wpdb->last_error ) {
 			throw new RuntimeException(
-				$context . ': delete failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+				$context . ': delete failed' . $wpdb_format_last_error()
 			);
 		}
 		return $deleted;
 	};
-	$wpdb_insert_row = static function ( string $table, array $data, string $context, ?array $format = null ) use ( $wpdb ): int {
+	$wpdb_insert_row = static function ( string $table, array $data, string $context, ?array $format = null ) use ( $wpdb, $wpdb_format_last_error ): int {
 		$wpdb->last_error = '';
 		$inserted         = $wpdb->insert( $table, $data, $format );
-		if ( ! is_int( $inserted ) || $inserted < 1 || '' !== trim( (string) $wpdb->last_error ) ) {
+		if ( ! is_int( $inserted ) || $inserted < 1 || '' !== $wpdb->last_error ) {
 			throw new RuntimeException(
-				$context . ': insert failed' . ( '' !== trim( (string) $wpdb->last_error ) ? ': ' . $wpdb->last_error : '.' )
+				$context . ': insert failed' . $wpdb_format_last_error()
 			);
 		}
 		return $inserted;
 	};
 	$parse_non_negative_env_int = static function ( string $env_name, string $context ): int {
 		$raw = getenv( $env_name );
-		if ( ! is_string( $raw ) || 1 !== preg_match( '/^\\d+$/', $raw ) ) {
+		if ( ! is_string( $raw ) || 1 !== preg_match( '/\\A\\d+\\z/', $raw ) ) {
 			throw new RuntimeException( $context . ': invalid or missing non-negative integer env ' . $env_name . '.' );
 		}
 		$val = filter_var( $raw, FILTER_VALIDATE_INT );

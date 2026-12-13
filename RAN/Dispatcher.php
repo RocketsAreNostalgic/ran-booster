@@ -168,13 +168,17 @@ class Dispatcher {
 			}
 
 			if ( 'save-public-lookup-profile' === $action ) {
-				$this->provider_profiles->manage_public_lookup_profile( $request, $this->is_htmx_request() );
+				if ( $this->is_post_request() ) {
+					$this->provider_profiles->manage_public_lookup_profile( $request, $this->is_htmx_request() );
+				}
 
 				return;
 			}
 
 			if ( 'validate-access-profile' === $action ) {
-				$this->provider_profiles->manage_credential_validation( $request, $this->is_htmx_request() );
+				if ( $this->is_post_request() ) {
+					$this->provider_profiles->manage_credential_validation( $request, $this->is_htmx_request() );
+				}
 
 				return;
 			}
@@ -188,7 +192,9 @@ class Dispatcher {
 			);
 
 			if ( in_array( $action, $credential_actions, true ) ) {
-				$this->provider_profiles->manage_credential_profiles( $request );
+				if ( $this->is_post_request() ) {
+					$this->provider_profiles->manage_credential_profiles( $request );
+				}
 
 				return;
 			}
@@ -253,6 +259,12 @@ class Dispatcher {
 				$this->redirect_to( $redirect );
 			}
 		}
+	}
+
+	private function is_post_request(): bool {
+		$request_method = $_SERVER['REQUEST_METHOD'] ?? null;
+
+		return is_string( $request_method ) && 'POST' === strtoupper( $request_method );
 	}
 
 	protected function redirect_to( string $url ): never {

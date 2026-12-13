@@ -1626,6 +1626,12 @@
 					data.set('lookup', ordinal);
 					data.set('lookup_action', decision.action);
 					data.set('lookup_expected', decision.expected);
+					const lookupReviewNonce = card?.getAttribute(
+						'data-portability-lookup-review-nonce'
+					);
+					if (lookupReviewNonce) {
+						data.set('lookup_review_nonce', lookupReviewNonce);
+					}
 					if (decision.action === 'target') {
 						data.set('lookup_target_id', decision.targetId);
 					}

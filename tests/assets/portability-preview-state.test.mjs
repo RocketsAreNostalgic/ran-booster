@@ -615,6 +615,12 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		'data-portability-credential-provider': 'gh',
 		'data-portability-package-type': 'Public repository lookup',
 		'data-portability-package-name': 'Lookup token',
+		...(options.lookupReviewNonce !== null
+			? {
+					'data-portability-lookup-review-nonce':
+						options.lookupReviewNonce ?? 'lookup-review-nonce',
+				}
+			: {}),
 	};
 	const lookupCard = {
 		attributes: lookupAttributes,
@@ -1910,6 +1916,7 @@ test('a lookup decision alone enables Apply and runs after no package rows with 
 				lookup: ['0'],
 				lookup_action: ['import'],
 				lookup_expected: [''],
+				lookup_review_nonce: ['lookup-review-nonce'],
 			},
 		]);
 		assert.equal(
@@ -1960,8 +1967,17 @@ test('a saved lookup choice carries its target and a changed lookup drops the de
 				data.lookup_action,
 				data.lookup_target_id,
 				data.lookup_expected,
+				data.lookup_review_nonce,
 			]),
-			[[undefined, ['target'], ['saved-id'], ['old-id']]]
+			[
+				[
+					undefined,
+					['target'],
+					['saved-id'],
+					['old-id'],
+					['lookup-review-nonce'],
+				],
+			]
 		);
 		assert.notEqual(
 			state.results.items.at(-1).textContent,
@@ -2035,6 +2051,60 @@ test('a lookup import counts in the summary, a lost response is unconfirmed and 
 		assert.ok(
 			state.noticeCalls.every(({ intent }) => intent !== 'success')
 		);
+	} finally {
+		cleanup();
+	}
+});
+
+test('lookup apply reads the latest card review nonce and surfaces skipped review-nonce refusals as warnings', async () => {
+	const applied = [];
+	const state = importFixture(
+		(data) => {
+			if (data.get('action') === 'ran_booster_apply_blueprint') {
+				applied.push(Object.fromEntries(data.values));
+				return success('', {
+					status: 'skipped',
+					message:
+						'The reviewed selection changed or expired. Review the Blueprint again.',
+					credential_state: 'none',
+				});
+			}
+			return success('<table>review</table>');
+		},
+		{ '<table>review</table>': [] },
+		{ lookup: true, lookupReviewNonce: 'initial-lookup-nonce' }
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		chooseLookup(state, 'import');
+
+		// Simulate a refreshed card nonce before Apply runs.
+		state.lookupCard.attributes['data-portability-lookup-review-nonce'] =
+			'refreshed-lookup-nonce';
+		await state.listeners.get('apply:click')();
+
+		assert.deepEqual(applied[0].lookup_review_nonce, [
+			'refreshed-lookup-nonce',
+		]);
+		assert.equal(state.noticeCalls.at(-1).intent, 'warning');
+		assert.match(
+			state.results.items[0].children[0].children[0].textContent,
+			/reviewed selection changed or expired/
+		);
+		assert.notEqual(
+			state.results.items.at(-1).textContent,
+			'All selected changes were applied.'
+		);
+
+		// Missing card review nonce omits lookup_review_nonce so the server fails closed cleanly.
+		delete state.lookupCard.attributes[
+			'data-portability-lookup-review-nonce'
+		];
+		await state.listeners.get('apply:click')();
+		assert.equal(applied[1].lookup_review_nonce, undefined);
 	} finally {
 		cleanup();
 	}

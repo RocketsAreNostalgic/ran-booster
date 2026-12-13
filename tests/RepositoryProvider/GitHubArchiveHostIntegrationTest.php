@@ -386,6 +386,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 						'commit' => array( 'sha' => $commit ),
 					)
 				),
+				$this->repository_identity_response(),
 				$this->response(
 					200,
 					array(
@@ -405,7 +406,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			self::assertSame( 409, $exception->getCode() );
 		}
 
-		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+		self::assertCount( 4, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 	}
 
 	public function test_manual_tag_and_commit_also_resolve_to_immutable_git_hub_commits(): void {
@@ -531,6 +532,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 						'commit' => array( 'sha' => $commit ),
 					)
 				),
+				$this->repository_identity_response( true ),
 				$this->response(
 					200,
 					array(
@@ -548,7 +550,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			$archive->get_url()
 		);
 		$archive->verify_current_head();
-		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+		self::assertCount( 4, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 
 		$archive->cleanup();
 		$archive->cleanup();

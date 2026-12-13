@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "97d6543f069b2f7ac9840fadb1576170",
+    "content-hash": "cbc35361c4441392387fac772ad41a49",
     "packages": [
         {
             "name": "ran/booster-github-provider",
-            "version": "v1.0.0-beta.35",
+            "version": "v1.0.0-beta.36",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git",
-                "reference": "6ff32bf986c5725184e23ba58ac3e5969f83c489"
+                "reference": "0c611c100498d527099fa3b065601fd9751b4aef"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/6ff32bf986c5725184e23ba58ac3e5969f83c489",
-                "reference": "6ff32bf986c5725184e23ba58ac3e5969f83c489",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/0c611c100498d527099fa3b065601fd9751b4aef",
+                "reference": "0c611c100498d527099fa3b065601fd9751b4aef",
                 "shasum": ""
             },
             "require": {
@@ -110,7 +110,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider"
             },
-            "time": "2026-12-13T10:18:18+00:00"
+            "time": "2026-12-13T16:13:31+00:00"
         },
         {
             "name": "ran/updater-support",

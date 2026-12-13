@@ -880,6 +880,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			array(
 				$this->github_repository_response(),
 				$this->github_branch_response( $commit ),
+				$this->github_repository_response(),
 				$this->github_branch_response( $commit ),
 			)
 		);
@@ -891,7 +892,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$adapter                   = $this->adapter( $this->running_webhook_update( $commit ), $this->guarded_github_provider(), executor: $executor );
 
 		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $this->deploy( $adapter ) );
-		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+		self::assertCount( 4, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 		self::assertSame( 1, $executor->calls );
 	}
 
@@ -901,6 +902,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			array(
 				$this->github_repository_response(),
 				$this->github_branch_response( $commit ),
+				$this->github_repository_response(),
 				$this->github_branch_response( '1234567890abcdef1234567890abcdef12345678' ),
 			)
 		);

@@ -6380,11 +6380,26 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$rejection->throwable = RepositoryReleaseRejected::for_reason( 'release_incompatible' );
 		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce ) );
 
-		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
+		// PHP-only and WordPress-only incompatibility stay distinct through both inspect_candidate() and ManagedReleaseBrowserOperations::inspect().
 		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
 			new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $facade ),
 			$facade
 		);
+		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $compat_reason ) {
+			$rejection->throwable = RepositoryReleaseRejected::for_reason( $compat_reason );
+
+			$preflight = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce );
+			self::assertNotNull( $preflight, $compat_reason );
+			self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code(), $compat_reason );
+			self::assertSame( $compat_reason, $preflight->reason_code(), $compat_reason );
+
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertFalse( $inspected['successful'], $compat_reason );
+			self::assertSame( 'unable_to_check', $inspected['code'], $compat_reason );
+			self::assertSame( array( 'rejection_reason' => $compat_reason ), $inspected['data'], $compat_reason );
+		}
+
+		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
 		$list_nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
 		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
 			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( $reason ) );
@@ -6702,6 +6717,193 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			)
 		);
 		self::assertSame( array(), $connection->inserted );
+	}
+
+	public function test_activity_check_completed_persists_multi_rejections_and_replays_readiness_without_provider_calls(): void {
+		[$registrar, , $connection, $package] = $this->recording_world();
+		$check_id                             = str_repeat( 'c', 32 );
+		$start_event                          = array(
+			'check_id'            => $check_id,
+			'network_id'          => 1,
+			'blog_id'             => 1,
+			'target_type'         => 'plugin',
+			'installed_identity'  => self::NATIVE_PLUGIN,
+			'provider_code'       => 'github',
+			'repository_identity' => '123456789',
+			'channel'             => 'stable',
+			'binding_hash'        => str_repeat( 'b', 64 ),
+		);
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array(
+				'header_update_uri_mismatch',
+				'header_version_mismatch',
+				'header_requires_php_unmet',
+				'header_requires_wp_unmet',
+				'header_update_uri_mismatch',
+				'unclosed_ignored_code',
+				42,
+			)
+		);
+
+		$expected_reasons = array(
+			'package_update_uri_invalid',
+			'release_version_mismatch',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
+		);
+
+		$last_check = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $last_check );
+		self::assertSame( 'rejected', $last_check['status'] );
+		self::assertSame( 'candidate_rejected', $last_check['reason'] );
+		self::assertSame( $expected_reasons, $last_check['rejections'] ?? null );
+
+		// Fresh package-page readiness projection reads every stored rejection with zero provider calls.
+		$status    = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
+			'plugin',
+			self::NATIVE_PLUGIN,
+			'release_asset',
+			1,
+			'123456789',
+			'manual',
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/example/example',
+				'example'
+			),
+			null,
+			'example',
+			'1.0.0',
+			'',
+			false,
+			'',
+			'',
+			'',
+			'stable'
+		);
+		$readiness = \RAN\Admin\PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$last_check,
+			DeploymentPolicy::MANUAL
+		);
+		self::assertFalse( $readiness['is_ready'] );
+		self::assertSame( '4 of 8 ready', $readiness['badge_label'] );
+		self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+		self::assertFalse( $readiness['gates'][4]['passed'] );
+		self::assertSame( 'is-error', $readiness['gates'][5]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][6]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][7]['state'] );
+		self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $readiness['gates'][7]['message'] );
+
+		// Negative control 1: non-rejected status ignores any passed rejections list.
+		$ok_check_id             = str_repeat( 'd', 32 );
+		$start_event['check_id'] = $ok_check_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $ok_check_id,
+				'status'                    => 'succeeded',
+				'reason'                    => 'no_newer_candidate',
+				'relationship'              => 'same',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '1.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'header_update_uri_mismatch', 'digest_missing' )
+		);
+		$ok_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $ok_last );
+		self::assertSame( 'succeeded', $ok_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $ok_last );
+		$ok_row = end( $connection->rows );
+		self::assertIsArray( $ok_row );
+		$ok_facts = json_decode( (string) $ok_row['facts'], true );
+		self::assertIsArray( $ok_facts );
+		self::assertArrayNotHasKey( 'rejections', $ok_facts );
+
+		// Negative control 2: malformed / unclosed rejections are never stored.
+		$bad_check_id            = str_repeat( 'e', 32 );
+		$start_event['check_id'] = $bad_check_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $bad_check_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'not_a_closed_code', '<script>alert(1)</script>', '' )
+		);
+		$bad_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $bad_last );
+		self::assertSame( 'rejected', $bad_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $bad_last );
+
+		// Negative control 3: already-mapped Core preflight codes persist and deduplicate cleanly alongside updater codes.
+		$mapped_id               = str_repeat( '0', 31 ) . '9';
+		$start_event['check_id'] = $mapped_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $mapped_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => null,
+				'installed_version'         => null,
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			),
+			false,
+			array( 'package_update_uri_invalid', 'header_update_uri_mismatch', 'digest_missing' )
+		);
+		$mapped_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $mapped_last );
+		self::assertSame( array( 'package_update_uri_invalid', 'digest_missing' ), $mapped_last['rejections'] ?? null );
+
+		// Negative control 4: 1-arg and 2-arg invocations remain green.
+		$one_arg_id              = str_repeat( 'f', 32 );
+		$start_event['check_id'] = $one_arg_id;
+		$registrar->activity_check_started( $start_event );
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $one_arg_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => null,
+				'installed_version'         => null,
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+			)
+		);
+		$one_arg_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $one_arg_last );
+		self::assertSame( 'rejected', $one_arg_last['status'] );
+		self::assertArrayNotHasKey( 'rejections', $one_arg_last );
+		unset( $package );
 	}
 
 	/** @return array{0: ManagedReleaseTargetRegistrar, 1: \RAN\Activity\ActivityStore, 2: \RAN\Tests\Activity\InMemoryActivityConnection, 3: Package} */

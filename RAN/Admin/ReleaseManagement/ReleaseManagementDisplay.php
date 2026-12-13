@@ -63,7 +63,7 @@ final class ReleaseManagementDisplay {
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
-	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
+	 * @param array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
 	 * @param ReturnLookup|null $return_lookup
@@ -1413,7 +1413,7 @@ final class ReleaseManagementDisplay {
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
-	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
+	 * @param array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
 	 * @param ReturnLookup|null $return_lookup

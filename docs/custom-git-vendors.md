@@ -1,9 +1,8 @@
 # Custom git vendor setup
 
-> Provider API14 naming candidate: consumers must use matching API14 source.
-> The inherited Provider beta.11 dependency lock is not the new candidate's
-> adoption proof. Fresh combined, archive and installed qualification and a
-> separate release decision are required before Core beta.31 can ship.
+> Provider API 16 requires consumers to match `RAN_BOOSTER_PROVIDER_API_VERSION === 16`.
+> Fresh combined, archive, and installed qualification are required when updating
+> bundled or external provider extensions.
 
 
 RAN Booster exposes a single runtime extension seam for custom git vendors:
@@ -33,7 +32,7 @@ had a chance to run.
 ## Registration pattern
 
 A provider attaches its callback on `plugins_loaded` before Booster seals the
-registry. Provider API 14 uses one required three-argument credential-bearing
+registry. Provider API 16 uses one required three-argument credential-bearing
 factory contract:
 
 ```php
@@ -41,7 +40,7 @@ add_action(
   'ran_booster_register_providers',
   static function ( \RAN\RepositoryProvider\ProviderRegistry $registry ): void {
     if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' )
-      || 14 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+      || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
       return;
     }
 
@@ -64,7 +63,7 @@ add_action(
 ```
 
 Use `register_with_credential_store()` when the provider reads stored credentials.
-Every API-13 factory receives the two provider-bound read-only values plus the
+Every API 16 factory receives the two provider-bound read-only values plus the
 bounded `ProviderRegistrationContext`. The third parameter must be
 non-variadic, by-value and typed exactly to that class; two-argument, variadic
 or by-reference context signatures are rejected before provider construction.
@@ -81,9 +80,9 @@ and call it only when the operation actually needs the archive ceiling, not
 while its registration factory is constructing the provider aggregate.
 
 The context is not a service locator and exposes no container, logger, database,
-sidecar, credential writer or other Core implementation service. Provider API 14
+sidecar, credential writer or other Core implementation service. Provider API 16
 guarantees this context as part of credential-bearing registration; providers
-targeting API 14 must not feature-detect or fall back to the retired
+targeting API 16 must not feature-detect or fall back to the retired
 two-argument factory shape.
 
 Neither provider-bound value accepts a provider argument, selects another
@@ -94,7 +93,7 @@ Activating a credential-bearing provider therefore trusts it with credentials
 saved under its code; registration order is not publisher authentication, and
 Core cannot control the provider's private code after authorized disclosure.
 
-Provider API 14 supplies no logger, service container or generic service
+Provider API 16 supplies no logger, service container or generic service
 resolver. The additive registration context does not change that marker or turn
 registration into generic dependency injection. An unexpected caught diagnostic
 failure may be attached only to a bounded request-local
@@ -182,7 +181,7 @@ branch, credential selection, and package slug.
 a host, and must not contain user info or fragments. Providers must not place
 reusable secrets in archive URLs.
 
-Provider API 14 supplies `GitReferenceSyntax::is_valid_named_reference()` for the
+Provider API 16 supplies `GitReferenceSyntax::is_valid_named_reference()` for the
 generic bounded branch/ref syntax check and `AuthenticatedPreparedArchive` for
 the one-request archive authentication, redirect scrubbing, head verification
 and cleanup lifecycle. A vendor may impose stricter syntax or origin rules, but

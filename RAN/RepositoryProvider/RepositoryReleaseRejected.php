@@ -45,14 +45,14 @@ final class RepositoryReleaseRejected extends RuntimeException {
 			if ( ! $item instanceof ProviderFailure || ! in_array( $item->reason, ProviderFailure::RELEASE_REASONS, true ) ) {
 				throw new InvalidArgumentException( 'A release rejection can only carry release-group ProviderFailure values.' );
 			}
-			if ( isset( $seen[ $item->reason ] ) ) {
+			if ( isset( $seen[ $item->reason ] ) || self::MAX_FAILURES === count( $normalized ) ) {
 				continue;
 			}
 			$seen[ $item->reason ] = true;
 			$normalized[]          = $item;
-			if ( self::MAX_FAILURES === count( $normalized ) ) {
-				break;
-			}
+		}
+		if ( array() === $normalized ) {
+			throw new InvalidArgumentException( 'A release rejection requires at least one release failure.' );
 		}
 
 		$this->failures = $normalized;

@@ -442,6 +442,24 @@ final class ProviderFailureTest extends TestCase {
 			array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ),
 			$capped->reasons()
 		);
+
+		// Elements past MAX_FAILURES must still be validated rather than skipped on early break.
+		$sixteen = array();
+		foreach ( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ) as $reason ) {
+			$sixteen[] = new ProviderFailure( $reason );
+		}
+		foreach ( array(
+			'non-release failure after cap' => array_merge( $sixteen, array( new ProviderFailure( 'http_5xx' ) ) ),
+			'non-object after cap'          => array_merge( $sixteen, array( 'invalid' ) ),
+		) as $label => $input ) {
+			try {
+				// @phpstan-ignore argument.type (Intentionally passes an invalid trailing element past MAX_FAILURES to prove full validation.)
+				new RepositoryReleaseRejected( $input );
+				self::fail( 'Expected InvalidArgumentException for ' . $label );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_release_rejected_rejects_empty_associative_or_non_release_inputs(): void {

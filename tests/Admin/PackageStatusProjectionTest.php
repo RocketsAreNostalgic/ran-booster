@@ -1394,16 +1394,41 @@ final class PackageStatusProjectionTest extends TestCase {
 			)
 		);
 		self::assertFalse( $all_group_six['is_ready'] );
-		self::assertSame( '5 of 8 ready', $all_group_six['badge_label'] );
-		for ( $i = 0; $i < 5; ++$i ) {
+		self::assertSame( '4 of 8 ready', $all_group_six['badge_label'] );
+		for ( $i = 0; $i < 4; ++$i ) {
 			self::assertSame( 'is-ok', $all_group_six['gates'][ $i ]['state'] );
 		}
+		self::assertSame( 'zip_folder', $all_group_six['gates'][4]['key'] );
+		self::assertSame( 'is-pending', $all_group_six['gates'][4]['state'] );
+		self::assertFalse( $all_group_six['gates'][4]['passed'] );
+		self::assertSame( 'Can\'t check until the package headers are valid.', $all_group_six['gates'][4]['message'] );
 		self::assertSame( 'is-error', $all_group_six['gates'][5]['state'] );
 		self::assertSame( 'is-error', $all_group_six['gates'][6]['state'] );
 		self::assertSame( 'is-error', $all_group_six['gates'][7]['state'] );
 		self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $all_group_six['gates'][7]['message'] );
 
-		// 3. Partial Group 6 failure: Update URI + PHP fail, while Version header passes.
+		// 2b. Affirmative layout verification lets Gate 5 pass even when Group 6 headers fail.
+		$verified_layout_group_six = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'layout_verified' => true,
+				'failure_reason'  => 'package_update_uri_invalid',
+				'failure_reasons' => array( 'package_update_uri_invalid' ),
+			)
+		);
+		self::assertSame( '7 of 8 ready', $verified_layout_group_six['badge_label'] );
+		self::assertSame( 'is-ok', $verified_layout_group_six['gates'][4]['state'] );
+		self::assertTrue( $verified_layout_group_six['gates'][4]['passed'] );
+		self::assertSame( 'is-error', $verified_layout_group_six['gates'][5]['state'] );
+
+		// 3. Partial Group 6 failure: Update URI + PHP fail, while Version header passes; Gate 5 stays pending without layout proof.
 		$partial_group_six = PackageStatusProjection::release_readiness(
 			'package_page',
 			'plugin',
@@ -1421,7 +1446,8 @@ final class PackageStatusProjectionTest extends TestCase {
 				),
 			)
 		);
-		self::assertSame( '6 of 8 ready', $partial_group_six['badge_label'] );
+		self::assertSame( '5 of 8 ready', $partial_group_six['badge_label'] );
+		self::assertSame( 'is-pending', $partial_group_six['gates'][4]['state'] );
 		self::assertSame( 'is-error', $partial_group_six['gates'][5]['state'] );
 		self::assertSame( 'is-ok', $partial_group_six['gates'][6]['state'] );
 		self::assertSame( 'is-error', $partial_group_six['gates'][7]['state'] );
@@ -1440,7 +1466,8 @@ final class PackageStatusProjectionTest extends TestCase {
 			),
 			DeploymentPolicy::MANUAL
 		);
-		self::assertSame( '7 of 8 ready', $legacy['badge_label'] );
+		self::assertSame( '6 of 8 ready', $legacy['badge_label'] );
+		self::assertSame( 'is-pending', $legacy['gates'][4]['state'] );
 		self::assertSame( 'is-ok', $legacy['gates'][5]['state'] );
 		self::assertSame( 'is-error', $legacy['gates'][6]['state'] );
 		self::assertSame( 'is-ok', $legacy['gates'][7]['state'] );
@@ -1671,7 +1698,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'release_version_mismatch',
 				6,
 				'version_header',
-				'7 of 8 ready',
+				'6 of 8 ready',
 				array(
 					5 => 'is-ok',
 					6 => 'is-error',
@@ -1683,7 +1710,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_header_missing',
 				6,
 				'version_header',
-				'5 of 8 ready',
+				'4 of 8 ready',
 				array(
 					5 => 'is-pending',
 					6 => 'is-error',
@@ -1695,7 +1722,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_header_invalid',
 				6,
 				'version_header',
-				'5 of 8 ready',
+				'4 of 8 ready',
 				array(
 					5 => 'is-pending',
 					6 => 'is-error',
@@ -1707,7 +1734,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_header_ambiguous',
 				6,
 				'version_header',
-				'5 of 8 ready',
+				'4 of 8 ready',
 				array(
 					5 => 'is-pending',
 					6 => 'is-error',
@@ -1719,7 +1746,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_update_uri_missing',
 				5,
 				'update_uri_header',
-				'5 of 8 ready',
+				'4 of 8 ready',
 				array(
 					5 => 'is-error',
 					6 => 'is-pending',
@@ -1731,7 +1758,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_update_uri_invalid',
 				5,
 				'update_uri_header',
-				'7 of 8 ready',
+				'6 of 8 ready',
 				array(
 					5 => 'is-error',
 					6 => 'is-ok',
@@ -1743,7 +1770,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'release_version_invalid',
 				6,
 				'version_header',
-				'7 of 8 ready',
+				'6 of 8 ready',
 				array(
 					5 => 'is-ok',
 					6 => 'is-error',
@@ -1755,7 +1782,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				'package_compatibility_invalid',
 				7,
 				'site_compatibility',
-				'7 of 8 ready',
+				'6 of 8 ready',
 				array(
 					5 => 'is-ok',
 					6 => 'is-ok',
@@ -1807,9 +1834,12 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertFalse( $result['is_ready'], $label );
 			self::assertSame( $expected_badge, $result['badge_label'], $label );
 			self::assertSame( 'high', $result['badge_intent'], $label );
-			for ( $i = 0; $i < 5; ++$i ) {
+			for ( $i = 0; $i < 4; ++$i ) {
 				self::assertSame( 'is-ok', $result['gates'][ $i ]['state'], $label . ' prior gate ' . $i );
 			}
+			self::assertSame( 'zip_folder', $result['gates'][4]['key'], $label . ' gate 5' );
+			self::assertSame( 'is-pending', $result['gates'][4]['state'], $label . ' gate 5' );
+			self::assertFalse( $result['gates'][4]['passed'], $label . ' gate 5 passed' );
 			self::assertSame( $expected_gate, $result['gates'][ $expected_index ]['key'], $label );
 			foreach ( $group_six_states as $gate_idx => $expected_state ) {
 				self::assertSame( $expected_state, $result['gates'][ $gate_idx ]['state'], $label . ' gate ' . $gate_idx );

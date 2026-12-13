@@ -1933,6 +1933,7 @@ final class PackageStatusProjection {
 	 *   failure_detail?: string,
 	 *   checked?: ?bool,
 	 *   checked_through?: ?string,
+	 *   layout_verified?: bool,
 	 *   publication_immutable?: ?bool,
 	 *   provenance_verified?: ?bool,
 	 *   release_version?: ?string
@@ -2053,7 +2054,6 @@ final class PackageStatusProjection {
 			$eligibility_code,
 			$repository_blocker,
 			$failure_code,
-			$failure_reason,
 			$failure_reasons,
 			$failure_detail,
 			$check_code,
@@ -2072,6 +2072,8 @@ final class PackageStatusProjection {
 		$through_index      = null !== $checked_through ? array_search( $checked_through, $order, true ) : false;
 		$remote_blocker     = null;
 		$group_six_keys     = array( 'update_uri_header', 'version_header', 'site_compatibility' );
+		$group_six_failed   = isset( $failures['update_uri_header'] ) || isset( $failures['version_header'] ) || isset( $failures['site_compatibility'] );
+		$layout_verified    = true === ( $context['layout_verified'] ?? false );
 		$gates              = array();
 		$passed_count       = 0;
 		$has_error          = false;
@@ -2145,6 +2147,14 @@ final class PackageStatusProjection {
 					'is-pending',
 					false,
 					__( 'Checked when the latest release ZIP is inspected.', 'ran-booster' )
+				);
+			} elseif ( 'zip_folder' === $key && $group_six_failed && ! $layout_verified ) {
+				$row = self::release_readiness_row(
+					$key,
+					$definition['label'],
+					'is-pending',
+					false,
+					__( 'Can\'t check until the package headers are valid.', 'ran-booster' )
 				);
 			} elseif ( $header_unreadable && in_array( $key, array( 'update_uri_header', 'site_compatibility' ), true ) ) {
 				$row = self::release_readiness_row(
@@ -2400,7 +2410,6 @@ final class PackageStatusProjection {
 		string $eligibility_code,
 		string $repository_blocker,
 		string $failure_code,
-		string $failure_reason,
 		array $failure_reasons,
 		string $failure_detail,
 		string $check_code,
@@ -2429,11 +2438,8 @@ final class PackageStatusProjection {
 		$header_unreadable         = false;
 		$update_uri_missing        = false;
 		$all_reasons               = $failure_reasons;
-		if ( '' !== $failure_reason && ! in_array( $failure_reason, $all_reasons, true ) ) {
-			$all_reasons[] = $failure_reason;
-		}
-		$has_any_reason = static fn ( array $needles ): bool => array() !== array_intersect( $all_reasons, $needles );
-		$first_reason   = static function ( array $needles ) use ( $all_reasons ): ?string {
+		$has_any_reason            = static fn ( array $needles ): bool => array() !== array_intersect( $all_reasons, $needles );
+		$first_reason              = static function ( array $needles ) use ( $all_reasons ): ?string {
 			foreach ( $all_reasons as $candidate ) {
 				if ( in_array( $candidate, $needles, true ) ) {
 					return $candidate;

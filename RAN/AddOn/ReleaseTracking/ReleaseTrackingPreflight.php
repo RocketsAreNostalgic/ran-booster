@@ -64,11 +64,8 @@ final readonly class ReleaseTrackingPreflight {
 			if ( ! is_string( $candidate_reason ) || ! in_array( $candidate_reason, $allowed_reasons, true ) ) {
 				throw new InvalidArgumentException( 'Release tracking preflight is invalid.' );
 			}
-			if ( ! in_array( $candidate_reason, $normalized_reasons, true ) ) {
+			if ( ! in_array( $candidate_reason, $normalized_reasons, true ) && count( $normalized_reasons ) < self::MAX_REJECTION_REASONS ) {
 				$normalized_reasons[] = $candidate_reason;
-				if ( self::MAX_REJECTION_REASONS === count( $normalized_reasons ) ) {
-					break;
-				}
 			}
 		}
 		$this->rejection_reasons = $normalized_reasons;
@@ -192,6 +189,32 @@ final readonly class ReleaseTrackingPreflight {
 	 */
 	public static function detail( string $value ): string {
 		return 1 === preg_match( '/\A[A-Za-z0-9 ._~:,\/-]{1,120}\z/D', $value ) ? $value : '';
+	}
+
+	/**
+	 * Filter, deduplicate, and bound closed rejection reason codes while preserving order.
+	 *
+	 * @param array<array-key, mixed> $reasons
+	 * @param list<string>|null       $allowed Optional narrower allowlist (defaults to self::reason_codes()).
+	 * @return list<string>
+	 */
+	public static function filter_rejection_reasons( array $reasons, string $primary = '', ?array $allowed = null ): array {
+		$allowed_reasons = $allowed ?? self::reason_codes();
+		$normalized      = array();
+		$seen            = array();
+		$candidates      = '' !== $primary ? array( $primary, ...$reasons ) : $reasons;
+		foreach ( $candidates as $candidate ) {
+			if ( ! is_string( $candidate ) || '' === $candidate || isset( $seen[ $candidate ] ) || ! in_array( $candidate, $allowed_reasons, true ) ) {
+				continue;
+			}
+			$seen[ $candidate ] = true;
+			$normalized[]       = $candidate;
+			if ( self::MAX_REJECTION_REASONS === count( $normalized ) ) {
+				break;
+			}
+		}
+
+		return $normalized;
 	}
 
 	/** @return list<string> */

@@ -200,7 +200,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 						delete_site_transient( 'ran_booster_anonymous_cooldown_gh' );
 					} else {
 						$assert( ! isset( $data['rate_limit'], $data['rate_limited_provider'], $data['lookup_hint'] ) && false === get_site_transient( 'ran_booster_anonymous_cooldown_gh' ), 'A service failure inherited a rate-limit hint or cooldown.' );
-						$assert( array( 'provider_failure' => 'http_5xx' ) === $data, 'A service failure lost its closed failure reason.' );
+						$assert( array( 'provider_failure' => 'transport_other' ) === $data, 'A service failure lost its closed failure reason.' );
 					}
 					continue;
 				}

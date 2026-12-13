@@ -615,14 +615,19 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
 						return null;
 					}
-					$allowed = array();
-					foreach ( $rejection->reasons() as $candidate_reason ) {
-						if ( ( in_array( $candidate_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true )
-								|| in_array( $candidate_reason, array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true ) )
-							&& in_array( $candidate_reason, ReleaseTrackingPreflight::reason_codes(), true ) ) {
-							$allowed[] = $candidate_reason;
-						}
-					}
+					$allowed = ReleaseTrackingPreflight::filter_rejection_reasons(
+						$rejection->reasons(),
+						allowed: array_values(
+							array_intersect(
+								array(
+									...NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS,
+									'archive_php_requirement_incompatible',
+									'archive_wordpress_requirement_incompatible',
+								),
+								ReleaseTrackingPreflight::reason_codes()
+							)
+						)
+					);
 
 					return array() !== $allowed
 						? new ReleaseTrackingPreflight(
@@ -2957,8 +2962,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					$channel
 				);
 			} catch ( RepositoryReleaseRejected $failure ) {
-				$primary = $failure->primary_reason();
-				if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
+				$primary       = $failure->primary_reason();
+				$is_terminal   = in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true );
+				$terminal_code = 'no_releases' === $primary ? 'no_releases' : 'invalid_release';
+				$collected     = ReleaseTrackingPreflight::filter_rejection_reasons(
+					$failure->reasons(),
+					$is_terminal ? $terminal_code : ''
+				);
+
+				if ( $is_terminal ) {
 					$is_no_releases = 'no_releases' === $primary;
 
 					return self::inspected_candidate_result(
@@ -2967,28 +2979,20 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 								? ReleaseTrackingPreflight::RELEASE_UNAVAILABLE
 								: ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS,
 							$package_root,
-							reason_code: $is_no_releases ? 'no_releases' : 'invalid_release'
+							reason_code: $terminal_code,
+							rejection_reasons: $collected
 						),
 						$candidate_tag,
 						$candidate_version,
-						$is_no_releases ? 'no_releases' : 'invalid_release'
+						$terminal_code,
+						$collected
 					);
 				}
 
 				// Look past the newest release once, then stop. The newest release is the one named,
 				// even when the older one failed differently: it is the release the maintainer last published.
 				if ( null === $newest ) {
-					$newest          = $candidate;
-					$allowed_reasons = ReleaseTrackingPreflight::reason_codes();
-					$collected       = array();
-					foreach ( $failure->reasons() as $candidate_reason ) {
-						if ( in_array( $candidate_reason, $allowed_reasons, true ) && ! in_array( $candidate_reason, $collected, true ) ) {
-							$collected[] = $candidate_reason;
-							if ( ReleaseTrackingPreflight::MAX_REJECTION_REASONS === count( $collected ) ) {
-								break;
-							}
-						}
-					}
+					$newest      = $candidate;
 					$raw_reasons = $collected;
 					$raw_reason  = $collected[0] ?? $primary;
 					$detail      = $collected[0] ?? null;

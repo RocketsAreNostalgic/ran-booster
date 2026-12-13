@@ -98,7 +98,7 @@ final class ReleaseManagementControls {
 	/**
 	 * @param (callable(): bool)|null $updates_forced_off
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
-	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null))|null $last_check The stored release check reader.
 	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_return
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available

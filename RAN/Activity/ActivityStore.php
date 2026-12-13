@@ -1,4 +1,9 @@
 <?php
+/**
+ * Durable activity journal storage and closed-fact validation for Booster operations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\Activity;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
@@ -263,6 +269,28 @@ final class ActivityStore {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Read validated closed release rejection reason codes from a stored rejected `release.check` row.
+	 *
+	 * @param array<string, mixed> $record
+	 * @return list<string>
+	 */
+	public static function release_rejections( array $record ): array {
+		if ( 'rejected' !== ( $record['status'] ?? null )
+			|| 'release.check' !== ( $record['purpose'] ?? null )
+			|| ! in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true ) ) {
+			return array();
+		}
+		$facts = is_string( $record['facts'] ?? null ) && strlen( $record['facts'] ) <= 4096
+			? json_decode( $record['facts'], true )
+			: null;
+		if ( ! is_array( $facts ) || ! is_string( $facts['rejections'] ?? null ) ) {
+			return array();
+		}
+
+		return self::parse_release_rejections( $facts['rejections'] ) ?? array();
 	}
 
 	/** @return array{valid:bool,maximum_rows:int,maximum_days:int,source:'configured'|'default'} */
@@ -1655,6 +1683,7 @@ final class ActivityStore {
 				'addon_slug' => is_string( $value ) && self::valid_addon_slug( $value ),
 				'reason' => is_string( $value ) && in_array( $value, self::ADDON_REPORT_REASONS, true ),
 				'error_code' => is_int( $value ) && $value >= 0 && $value <= 999999,
+				'rejections' => is_string( $value ) && null !== self::parse_release_rejections( $value ),
 				default => null,
 			};
 			if ( null !== $valid ) {
@@ -1679,6 +1708,33 @@ final class ActivityStore {
 			throw new InvalidArgumentException( 'Invalid activity facts.' );
 		}
 		return $encoded;
+	}
+
+	/**
+	 * Validate a comma-separated list of unique closed release rejection reason codes.
+	 *
+	 * @return list<string>|null
+	 */
+	private static function parse_release_rejections( string $encoded ): ?array {
+		if ( '' === $encoded || strlen( $encoded ) > 1024 ) {
+			return null;
+		}
+		$parts = explode( ',', $encoded );
+		if ( count( $parts ) > ReleaseTrackingPreflight::MAX_REJECTION_REASONS ) {
+			return null;
+		}
+		$allowed = ReleaseTrackingPreflight::reason_codes();
+		$seen    = array();
+		$reasons = array();
+		foreach ( $parts as $part ) {
+			if ( '' === $part || isset( $seen[ $part ] ) || ! in_array( $part, $allowed, true ) ) {
+				return null;
+			}
+			$seen[ $part ] = true;
+			$reasons[]     = $part;
+		}
+
+		return $reasons;
 	}
 
 	/** @param Capture $capture */

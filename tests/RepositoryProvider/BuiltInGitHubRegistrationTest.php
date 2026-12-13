@@ -758,38 +758,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_multi_rejection_flows_end_to_end_through_switch_check_and_display(): void {
-		define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
-		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
-		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-		require __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation requires WordPress globals.
-		$GLOBALS['wp_version'] = '6.8.0';
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated source guard requires the WordPress table prefix.
-		$GLOBALS['wpdb']                                 = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
-		$GLOBALS['ran_booster_test_temp_files']          = array();
-		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
-		$GLOBALS['ran_booster_test_safe_http_responses'] = array();
-		$GLOBALS['ran_booster_prospective_options']      = array();
-		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
-		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-
-		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
-		self::assertIsObject( $updater );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
-		do_action( 'after_setup_theme' );
-
-		$provider = GitHubProvider::create(
-			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$updater,
-			static fn (): int => 52_428_800
-		);
-		self::assertInstanceOf( GitHubProvider::class, $provider );
+		[ $provider, $facade ] = $this->real_github_switch_world();
 
 		$bad_zip = $this->zip_bytes(
 			'example/example.php',
@@ -844,6 +813,313 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		}
 
 		// 2. Real GitHubProvider -> NativeReleaseTrackingFacade -> SwitchToReleasesCheckStore -> ReleaseManagementDisplay.
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '[' . $release_json . ']',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $repo_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $release_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => str_repeat( 'b', 40 ),
+			),
+			array(
+				'response'     => array( 'code' => 200 ),
+				'headers'      => array(),
+				'body'         => '',
+				'stream_bytes' => $bad_zip,
+			),
+		);
+
+		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		self::assertTrue( $result['successful'] );
+		self::assertSame( 'checked', $result['code'] );
+		self::assertSame( 'package_update_uri_invalid', $result['failure_reason'] );
+		self::assertSame( $expected, $result['failure_reasons'] );
+
+		$status    = $facade->status( 'plugin', 'example/example.php' );
+		$readiness = PackageStatusProjection::release_readiness(
+			'switch_panel',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => $result['failure_reason'],
+				'failure_reasons' => $result['failure_reasons'],
+			)
+		);
+		$record    = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at'      => 1796212800,
+				'channel'         => 'stable',
+				'release_tag'     => $result['release_tag'],
+				'release_version' => $result['release_version'],
+				'passed_count'    => $readiness['passed_count'],
+				'total_count'     => $readiness['total_count'],
+				'is_ready'        => $readiness['is_ready'],
+				'gates'           => $readiness['gates'],
+				'rejections'      => $result['failure_reasons'],
+			)
+		);
+		self::assertNotNull( $record );
+		$facade->save_switch_readiness_check( 'plugin', 'example/example.php', $record, 3, $result['check_context'] ?? null );
+
+		$stored = $facade->read_switch_readiness_check( 'plugin', 'example/example.php' );
+		self::assertNotNull( $stored );
+		self::assertSame( $expected, $stored['rejections'] ?? null );
+		self::assertFalse( $stored['is_ready'] );
+		self::assertSame( 4, $stored['passed_count'] );
+		self::assertSame( 'zip_folder', $readiness['gates'][4]['key'] );
+		self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+		self::assertFalse( $readiness['gates'][4]['passed'] );
+
+		$projection = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+		$display    = new ReleaseManagementDisplay();
+		ob_start();
+		$display->render_settings(
+			$projection,
+			$status,
+			$projection->settings_url(),
+			'stable',
+			kept_switch_check: $stored,
+			switch_releases_open: true
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '4 of 8 ready', $html );
+		self::assertStringContainsString( 'class="ran-booster-readiness-item is-pending" data-ran-booster-readiness-gate="zip_folder"', $html );
+		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="update_uri_header"', $html );
+		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="version_header"', $html );
+		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="site_compatibility"', $html );
+		self::assertStringContainsString( 'Fix the 3 failed items, then Recheck.', $html );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bundled_git_hub_wrong_folder_with_header_failures_does_not_mark_zip_folder_passed(): void {
+		[ , $facade ] = $this->real_github_switch_world();
+
+		$wrong_zip = $this->zip_bytes(
+			'wrong/wrong.php',
+			"<?php\n/*\n * Plugin Name: Wrong Folder Plugin\n * Version: 9.9.9\n * Update URI: https://github.com/other/example\n * Requires at least: 99.0\n * Requires PHP: 99.0\n */\n"
+		);
+		$wrong_sha = hash( 'sha256', $wrong_zip );
+
+		$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
+		$release_json = sprintf(
+			'{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"wrong.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/wrong.zip"}]}',
+			strlen( $wrong_zip ),
+			$wrong_sha
+		);
+
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '[' . $release_json . ']',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $repo_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $release_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => str_repeat( 'b', 40 ),
+			),
+			array(
+				'response'     => array( 'code' => 200 ),
+				'headers'      => array(),
+				'body'         => '',
+				'stream_bytes' => $wrong_zip,
+			),
+		);
+
+		$expected = array(
+			'package_update_uri_invalid',
+			'release_version_mismatch',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
+		);
+
+		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		self::assertTrue( $result['successful'] );
+		self::assertSame( 'checked', $result['code'] );
+		self::assertSame( $expected, $result['failure_reasons'] );
+
+		$status    = $facade->status( 'plugin', 'example/example.php' );
+		$readiness = PackageStatusProjection::release_readiness(
+			'switch_panel',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => $result['failure_reason'],
+				'failure_reasons' => $result['failure_reasons'],
+			)
+		);
+
+		self::assertFalse( $readiness['is_ready'] );
+		self::assertSame( '4 of 8 ready', $readiness['badge_label'] );
+		self::assertSame( 'zip_folder', $readiness['gates'][4]['key'] );
+		self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+		self::assertFalse( $readiness['gates'][4]['passed'] );
+		self::assertSame( 'is-error', $readiness['gates'][5]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][6]['state'] );
+		self::assertSame( 'is-error', $readiness['gates'][7]['state'] );
+		self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $readiness['gates'][7]['message'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bundled_git_hub_terminal_invalid_asset_size_preserves_sibling_digest_missing_end_to_end(): void {
+		[ , $facade ] = $this->real_github_switch_world();
+
+		$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
+		$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":0,"digest":null,"url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
+
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '[' . $release_json . ']',
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $repo_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $release_json,
+			),
+		);
+
+		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		self::assertTrue( $result['successful'] );
+		self::assertSame( 'checked', $result['code'] );
+		self::assertSame( 'invalid_release', $result['failure_reason'] );
+		self::assertSame( array( 'invalid_release', 'digest_missing' ), $result['failure_reasons'] );
+
+		$status    = $facade->status( 'plugin', 'example/example.php' );
+		$readiness = PackageStatusProjection::release_readiness(
+			'switch_panel',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'         => true,
+				'failure_reason'  => $result['failure_reason'],
+				'failure_reasons' => $result['failure_reasons'],
+			)
+		);
+		self::assertSame( 'single_zip', $readiness['gates'][3]['key'] );
+		self::assertSame( 'is-error', $readiness['gates'][3]['state'] );
+		self::assertSame( 'The release ZIP has no published digest.', $readiness['gates'][3]['message'] );
+
+		$record = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at'      => 1796212800,
+				'channel'         => 'stable',
+				'release_tag'     => $result['release_tag'],
+				'release_version' => $result['release_version'],
+				'passed_count'    => $readiness['passed_count'],
+				'total_count'     => $readiness['total_count'],
+				'is_ready'        => $readiness['is_ready'],
+				'gates'           => $readiness['gates'],
+				'rejections'      => $result['failure_reasons'],
+			)
+		);
+		self::assertNotNull( $record );
+		$facade->save_switch_readiness_check( 'plugin', 'example/example.php', $record, 3, $result['check_context'] ?? null );
+		$stored = $facade->read_switch_readiness_check( 'plugin', 'example/example.php' );
+		self::assertNotNull( $stored );
+		self::assertSame( array( 'invalid_release', 'digest_missing' ), $stored['rejections'] ?? null );
+
+		$projection = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+		$display    = new ReleaseManagementDisplay();
+		ob_start();
+		$display->render_settings(
+			$projection,
+			$status,
+			$projection->settings_url(),
+			'stable',
+			kept_switch_check: $stored,
+			switch_releases_open: true
+		);
+		$html = (string) ob_get_clean();
+		self::assertStringContainsString( 'The release ZIP has no published digest.', $html );
+	}
+
+	/** @return array{0: GitHubProvider, 1: NativeReleaseTrackingFacade} */
+	private function real_github_switch_world(): array {
+		if ( ! defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) ) {
+			define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
+		}
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+		require __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation requires WordPress globals.
+		$GLOBALS['wp_version'] = '6.8.0';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated source guard requires the WordPress table prefix.
+		$GLOBALS['wpdb']                                 = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		$GLOBALS['ran_booster_test_temp_files']          = array();
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array();
+		$GLOBALS['ran_booster_prospective_options']      = array();
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		self::assertIsObject( $updater );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
+		do_action( 'after_setup_theme' );
+
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			$updater,
+			static fn (): int => 52_428_800
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+
 		$package = new class() extends AbstractPackage {
 			public function __construct() {
 				$this->repository = new ManagedRepository( 'gh', 'owner/example', '123456', 'main' );
@@ -937,97 +1213,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			switch_check_store: $check_store
 		);
 
-		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
-			array(
-				'response' => array( 'code' => 200 ),
-				'headers'  => array(),
-				'body'     => '[' . $release_json . ']',
-			),
-			array(
-				'response' => array( 'code' => 200 ),
-				'headers'  => array(),
-				'body'     => $repo_json,
-			),
-			array(
-				'response' => array( 'code' => 200 ),
-				'headers'  => array(),
-				'body'     => $release_json,
-			),
-			array(
-				'response' => array( 'code' => 200 ),
-				'headers'  => array(),
-				'body'     => str_repeat( 'b', 40 ),
-			),
-			array(
-				'response'     => array( 'code' => 200 ),
-				'headers'      => array(),
-				'body'         => '',
-				'stream_bytes' => $bad_zip,
-			),
-		);
-
-		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
-		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
-		self::assertTrue( $result['successful'] );
-		self::assertSame( 'checked', $result['code'] );
-		self::assertSame( 'package_update_uri_invalid', $result['failure_reason'] );
-		self::assertSame( $expected, $result['failure_reasons'] );
-
-		$status    = $facade->status( 'plugin', 'example/example.php' );
-		$readiness = PackageStatusProjection::release_readiness(
-			'switch_panel',
-			'plugin',
-			$status->eligibility(),
-			$status,
-			null,
-			DeploymentPolicy::MANUAL,
-			null,
-			array(
-				'checked'         => true,
-				'failure_reason'  => $result['failure_reason'],
-				'failure_reasons' => $result['failure_reasons'],
-			)
-		);
-		$record    = SwitchToReleasesCheckStore::normalize_record(
-			array(
-				'checked_at'      => 1796212800,
-				'channel'         => 'stable',
-				'release_tag'     => $result['release_tag'],
-				'release_version' => $result['release_version'],
-				'passed_count'    => $readiness['passed_count'],
-				'total_count'     => $readiness['total_count'],
-				'is_ready'        => $readiness['is_ready'],
-				'gates'           => $readiness['gates'],
-				'rejections'      => $result['failure_reasons'],
-			)
-		);
-		self::assertNotNull( $record );
-		$facade->save_switch_readiness_check( 'plugin', 'example/example.php', $record, 3, $result['check_context'] ?? null );
-
-		$stored = $facade->read_switch_readiness_check( 'plugin', 'example/example.php' );
-		self::assertNotNull( $stored );
-		self::assertSame( $expected, $stored['rejections'] ?? null );
-		self::assertFalse( $stored['is_ready'] );
-		self::assertSame( 5, $stored['passed_count'] );
-
-		$projection = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
-		$display    = new ReleaseManagementDisplay();
-		ob_start();
-		$display->render_settings(
-			$projection,
-			$status,
-			$projection->settings_url(),
-			'stable',
-			kept_switch_check: $stored,
-			switch_releases_open: true
-		);
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( '5 of 8 ready', $html );
-		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="update_uri_header"', $html );
-		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="version_header"', $html );
-		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="site_compatibility"', $html );
-		self::assertStringContainsString( 'Fix the 3 failed items, then Recheck.', $html );
+		return array( $provider, $facade );
 	}
 
 	private function zip_bytes( string $entry_path, string $contents ): string {

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\WordPress;
 
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageInstalledAction;
@@ -37,6 +38,41 @@ use Throwable;
  * One malformed target is isolated from every other target.
  */
 final class ManagedReleaseTargetRegistrar {
+
+	/** Closed mapping from `ran/wp-release-updater` check rejection codes to Core preflight reason codes. */
+	private const array UPDATER_REJECTION_MAP = array(
+		'release_draft'              => 'invalid_release',
+		'asset_metadata_invalid'     => 'invalid_release',
+		'tag_not_version'            => 'release_version_invalid',
+		'tag_mismatch'               => 'invalid_release',
+		'prerelease_not_allowed'     => 'release_incompatible',
+		'no_package_zip'             => 'package_asset_missing',
+		'asset_not_uploaded'         => 'package_asset_missing',
+		'multiple_package_zips'      => 'package_asset_ambiguous',
+		'digest_missing'             => 'digest_missing',
+		'download_digest_mismatch'   => 'download_digest_mismatch',
+		'asset_too_large'            => 'package_archive_too_large',
+		'archive_size_limit'         => 'package_archive_too_large',
+		'download_size_mismatch'     => 'package_archive_size_invalid',
+		'archive_unreadable'         => 'package_archive_unreadable',
+		'archive_encrypted'          => 'package_archive_unreadable',
+		'archive_entry_limit'        => 'package_archive_entry_limit',
+		'archive_path_unsafe'        => 'package_archive_path_unsafe',
+		'archive_path_duplicate'     => 'package_archive_path_duplicate',
+		'archive_root_not_single'    => 'package_archive_root_invalid',
+		'no_package_header'          => 'package_header_missing',
+		'header_name_missing'        => 'package_header_missing',
+		'header_version_missing'     => 'package_header_missing',
+		'package_type_mismatch'      => 'package_type_mismatch',
+		'header_plugin_ambiguous'    => 'package_header_ambiguous',
+		'header_duplicate'           => 'package_header_ambiguous',
+		'header_invalid'             => 'package_header_invalid',
+		'header_update_uri_missing'  => 'package_update_uri_missing',
+		'header_update_uri_mismatch' => 'package_update_uri_invalid',
+		'header_version_mismatch'    => 'release_version_mismatch',
+		'header_requires_php_unmet'  => 'archive_php_requirement_incompatible',
+		'header_requires_wp_unmet'   => 'archive_wordpress_requirement_incompatible',
+	);
 
 	/** @var array<string, RepositoryReleaseNativeTarget> */
 	private array $targets = array();
@@ -183,7 +219,7 @@ final class ManagedReleaseTargetRegistrar {
 		$this->targets_registered = true;
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
-			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
+			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 3 );
 			// WordPress's own check announces its outcomes once its final save is written; every save it starts is
 			// seen first, written or not. WordPress fires nothing after it decides an unchanged value needs no write, so
 			// those wait for the next announcement or the request's end, after Booster's own shutdown work at
@@ -1095,7 +1131,7 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	/** @param array<string, mixed> $event Completion uses only its captured begin identity. */
-	public function activity_check_completed( array $event, mixed $rate_limited = false ): void {
+	public function activity_check_completed( array $event, mixed $rate_limited = false, mixed $rejections = array() ): void {
 		if ( $this->self_update_executed ) {
 			return;
 		}
@@ -1142,8 +1178,34 @@ final class ManagedReleaseTargetRegistrar {
 		if ( in_array( $event['reason'], array( 'policy_disabled', 'policy_forced_off' ), true ) && ! isset( $this->manual_checks[ $key ] ) && $this->activity->discard_repeated_skip( $id, $event['reason'] ) ) {
 			return;
 		}
+		if ( 'rejected' === $event['status'] ) {
+			$mapped_rejections = self::map_check_rejections( $rejections );
+			if ( array() !== $mapped_rejections ) {
+				$facts['rejections'] = implode( ',', $mapped_rejections );
+			}
+		}
 		\RAN\Activity\ActivityStore::defer_update_checks();
 		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
+	}
+
+	/**
+	 * Map closed updater check rejection codes (or already-mapped Core preflight codes) into a bounded unique list.
+	 *
+	 * @return list<string>
+	 */
+	private static function map_check_rejections( mixed $rejections ): array {
+		if ( ! is_array( $rejections ) || array() === $rejections ) {
+			return array();
+		}
+		$translated = array();
+		foreach ( $rejections as $entry ) {
+			if ( ! is_string( $entry ) || '' === $entry ) {
+				continue;
+			}
+			$translated[] = self::UPDATER_REJECTION_MAP[ $entry ] ?? $entry;
+		}
+
+		return ReleaseTrackingPreflight::filter_rejection_reasons( $translated );
 	}
 
 	public static function announce_update_checks( string $transient ): void {
@@ -1154,7 +1216,7 @@ final class ManagedReleaseTargetRegistrar {
 	 * The newest stored release check for the package's current target, from its Activity row.
 	 * A track or settings change starts a new context, so an earlier target's check is never returned.
 	 *
-	 * @return array{id:int,status:string,reason:string,checked_at:int}|false|null False when Activity cannot answer; null when no check is stored.
+	 * @return array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null False when Activity cannot answer; null when no check is stored.
 	 */
 	public function last_check( string $type, string $identifier ): array|false|null {
 		if ( null === $this->activity || ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -1185,12 +1247,18 @@ final class ManagedReleaseTargetRegistrar {
 			return false;
 		}
 
-		return array(
+		$result     = array(
 			'id'         => (int) $row['id'],
 			'status'     => $row['status'],
 			'reason'     => $row['reason'],
 			'checked_at' => $at,
 		);
+		$rejections = \RAN\Activity\ActivityStore::release_rejections( $row );
+		if ( array() !== $rejections ) {
+			$result['rejections'] = $rejections;
+		}
+
+		return $result;
 	}
 
 	/** A user-started check always records its row; only background skips are thinned. The mark lasts the request on purpose: one manual refresh can emit more than one check. */

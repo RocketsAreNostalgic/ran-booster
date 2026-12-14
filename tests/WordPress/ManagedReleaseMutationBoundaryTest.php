@@ -163,12 +163,11 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			$lock_disabled,
 			$v2_registry,
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
-		$preview_dis   = $facade_dis->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' );
+		$preview_dis   = $facade_dis->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main' );
 		self::assertFalse( $preview_dis['successful'] );
 		self::assertSame( 'policy_disabled', $preview_dis['code'] );
-		$return_dis = $facade_dis->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$return_dis = $facade_dis->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1 );
 		self::assertFalse( $return_dis->successful() );
 		self::assertSame( 'policy_disabled', $return_dis->code() );
 		self::assertSame( 0, $lock_disabled->acquires );
@@ -186,11 +185,10 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			$lock_v1,
 			$v1_registry,
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
 		self::assertFalse( $facade_v1->return_provider_available( 'plugin', self::NATIVE_PLUGIN ) );
-		self::assertSame( 'provider_unavailable', $facade_v1->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' )['code'] );
-		self::assertSame( 'provider_unavailable', $facade_v1->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+		self::assertSame( 'provider_unavailable', $facade_v1->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main' )['code'] );
+		self::assertSame( 'provider_unavailable', $facade_v1->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 
 		// 3. Unresolved deployment attempt is refused.
 		$request_json   = ( new DeploymentRequest(
@@ -277,10 +275,9 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			new RuntimeUpdaterLock(),
 			$v2_registry,
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
-		self::assertSame( 'operation_in_progress', $facade_busy->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' )['code'] );
-		self::assertSame( 'operation_in_progress', $facade_busy->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+		self::assertSame( 'operation_in_progress', $facade_busy->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main' )['code'] );
+		self::assertSame( 'operation_in_progress', $facade_busy->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 
 		// 4. Busy updater lock fails closed on both preview and execution without reclaiming (R1).
 		$busy_lock                   = new RuntimeUpdaterLock();
@@ -293,12 +290,11 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			$busy_lock,
 			$v2_registry,
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
-		$lock_preview                = $facade_lock->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' );
+		$lock_preview                = $facade_lock->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main' );
 		self::assertFalse( $lock_preview['successful'] );
 		self::assertSame( 'lock_unavailable', $lock_preview['code'] );
-		$lock_res = $facade_lock->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$lock_res = $facade_lock->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1 );
 		self::assertFalse( $lock_res->successful() );
 		self::assertSame( 'lock_unavailable', $lock_res->code() );
 		self::assertSame( array(), $store->transitions );
@@ -432,7 +428,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
 				$invalidated[] = array( $type, $identifier );
@@ -444,7 +439,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 		);
 
 		// 1. Known unresolved Branch attempt blocks preflight before any release listing or ZIP inspection.
-		$blocked = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', 'nonce' );
+		$blocked = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
 		self::assertNotNull( $blocked );
 		self::assertFalse( $blocked->ready() );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $blocked->code() );
@@ -454,7 +449,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 
 		// 2. When no attempt exists at preflight, inspection succeeds; an attempt admitted afterwards is still refused at the mutation boundary.
 		$has_attempt = false;
-		$ready       = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', 'nonce' );
+		$ready       = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
 		self::assertNotNull( $ready );
 		self::assertTrue( $ready->ready() );
 		self::assertSame( 1, $listings );
@@ -466,7 +461,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			self::NATIVE_PLUGIN,
 			1,
 			'stable',
-			'nonce',
 			confirmed_release: array(
 				'identity' => '101',
 				'tag'      => 'v2.0.0',
@@ -690,7 +684,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type, string $identifier ) use ( &$invalidated ): void {
 				$invalidated[] = array( $type, $identifier );
@@ -755,7 +748,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$failing_providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true
 		);
 		self::assertSame( 'registration_failed', $failing_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
@@ -804,7 +796,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				$uncertain_lock,
 				$uncertain_providers,
 				static fn (): bool => true,
-				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 				metadata_eligible: static fn (): bool => true
 			);
 			self::assertSame( 'management_state_uncertain', $uncertain_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ), $release_mode );
@@ -839,7 +830,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true,
 				switch_install: static function () use ( $secret ): string {
 					throw new \RuntimeException( 'switch install threw ' . $secret );
@@ -850,7 +840,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				'example/example.php',
 				1,
 				'stable',
-				'valid',
 				confirmed_release: array(
 					'identity'          => '42',
 					'tag'               => 'v2.0.0',
@@ -882,10 +871,9 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true
 			);
-			$enable_outer_result = $facade_2->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			$enable_outer_result = $facade_2->enable( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertFalse( $enable_outer_result->successful() );
 			self::assertSame( 'release_unavailable', $enable_outer_result->code() );
 
@@ -909,10 +897,9 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true
 			);
-			self::assertSame( 'release_unavailable', $facade_3->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->code() );
+			self::assertSame( 'release_unavailable', $facade_3->change_channel( 'plugin', 'example/example.php', 1, 'stable' )->code() );
 
 			$store_4 = new RuntimeReleaseStore();
 			$store_4->replace_configuration( 'plugin', 'example/example.php', new ManagedReleaseConfiguration( 'example', 'example.php', 'prerelease' ) );
@@ -925,10 +912,9 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true
 			);
-			self::assertSame( 'release_unavailable', $facade_4->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->code() );
+			self::assertSame( 'release_unavailable', $facade_4->change_channel( 'plugin', 'example/example.php', 1, 'stable' )->code() );
 
 			// 4. refresh() outer catch logs step=release_refresh.
 			$plugins_5 = $this->createStub( PluginRepository::class );
@@ -944,13 +930,12 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true,
 				refresh_target: static function () use ( $secret ): ?array {
 					throw new \RuntimeException( 'refresh threw ' . $secret );
 				}
 			);
-			self::assertSame( 'refresh_failed', $facade_5->refresh( 'plugin', 'example/example.php', 1, 'valid' )->code() );
+			self::assertSame( 'refresh_failed', $facade_5->refresh( 'plugin', 'example/example.php', 1 )->code() );
 
 			// 5. check_switch_readiness() outer catch logs step=release_switch_check.
 			$facade_6  = $this->facade(
@@ -961,12 +946,11 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static function () use ( $secret ): bool {
 					throw new \RuntimeException( 'readiness check threw ' . $secret );
 				}
 			);
-			$readiness = $facade_6->check_switch_readiness( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			$readiness = $facade_6->check_switch_readiness( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertSame( 'unable_to_check', $readiness['failure_reason'] );
 
 			$logged = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
@@ -1005,7 +989,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			switch_install: static function () use ( &$switch_calls ): string {
 				++$switch_calls;
@@ -1013,7 +996,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			}
 		);
 		$booster_nonce     = $booster_facade->nonce_action( 'enable', 'plugin', $booster_id, 1 );
-		$booster_result    = $booster_facade->enable( 'plugin', $booster_id, 1, 'stable', $booster_nonce );
+		$booster_result    = $booster_facade->enable( 'plugin', $booster_id, 1, 'stable' );
 		self::assertFalse( $booster_result->successful() );
 		self::assertSame( 'forbidden', $booster_result->code() );
 		self::assertSame( 0, $switch_calls );
@@ -1035,7 +1018,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				new RuntimeUpdaterLock(),
 				$providers,
 				static fn (): bool => true,
-				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 				metadata_eligible: static fn (): bool => true,
 				switch_install: static function () use ( &$switch_calls ): string {
 					++$switch_calls;
@@ -1044,7 +1026,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				maintenance_path: $maintenance
 			);
 			$nonce     = $facade->nonce_action( 'enable', 'plugin', 'example/example.php', 1 );
-			$result    = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+			$result    = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 			self::assertFalse( $result->successful() );
 			self::assertSame( 'operation_in_progress', $result->code() );
@@ -1088,7 +1070,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				$lock,
 				$providers,
 				static fn (): bool => true,
-				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 				metadata_eligible: static fn (): bool => true,
 				switch_install: static function () use ( &$switch_calls ): string {
 					++$switch_calls;
@@ -1097,7 +1078,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 				maintenance_path: $maintenance
 			);
 			$nonce     = $facade->nonce_action( 'enable', 'plugin', self::NATIVE_PLUGIN, 1 );
-			$result    = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', $nonce );
+			$result    = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
 
 			self::assertFalse( $result->successful() );
 			self::assertSame( 'operation_in_progress', $result->code() );
@@ -1150,7 +1131,6 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 					$active_lock,
 					$active_providers,
 					static fn (): bool => true,
-					static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 					metadata_eligible: static fn (): bool => true,
 					switch_install: static function () use ( $active_registrar, $type, $identifier, $extra, $maintenance ): string {
 						self::assertFalse( $active_registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra ) );
@@ -1174,7 +1154,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 					maintenance_path: $maintenance
 				);
 				$active_nonce     = $active_facade->nonce_action( 'enable', $type, $identifier, 1 );
-				$active_result    = $active_facade->enable( $type, $identifier, 1, 'stable', $active_nonce );
+				$active_result    = $active_facade->enable( $type, $identifier, 1, 'stable' );
 
 				self::assertTrue( $active_result->successful() );
 				self::assertCount( 1, $active_store->transitions );

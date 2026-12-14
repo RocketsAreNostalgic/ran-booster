@@ -238,7 +238,6 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 					$package->identifier(),
 					3,
 					$channel,
-					$nonce,
 					'',
 					'',
 					array(
@@ -852,36 +851,26 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-release-channel="stable"', $html );
 	}
 
-	public function test_package_release_readiness_actions_render_inside_the_existing_action_row(): void {
-		\RAN\Admin\ReleaseManagement\add_action(
-			'ran_booster_admin_package_release_readiness_actions',
-			static function ( object $package, object $status ): void {
-				unset( $package, $status );
-				echo '<a href="https://example.test/repository-releases">Manage release automation</a>';
-			},
-			20,
-			2
-		);
-		$controls = ReleaseManagementFixture::controls(
-			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) )
-		);
-		$package  = new PackageProjection( 'release_asset' );
-
+	public function test_release_listing_requires_a_valid_scoped_get_nonce(): void {
+		$status                           = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$tracking                         = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->candidate_list         = new RepositoryReleaseCandidateList( array() );
+		$controls                         = ReleaseManagementFixture::controls( $tracking );
+		$package                          = new PackageProjection( 'release_asset', 'plugin' );
+		$_GET['ran_booster_release_list'] = 'prerelease';
+		// Absent nonce.
 		ob_start();
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
-		$html = (string) ob_get_clean();
-
-		self::assertMatchesRegularExpression( '~<span class="ran-booster-readiness-actions__links">\s*<a href="https://example.test/repository-releases">Manage release automation</a>\s*</span>~', $html, 'Add-on output keeps its trailing group.' );
-		self::assertStringNotContainsString( 'Open repository', $html );
-		self::assertSame( 1, substr_count( $html, 'ran-booster-readiness-actions__links' ) );
-		$actions_start = strpos( $html, '<div class="ran-booster-readiness-actions">' );
-		$link_position = strpos( $html, '>Manage release automation</a>' );
-		$actions_end   = false === $actions_start ? false : strpos( $html, '</div>', $actions_start );
-		self::assertIsInt( $actions_start );
-		self::assertIsInt( $link_position );
-		self::assertIsInt( $actions_end );
-		self::assertTrue( $actions_start < $link_position );
-		self::assertTrue( $link_position < $actions_end );
+		ob_end_clean();
+		self::assertCount( 0, $tracking->calls );
+		// Wrong nonce, and a valid nonce scoped to the other channel.
+		foreach ( array( 'wrong-nonce', 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, 'stable' ) ) as $nonce ) {
+			$_GET['_ran_booster_release_list_nonce']['prerelease'] = $nonce;
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			ob_end_clean();
+			self::assertCount( 0, $tracking->calls );
+		}
 	}
 
 	public function test_ineligible_release_track_is_visibly_bounded_and_explains_why_it_is_disabled(): void {
@@ -1081,7 +1070,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertTrue( $list['successful'] );
 		self::assertSame( 'newer', $list['data']['candidates'][0]['version_relationship'] );
 		self::assertSame( 'older', $list['data']['candidates'][1]['version_relationship'] );
-		self::assertSame( array( 'list_candidates', 'plugin', 'example/example.php', 3, 'stable', 'nonce-for-release-tracking-list_candidates-plugin-example/example.php-3-stable' ), $tracking->calls[0] );
+		self::assertSame( array( 'list_candidates', 'plugin', 'example/example.php', 3, 'stable' ), $tracking->calls[0] );
 
 		$inspect_request                = $this->managed_request( 'inspect_candidate' );
 		$inspect_request['release_id']  = '42';
@@ -1097,7 +1086,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			),
 			$inspect['data']['native_offer']
 		);
-		self::assertSame( array( 'inspect_candidate', 'plugin', 'example/example.php', 3, '42', 'v1.2.0', 'stable', 'nonce-for-release-tracking-inspect_candidate-plugin-example/example.php-3-stable' ), $tracking->calls[1] );
+		self::assertSame( array( 'inspect_candidate', 'plugin', 'example/example.php', 3, '42', 'v1.2.0', 'stable' ), $tracking->calls[1] );
 	}
 
 	#[RunInSeparateProcess]
@@ -1494,6 +1483,22 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 				public function source_revision(): int {
 					return 3;
+				}
+
+				public function provider_code(): string {
+					return 'gh';
+				}
+
+				public function subdirectory(): string {
+					return '';
+				}
+
+				public function branch(): string {
+					return 'main';
+				}
+
+				public function deployment_policy(): string {
+					return 'manual';
 				}
 			};
 		};
@@ -2964,7 +2969,6 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 					'example/example.php',
 					3,
 					'stable',
-					$this->nonce( 'enable' ),
 					'',
 					'',
 					array(
@@ -2979,9 +2983,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 						'installed_version' => '1.0.0',
 					),
 				),
-				array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease', $this->nonce( 'change_channel' ) ),
-				array( 'refresh', 'plugin', 'example/example.php', 3, $this->nonce( 'refresh' ) ),
-				array( 'return_to_branch', 'plugin', 'example/example.php', 3, $this->nonce( 'return_to_branch' ) ),
+				array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease' ),
+				array( 'refresh', 'plugin', 'example/example.php', 3 ),
+				array( 'return_to_branch', 'plugin', 'example/example.php', 3 ),
 			),
 			$tracking->calls
 		);
@@ -3221,7 +3225,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-key="release_check_current"', $html );
 		self::assertStringContainsString( 'Release check complete. No newer eligible release was found.', $html );
 		self::assertSame(
-			array( array( 'refresh', 'plugin', 'example/example.php', 3, $this->nonce( 'refresh' ) ) ),
+			array( array( 'refresh', 'plugin', 'example/example.php', 3 ) ),
 			$tracking->calls
 		);
 		self::assertSame( 2, $tracking->status_reads );
@@ -3705,7 +3709,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$request['switch_release_choice']       = 'installed';
 		$controls->process_admin_post_request( 'enable', $request );
 		self::assertSame( array( 'list_candidates', 'enable' ), array_column( $tracking->calls, 0 ) );
-		self::assertSame( 'rel-1.0.0', $tracking->calls[1][8]['identity'] );
+		self::assertSame( 'rel-1.0.0', $tracking->calls[1][7]['identity'] );
 	}
 
 	/** @return array<string,array{string,string}> */
@@ -3890,9 +3894,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 					'version'           => $version,
 					'installed_version' => '1.0.0',
 				),
-				$tracking->calls[1][8]
+				$tracking->calls[1][7]
 			);
-			self::assertSame( 'older' === $choice ? 'rel-' . $version : '', $tracking->calls[1][6] );
+			self::assertSame( 'older' === $choice ? 'rel-' . $version : '', $tracking->calls[1][5] );
 		}
 	}
 
@@ -5108,7 +5112,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				throw new \DomainException( 'Listener failure.' );
 			};
 			$check = static function () use ( $tracking, $events ): void {
-				$outcome = ReleaseManagementFixture::controls( $tracking )->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+				$outcome = ReleaseManagementFixture::controls( $tracking )->post_save_release_check( 'plugin', 'example/example.php', 4 );
 				$events->append( 'outcome ' . ( is_array( $outcome ) ? $outcome['code'] : 'none' ) );
 			};
 			try {
@@ -5135,7 +5139,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			);
 			$controls   = ReleaseManagementFixture::controls( $tracking );
 
-			$outcome = $controls->filter_post_save_release_check( null, $type, $identifier, 4 );
+			$outcome = $controls->post_save_release_check( $type, $identifier, 4 );
 			self::assertIsArray( $outcome );
 			self::assertTrue( $outcome['successful'] );
 			self::assertSame( 'release_current', $outcome['code'] );
@@ -5146,7 +5150,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertSame( 4, $tracking->calls[0][3] );
 
 			// Mismatched revision returns a bounded failure outcome without invoking refresh.
-			$stale = $controls->filter_post_save_release_check( null, $type, $identifier, 3 );
+			$stale = $controls->post_save_release_check( $type, $identifier, 3 );
 			self::assertIsArray( $stale );
 			self::assertFalse( $stale['successful'] );
 			self::assertSame( 'refresh_failed', $stale['code'] );
@@ -5159,7 +5163,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 		$unreadable_tracking->throw_on_status = true;
 		$unreadable_outcome                   = ReleaseManagementFixture::controls( $unreadable_tracking )
-			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+			->post_save_release_check( 'plugin', 'example/example.php', 4 );
 		self::assertIsArray( $unreadable_outcome );
 		self::assertFalse( $unreadable_outcome['successful'] );
 		self::assertSame( 'refresh_failed', $unreadable_outcome['code'] );
@@ -5169,7 +5173,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable', revision: 4 )
 		);
 		$blocked_outcome  = ReleaseManagementFixture::controls( $blocked_tracking )
-			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+			->post_save_release_check( 'plugin', 'example/example.php', 4 );
 		self::assertIsArray( $blocked_outcome );
 		self::assertFalse( $blocked_outcome['successful'] );
 		self::assertSame( 'repository_source_unavailable', $blocked_outcome['code'] );
@@ -5179,7 +5183,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			ReleaseManagementFixture::status( 'release_asset', eligibility_code: \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, revision: 4 )
 		);
 		$subdirectory_outcome  = ReleaseManagementFixture::controls( $subdirectory_tracking )
-			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+			->post_save_release_check( 'plugin', 'example/example.php', 4 );
 		self::assertIsArray( $subdirectory_outcome );
 		self::assertFalse( $subdirectory_outcome['successful'] );
 		self::assertSame( 'subdirectory_not_supported', $subdirectory_outcome['code'] );
@@ -5393,7 +5397,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			)
 		);
 		self::assertCount( 1, $direct_tracking->calls );
-		self::assertSame( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable', $nonce ), $direct_tracking->calls[0] );
+		self::assertSame( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable' ), $direct_tracking->calls[0] );
 
 		// 2. Case A only (Automatic -> Manual): unconfirmed POST saves nothing and redirects to confirm page.
 		$auto_tracking = new ReleaseTrackingFacadeDouble(
@@ -5433,7 +5437,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		// Confirmed POST executes the channel change.
 		$auto_controls->process_admin_post_request( 'change_channel', $auto_confirm['hidden_fields'] );
 		self::assertSame(
-			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease', $nonce ) ),
+			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease' ) ),
 			$auto_tracking->calls
 		);
 
@@ -5479,7 +5483,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		// Confirmed POST executes the channel change to stable.
 		$combined_controls->process_admin_post_request( 'change_channel', $combined_confirm['hidden_fields'] );
 		self::assertSame(
-			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable', $nonce ) ),
+			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable' ) ),
 			$combined_tracking->calls
 		);
 

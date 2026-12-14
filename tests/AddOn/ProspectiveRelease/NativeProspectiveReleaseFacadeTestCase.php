@@ -140,7 +140,6 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 		RepositoryProvider|iterable|null $provider = null,
 		?RepositorySourceGuard $source_guard = null,
 		?ThemeRepository $themes = null,
-		?\Closure $verify_nonce = null,
 		?\Closure $unresolved_attempt = null,
 		?\Closure $destination_exists = null,
 		bool $attempt_check = true,
@@ -166,8 +165,6 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 			$updater_lock ?? new ProspectiveUpdaterLock(),
 			$registry,
 			static fn ( string $type ): bool => in_array( $type, array( 'plugin', 'theme' ), true ),
-			$verify_nonce ?? static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce
-					&& str_starts_with( $action, 'ran-booster-prospective-release-' ),
 			static fn (): int => $user_id,
 			$source_guard,
 			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,

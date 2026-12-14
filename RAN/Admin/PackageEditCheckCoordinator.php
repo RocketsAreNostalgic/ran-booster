@@ -60,7 +60,8 @@ final readonly class PackageEditCheckCoordinator {
 		private ThemeRepository $themes,
 		private ?DeploymentAttemptRepository $deployment_attempts = null,
 		private ?PackageRemovalService $removals = null,
-		private ?ProviderTabLinks $tab_links = null
+		private ?ProviderTabLinks $tab_links = null,
+		private ?ReleaseManagementControls $release_management = null
 	) {}
 
 	/**
@@ -289,14 +290,12 @@ final readonly class PackageEditCheckCoordinator {
 		// A ran_booster_activity_recorded listener runs once the one-time result is saved and logged.
 		return ActivityStore::announce_after(
 			function () use ( $type, $package, $marker, $has_identity_conflict, $empty, $is_code ): array {
-				$outcome = apply_filters(
-					'ran_booster_admin_package_save_release_check',
-					null,
+				$outcome = $this->release_management?->post_save_release_check(
 					$type,
 					(string) $package->get_identifier(),
 					$package->get_source_revision()
 				);
-				if ( ! is_array( $outcome ) || ! $is_code( $outcome['code'] ?? null ) ) {
+				if ( ! is_array( $outcome ) || ! $is_code( $outcome['code'] ) ) {
 					return $empty;
 				}
 

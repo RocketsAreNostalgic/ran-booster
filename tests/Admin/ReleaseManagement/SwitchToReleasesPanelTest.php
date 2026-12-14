@@ -623,10 +623,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_upgrade + 1, $tracking->calls );
 		$upgrade_call = $tracking->calls[ $before_upgrade ];
 		self::assertSame( 'enable', $upgrade_call[0] );
-		self::assertSame( '', $upgrade_call[6], 'Upgrade must not pass confirmed_older_release_identity.' );
-		self::assertSame( '', $upgrade_call[7], 'Upgrade must not pass confirmed_older_release_tag.' );
-		self::assertIsArray( $upgrade_call[8] );
-		self::assertSame( 'rel-2.0.0', $upgrade_call[8]['identity'] );
+		self::assertSame( '', $upgrade_call[5], 'Upgrade must not pass confirmed_older_release_identity.' );
+		self::assertSame( '', $upgrade_call[6], 'Upgrade must not pass confirmed_older_release_tag.' );
+		self::assertIsArray( $upgrade_call[7] );
+		self::assertSame( 'rel-2.0.0', $upgrade_call[7]['identity'] );
 
 		// Older form requires confirm_older_release and passes confirmed older identity/tag when checked.
 		$older_checks = $xpath->query( './/input[@type="checkbox" and @name="confirm_older_release" and @required]', $older_el );
@@ -645,10 +645,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_older + 1, $tracking->calls );
 		$older_call = $tracking->calls[ $before_older ];
 		self::assertSame( 'enable', $older_call[0] );
-		self::assertSame( 'rel-1.3.0', $older_call[6] );
-		self::assertSame( 'v1.3.0', $older_call[7] );
-		self::assertIsArray( $older_call[8] );
-		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+		self::assertSame( 'rel-1.3.0', $older_call[5] );
+		self::assertSame( 'v1.3.0', $older_call[6] );
+		self::assertIsArray( $older_call[7] );
+		self::assertSame( 'rel-1.3.0', $older_call[7]['identity'] );
 	}
 
 	/** @return array<string, string> */
@@ -935,9 +935,9 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_newer + 1, $tracking->calls );
 		$newer_call = $tracking->calls[ $before_newer ];
 		self::assertSame( 'enable', $newer_call[0] );
-		self::assertSame( '', $newer_call[6] );
-		self::assertIsArray( $newer_call[8] );
-		self::assertSame( 'rel-1.9.0', $newer_call[8]['identity'] );
+		self::assertSame( '', $newer_call[5] );
+		self::assertIsArray( $newer_call[7] );
+		self::assertSame( 'rel-1.9.0', $newer_call[7]['identity'] );
 
 		$calls        = count( $tracking->calls );
 		$older_fields = $confirm( $older['data'], 'older' );
@@ -946,10 +946,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$controls->process_admin_post_request( 'enable', $older_fields + array( 'confirm_older_release' => '1' ) );
 		self::assertCount( $calls + 1, $tracking->calls );
 		$older_call = $tracking->calls[ $calls ];
-		self::assertSame( 'rel-1.3.0', $older_call[6] );
-		self::assertSame( 'v1.3.0', $older_call[7] );
-		self::assertIsArray( $older_call[8] );
-		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+		self::assertSame( 'rel-1.3.0', $older_call[5] );
+		self::assertSame( 'v1.3.0', $older_call[6] );
+		self::assertIsArray( $older_call[7] );
+		self::assertSame( 'rel-1.3.0', $older_call[7]['identity'] );
 
 		// A signed tuple for one release cannot install another.
 		$forged                               = $confirm( $newer['data'], 'latest' );

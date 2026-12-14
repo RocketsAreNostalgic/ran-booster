@@ -120,17 +120,16 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true
 		);
 		$nonce     = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 4, 'stable' );
 
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 4, 'stable', $nonce ) );
+		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 4, 'stable' ) );
 		self::assertSame( 'rate_limited', $facade->lookup_provider_failure() );
 		self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
 		self::assertNotNull( $facade->lookup_rate_limit() );
 
-		$empty = $facade->list_candidates( 'plugin', 'example/example.php', 4, 'stable', $nonce );
+		$empty = $facade->list_candidates( 'plugin', 'example/example.php', 4, 'stable' );
 		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $empty );
 		self::assertSame( array(), $empty->candidates );
 		self::assertNull( $facade->lookup_provider_failure() );
@@ -261,7 +260,6 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$denied_lock,
 			$providers,
 			static fn (): bool => false,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function (): void {}
 		);
@@ -299,7 +297,6 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$allowed_lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function (): void {}
 		);

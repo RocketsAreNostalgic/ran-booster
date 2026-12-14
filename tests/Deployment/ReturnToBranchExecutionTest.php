@@ -156,7 +156,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$facade           = $this->build_facade( $package, $provider, new RuntimeReleaseStore(), $this->succeeding_executor(), $public_profiles );
 
 		// Empty target_branch resolves repository default branch ('trunk') and allows public lookup profile during preview.
-		$newer = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, '', 'nonce' );
+		$newer = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, '' );
 		self::assertTrue( $newer['successful'], 'preview failed with code: ' . $newer['code'] );
 		self::assertSame( 'trunk', $newer['branch'] ?? null );
 		self::assertSame( self::COMMIT_A, $newer['commit'] ?? null );
@@ -168,7 +168,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 		// Same version relationship.
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.0.0' );
-		$same = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'develop', 'nonce' );
+		$same = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'develop' );
 		self::assertTrue( $same['successful'] );
 		self::assertSame( 'develop', $same['branch'] ?? null );
 		self::assertSame( 'same', $same['relationship'] ?? null );
@@ -176,21 +176,21 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 		// Older version relationship.
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '0.9.0' );
-		$older = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'legacy', 'nonce' );
+		$older = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'legacy' );
 		self::assertTrue( $older['successful'] );
 		self::assertSame( 'older', $older['relationship'] ?? null );
 		self::assertSame( array(), $this->remaining_temp_files() );
 
 		// Invalid or credential-shaped branch fails before calling provider.
 		$calls_before = count( $seen_credentials );
-		self::assertSame( 'invalid_branch', $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'bad..branch', 'nonce' )['code'] );
-		self::assertSame( 'invalid_branch', $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'token=secret', 'nonce' )['code'] );
+		self::assertSame( 'invalid_branch', $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'bad..branch' )['code'] );
+		self::assertSame( 'invalid_branch', $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'token=secret' )['code'] );
 		self::assertCount( $calls_before, $seen_credentials );
 
 		// Repository ID mismatch on default-branch resolution fails closed.
 		$mismatched = $this->archive_provider( repository_id: 'different-repo-id' );
 		$bad_facade = $this->build_facade( $package, $mismatched, new RuntimeReleaseStore(), $this->succeeding_executor() );
-		$mismatch   = $bad_facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, '', 'nonce' );
+		$mismatch   = $bad_facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, '' );
 		self::assertFalse( $mismatch['successful'] );
 		self::assertSame( DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED, $mismatch['code'] );
 	}
@@ -247,7 +247,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$type,
 				$identifier,
 				1,
-				'nonce',
 				array(
 					'branch'            => 'develop',
 					'commit'            => self::COMMIT_A,
@@ -319,7 +318,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				'plugin',
 				'example/example.php',
 				1,
-				'nonce',
 				array(
 					'branch'            => 'develop',
 					'commit'            => self::COMMIT_A,
@@ -370,7 +368,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				'plugin',
 				'example/example.php',
 				1,
-				'nonce',
 				array(
 					'branch'            => 'main',
 					'commit'            => self::COMMIT_A,
@@ -397,7 +394,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				'plugin',
 				'example/example.php',
 				1,
-				'nonce',
 				array(
 					'branch'            => 'main',
 					'commit'            => self::COMMIT_A,
@@ -428,7 +424,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				'plugin',
 				'example/example.php',
 				1,
-				'nonce',
 				array(
 					'branch'            => 'main',
 					'commit'            => self::COMMIT_A,
@@ -466,7 +461,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				'plugin',
 				'example/example.php',
 				1,
-				'nonce',
 				array(
 					'branch'            => 'main',
 					'commit'            => self::COMMIT_A,
@@ -549,7 +543,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$type,
 				$identifier,
 				1,
-				'nonce',
 				array(
 					'branch'            => 'main',
 					'commit'            => self::COMMIT_A,
@@ -590,7 +583,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'legacy',
 				'commit'            => self::COMMIT_A,
@@ -606,7 +598,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		// 2. Direct 4-arg call previews retained branch with allow_older=false and blocks older builds.
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $older_zip;
 		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
-		$direct_blocked                                   = $facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		$direct_blocked                                   = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
 		self::assertFalse( $direct_blocked->successful() );
 		self::assertSame( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED, $direct_blocked->code() );
 
@@ -619,7 +611,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'legacy',
 				'commit'            => self::COMMIT_A,
@@ -651,7 +642,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'main',
 				'commit'            => self::COMMIT_A,
@@ -675,7 +665,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $sub_zip;
 		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
 
-		$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
+		$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main' );
 		self::assertTrue( $preview['successful'] );
 		self::assertSame( '1.1.0', $preview['branch_version'] ?? null );
 
@@ -683,7 +673,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'main',
 				'commit'            => self::COMMIT_A,
@@ -713,7 +702,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'main',
 				'commit'            => self::COMMIT_A,
@@ -744,7 +732,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			'plugin',
 			'example/example.php',
 			1,
-			'nonce',
 			array(
 				'branch'            => 'main',
 				'commit'            => self::COMMIT_A,
@@ -782,14 +769,14 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			);
 			$facade                                     = $this->build_facade( $package, $provider, $store, $this->succeeding_executor(), null, $lock );
 
-			$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
+			$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main' );
 			self::assertFalse( $preview['successful'] );
 			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $preview['code'] );
 			self::assertSame( 0, $provider_calls );
 			self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
 			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
 
-			$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+			$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
 			self::assertFalse( $result->successful() );
 			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $result->code() );
 			self::assertSame( 0, $provider_calls );
@@ -803,14 +790,14 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$this->database->option_rows['auto_updater.lock'] = $expired;
 		$reclaim_store                                    = new RuntimeReleaseStore();
 		$reclaim_facade                                   = $this->build_facade( $package, $this->archive_provider( resolved_commit: self::COMMIT_A ), $reclaim_store, $this->succeeding_executor(), null, $lock );
-		$expired_preview                                  = $reclaim_facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
+		$expired_preview                                  = $reclaim_facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main' );
 		self::assertFalse( $expired_preview['successful'] );
 		self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $expired_preview['code'] );
 		self::assertSame( $expired, $this->database->option_rows['auto_updater.lock'] );
 
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.2.0' );
 		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
-		$reclaim_result                                   = $reclaim_facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		$reclaim_result                                   = $reclaim_facade->return_to_branch( 'plugin', 'example/example.php', 1 );
 		self::assertTrue( $reclaim_result->successful(), $reclaim_result->code() );
 		self::assertFalse( $lock->is_occupied() );
 		unset( $this->database->option_rows['auto_updater.lock'] );
@@ -828,7 +815,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.2.0' );
 		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
 
-		$o1_result = $o1_facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		$o1_result = $o1_facade->return_to_branch( 'plugin', 'example/example.php', 1 );
 		self::assertTrue( $o1_result->successful(), $o1_result->code() );
 		self::assertSame( array( false, true ), $lock_states_during_prepare, 'Preview must run before acquiring auto_updater.lock; execution must hold it.' );
 		self::assertFalse( $lock->is_occupied() );
@@ -881,7 +868,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			$registrar,
 			$lock,
 			$registry,
-			static fn (): bool => true,
 			static fn (): bool => true,
 			invalidate_native: $use_default_invalidate ? null : ( $invalidate_native ?? static function (): void {} ),
 			public_lookup_profile: $public_profiles,

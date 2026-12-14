@@ -15,11 +15,10 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
@@ -32,7 +31,6 @@ use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
-use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use stdClass;
@@ -1094,13 +1092,11 @@ final class PackageStatusProjectionTest extends TestCase {
 
 	private function release_controls( StrictBatchReleaseTrackingFacade $facade ): ReleaseManagementControls {
 		$prospective = new ProjectionProspectiveReleaseDouble();
-		$browser     = $this->createStub( ManagedReleaseBrowser::class );
 
 		return new ReleaseManagementControls(
 			$facade,
 			$prospective,
 			static fn (): ProspectiveReleaseResult => ProspectiveReleaseResult::failure( 'unavailable' ),
-			$browser,
 			null,
 			null,
 			static fn (): bool => false
@@ -2469,7 +2465,7 @@ final class ProjectionFixtureTheme extends Theme {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
-final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
+final class StrictBatchReleaseTrackingFacade extends NativeReleaseTrackingFacade {
 
 	/** @var list<int> */
 	public array $batch_sizes = array();
@@ -2536,10 +2532,9 @@ final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $type,
 		string $identifier,
 		int $expected_source_revision,
-		string $channel,
-		string $nonce
+		string $channel
 	): ?ReleaseTrackingPreflight {
-		unset( $type, $identifier, $expected_source_revision, $channel, $nonce );
+		unset( $type, $identifier, $expected_source_revision, $channel );
 
 		return null;
 	}
@@ -2549,11 +2544,11 @@ final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $identifier,
 		int $expected_source_revision,
 		string $channel,
-		string $nonce,
 		string $confirmed_older_release_identity = '',
-		string $confirmed_older_release_tag = ''
+		string $confirmed_older_release_tag = '',
+		?array $confirmed_release = null
 	): ReleaseTrackingResult {
-		unset( $type, $identifier, $expected_source_revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag );
+		unset( $type, $identifier, $expected_source_revision, $channel, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release );
 
 		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
 	}
@@ -2562,10 +2557,9 @@ final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $type,
 		string $identifier,
 		int $expected_source_revision,
-		string $channel,
-		string $nonce
+		string $channel
 	): ReleaseTrackingResult {
-		unset( $type, $identifier, $expected_source_revision, $channel, $nonce );
+		unset( $type, $identifier, $expected_source_revision, $channel );
 
 		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
 	}
@@ -2573,10 +2567,9 @@ final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
 	public function refresh(
 		string $type,
 		string $identifier,
-		int $expected_source_revision,
-		string $nonce
+		int $expected_source_revision
 	): ReleaseTrackingResult {
-		unset( $type, $identifier, $expected_source_revision, $nonce );
+		unset( $type, $identifier, $expected_source_revision );
 
 		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
 	}
@@ -2585,22 +2578,27 @@ final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $type,
 		string $identifier,
 		int $expected_source_revision,
-		string $nonce
+		?array $confirmed_return = null
 	): ReleaseTrackingResult {
-		unset( $type, $identifier, $expected_source_revision, $nonce );
+		unset( $type, $identifier, $expected_source_revision, $confirmed_return );
 
 		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
 	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
-final class ProjectionProspectiveReleaseDouble implements ProspectiveReleaseFacade {
+final class ProjectionProspectiveReleaseDouble extends NativeProspectiveReleaseFacade {
+	public function __construct() {}
+
 	public function nonce_action(
 		string $operation,
 		string $type,
 		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		bool $connect = false
 	): string {
+		unset( $connect );
+
 		return 'prospective|' . $operation . '|' . $type . '|' . ( $expected_identifier ?? '' ) . '|' . $initial_policy->value;
 	}
 
@@ -2618,10 +2616,9 @@ final class ProjectionProspectiveReleaseDouble implements ProspectiveReleaseFaca
 	public function list_candidates(
 		string $type,
 		array $repository_request,
-		string $channel,
-		string $nonce
+		string $channel
 	): ProspectiveReleaseResult {
-		unset( $type, $repository_request, $channel, $nonce );
+		unset( $type, $repository_request, $channel );
 
 		return ProspectiveReleaseResult::failure( 'not_implemented' );
 	}
@@ -2636,9 +2633,11 @@ final class ProjectionProspectiveReleaseDouble implements ProspectiveReleaseFaca
 		string $release_id,
 		string $tag,
 		string $channel,
-		string $nonce
+		?string $expected_identifier = null,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		bool $connect = false
 	): ProspectiveReleaseResult {
-		unset( $type, $repository_request, $release_id, $tag, $channel, $nonce );
+		unset( $type, $repository_request, $release_id, $tag, $channel, $expected_identifier, $initial_policy, $connect );
 
 		return ProspectiveReleaseResult::failure( 'not_implemented' );
 	}
@@ -2654,11 +2653,13 @@ final class ProjectionProspectiveReleaseDouble implements ProspectiveReleaseFaca
 		string $tag,
 		string $expected_fingerprint,
 		string $channel,
-		string $nonce,
 		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		bool $connect = false,
+		bool $confirm_older = false,
+		bool $confirm_replace = true
 	): ProspectiveReleaseResult {
-		unset( $type, $repository_request, $release_id, $tag, $expected_fingerprint, $channel, $nonce, $expected_identifier, $initial_policy );
+		unset( $type, $repository_request, $release_id, $tag, $expected_fingerprint, $channel, $expected_identifier, $initial_policy, $connect, $confirm_older, $confirm_replace );
 
 		return ProspectiveReleaseResult::failure( 'not_implemented' );
 	}

@@ -6362,7 +6362,6 @@ PHP;
 			$registry,
 			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
 				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
-			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,

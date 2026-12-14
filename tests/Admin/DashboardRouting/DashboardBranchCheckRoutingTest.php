@@ -10,6 +10,12 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin\DashboardRouting;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Logging\BoosterLogger;
@@ -944,113 +950,162 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit|' . $identifier ),
 			);
 
-			$calls             = array();
 			$concurrent_checks = new \ArrayObject();
-			$GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] = array(
-				function ( mixed $value, string $seen_type, string $seen_identifier, int $seen_revision ) use ( &$calls, $concurrent_checks, $outcome_code, $plugins, $themes, $saved, $check ): array {
-					unset( $value );
-					$calls[] = array( $seen_type, $seen_identifier, $seen_revision );
-					if ( 0 === $concurrent_checks->count() ) {
-						// A concurrent request arriving before the first writes its completion marker must not re-run the provider.
-						$concurrent_checks->append( true );
-						$concurrent = $this->dashboard(
-							$this->throwing_secrets(),
-							plugins: $plugins,
-							themes: $themes
-						);
-						$_GET       = $saved + $check;
-						'plugin' === $seen_type ? $concurrent->get_plugins() : $concurrent->get_themes();
-					}
-					return array(
-						'type'       => $seen_type,
-						'identifier' => $seen_identifier,
-						'code'       => $outcome_code,
-						'successful' => 'release_current' === $outcome_code,
-					);
-				},
-			);
+			$release_controls  = null;
+			$tracking          = new class( $concurrent_checks, $outcome_code, $plugins, $themes, $saved, $check, $release_controls, fn ( PluginRepository $p, ThemeRepository $t, ?ReleaseManagementControls $rm ): \RAN\Tests\Admin\RoutingDashboard => $this->dashboard( $this->throwing_secrets(), plugins: $p, themes: $t, release_management: $rm ) ) extends NativeReleaseTrackingFacade {
+				/** @var list<array{0: string, 1: string, 2: int}> */
+				public array $calls = array();
+				/** @var array{id:int,status:string,reason:string,checked_at:int}|null */
+				public ?array $check_row = null;
+				private ?ReleaseManagementControls $controls_ref;
+				/** @var \Closure(PluginRepository, ThemeRepository, ?ReleaseManagementControls): \RAN\Tests\Admin\RoutingDashboard */
+				private \Closure $make_dashboard;
 
-			try {
-				$_GET = $saved + $check;
-				$data = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
-
-				self::assertSame( 1, $concurrent_checks->count() );
-				self::assertSame( array( array( $type, $identifier, 1 ) ), $calls, 'Concurrent loads must not run the post-save release refresh twice.' );
-				if ( '' === $expected_notice_type ) {
-					self::assertCount( 1, $dashboard->messages );
-					self::assertFalse( $data['package_source']['advanced_open'] );
-				} else {
-					self::assertCount( 2, $dashboard->messages );
-					self::assertSame( $expected_notice_type, $dashboard->messages[1]['type'] );
-					self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
-					self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
-					$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
-					if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
-						$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
-							$outcome_code,
-							(string) ( $package->get_provider_code() ?? '' ),
-							$type,
-							$identifier
-						);
-						self::assertIsString( $dashboard->messages[1]['title'] ?? null );
-						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
-						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
-						self::assertSame( $expected_detail_html, $dashboard->messages[1]['message'] );
-						if ( in_array( $outcome_code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
-							self::assertStringContainsString( 'panel=activity&amp;activity_package=', $dashboard->messages[1]['message'] );
-							self::assertStringContainsString( '>Activity</a>', $dashboard->messages[1]['message'] );
-						}
-
-						ob_start();
-						$messages = array( $dashboard->messages[1] );
-						require dirname( __DIR__, 3 ) . '/views/notices.php';
-						$rendered_notice = (string) ob_get_clean();
-						self::assertMatchesRegularExpression(
-							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
-							$rendered_notice
-						);
-					} else {
-						self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
-						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['message'] );
-						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['message'] );
-					}
-					self::assertTrue( $data['package_source']['advanced_open'] );
+				/**
+				 * @param \ArrayObject<int, bool> $concurrent_checks
+				 * @param array<string, string> $saved
+				 * @param array<string, string> $check
+				 * @param \Closure(PluginRepository, ThemeRepository, ?ReleaseManagementControls): \RAN\Tests\Admin\RoutingDashboard $make_dashboard
+				 */
+				public function __construct(
+					private readonly \ArrayObject $concurrent_checks,
+					private readonly string $outcome_code,
+					private readonly PluginRepository $plugins,
+					private readonly ThemeRepository $themes,
+					private readonly array $saved,
+					private readonly array $check,
+					?ReleaseManagementControls &$controls,
+					\Closure $make_dashboard
+				) {
+					$this->controls_ref   = &$controls;
+					$this->make_dashboard = $make_dashboard;
 				}
 
-				// Reloading the exact same URL reuses the stored completion marker without re-running the refresh.
-				$dashboard->messages = array();
-				$_GET                = array( 'package' => $identifier ) + $check;
-				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
-				self::assertCount( 1, $calls, 'Reloading the same check token must not re-run the release refresh.' );
+				public function status( string $type, string $identifier ): ReleaseTrackingStatus {
+					return new ReleaseTrackingStatus(
+						$type,
+						$identifier,
+						\RAN\PackageSource::RELEASE_ASSET->value,
+						1,
+						'repo-42',
+						'manual',
+						new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
+						installed_version: '1.0.0',
+						latest_version: '1.0.0'
+					);
+				}
 
-				// After the completion marker expires, the same valid URL and nonce still cannot re-run the refresh because the pending ticket was claimed.
-				$GLOBALS['ran_booster_dashboard_test_transients'] = array();
-				$dashboard->messages                              = array();
-				$_GET = $saved + $check;
-				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
-				self::assertCount( 1, $calls, 'An expired completion marker must not allow the consumed token to re-run the release refresh.' );
+				public function refresh_after_save( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+					$this->calls[] = array( $type, $identifier, $expected_source_revision );
+					if ( 0 === $this->concurrent_checks->count() ) {
+						// A concurrent request arriving before the first writes its completion marker must not re-run the provider.
+						$this->concurrent_checks->append( true );
+						$concurrent = ( $this->make_dashboard )( $this->plugins, $this->themes, $this->controls_ref );
+						$_GET       = $this->saved + $this->check;
+						'plugin' === $type ? $concurrent->get_plugins() : $concurrent->get_themes();
+					}
+					if ( 'release_current' === $this->outcome_code ) {
+						$this->check_row = array(
+							'id'         => 1,
+							'status'     => 'succeeded',
+							'reason'     => 'no_newer_candidate',
+							'checked_at' => 1700000000,
+						);
+						return ReleaseTrackingResult::succeeded( 'release_current', 'Current.' );
+					}
+					return ReleaseTrackingResult::failed( $this->outcome_code, 'Failed.' );
+				}
+			};
+			$release_controls  = new ReleaseManagementControls(
+				$tracking,
+				$this->createStub( NativeProspectiveReleaseFacade::class ),
+				static fn (): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult => \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::failure( 'unavailable' ),
+				last_check: static fn (): ?array => $tracking->check_row
+			);
+			$dashboard         = $this->dashboard(
+				$this->throwing_secrets(),
+				plugins: $plugins,
+				themes: $themes,
+				release_management: $release_controls
+			);
 
-				// A mutated token or a forged nonce without an issued pending ticket cannot trigger a refresh either.
-				$forged_token        = '0000000000000000' === $check['ran_booster_release_save_check']
-					? '1111111111111111'
-					: '0000000000000000';
-				$dashboard->messages = array();
-				$_GET                = $saved + array(
-					'ran_booster_release_save_check'  => $forged_token,
-					'_ran_booster_release_save_nonce' => $check['_ran_booster_release_save_nonce'],
-				);
-				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
-				$_GET = $saved + array(
-					'ran_booster_release_save_check'  => $forged_token,
-					'_ran_booster_release_save_nonce' => \RAN\wp_create_nonce(
-						\RAN\Admin\PackageAdminController::release_check_action( $package, $type, $forged_token )
-					),
-				);
-				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
-				self::assertCount( 1, $calls, 'Mutated or unissued tokens must never run the release refresh.' );
-			} finally {
-				unset( $GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] );
+			$_GET = $saved + $check;
+			$data = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
+
+			self::assertSame( 1, $concurrent_checks->count() );
+			self::assertSame( array( array( $type, $identifier, 1 ) ), $tracking->calls, 'Concurrent loads must not run the post-save release refresh twice.' );
+			if ( '' === $expected_notice_type ) {
+				self::assertCount( 1, $dashboard->messages );
+				self::assertFalse( $data['package_source']['advanced_open'] );
+			} else {
+				self::assertCount( 2, $dashboard->messages );
+				self::assertSame( $expected_notice_type, $dashboard->messages[1]['type'] );
+				self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
+				self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
+				$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
+				if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
+					$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
+						$outcome_code,
+						(string) ( $package->get_provider_code() ?? '' ),
+						$type,
+						$identifier
+					);
+					self::assertIsString( $dashboard->messages[1]['title'] ?? null );
+					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
+					self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
+					self::assertSame( $expected_detail_html, $dashboard->messages[1]['message'] );
+					if ( in_array( $outcome_code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
+						self::assertStringContainsString( 'panel=activity&amp;activity_package=', $dashboard->messages[1]['message'] );
+						self::assertStringContainsString( '>Activity</a>', $dashboard->messages[1]['message'] );
+					}
+
+					ob_start();
+					$messages = array( $dashboard->messages[1] );
+					require dirname( __DIR__, 3 ) . '/views/notices.php';
+					$rendered_notice = (string) ob_get_clean();
+					self::assertMatchesRegularExpression(
+						'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
+						$rendered_notice
+					);
+				} else {
+					self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
+					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['message'] );
+					self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['message'] );
+				}
+				self::assertTrue( $data['package_source']['advanced_open'] );
 			}
+
+			// Reloading the exact same URL reuses the stored completion marker without re-running the refresh.
+			$dashboard->messages = array();
+			$_GET                = array( 'package' => $identifier ) + $check;
+			'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+			self::assertCount( 1, $tracking->calls, 'Reloading the same check token must not re-run the release refresh.' );
+
+			// After the completion marker expires, the same valid URL and nonce still cannot re-run the refresh because the pending ticket was claimed.
+			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+			$dashboard->messages                              = array();
+			$_GET = $saved + $check;
+			'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+			self::assertCount( 1, $tracking->calls, 'An expired completion marker must not allow the consumed token to re-run the release refresh.' );
+
+			// A mutated token or a forged nonce without an issued pending ticket cannot trigger a refresh either.
+			$forged_token        = '0000000000000000' === $check['ran_booster_release_save_check']
+				? '1111111111111111'
+				: '0000000000000000';
+			$dashboard->messages = array();
+			$_GET                = $saved + array(
+				'ran_booster_release_save_check'  => $forged_token,
+				'_ran_booster_release_save_nonce' => $check['_ran_booster_release_save_nonce'],
+			);
+			'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+			$_GET = $saved + array(
+				'ran_booster_release_save_check'  => $forged_token,
+				'_ran_booster_release_save_nonce' => \RAN\wp_create_nonce(
+					\RAN\Admin\PackageAdminController::release_check_action( $package, $type, $forged_token )
+				),
+			);
+			'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+			self::assertCount( 1, $tracking->calls, 'Mutated or unissued tokens must never run the release refresh.' );
 		}
 	}
 
@@ -1081,12 +1136,32 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
 			}
 
-			$calls = new \ArrayObject();
-			$GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] = array(
-				static function () use ( $calls ): array {
-					$calls->append( true );
-					return array( 'code' => 'release_current' );
+			$calls            = new \ArrayObject();
+			$release_controls = new ReleaseManagementControls(
+				new class( $calls ) extends NativeReleaseTrackingFacade {
+					/** @param \ArrayObject<int, bool> $calls */
+					public function __construct( private readonly \ArrayObject $calls ) {}
+
+					public function status( string $type, string $identifier ): ReleaseTrackingStatus {
+						return new ReleaseTrackingStatus(
+							$type,
+							$identifier,
+							\RAN\PackageSource::RELEASE_ASSET->value,
+							1,
+							'repo-42',
+							'manual',
+							new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE )
+						);
+					}
+
+					public function refresh_after_save( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+						unset( $type, $identifier, $expected_source_revision );
+						$this->calls->append( true );
+						return ReleaseTrackingResult::succeeded( 'release_current', 'Current.' );
+					}
 				},
+				$this->createStub( NativeProspectiveReleaseFacade::class ),
+				static fn (): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult => \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::failure( 'unavailable' )
 			);
 
 			try {
@@ -1104,7 +1179,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$dashboard = $this->dashboard(
 					$this->throwing_secrets(),
 					plugins: $plugins,
-					themes: $themes
+					themes: $themes,
+					release_management: $release_controls
 				);
 				$_GET      = $saved + $check;
 				$data      = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
@@ -1137,7 +1213,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$evicted_dashboard                                = $this->dashboard(
 					$this->throwing_secrets(),
 					plugins: $plugins,
-					themes: $themes
+					themes: $themes,
+					release_management: $release_controls
 				);
 				$_GET    = $saved + $evicted_check;
 				$evicted = 'plugin' === $type ? $evicted_dashboard->get_plugins()['data'] : $evicted_dashboard->get_themes()['data'];
@@ -1152,7 +1229,6 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				self::assertTrue( $evicted['package_source']['advanced_open'] );
 			} finally {
 				$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
-				unset( $GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] );
 			}
 		}
 	}

@@ -76,7 +76,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
@@ -86,16 +85,16 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		);
 		try {
 			$nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 			$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce )?->ready() );
+			self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' )?->ready() );
 
 			// A failed read under the package's own credential never falls back to the default lookup profile.
 			$current = 'explicit';
 			$nonce   = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+			self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 			$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce ) );
+			self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );
 		}
@@ -169,16 +168,15 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
 
 		foreach ( array( 'public', 'explicit' ) as $current ) {
 			$nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 			$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce )?->ready() );
+			self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' )?->ready() );
 		}
 
 		self::assertSame( array( 'public-profile', 'public-profile', 'package-profile', 'public-profile', 'package-profile', 'public-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
@@ -186,7 +184,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 		foreach ( array( 'digest_missing', 'release_incompatible' ) as $mode ) {
 			$failure_mode->value = $mode;
-			$inspection          = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce );
+			$inspection          = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable' );
 			if ( 'digest_missing' === $mode ) {
 				self::assertInstanceOf( ReleaseTrackingPreflight::class, $inspection );
 				self::assertSame( 'digest_missing', $inspection->reason_code() );
@@ -200,9 +198,9 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$current    = 'private';
 		$references = array();
 		$nonce      = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 		$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce ) );
+		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' ) );
 		self::assertSame( array( 'private-profile', 'private-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 		self::assertSame( array( true, true ), array_map( static fn ( RepositoryReference $reference ): bool => $reference->private, $references ) );
 
@@ -221,25 +219,22 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$failure_mode->value = 'none';
 		$current             = 'explicit';
 		$references          = array();
-		$nonce               = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
-		$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce )?->ready() );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
+		self::assertTrue( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable' )?->ready() );
 		self::assertSame( array( 'package-profile', 'package-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 
 		$failure_mode->value = 'domain';
 		$references          = array();
-		$nonce               = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 		self::assertSame( array( 'package-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 
 		$failure_mode->value = 'none';
 		$current             = 'private_lookup';
 		$references          = array();
 		$nonce               = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 		$nonce = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce ) );
+		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' ) );
 		self::assertSame( array(), $references );
 		self::assertNull( $packages['private_lookup']->get_repository()->reference->credential_id );
 
@@ -254,7 +249,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$profiles->profiles        = array( 'gh' => 'public-profile' );
 		$references                = array();
 		$nonce                     = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
-		$preflight                 = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$preflight                 = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $preflight );
 		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code() );
 		self::assertSame( array( 'public-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
@@ -271,19 +266,16 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$current                     = 'branch_explicit';
 		$references                  = array();
 		$failure_mode->value         = 'typed';
-		$nonce                       = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
-		$preflight                   = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$preflight                   = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $preflight );
 		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code() );
 		self::assertSame( array( 'package-profile', 'public-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 		self::assertSame( 'package-profile', $packages['branch_explicit']->get_repository()->reference->credential_id );
 
 		$references = array();
-		$nonce      = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', 'invalid' ) );
-		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 2, 'stable', $nonce ) );
+		self::assertNull( $facade->list_candidates( 'plugin', 'example/example.php', 2, 'stable' ) );
 		self::assertSame( array(), $references );
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' ) );
 		self::assertSame( array( 'package-profile', 'public-profile' ), array_map( static fn ( RepositoryReference $reference ): ?string => $reference->credential_id, $references ) );
 		self::assertSame( PackageSource::BRANCH, $packages['branch_explicit']->get_source() );
 	}
@@ -340,12 +332,11 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
 		$list   = static function () use ( $facade ): ?RepositoryReleaseCandidateList {
-			return $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' ) );
+			return $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 		};
 
 		// Anonymous public lookup that was rate-limited: the provider is reported, secondary throttling included.
@@ -391,7 +382,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$reason->value = 'none';
 		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $list() );
 		self::assertNull( $facade->anonymous_rate_limit_provider() );
-		$inspect = static fn (): ?ReleaseTrackingPreflight => $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' ) );
+		$inspect = static fn (): ?ReleaseTrackingPreflight => $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' );
 		$results = array();
 		foreach ( array( 'rate_limited', 'rate_limited_secondary' ) as $rate_limit ) {
 			$reason->value = $rate_limit;
@@ -448,11 +439,10 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
-		$list   = static fn (): ?RepositoryReleaseCandidateList => $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' ) );
+		$list   = static fn (): ?RepositoryReleaseCandidateList => $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 
 		$before = time();
 		self::assertNull( $list() );
@@ -510,13 +500,12 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
 
 		$preflight_nonce = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
-		$preflight       = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $preflight_nonce );
+		$preflight       = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $preflight );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
 		self::assertSame(
@@ -526,7 +515,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 		$references   = array();
 		$enable_nonce = $facade->nonce_action( 'enable', 'plugin', 'example/example.php', 1 );
-		$result       = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', $enable_nonce );
+		$result       = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $result->code() );
@@ -627,13 +616,12 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 		$nonce            = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
 		foreach ( array( 'release_id', 'tag', 'version', 'package_root', 'main_file' ) as $mode->value ) {
-			$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+			$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertNotNull( $result );
 			self::assertSame( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $result->code(), $mode->value );
 			self::assertSame( 'release_identity_mismatch', $result->reason_code(), $mode->value );
@@ -650,7 +638,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 		$calls_before_fallback = $inspection_calls;
 		$mode->value           = 'fallback';
-		$result                = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result                = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::READY, $result->code() );
 		self::assertSame( 'v2.0.0', $result->release_tag() );
@@ -659,32 +647,32 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( 2, $inspection_calls - $calls_before_fallback );
 
 		$mode->value = 'channel';
-		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $result->code() );
 		self::assertSame( 'invalid_release', $result->reason_code() );
 
 		$mode->value = 'none';
-		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $result->code() );
 		self::assertSame( 'no_releases', $result->reason_code() );
 
 		$mode->value = 'operational';
-		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $result->code() );
 		self::assertSame( 'provider_unavailable', $result->reason_code() );
 		self::assertStringNotContainsString( 'token', $result->reason_code() );
 
 		$mode->value = 'hyphenated_stable';
-		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $result->code() );
 
 		$calls_before_budget = $inspection_calls;
 		$mode->value         = 'incompatible_budget';
-		$result              = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result              = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $result->code() );
 		self::assertSame( 'release_incompatible', $result->reason_code() );
@@ -738,13 +726,12 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				);
 			}
 		);
-		$facade    = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers, static fn (): bool => true, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
-		$nonce     = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
-		$run       = static function ( array $shapes, int $releases = 3 ) use ( $facade, $nonce, $plan, &$inspected ): ReleaseTrackingPreflight {
+		$facade    = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
+		$run       = static function ( array $shapes, int $releases = 3 ) use ( $facade, $plan, &$inspected ): ReleaseTrackingPreflight {
 			$plan->value    = $shapes;
 			$plan->releases = $releases;
 			$inspected      = array();
-			$result         = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+			$result         = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertNotNull( $result );
 
 			return $result;
@@ -914,7 +901,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
@@ -948,7 +934,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$mode->value                                = $case;
 			[ $reason, $expected_inspections, $detail ] = $expected;
 			$inspections                                = 0;
-			$result                                     = $facade()->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			$result                                     = $facade()->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 			self::assertFalse( $result->successful(), $case );
 			self::assertSame( 'release_unavailable', $result->code(), $case );
@@ -959,7 +945,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array(), $store->transitions );
 
 		$this->repository_rows["plugin\0example/example.php"]->source = 'unknown';
-		$guard = $facade()->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$guard = $facade()->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertSame( 'release_unavailable', $guard->code() );
 		self::assertSame( '', $guard->reason() );
 	}
@@ -1001,7 +987,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
@@ -1010,7 +995,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
 			$facade->status( 'plugin', 'example/example.php' )->eligibility()->code()
 		);
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' ) );
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( 0, $lock->acquires );
 	}
@@ -1052,12 +1037,11 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				}
 			),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 		$nonce      = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
-		$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );
 
 		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $result->code() );

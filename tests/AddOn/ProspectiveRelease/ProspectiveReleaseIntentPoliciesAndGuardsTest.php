@@ -52,7 +52,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$facade = $this->facade( $plugins, $executor, themes: $themes, updater_lock: $lock = new ProspectiveUpdaterLock() );
 			$this->set_ready_release( 'theme' === $type ? 'style.css' : 'example.php' );
 			$identifier = 'theme' === $type ? 'example' : 'example/example.php';
-			$result     = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', $identifier, DeploymentPolicy::DISABLED );
+			$result     = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', $identifier, DeploymentPolicy::DISABLED );
 			self::assertTrue( $result->successful() );
 			self::assertSame( 1, $lock->token_reads );
 			self::assertSame( $identifier, $result->data()['identifier'] );
@@ -70,7 +70,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$lock     = new ProspectiveUpdaterLock();
 		$facade   = $this->facade( $plugins, $executor, updater_lock: $lock );
 		$this->set_ready_release();
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'other/other.php', DeploymentPolicy::DISABLED );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'other/other.php', DeploymentPolicy::DISABLED );
 		self::assertSame( 'package_identity_mismatch', $result->code() );
 		self::assertSame( 0, $lock->acquire_calls );
 		self::assertSame( 0, $executor->install_calls );
@@ -80,7 +80,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$this->set_ready_release();
 		self::assertNotNull( $this->acquisition );
 		$this->acquisition->discard_result = false;
-		$failed_cleanup                    = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'other/other.php', DeploymentPolicy::DISABLED );
+		$failed_cleanup                    = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'other/other.php', DeploymentPolicy::DISABLED );
 		self::assertSame( 'installation_cleanup_failed', $failed_cleanup->code() );
 		self::assertSame( 0, $executor->install_calls );
 	}
@@ -95,7 +95,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$acquisition = $this->acquisition;
 			self::assertNotNull( $acquisition );
 			$acquisition->identifier_override = $identity;
-			$result                           = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$result                           = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'package_identity_mismatch', $result->code() );
 			self::assertSame( 0, $lock->acquire_calls );
 			self::assertSame( 0, $executor->install_calls );
@@ -122,7 +122,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::AUTOMATIC )
 		);
 		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'other/other.php' ) );
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', '../bad.php', DeploymentPolicy::DISABLED );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', '../bad.php', DeploymentPolicy::DISABLED );
 		self::assertSame( 'forbidden', $result->code() );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
@@ -130,34 +130,17 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$facade->nonce_action( 'inspect', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED );
 	}
 
-	public function test_prospective_install_persists_disabled_and_automatic_policies_with_null_identifier_and_rejects_mismatched_policy_nonce(): void {
+	public function test_prospective_install_persists_disabled_and_automatic_policies_with_null_identifier(): void {
 		foreach ( array( DeploymentPolicy::DISABLED, DeploymentPolicy::AUTOMATIC ) as $policy ) {
-			$plugins         = new ProspectivePluginRepository();
-			$executor        = new ProspectiveExecutor();
-			$expected_action = '';
-			$facade          = $this->facade(
-				$plugins,
-				$executor,
-				verify_nonce: static function ( string $nonce, string $action ) use ( &$expected_action ): bool {
-					return 'valid-nonce' === $nonce && $action === $expected_action;
-				}
-			);
-			$expected_action = $facade->nonce_action( 'install', 'plugin', null, $policy );
+			$plugins  = new ProspectivePluginRepository();
+			$executor = new ProspectiveExecutor();
+			$facade   = $this->facade( $plugins, $executor );
 			$this->set_ready_release();
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $policy );
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', null, $policy );
 			self::assertTrue( $result->successful(), $policy->value );
 			self::assertSame( 'installed', $result->code(), $policy->value );
 			self::assertSame( $policy, $plugins->adopted_package?->get_deployment_policy() );
 			self::assertSame( 1, $executor->install_calls );
-
-			// Submitting the nonce minted for $policy under a different policy is refused before provider reads.
-			$other_policy   = DeploymentPolicy::DISABLED === $policy ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::DISABLED;
-			$resolve_before = ProspectiveRepositoryProvider::$resolve_calls;
-			$acquire_before = ProspectiveRepositoryProvider::$acquisition_calls;
-			$mismatched     = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $other_policy );
-			self::assertSame( 'forbidden', $mismatched->code() );
-			self::assertSame( $resolve_before, ProspectiveRepositoryProvider::$resolve_calls );
-			self::assertSame( $acquire_before, ProspectiveRepositoryProvider::$acquisition_calls );
 		}
 	}
 
@@ -170,24 +153,6 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		}
 		$this->expectException( \InvalidArgumentException::class );
 		$facade->nonce_action( 'install', 'plugin', str_repeat( 'A', 151 ) . '/' . str_repeat( 'b', 100 ) . '.php', DeploymentPolicy::MANUAL );
-	}
-
-	public function test_changed_install_intent_nonce_refuses_before_repository_resolution(): void {
-		$expected_action = '';
-		$facade          = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			verify_nonce: static function ( string $nonce, string $action ) use ( &$expected_action ): bool {
-				return 'valid-nonce' === $nonce && $action === $expected_action;
-			}
-		);
-		$expected_action = $facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED );
-		foreach ( array( array( 'other/other.php', DeploymentPolicy::DISABLED ), array( 'example/example.php', DeploymentPolicy::MANUAL ) ) as [$identifier, $policy] ) {
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', $identifier, $policy );
-			self::assertSame( 'forbidden', $result->code() );
-		}
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 	}
 
 	public function test_install_refuses_without_reclaiming_or_releasing_held_updater_lock(): void {
@@ -205,8 +170,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -228,7 +192,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$facade                  = $this->facade( $plugins, $executor, updater_lock: $lock );
 		$this->set_ready_release();
 
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertTrue( $result->successful() );
 		self::assertSame( 'installed', $result->code() );
@@ -256,7 +220,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			'credential_id' => '',
 			'branch'        => 'main',
 		);
-		$result  = $facade->install( 'plugin', $request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result  = $facade->install( 'plugin', $request, '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
@@ -294,7 +258,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		try {
-			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, $channel, 'valid-nonce' );
+			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, $channel );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 		}
@@ -336,7 +300,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$blocked = true;
 		};
 
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertSame( $code, $result->code() );
 		self::assertSame( $during_handoff ? 1 : 0, $this->ready_acquisition()->handoff_calls );
@@ -360,7 +324,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$this->set_ready_release();
 		self::assertNotNull( $this->acquisition );
 
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertSame( 'operation_in_progress', $result->code() );
 		self::assertSame( 0, $this->ready_acquisition()->handoff_calls );
@@ -389,7 +353,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 					};
 				}
 
-				$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+				$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 				self::assertFalse( $result->successful() );
 				self::assertSame( 'operation_in_progress', $result->code() );
@@ -422,7 +386,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$facade = $this->facade( $plugins, $executor );
 		$this->set_ready_release();
 		try {
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		} finally {
 			unset( $GLOBALS['ran_booster_prospective_cache_cleaned'] );
 		}
@@ -468,7 +432,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$facade = $this->facade( $plugins, $executor, themes: $themes );
 		$this->set_ready_release( 'theme' === $type ? 'style.css' : 'example.php' );
 		try {
-			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		} finally {
 			unset( $GLOBALS['ran_booster_prospective_cache_cleaned'] );
 		}
@@ -479,7 +443,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
-	public function test_typed_internal_operations_execute_without_csrf_nonce_while_public_facade_refuses_unauthorized_requests(): void {
+	public function test_typed_internal_operations_and_standard_entrypoints_enforce_capability_and_credential_authority_guards(): void {
 		$this->set_ready_release();
 		$plugins           = new ProspectivePluginRepository();
 		$executor          = new ProspectiveExecutor();
@@ -502,7 +466,6 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			can_manage: static function () use ( &$actor_allowed ): bool {
 				return $actor_allowed;
 			},
-			verify_nonce: static fn (): bool => false,
 			current_user_id: static fn (): int => 7,
 			source_guard: $this->source_guard(),
 			unresolved_attempt: static fn (): bool => false,
@@ -514,10 +477,10 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			'repository'             => "owner\\\\team/repo\\'name",
 			'provider_repository_id' => "opaque\\\\id\\'42",
 		);
-		// Unauthorized actors (can_manage = false) are refused on BOTH public and typed internal methods.
-		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable', '' )->code() );
-		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable', 'invalid-nonce' )->code() );
-		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'invalid-nonce' )->code() );
+		// Unauthorized actors (can_manage = false) are refused on BOTH standard and typed internal methods.
+		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable' )->code() );
+		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable' )->code() );
+		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable' )->code() );
 		self::assertSame( 'forbidden', $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', null, "opaque\\id'42" )->code() );
 		self::assertSame( 'forbidden', $facade->inspect_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', 'stable', null, "opaque\\id'42" )->code() );
 		self::assertSame( 'forbidden', $facade->install_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', self::FINGERPRINT, 'stable', null, "opaque\\id'42", 'example/example.php', DeploymentPolicy::DISABLED )->code() );
@@ -525,12 +488,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 
-		// Even with an authorized actor, public add-on calls still require a valid CSRF nonce.
 		$actor_allowed = true;
-		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable', '' )->code() );
-		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable', 'invalid-nonce' )->code() );
-		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'invalid-nonce' )->code() );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
 
 		// Credentialed typed internal calls still enforce CredentialAuthority::held() (#1329).
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -631,7 +589,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$executor = new ProspectiveExecutor();
 			$facade   = $this->facade( $plugins, $executor, activity: $activity );
 			$this->set_ready_release();
-			$installed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$installed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertTrue( $installed->successful() );
 			self::assertSame( 'installed', $installed->code() );
 
@@ -640,7 +598,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$partial_plugins->adoption_result = PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_write_failed', 'Write failed.' );
 			$partial_facade                   = $this->facade( $partial_plugins, new ProspectiveExecutor(), activity: $activity );
 			$this->set_ready_release();
-			$partial = $partial_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$partial = $partial_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'installed_but_unmanaged', $partial->code() );
 
 			// 3. WordPress install failure records failed/upgrader_failed.
@@ -649,7 +607,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$failed_executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
 			$failed_facade                   = $this->facade( new ProspectivePluginRepository(), $failed_executor, activity: $activity );
 			$this->set_ready_release();
-			$failed = $failed_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$failed = $failed_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'wordpress_failed', $failed->code() );
 
 			// 4. Existing target refusal records rejected/package_already_exists.
@@ -657,7 +615,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$existing_plugins->installed = true;
 			$existing_facade             = $this->facade( $existing_plugins, new ProspectiveExecutor(), activity: $activity );
 			$this->set_ready_release();
-			$refused = $existing_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$refused = $existing_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'package_already_exists', $refused->code() );
 
 			// 5. Working-copy connect (link-only) records package.adopt / package_adopted.
@@ -674,7 +632,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 				activity: $activity
 			);
 			$this->set_ready_release( 'example.php', 'example', '1.2.3' );
-			$connected_wc = $wc_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::DISABLED, true, false, false );
+			$connected_wc = $wc_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'example/example.php', DeploymentPolicy::DISABLED, true, false, false );
 			self::assertSame( 'connected_unchanged', $connected_wc->code() );
 
 			self::assertCount( 5, $connection->inserted );
@@ -757,7 +715,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			self::assertNotNull( $this->acquisition );
 			$this->acquisition->identifier_override = $secret_url;
 			$facade                                 = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), updater_lock: $lock, activity: $activity );
-			$rejected                               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$rejected                               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertFalse( $rejected->successful() );
 			self::assertSame( 'package_identity_mismatch', $rejected->code() );
 			self::assertCount( 1, $inner->inserted );
@@ -770,7 +728,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 
 			// 2. Confirmed install writes Activity strictly AFTER updater lock release.
 			$this->set_ready_release();
-			$ok = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$ok = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertTrue( $ok->successful() );
 			self::assertCount( 2, $inner->inserted );
 			self::assertSame( array( true, true ), $connection->lock_released_at_insert );
@@ -778,14 +736,14 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			// 3. Failed (false) and throwing updater lock release MUST suppress Activity writes.
 			$lock->release_result = false;
 			$this->set_ready_release();
-			$lock_false = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$lock_false = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'installation_cleanup_failed', $lock_false->code() );
 			self::assertCount( 2, $inner->inserted, 'False lock release must suppress Activity write.' );
 
 			$lock->release_result   = true;
 			$lock->throw_on_release = true;
 			$this->set_ready_release();
-			$lock_throw = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$lock_throw = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'installation_cleanup_failed', $lock_throw->code() );
 			self::assertCount( 2, $inner->inserted, 'Throwing lock release must suppress Activity write.' );
 
@@ -797,7 +755,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$this->set_ready_release();
 			self::assertNotNull( $this->acquisition );
 			$this->acquisition->discard_result = false;
-			$cleanup_failed                    = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$cleanup_failed                    = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			self::assertSame( 'installation_cleanup_failed', $cleanup_failed->code() );
 			self::assertCount( 3, $inner->inserted );
 			self::assertSame( array( true, true, true ), $connection->lock_released_at_insert );

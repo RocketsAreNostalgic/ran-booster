@@ -257,20 +257,15 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 
 				return 'installed';
 			},
-			static fn ( string $nonce, string $action ): bool => 'valid' === $nonce && $expected_action === $action
 		);
 
 		self::assertSame( $expected_action, $facade->nonce_action( 'enable', 'plugin', 'example/example.php', 1 ) );
-		$denied = $facade->enable( 'plugin', 'example/example.php', 1, 'prerelease', 'wrong' );
-		self::assertSame( 'forbidden', $denied->code() );
-		self::assertCount( 0, $installs );
 
 		$stale = $facade->enable(
 			'plugin',
 			'example/example.php',
 			1,
 			'prerelease',
-			'valid',
 			confirmed_release: array(
 				'identity'          => '99',
 				'tag'               => 'v1.0.0',
@@ -287,7 +282,6 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'example/example.php',
 			1,
 			'prerelease',
-			'valid',
 			confirmed_release: array(
 				'identity' => '99',
 				'tag'      => 'v1.0.0',
@@ -328,7 +322,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			}
 		);
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
@@ -355,7 +349,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			}
 		);
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
@@ -379,7 +373,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			}
 		);
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'management_state_uncertain', $result->code() );
 		self::assertSame( array(), $store->transitions );
@@ -457,7 +451,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		);
 		[ $facade, $store ]                     = $this->switch_facade( null );
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
@@ -498,7 +492,6 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'example/example.php',
 			1,
 			'stable',
-			'valid',
 			confirmed_release: array(
 				'identity'          => '101',
 				'tag'               => 'v2.0.0',
@@ -575,8 +568,8 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 				return $install;
 			}
 		);
-		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->successful() );
-		$again = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable' )->successful() );
+		$again = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $again->successful() );
 		self::assertSame( 'release_unavailable', $again->code() );
 		self::assertSame( 1, $installs );
@@ -592,7 +585,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			},
 			store: $store
 		);
-		self::assertSame( 'release_enabled', $next->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->code() );
+		self::assertSame( 'release_enabled', $next->enable( 'plugin', 'example/example.php', 1, 'stable' )->code() );
 		self::assertSame( 2, $installs );
 	}
 
@@ -697,14 +690,13 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
 				$invalidated[] = $type;
 			}
 		);
 
-		$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'branch_switch_unavailable', $result->code() );
@@ -755,21 +747,19 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			$lock,
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool =>
-				'valid' === $nonce && $expected_nonce === $action,
 			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
 				$invalidated[] = array( $type, $identifier );
 			},
 			metadata_eligible: static fn (): bool => true
 		);
 
+		self::assertSame( $expected_nonce, $facade->nonce_action( 'change_channel', 'plugin', 'example/example.php', 1 ) );
 		self::assertSame( 'prerelease', $facade->status( 'plugin', 'example/example.php' )->channel() );
 		$result = $facade->change_channel(
 			'plugin',
 			'example/example.php',
 			1,
-			'stable',
-			'valid'
+			'stable'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -802,7 +792,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'example/example.php',
 			new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' )
 		);
-		$preview_rejected = $facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease', 'valid' );
+		$preview_rejected = $facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease' );
 		self::assertFalse( $preview_rejected->successful() );
 		self::assertSame( 'subdirectory_not_supported', $preview_rejected->code() );
 		$store->replace_configuration(
@@ -810,14 +800,14 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'example/example.php',
 			new ManagedReleaseConfiguration( 'example', 'example.php', 'prerelease' )
 		);
-		$stable_rejected = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$stable_rejected = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $stable_rejected->successful() );
 		self::assertSame( 'subdirectory_not_supported', $stable_rejected->code() );
 		self::assertCount( 1, $store->channel_changes );
 		$store->channel_change_failure = null;
 
 		$store->channel_change_failure = new \RuntimeException( 'The repository source relationship is unavailable.' );
-		$unavailable                   = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$unavailable                   = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $unavailable->successful() );
 		self::assertSame( 'release_unavailable', $unavailable->code() );
 		self::assertCount( 1, $store->channel_changes );
@@ -828,8 +818,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'plugin',
 			'example/example.php',
 			1,
-			'stable',
-			'valid'
+			'stable'
 		);
 		// Lock release failure leaves auto_updater.lock occupied and must fail closed as uncertain.
 		self::assertFalse( $release_failed->successful() );
@@ -851,8 +840,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'plugin',
 			'example/example.php',
 			1,
-			'stable',
-			'valid'
+			'stable'
 		);
 		self::assertFalse( $release_threw->successful() );
 		self::assertSame( 'management_state_uncertain', $release_threw->code() );
@@ -864,8 +852,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			'plugin',
 			'example/example.php',
 			1,
-			'preview',
-			'valid'
+			'preview'
 		);
 		self::assertFalse( $invalid->successful() );
 		self::assertSame( 'forbidden', $invalid->code() );
@@ -906,14 +893,13 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			$lock,
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
 				$invalidated[] = $type;
 			}
 		);
 
-		$current = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$current = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' );
 
 		self::assertTrue( $current->successful() );
 		self::assertSame( 'release_channel_current', $current->code() );
@@ -922,7 +908,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertSame( array(), $invalidated );
 		self::assertSame( 0, $lock->acquires );
 
-		$stale = $facade->change_channel( 'plugin', 'example/example.php', 2, 'prerelease', 'valid' );
+		$stale = $facade->change_channel( 'plugin', 'example/example.php', 2, 'prerelease' );
 
 		self::assertFalse( $stale->successful() );
 		self::assertSame( 'source_changed', $stale->code() );
@@ -976,48 +962,53 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 	public function test_recreated_adoption_rejects_old_release_settings_forms_and_replacement_during_authorization(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			foreach ( array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ) as $source ) {
-				foreach ( array( false, true ) as $replace_after_nonce ) {
-					$this->repository_rows = array();
-					$identifier            = 'plugin' === $type ? self::NATIVE_PLUGIN : 'example-theme';
-					$old                   = $this->package( $type, $identifier, 'example', DeploymentPolicy::MANUAL, source: $source );
-					$new                   = $this->package( $type, $identifier, 'example', DeploymentPolicy::MANUAL, source: $source, uuid: '22222222-2222-4222-8222-222222222222' );
-					$live                  = $old;
-					$plugins               = $this->createStub( PluginRepository::class );
-					$themes                = $this->createStub( ThemeRepository::class );
-					$read                  = static function () use ( &$live ): Package {
-						return $live;
-					};
-					$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $read );
-					$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback( $read );
-					$store     = new RuntimeReleaseStore( array( $type . "\0" . $identifier => new ManagedReleaseConfiguration( 'plugin' === $type ? 'example' : 'example-theme', 'plugin' === $type ? 'example.php' : 'style.css' ) ) );
-					$lock      = new RuntimeUpdaterLock();
-					$providers = $this->release_metadata_registry();
-					$facade    = $this->facade(
-						$plugins,
-						$themes,
-						$store,
-						$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-						$lock,
-						$providers,
-						static fn (): bool => true,
-						static function ( string $nonce, string $action ) use ( &$live, $new, $replace_after_nonce ): bool {
-							$valid = $nonce === $action;
-							if ( $valid && $replace_after_nonce ) {
-								$live = $new;
-							}
-							return $valid;
-						},
-						metadata_eligible: static fn (): bool => true
-					);
-					$operation = PackageSource::BRANCH === $source ? 'enable' : 'return_to_branch';
-					$nonce     = $facade->nonce_action( $operation, $type, $identifier, 1 );
-					$run       = static fn () => PackageSource::BRANCH === $source
-					? $facade->enable( $type, $identifier, 1, 'stable', $nonce )
-					: $facade->return_to_branch( $type, $identifier, 1, $nonce );
-					$live      = $replace_after_nonce ? $old : $new;
-					self::assertSame( $replace_after_nonce ? 'source_changed' : 'forbidden', $run()->code() );
-					self::assertSame( array(), $store->transitions );
-				}
+				$this->repository_rows = array();
+				$identifier            = 'plugin' === $type ? self::NATIVE_PLUGIN : 'example-theme';
+				$old                   = $this->package( $type, $identifier, 'example', DeploymentPolicy::MANUAL, source: $source );
+				$new                   = $this->package( $type, $identifier, 'example', DeploymentPolicy::MANUAL, source: $source, uuid: '22222222-2222-4222-8222-222222222222' );
+				$state                 = new class( $old ) {
+					public int $reads = 0;
+					public bool $swap = false;
+					public function __construct( public Package $live ) {}
+				};
+				$plugins               = $this->createStub( PluginRepository::class );
+				$themes                = $this->createStub( ThemeRepository::class );
+				$read                  = static function () use ( $state, $new ): Package {
+					++$state->reads;
+					if ( $state->swap && $state->reads >= 2 ) {
+						$state->live = $new;
+					}
+					return $state->live;
+				};
+				$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $read );
+				$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback( $read );
+				$store       = new RuntimeReleaseStore( array( $type . "\0" . $identifier => new ManagedReleaseConfiguration( 'plugin' === $type ? 'example' : 'example-theme', 'plugin' === $type ? 'example.php' : 'style.css' ) ) );
+				$lock        = new RuntimeUpdaterLock();
+				$providers   = $this->release_metadata_registry();
+				$facade      = $this->facade(
+					$plugins,
+					$themes,
+					$store,
+					$this->registrar( $plugins, $themes, $store, $lock, $providers ),
+					$lock,
+					$providers,
+					static fn (): bool => true,
+					metadata_eligible: static fn (): bool => true
+				);
+				$operation   = PackageSource::BRANCH === $source ? 'enable' : 'return_to_branch';
+				$old_scope   = $facade->nonce_action( $operation, $type, $identifier, 1 );
+				$state->live = $new;
+				self::assertNotSame( $old_scope, $facade->nonce_action( $operation, $type, $identifier, 1 ) );
+
+				// Concurrent re-adoption between initial authorization read and locked mutation fails closed with source_changed.
+				$state->live  = $old;
+				$state->reads = 0;
+				$state->swap  = true;
+				$result       = PackageSource::BRANCH === $source
+					? $facade->enable( $type, $identifier, 1, 'stable' )
+					: $facade->return_to_branch( $type, $identifier, 1 );
+				self::assertSame( 'source_changed', $result->code() );
+				self::assertSame( array(), $store->transitions );
 			}
 		}
 	}

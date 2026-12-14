@@ -681,7 +681,6 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			static function (): void {},
 			null,
 			static fn (): bool => true,
@@ -698,8 +697,8 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 		$this->emit_check( $registrar, 'skipped', 'policy_disabled' );
 		self::assertCount( 1, $connection->rows );
 		$codes = array(
-			$facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(),
-			$facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(),
+			$facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(),
+			$facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(),
 		);
 		self::assertSame( array( 'refresh_skipped_disabled', 'refresh_skipped_disabled' ), $codes );
 		self::assertCount( 3, $connection->rows, 'Both manual checks that ran are recorded next to the earlier background skip.' );

@@ -26,7 +26,7 @@ final class ManagedReleaseLatestEligibleTest extends TestCase {
 				new RepositoryReleaseCandidate( 'ambiguous', 'v4.0.0', '4.0.0', false, '2026-01-01T00:00:00Z', array( 'one.zip', 'two.zip' ) ),
 			)
 		);
-		$result                   = ( new ManagedReleaseBrowserOperations( $tracking, $tracking ) )->list_candidates( 'plugin', 'example/example.php', 3, 'stable', 'nonce', true );
+		$result                   = ( new ManagedReleaseBrowserOperations( $tracking ) )->list_candidates( 'plugin', 'example/example.php', 3, 'stable', true );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( array( false, false, true, false ), array_column( $result['data']['candidates'] ?? array(), 'latest_eligible' ) );
 	}

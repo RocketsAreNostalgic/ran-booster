@@ -614,7 +614,7 @@ final class ActivityStore {
 		}
 		if ( ! in_array( $status, array( 'succeeded', 'failed', 'rejected', 'skipped' ), true )
 			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true )
-			|| ! ActivityRequest::valid_code( $reason ) ) {
+			|| ! $this->valid_step_code( $reason ) ) {
 			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
 		}
 		try {
@@ -632,18 +632,7 @@ final class ActivityStore {
 			$text_omitted = true;
 		}
 		if ( $text_omitted ) {
-			$begun = null !== $id ? ( $this->begun[ $id ] ?? null ) : null;
-			BoosterLogger::log(
-				'Activity completion text was omitted.',
-				array_filter(
-					array(
-						'step'           => 'activity.complete',
-						'event'          => 'text_omitted',
-						'operation'      => $begun[0] ?? null,
-						'correlation_id' => $correlation ?? $begun[1] ?? null,
-					)
-				)
-			);
+			$this->unrecorded( 'complete', 'text_omitted', $id, $correlation, null, 'Activity completion text was omitted.' );
 		}
 		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
 		$where                                = null !== $id ? 'id = %d' : 'correlation = %s';
@@ -975,12 +964,12 @@ final class ActivityStore {
 	 * nothing: a row begun by another request or instance is logged without its operation and correlation.
 	 *
 	 * @param 'begin'|'progress'|'complete'    $step
-	 * @param 'unavailable'|'refused'|'failed' $event
+	 * @param 'unavailable'|'refused'|'failed'|'text_omitted' $event
 	 */
-	private function unrecorded( string $step, string $event, ?int $id = null, ?string $correlation = null, ?string $operation = null ): false {
+	private function unrecorded( string $step, string $event, ?int $id = null, ?string $correlation = null, ?string $operation = null, string $message = 'An Activity write was not recorded.' ): false {
 		$begun = null !== $id ? ( $this->begun[ $id ] ?? null ) : null;
 		BoosterLogger::log(
-			'An Activity write was not recorded.',
+			$message,
 			array_filter(
 				array(
 					'step'           => 'activity.' . $step,
@@ -1688,8 +1677,13 @@ final class ActivityStore {
 		}
 	}
 
+	/** Step and reason codes must survive the shared FailureText identifier boundary; operation codes keep the ActivityRequest grammar. */
+	private function valid_step_code( string $code ): bool {
+		return FailureText::identifier( $code ) === $code && ! CredentialShapedRef::matches( $code );
+	}
+
 	private function validate_text( string $code, string $message ): void {
-		if ( ! ActivityRequest::valid_code( $code ) ) {
+		if ( ! $this->valid_step_code( $code ) ) {
 			throw new InvalidArgumentException( 'Invalid activity code.' );
 		}
 		// Reuse the established provider text boundary, including its secret/header/path exclusions.

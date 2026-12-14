@@ -311,6 +311,8 @@ final class ProviderRegistry {
 
 	/**
 	 * Finalise provider claims and close the registry for the remainder of the request.
+	 *
+	 * Refuses (leaves the registry unsealed) while a registration guard from guard_registration_seal() is held.
 	 */
 	public function seal(): void {
 		$this->assert_not_registering();

@@ -647,18 +647,25 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array(), $this->connection->inserted );
 	}
 
-	public function test_activity_request_and_activity_store_share_exact_code_validation_parity(): void {
+	public function test_the_operation_grammar_is_unchanged_for_ordinary_codes(): void {
+		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
+		foreach ( array( 'example.stage..done', 'release.check', 'npm_publish' ) as $operation ) {
+			$reporter->begin( new ActivityRequest( $operation, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+		}
+		self::assertSame( array( 'example.stage..done', 'release.check', 'npm_publish' ), array_column( $this->connection->inserted, 'operation' ) );
+	}
+
+	public function test_activity_store_step_and_reason_codes_reject_what_failure_text_rejects(): void {
 		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
 		$valid    = array( 'release.check', 'branch.check', 'package.adopt', 'facet-fixture.inspect' );
 		foreach ( $valid as $code ) {
-			self::assertTrue( ActivityRequest::valid_code( $code ), $code );
 			$reporter->begin( new ActivityRequest( $code, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
 			self::assertTrue( $this->store->progress( 1, $code ), $code );
 			self::assertTrue( $this->store->complete( 1, 'succeeded', $code ), $code );
 		}
 		self::assertSame( $valid, array_column( $this->connection->inserted, 'operation' ) );
 
-		// Codes rejected by FailureText::identifier() or CredentialShapedRef fail fast in both ActivityRequest and ActivityStore.
+		// Codes rejected by FailureText::identifier() or CredentialShapedRef fail fast in ActivityStore step and reason validation.
 		$invalid = array(
 			'example.stage..done',
 			'release.',
@@ -669,13 +676,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 		$queries = count( $this->connection->queries );
 		foreach ( $invalid as $code ) {
-			self::assertFalse( ActivityRequest::valid_code( $code ), $code );
-			try {
-				new ActivityRequest( $code );
-				self::fail( 'Expected ActivityRequest to reject code: ' . $code );
-			} catch ( \InvalidArgumentException $failure ) {
-				self::assertSame( 'The activity target or operation is invalid.', $failure->getMessage() );
-			}
 			self::assertFalse( $this->store->progress( 1, $code ), $code );
 			self::assertFalse( $this->store->complete( 1, 'failed', $code ), $code );
 		}

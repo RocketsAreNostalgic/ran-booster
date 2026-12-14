@@ -851,6 +851,28 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-release-channel="stable"', $html );
 	}
 
+	public function test_release_listing_requires_a_valid_scoped_get_nonce(): void {
+		$status                           = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$tracking                         = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->candidate_list         = new RepositoryReleaseCandidateList( array() );
+		$controls                         = ReleaseManagementFixture::controls( $tracking );
+		$package                          = new PackageProjection( 'release_asset', 'plugin' );
+		$_GET['ran_booster_release_list'] = 'prerelease';
+		// Absent nonce.
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		ob_end_clean();
+		self::assertCount( 0, $tracking->calls );
+		// Wrong nonce, and a valid nonce scoped to the other channel.
+		foreach ( array( 'wrong-nonce', 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, 'stable' ) ) as $nonce ) {
+			$_GET['_ran_booster_release_list_nonce']['prerelease'] = $nonce;
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			ob_end_clean();
+			self::assertCount( 0, $tracking->calls );
+		}
+	}
+
 	public function test_ineligible_release_track_is_visibly_bounded_and_explains_why_it_is_disabled(): void {
 		$tracking = new ReleaseTrackingFacadeDouble(
 			ReleaseManagementFixture::status( eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI )

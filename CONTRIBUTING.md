@@ -740,7 +740,6 @@ The administrative projection and portability internals five-slice cohort also i
 The parallel private-naming tranche also includes:
 
 - `RAN/Admin/ReleaseManagement/ManagedReleaseBrowserOperations.php`
-- `RAN/Admin/ReleaseManagement/ProspectiveReleaseOperations.php`
 - `RAN/Admin/ReleaseManagement/ReleaseManagementControls.php`
 - `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`
 - `RAN/Admin/ReleaseManagement/ReleaseTrackingOperations.php`

@@ -115,6 +115,12 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 					NativeProspectiveReleaseFacade::class . '::install'         => 6,
 				),
 			),
+			'tests/WordPress/core-published-adoption-proof.php'                   => array(
+				'<top>' => array(
+					NativeProspectiveReleaseFacade::class . '::nonce_action' => 2,
+					NativeReleaseTrackingFacade::class . '::nonce_action'    => 5,
+				),
+			),
 		);
 
 		foreach ( $files as $relative => $expected_scopes ) {

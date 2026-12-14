@@ -98,14 +98,6 @@ class NativeProspectiveReleaseFacade {
 		'installed_update_uri_mismatch',
 	);
 
-	/**
-	 * Closed set of verification rejection reasons surfaced by one-shot prospective install.
-	 *
-	 * @internal
-	 * @var list<string>
-	 */
-	public const ONE_SHOT_REJECTION_REASONS = self::INSPECTION_REJECTION_REASONS;
-
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
 	private RepositorySourceGuard $source_guard;
 

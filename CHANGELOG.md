@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0-beta.56](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.55...v1.0.0-beta.56) (2026-12-14)
+
+
+### Bug Fixes
+
+* **admin-ui:** remove dead CSS and unescaped selectors ([#1939](https://github.com/RocketsAreNostalgic/ran-booster/issues/1939)) ([233ebe0](https://github.com/RocketsAreNostalgic/ran-booster/commit/233ebe0611f3001672e73603f05bbb70ad431e29))
+* **blueprint:** auto-provision credential storage on import ([#1941](https://github.com/RocketsAreNostalgic/ran-booster/issues/1941)) ([7dafc2d](https://github.com/RocketsAreNostalgic/ran-booster/commit/7dafc2df4b6268df138ab1044d53ba83c0b17a7c))
+* **blueprint:** block branch rows when branch sources off ([#1862](https://github.com/RocketsAreNostalgic/ran-booster/issues/1862)) ([5da9548](https://github.com/RocketsAreNostalgic/ran-booster/commit/5da9548187182434f4e99848eec28e8d048a17a0))
+* **blueprint:** surface storage guidance on import review ([#1961](https://github.com/RocketsAreNostalgic/ran-booster/issues/1961)) ([e8868d0](https://github.com/RocketsAreNostalgic/ran-booster/commit/e8868d0430d8da1a1aff1a7ceac79b43d0d2cfa3))
+* **credentials:** allow blank optional email fields during save ([#1952](https://github.com/RocketsAreNostalgic/ran-booster/issues/1952)) ([3c5ab86](https://github.com/RocketsAreNostalgic/ran-booster/commit/3c5ab86e1d79195d9ece81413c1589cc34753a77))
+* **deployments:** hold branch lock until shutdown restore ([#1866](https://github.com/RocketsAreNostalgic/ran-booster/issues/1866)) ([666d121](https://github.com/RocketsAreNostalgic/ran-booster/commit/666d121990578d4dde9c4b896fd118e1c60008ef))
+* **deployments:** record held pushes and surface attention ([#1942](https://github.com/RocketsAreNostalgic/ran-booster/issues/1942)) ([c1e3e80](https://github.com/RocketsAreNostalgic/ran-booster/commit/c1e3e804565c80961bce3071fcfa2daca6ada1fa))
+* **provider:** adopt github-provider 1.0.0-beta.36 ([#1940](https://github.com/RocketsAreNostalgic/ran-booster/issues/1940)) ([143aa7e](https://github.com/RocketsAreNostalgic/ran-booster/commit/143aa7e7198b83c6fcc0a0ae1a37b6952f855744))
+* **releases:** compare installed versions with ReleaseVersion ([#1900](https://github.com/RocketsAreNostalgic/ran-booster/issues/1900)) ([e7a8766](https://github.com/RocketsAreNostalgic/ran-booster/commit/e7a8766a1eaa60e88eba0de2146ad03471b3b387))
+
 ## [1.0.0-beta.55](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.54...v1.0.0-beta.55) (2026-12-13)
 
 

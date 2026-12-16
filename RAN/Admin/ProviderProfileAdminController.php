@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\{AdminHttpTransport, CoreAdminInteractionFacade, SignedAdminInteractionRequest};
 use RAN\Dashboard;
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
@@ -324,9 +325,6 @@ class ProviderProfileAdminController {
 			}
 			if ( $result->is_valid() ) {
 				$message = __( 'Repository credential validated successfully.', 'ran-booster' );
-				if ( ! $htmx_request ) {
-					$this->dashboard->add_message( $message );
-				}
 			} else {
 				$error = $result->get_display_message();
 				if ( null === $error ) {
@@ -334,13 +332,32 @@ class ProviderProfileAdminController {
 				}
 				if ( $htmx_request ) {
 					$status = 422;
-				} else {
-					$this->dashboard->add_message( new \WP_Error( 'ran_booster_credential_validation_error', $error ) );
 				}
 			}
 		} catch ( \Throwable $exception ) {
-			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
+			if ( ! $htmx_request && $provider instanceof ProviderCode && is_string( $id ) ) {
+				$error = $this->input_error( $exception ) ?? __( 'Booster could not complete the credential request.', 'ran-booster' );
+				BoosterLogger::log_exception(
+					'credential validation failed',
+					$exception,
+					array(
+						'diagnostic_id' => 'ran_booster_credentials_error',
+						'event'         => 'credential_validation_failed',
+						'operation'     => 'validate-access-profile',
+						'source'        => 'admin',
+						'step'          => 'credential_validation',
+					)
+				);
+			} else {
+				$error = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation', $this->input_error( $exception ), 'credential_validation_error' );
+			}
+		}
+		if ( ! $htmx_request && null !== $message && null === $error && $provider instanceof ProviderCode ) {
+			\RAN\Activity\ActivityStore::announce_held();
+			FeedbackFlash::enqueue( 'credential_validated' );
+			$this->redirect_native_success( $this->provider_return_url( $provider, 'credentials' ) );
+			return;
 		}
 		if ( ! $htmx_request && $provider instanceof ProviderCode && is_string( $id ) ) {
 			$this->dashboard->set_credential_validation_feedback( $provider->value, $id, $message, $error );
@@ -362,7 +379,8 @@ class ProviderProfileAdminController {
 			$this->respond_to_htmx_error(
 				$status >= 400 ? $status : 422,
 				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
-				is_string( $id ) && '' !== $id ? 'ran-booster-credential-validation-error-' . $id : null
+				is_string( $id ) && '' !== $id ? 'ran-booster-credential-validation-error-' . $id : null,
+				feedback_key: 'credential_validation_error'
 			);
 		}
 	}
@@ -375,24 +393,29 @@ class ProviderProfileAdminController {
 	public function manage_public_lookup_profile( array $request, bool $htmx_request ): void {
 		$this->authorize(
 			self::public_lookup_nonce_action( self::request_string( $request, 'provider' ) ),
-			'ran-booster-public-lookup-profile-error'
+			'ran-booster-public-lookup-profile-error',
+			fn ( string $message ): never => $this->respond_to_htmx_error( 422, $message, 'ran-booster-public-lookup-profile-error', feedback_key: 'public_lookup_profile_error' )
 		);
-		$provider = null;
-		$message  = null;
-		$error    = null;
-		$status   = 200;
+		$provider       = null;
+		$raw_profile_id = null;
+		$message        = null;
+		$error          = null;
+		$status         = 200;
 		try {
 			$provider       = $this->provider_code( $request );
 			$raw_profile_id = array_key_exists( 'profile_id', $request )
 				? ( is_string( $request['profile_id'] ) ? wp_unslash( $request['profile_id'] ) : $request['profile_id'] )
 				: null;
 			$message        = $this->credential_profiles->save_public_lookup_profile( $provider, $raw_profile_id );
-			if ( ! $htmx_request ) {
-				$this->dashboard->add_message( $message );
-			}
 		} catch ( \Throwable $exception ) {
-			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile', $this->input_error( $exception ) );
+			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile', $this->input_error( $exception ), 'public_lookup_profile_error' );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
+		}
+		if ( ! $htmx_request && null !== $message && null === $error && $provider instanceof ProviderCode ) {
+			$is_anonymous = ! is_string( $raw_profile_id ) || '' === trim( $raw_profile_id );
+			FeedbackFlash::enqueue( $is_anonymous ? 'public_lookup_profile_anonymous' : 'public_lookup_profile_saved' );
+			$this->redirect_native_success( $this->provider_return_url( $provider, 'overview' ) );
+			return;
 		}
 		if ( $htmx_request ) {
 			if ( $provider instanceof ProviderCode ) {
@@ -401,7 +424,8 @@ class ProviderProfileAdminController {
 			$this->respond_to_htmx_error(
 				$status >= 400 ? $status : 422,
 				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
-				'ran-booster-public-lookup-profile-error'
+				'ran-booster-public-lookup-profile-error',
+				feedback_key: 'public_lookup_profile_error'
 			);
 		}
 	}
@@ -487,7 +511,7 @@ class ProviderProfileAdminController {
 			$nonce,
 			'_wpnonce',
 			$error_region_id,
-			$on_expired ?? fn ( string $message ): never => $this->respond_to_htmx_error( 422, $message, $error_region_id )
+			$on_expired ?? fn ( string $message ): never => $this->respond_to_htmx_error( 422, $message, $error_region_id, feedback_key: 'interaction_validation_failure' )
 		);
 		check_admin_referer( $nonce );
 	}
@@ -655,7 +679,8 @@ class ProviderProfileAdminController {
 					null !== $actionable_error ? 422 : 500,
 					$error,
 					$this->profile_error_region( $action, $submitted_request ),
-					$error_field
+					$error_field,
+					null !== $actionable_error ? 'interaction_validation_failure' : 'interaction_unexpected_failure'
 				);
 			}
 			return;
@@ -699,10 +724,14 @@ class ProviderProfileAdminController {
 			: 'Booster could not complete the credential request.';
 	}
 
-	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error ): string {
+	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error, ?string $feedback_key = null ): string {
 		$error ??= __( 'Booster could not complete the credential request.', 'ran-booster' );
 		$this->dashboard->add_failure_message(
-			new \WP_Error( 'ran_booster_credentials_error', $error ),
+			new \WP_Error(
+				'ran_booster_credentials_error',
+				$error,
+				null !== $feedback_key ? array( 'feedback' => $feedback_key ) : ''
+			),
 			$exception,
 			array(
 				'operation' => $operation,
@@ -827,7 +856,26 @@ class ProviderProfileAdminController {
 		return self::PROFILE_ERROR_REGIONS[ $action ] ?? null;
 	}
 
-	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null, ?string $error_field = null ): never {
+	/** Build an allowlisted canonical return URL for no-JS PRG provider redirects. */
+	private function provider_return_url( ProviderCode $provider, string $view ): string {
+		$args = array(
+			'page' => 'ran-booster',
+			'tab'  => $provider->value,
+		);
+		if ( 'overview' !== $view ) {
+			$args['view'] = $view;
+		}
+		$base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+
+		return add_query_arg( array_map( 'rawurlencode', $args ), $base );
+	}
+
+	protected function redirect_native_success( string $url ): void {
+		wp_safe_redirect( $url );
+		$this->terminate_htmx_response();
+	}
+
+	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null, ?string $error_field = null, ?string $feedback_key = null ): never {
 		\RAN\Admin\Component\NonceField::respond_htmx_error(
 			$status,
 			$message,
@@ -835,7 +883,8 @@ class ProviderProfileAdminController {
 			$this->emit_htmx_status( ... ),
 			$this->emit_htmx_header( ... ),
 			$this->terminate_htmx_response( ... ),
-			$error_field
+			$error_field,
+			$feedback_key
 		);
 	}
 

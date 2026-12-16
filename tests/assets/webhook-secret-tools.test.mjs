@@ -227,11 +227,21 @@ const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
 });
 const accessSecretToolResets = new WeakMap();
 const webhookSecretToolResets = new WeakMap();
+const modalHiddenDefaults = new WeakMap();
+const captureModalHiddenDefaults = loadFunction('captureModalHiddenDefaults', {
+	modalHiddenDefaults,
+});
+const restoreModalHiddenDefaults = loadFunction('restoreModalHiddenDefaults', {
+	captureModalHiddenDefaults,
+});
+const syncModalNonce = loadFunction('syncModalNonce');
 const resetWebhookSecretTools = loadFunction('resetWebhookSecretTools', {
 	webhookSecretToolResets,
 });
 const resetCredentialModal = loadFunction('resetCredentialModal', {
 	accessSecretToolResets,
+	captureModalHiddenDefaults,
+	restoreModalHiddenDefaults,
 	resetWebhookSecretTools,
 });
 const initWebhookSecretTools = loadFunction('initWebhookSecretTools', {
@@ -826,8 +836,10 @@ test('add and edit modal population clear stale generated secret state', () => {
 	};
 	let webhookFieldUpdates = 0;
 	const populateCredentialModal = loadFunction('populateCredentialModal', {
+		captureModalHiddenDefaults,
 		ensureWebhookTargetOption() {},
 		resetCredentialModal,
+		syncModalNonce,
 		updateWebhookFields() {
 			webhookFieldUpdates += 1;
 		},
@@ -932,8 +944,10 @@ test('adding a secret on a repository-only provider selects its supported scope'
 		},
 	};
 	const populateCredentialModal = loadFunction('populateCredentialModal', {
+		captureModalHiddenDefaults,
 		ensureWebhookTargetOption,
 		resetCredentialModal,
+		syncModalNonce,
 		updateWebhookFields,
 	});
 

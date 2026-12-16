@@ -244,7 +244,7 @@ final class CoreAdminInteractionFacade implements
 		$this->flow->respond(
 			$request,
 			AdminInteractionOutcome::UNEXPECTED_FAILURE,
-			'We could not complete that request. Please try again.',
+			__( 'We could not complete that request. Please try again.', 'ran-booster' ),
 			$lock_holder
 		);
 	}

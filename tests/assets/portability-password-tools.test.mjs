@@ -60,9 +60,14 @@ const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
 	resetClipboard,
 });
 const fieldErrorIndicator = loadFunction('fieldErrorIndicator');
-const setFieldError = loadFunction('setFieldError', { fieldErrorIndicator });
+const updateDescribedBy = loadFunction('updateDescribedBy');
+const setFieldError = loadFunction('setFieldError', {
+	fieldErrorIndicator,
+	updateDescribedBy,
+});
 const clearFieldError = loadFunction('clearFieldError', {
 	fieldErrorIndicator,
+	updateDescribedBy,
 });
 
 function control(value = '') {

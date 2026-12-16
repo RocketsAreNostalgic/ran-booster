@@ -40,9 +40,10 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 					'id'         => 'ran-booster-public-lookup-profile-error',
 					'attributes' => array(
 						'data-ran-booster-admin-mutation-error' => true,
-						'tabindex' => '-1',
-						'hidden'   => null === $public_lookup_profile_error,
-						'role'     => null === $public_lookup_profile_error ? null : 'alert',
+						'data-feedback-key' => null === $public_lookup_profile_error ? null : 'public_lookup_profile_error',
+						'tabindex'          => '-1',
+						'hidden'            => null === $public_lookup_profile_error,
+						'role'              => null === $public_lookup_profile_error ? null : 'alert',
 					),
 				)
 			);
@@ -65,7 +66,7 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 								<option value="<?php echo esc_attr( $public_lookup_profile['configured_id'] ); ?>"<?php selected( true ); ?>><?php echo esc_html( 'Missing profile (' . $public_lookup_profile['configured_id'] . ')' ); ?></option>
 							<?php } ?>
 						</select>
-						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Save', 'ran-booster' ); ?></button>
+						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Saving…', 'ran-booster' ); ?>"><?php esc_html_e( 'Save', 'ran-booster' ); ?></button>
 					</div>
 				</form>
 				<div class="ran-booster-public-lookup-profile__guidance">

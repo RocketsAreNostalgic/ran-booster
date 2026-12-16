@@ -1371,6 +1371,9 @@
 				);
 				const hasNotice = !region.hidden && !!notice && !notice.hidden;
 				row.hidden = !hasNotice;
+				if (hasNotice && notice.hasAttribute('data-feedback-key')) {
+					window.ranBoosterFeedback?.consume?.();
+				}
 			}
 		}
 
@@ -1586,7 +1589,8 @@
 					message,
 					fallbackMessage && fallbackIntent === 'warning'
 						? 'polite'
-						: 'assertive'
+						: 'assertive',
+					notice
 				);
 				return;
 			}

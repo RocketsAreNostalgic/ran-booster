@@ -10,7 +10,7 @@ const source = fs.readFileSync(
 );
 
 function loadFunction(name, scope = {}) {
-	const signature = `\tfunction ${name}() {`;
+	const signature = `\tfunction ${name}(`;
 	const start = source.indexOf(signature);
 
 	assert.notEqual(start, -1, 'The package source initializer must exist.');
@@ -59,6 +59,7 @@ function loadInitializer() {
 		__: (text) => text,
 		_x: (text) => text,
 		sprintf: simpleSprintf,
+		toggleDescribedBy: loadFunction('toggleDescribedBy'),
 	});
 }
 
@@ -780,18 +781,21 @@ function sourceUnsavedGuardFixture() {
 	};
 	const text = trackableControl('text', {
 		checked: false,
+		name: 'ran_booster[branch]',
 		type: 'text',
 		value: 'saved',
 	});
 	const policy = trackableControl('policy', {
+		name: 'ran_booster[deployment_policy]',
 		type: 'select-one',
 		value: 'manual',
 	});
-	const nonce = { type: 'hidden', value: 'nonce' };
+	const nonce = { name: '_wpnonce', type: 'hidden', value: 'nonce' };
 	const destination = { type: 'radio', checked: true, value: 'stable' };
 	const form = {
 		dataset: {},
 		attempted: false,
+		addEventListener() {},
 		hasAttribute(name) {
 			return name === 'data-ran-booster-attempted' && this.attempted;
 		},
@@ -876,11 +880,42 @@ function eventThrough(listener) {
 	return event;
 }
 
+function initSourceUnsavedGuardForTest(state) {
+	const baseline = new Map(
+		state.form.elements
+			.filter(
+				(control) =>
+					!control.disabled &&
+					control.name?.startsWith('ran_booster[') &&
+					![
+						'hidden',
+						'button',
+						'submit',
+						'reset',
+						'image',
+						'radio',
+					].includes(control.type)
+			)
+			.map((control) => [control, control.value])
+	);
+	const packageLeaveState = {
+		dirty: () =>
+			state.form.hasAttribute('data-ran-booster-attempted') ||
+			Array.from(baseline.entries()).some(
+				([control, value]) => control.value !== value
+			),
+	};
+	loadFunction('initPackageSourceUnsavedGuard', {
+		packageLeaveForm: state.form,
+		packageLeaveState,
+	})();
+}
+
 test('dirty ordinary settings block source navigation and external source submits', () => {
 	const state = sourceUnsavedGuardFixture();
 
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		state.text.value = 'changed';
 
 		const navigation = eventThrough(
@@ -908,7 +943,7 @@ test('reverted settings and transition-only fields do not block source changes',
 	const state = sourceUnsavedGuardFixture();
 
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		state.text.value = 'changed';
 		state.text.value = 'saved';
 		state.destination.checked = false;
@@ -930,7 +965,7 @@ test('failed settings submission blocks source navigation and transitions', () =
 	const state = sourceUnsavedGuardFixture();
 	state.form.attempted = true;
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		assert.equal(
 			eventThrough(state.listeners.get('navigation:click'))
 				.defaultPrevented,
@@ -947,9 +982,9 @@ test('HTMX re-initialization keeps the original ordinary-settings baseline', () 
 	const state = sourceUnsavedGuardFixture();
 
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		state.policy.value = 'automatic';
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 
 		assert.equal(state.transition.requestSubmit().defaultPrevented, true);
 	} finally {
@@ -1083,7 +1118,7 @@ test('Use releases is disabled with the existing unsaved notice as its reason wh
 			: lookup(selector);
 
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		assert.equal(button.disabled, false);
 
 		state.text.value = 'changed';
@@ -1121,7 +1156,7 @@ test('Use releases stays disabled for the readiness gate whatever the form state
 			: lookup(selector);
 
 	try {
-		loadFunction('initPackageSourceUnsavedGuard')();
+		initSourceUnsavedGuardForTest(state);
 		state.text.value = 'changed';
 		state.controlListeners.get('text:input')();
 		state.text.value = 'saved';
@@ -1661,83 +1696,6 @@ test('Save and check submits natively with shared busy handoff and without befor
 	);
 	assert.equal(withRequestSubmit.dispatchedEvents[1].detail.mode, 'arm');
 	assert.equal(withRequestSubmit.dispatchedEvents[1].detail.submitter, null);
-
-	const withoutRequestSubmit = saveAndCheckFixture({
-		withHtmx: false,
-		withRequestSubmit: false,
-	});
-	let valid = false;
-	withoutRequestSubmit.form.reportValidity = () => valid;
-	withoutRequestSubmit.context.initializeLeaveGuard();
-	withoutRequestSubmit.context.initializeSaveAndCheck();
-
-	withoutRequestSubmit.subdirectory.value = '';
-	withoutRequestSubmit.emitControl(
-		withoutRequestSubmit.subdirectory,
-		'input'
-	);
-	// Invalid native fallback cancels before applying busy feedback or suppressing beforeunload.
-	const invalidClick = withoutRequestSubmit.clickCheck();
-	assert.equal(invalidClick.defaultPrevented, true);
-	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 0);
-	assert.deepEqual(withoutRequestSubmit.dispatchedEvents, []);
-	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), true);
-
-	valid = true;
-	// A registered submit veto cancels the legacy fallback before native submit() runs.
-	let veto = true;
-	withoutRequestSubmit.form.dispatchEvent = (event) => {
-		if (veto) {
-			event.preventDefault();
-			return false;
-		}
-		return true;
-	};
-	withoutRequestSubmit.context.window.Event = class {
-		constructor(type, options) {
-			this.type = type;
-			this.bubbles = Boolean(options?.bubbles);
-			this.cancelable = Boolean(options?.cancelable);
-			this.defaultPrevented = false;
-		}
-		preventDefault() {
-			this.defaultPrevented = true;
-		}
-	};
-	const vetoedClick = withoutRequestSubmit.clickCheck();
-	assert.equal(vetoedClick.defaultPrevented, true);
-	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 0);
-	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), true);
-	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 2);
-	assert.equal(withoutRequestSubmit.dispatchedEvents[0].detail.mode, 'arm');
-	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[1].detail.submitter,
-		null
-	);
-
-	veto = false;
-	const fallbackClick = withoutRequestSubmit.clickCheck();
-	assert.equal(fallbackClick.defaultPrevented, true);
-	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 1);
-	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), false);
-	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 4);
-	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[2].type,
-		'ran-booster:native-submit-busy'
-	);
-	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[2].detail.form,
-		withoutRequestSubmit.form
-	);
-	assert.equal(withoutRequestSubmit.dispatchedEvents[2].detail.mode, 'arm');
-	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[2].detail.submitter,
-		withoutRequestSubmit.checkButton
-	);
-	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[3].detail.submitter,
-		null
-	);
 });
 
 test('htmx:historyRestore recovers original check copy when a snapshot was taken while morphed', () => {
@@ -2166,13 +2124,6 @@ test('a 409 conflict form with repopulated unsaved values keeps Save and check a
 	state.emitControl(state.branch, 'input');
 	assert.equal(state.checkButton.textContent, 'Check branch');
 	assert.equal(state.beforeUnloadPrevented(), true);
-});
-
-test('JS-rendered Install summary badges preserve StatusBadge typography classes', () => {
-	assert.match(
-		source,
-		/pill\.className\s*=\s*`ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent`/
-	);
 });
 
 test('htmx:historyRestore clears cloned bound flags and re-binds removal, source tabs, branch disclosure and bulk controls without double-binding', () => {

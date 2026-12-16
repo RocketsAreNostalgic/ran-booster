@@ -123,9 +123,10 @@ class Dashboard {
 	private ?ActivityStore $overview_activity = null;
 	private PackagePagePresenter $plugin_pages;
 	private PackagePagePresenter $theme_pages;
-	/** @var array{feedback: ?string, errors: array<string, string>, attempted: array<string, string>, failed_scope: ?string, save_level_error: bool, core_update_check_error: ?string} */
+	/** @var array{feedback: ?string, feedback_warning: bool, errors: array<string, string>, attempted: array<string, string>, failed_scope: ?string, save_level_error: bool, core_update_check_error: ?string} */
 	private array $general_state                                      = array(
 		'feedback'                => null,
+		'feedback_warning'        => false,
 		'errors'                  => array(),
 		'attempted'               => array(),
 		'failed_scope'            => null,
@@ -661,6 +662,7 @@ class Dashboard {
 	public function record_general_settings_failure( string $scope, string $message ): void {
 		$this->general_state['failed_scope']     = $scope;
 		$this->general_state['save_level_error'] = true;
+		$this->general_state['feedback_warning'] = false;
 		$this->general_state['feedback']         = $message;
 	}
 
@@ -677,6 +679,7 @@ class Dashboard {
 		$outcome             = $this->general_settings_service()->save( $request, dirname( __DIR__ ) . '/ran-booster.php', $this->plugin_version() );
 		$this->general_state = array(
 			'feedback'                => $outcome['feedback'] ?? $this->general_state['feedback'],
+			'feedback_warning'        => $outcome['warning'],
 			'errors'                  => $outcome['errors'],
 			'attempted'               => $outcome['attempted'],
 			'failed_scope'            => $outcome['failed_scope'],

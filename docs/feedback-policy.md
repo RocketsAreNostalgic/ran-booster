@@ -55,7 +55,7 @@ Each rule is written to be implemented and tested.
 | R1 Scope | A user-initiated action that the person waits on follows the principle above. Scope is decided by the click, not by the page or the kind of control. | Every producer in the inventory is classified; a producer outside the inventory fails review. |
 | R2 Confirmed success only | A success snackbar is shown only for an outcome the server confirmed (persisted or accepted). A click, an HTTP 200 or a generic success event is not confirmation. | Unit test: no snackbar without a closed success code carried by the confirmed response. |
 | R3 Failure never snackbar-only | Every failure that can produce a snackbar pointer also renders an inline message beside the control, field or row it concerns. The inline message persists until the person resolves or dismisses it. | For each failure code that can reach the snackbar, assert the inline region exists in the same response. |
-| R4 Failure never auto-dismisses | A failure or warning pointer has an explicit dismiss control and no timer. A pointer is the default for every user-initiated failure or non-success result; the inline message is the record. Success and info have the one timer. | Config test per kind: success and info have a timer, a pointer does not; every non-success result of a moved producer enqueues a pointer. |
+| R4 Failure never auto-dismisses | A failure or warning pointer has an explicit dismiss control and no timer. A pointer is the default for every user-initiated failure or non-success result; the inline message is the record. Success and info have the one timer. **Named modal exception:** failures rendered inside an open `aria-modal` dialog (credential add/replace/delete/swap, signing secret add/rotate, and manual webhook setup) stay inline inside the dialog and never trigger a snackbar pointer, because `#wpwrap` is `inert` while the dialog is open and focus remains inside the dialog. | Config test per kind: success and info have a timer, a pointer does not; every non-dialog failure or non-success result carries `data-feedback-key`, while modal error regions omit it and the host ignores notices inside `[aria-modal="true"]` / `[role="dialog"]` / `[role="alertdialog"]`. |
 | R5 One duration | Success snackbars use one universal duration, a single constant of 10 seconds. It is not set per call site and can be tuned later by changing that one value. | Static test: exactly one definition; no call site passes its own duration. |
 | R6 Placement | Bottom of the viewport, horizontally centred in the Booster frame (the `.wrap.ran-booster-admin` box, whose width differs by screen), not in the WordPress content column; at 782px and below, where the frame fills the viewport, centred in the viewport. Width is at most 600px and keeps a gutter of at least 16px each side. Positioning uses logical CSS properties so RTL mirrors it. It never moves the layout and never depends on the Admin Shell's height. Centring is an owner decision (#880), corrected to the Booster frame by the owner; the 600px cap is this document's choice. | CSS contract test: no `left`/`right` in the host rules, frame-based centring and gutter declarations, and the host mounted in the frame and re-attached when a swap replaces it; browser check on a standard-width and a wide-collection screen at desktop, 768px and 375px widths in LTR and RTL. |
 | R7 Pending state | While the action runs the initiating control is busy (`aria-busy`, duplicate submit blocked) and one polite announcement says it is working. The pending state ends in exactly one of: success snackbar, or inline failure. | Test: busy set on submit, cleared on both outcomes, one announcement. |
@@ -420,11 +420,18 @@ This section is the single source for the contract.
   fixed Core copy.
 - A result that is not a success is not an item. Its inline notice carries
   `data-feedback-key`, and the host reads the intent from
-  `data-ran-booster-ui-notice-intent` and the text from the first paragraph of
+  `data-ran-booster-ui-notice-intent` and the summary text from the notice title
+  (`.ran-wp-ui-notice__title`) when present, or otherwise the first paragraph of
   the notice content. The notice stays in the page, is the pointer's target and
-  is marked taken once shown. Check releases, package, bulk and extension
-  results and the redirect failure of a signed interaction use it
+  is marked taken once shown. Non-dialog row and panel failures — Check
+  releases, package, bulk, and extension results, General Settings scope
+  errors and partial-save warnings, Credential Validate row errors, Public
+  Lookup Profile Save errors, Troubleshooting partial diagnostics results,
+  Logging capture failures, and non-modal signed-interaction failures
+  (`interaction_<kind>`) — carry `data-feedback-key`
   (see [Request-scoped feedback items](notice-placement.md#request-scoped-feedback-items-755-p3)).
+  Notices inside `[hidden]`, `[inert]`, `[aria-modal="true"]`, `[role="dialog"]`,
+  or `[role="alertdialog"]` are ignored by the host under the R4 modal exception.
 - Optional: a `.ran-booster-feedback__activity` link to Activity for queued or
   accepted results (P3).
 - Without JavaScript the items are the visible static fallback, styled as a
@@ -444,14 +451,25 @@ use today, and the owner is told.
 
 - **Bulk update final result (R9).** The queue summary stays the live update
   progress notice (`ran-booster-packages.js`). Queue acceptance is covered:
-  the notice carries the key `bulk_update_queue`, so the host shows the
-  existing "Queued ... Skipped: N." sentence as a success snackbar with a View
-  Activity action, or as a warning pointer when anything was skipped (R12). The
-  notice stays because it is the progress region, and the poller rewrites its
-  sentence as soon as the page loads. When the queue is accepted cleanly
-  (success), the host strips the result query arguments from the address; when
-  anything was skipped (warning), the inline warning keeps its address intact
-  across reload.
+  the notice carries the key `bulk_update_queue`. When nothing is skipped, the
+  host shows the summary as a success snackbar with a View Activity action and
+  strips the result query arguments from the address. When any package is
+  skipped (R12), Core renders a separate short title on the notice (for
+  example, `"2 plugins skipped."`) distinct from the live progress paragraph;
+  the host shows that short title in the warning snackbar pointer with **Show
+  details**, while the inline notice preserves the full sentence, skip reasons,
+  and View Activity link, and leaves the result query arguments intact across
+  reload. The notice stays because it is the progress region, and the poller
+  rewrites its paragraph as soon as the page loads.
+- **Settings and provider save feedback (R7, R12, R14).** General Settings
+  autosave switches announce `"Saving…"` once while saving, matching explicit
+  numeric saves. A partial General Settings save (settings saved, but cached
+  offers could not be cleared) renders with warning styling and a warning
+  pointer and suppresses the success snackbar (R12). Without JavaScript,
+  successful Public Lookup Profile saves and Credential Validate checks
+  complete with a POST/redirect/GET carrying a closed `FeedbackFlash` code, and
+  Credential Validate renders its result once rather than duplicating a top
+  notice and a row notice.
 - **Confirmed in-place Core successes and Download Blueprint.** Every confirmed
   in-place Core success emitted via `ran-booster:admin-mutation-success`
   (Troubleshooting Run diagnostics, Logging Start/Stop capture, Credentials

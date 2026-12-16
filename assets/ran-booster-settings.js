@@ -166,7 +166,14 @@
 			summary.remove?.();
 		}
 		error.removeAttribute?.('data-ran-booster-field-summary-only');
+		error.removeAttribute?.('data-ran-booster-general-warning');
+		error.removeAttribute?.('data-ran-booster-feedback-taken');
+		window.ranBoosterNotice?.setIntent?.(error, 'error');
 		error.setAttribute('data-ran-booster-save-level-error', '');
+		error.setAttribute(
+			'data-feedback-key',
+			`general_settings_${state.scope}`
+		);
 		error.hidden = false;
 		error.setAttribute('tabindex', '-1');
 		reveal(error);
@@ -179,6 +186,7 @@
 			error.focus?.();
 		}
 		window.ranBoosterAnnounce(message, 'assertive', error);
+		window.ranBoosterFeedback?.consume?.();
 	};
 	const update = (state) => {
 		const dirty = pending(state);
@@ -248,7 +256,8 @@
 				intent: 0,
 				initial: form.dataset.ranBoosterBaseline,
 				failed: error.hasAttribute('data-ran-booster-ui-notice')
-					? error.hasAttribute('data-ran-booster-general-failed')
+					? error.hasAttribute('data-ran-booster-general-failed') &&
+						!error.hasAttribute('data-ran-booster-general-warning')
 					: !error.hidden,
 				unknown: false,
 				flight: null,
@@ -776,6 +785,9 @@
 			state.flight = record;
 			activeRequest = record;
 			requests.set(event.detail.xhr, record);
+			if (state.toggle) {
+				window.ranBoosterAnnounce?.(__('Saving…', 'ran-booster'));
+			}
 			update(state);
 		},
 		true
@@ -962,16 +974,21 @@
 				}
 			}
 		}
-		record.saved = saved;
-		next.failed = !saved;
+		const scopeError = next.form.querySelector(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		const partialWarning = Boolean(
+			scopeError?.hasAttribute?.('data-ran-booster-general-warning')
+		);
+		record.saved = saved || partialWarning;
+		next.failed = !saved && !partialWarning;
 		next.unknown =
 			(!record.confirmedResponse &&
 				region.hasAttribute('data-ran-booster-general-saved')) ||
 			(!saved &&
+				!partialWarning &&
 				!conflict &&
-				!next.form
-					.querySelector('[data-ran-booster-admin-mutation-error]')
-					.hasAttribute('data-ran-booster-general-failed'));
+				!scopeError.hasAttribute('data-ran-booster-general-failed'));
 		if (next.toggle) {
 			next.intent = state.intent;
 			if (next.unknown) {

@@ -117,7 +117,8 @@ final class SignedAdminInteractionFlow {
 				$this->emit_status,
 				$this->emit_header,
 				$this->terminate,
-				$error_field
+				$error_field,
+				'interaction_' . $kind
 			);
 		}
 

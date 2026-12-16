@@ -229,10 +229,13 @@ final class FeedbackFlash {
 			'deployment_runner_requested'  => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
 			'deployment_worker_reconciled' => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
 			'deployment_retry_allowed'     => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
-			'debug_capture_started'        => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
-			'debug_capture_stopped'        => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
-			'debug_capture_deleted'        => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
-			default                        => null,
+			'debug_capture_started'           => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
+			'debug_capture_stopped'           => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
+			'debug_capture_deleted'           => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
+			'credential_validated'            => array( 'success', __( 'Repository credential validated successfully.', 'ran-booster' ) ),
+			'public_lookup_profile_saved'     => array( 'success', __( 'Default public repository lookup profile saved.', 'ran-booster' ) ),
+			'public_lookup_profile_anonymous' => array( 'success', __( 'Public repository lookup will use anonymous access.', 'ran-booster' ) ),
+			default                           => null,
 		};
 	}
 }

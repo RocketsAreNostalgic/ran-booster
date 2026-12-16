@@ -194,6 +194,8 @@ test('credential secret visibility reveals only entered text and resets to maske
 
 	const resetCredentialModal = loadFunction('resetCredentialModal', {
 		accessSecretToolResets,
+		captureModalHiddenDefaults() {},
+		restoreModalHiddenDefaults() {},
 		resetWebhookSecretTools() {
 			assert.fail('An access modal must not reset webhook tools.');
 		},
@@ -319,9 +321,19 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 			document,
 			window,
 			__: (text) => text,
+			bindFieldErrorValidation() {},
+			captureModalHiddenDefaults() {},
+			clearAllFieldErrors() {},
+			clearFieldError() {},
+			clearFormSummaryError() {},
+			isModifiedClick: loadFunction('isModifiedClick'),
 			populateCredentialModal() {},
+			resetCredentialModal() {},
 			updateCredentialFields() {},
 			updateCredentialSelfDestructFields() {},
+			validateCredentialForm() {
+				return [];
+			},
 		});
 		initCredentialEditor();
 		return {
@@ -536,7 +548,16 @@ test('delete credential modal guards other Delete triggers while a shared reques
 			document: doc,
 			window: win,
 			__: (text) => text,
+			captureModalHiddenDefaults() {
+				return { initialProfileId: null, initialNonce: null };
+			},
+			restoreModalHiddenDefaults() {},
 			deleteCredentialModalStates: new WeakMap(),
+			isHtmxFailureEvent: loadFunction('isHtmxFailureEvent'),
+			isModifiedClick: loadFunction('isModifiedClick'),
+			revealModalErrorRegion: loadFunction('revealModalErrorRegion', {
+				window: win,
+			}),
 			populateDeleteCredentialModal(_modal, button) {
 				populated.push(button.id);
 				titleNode.textContent = `Delete ${button.label}?`;
@@ -679,11 +700,24 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 		captureModalHiddenDefaults,
 		restoreModalHiddenDefaults,
 	});
+	const syncModalNonce = loadFunction('syncModalNonce');
+	const populateCredentialUsageBase = loadFunction(
+		'populateCredentialUsageBase',
+		{
+			__: (text) => text,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			sprintf: (format, value) =>
+				format.replace('%s', value).replace('%d', String(value)),
+			captureModalHiddenDefaults,
+			syncModalNonce,
+		}
+	);
 	const populateCredentialModal = loadFunction('populateCredentialModal', {
 		__: (text) => text,
 		sprintf: (format, value) => format.replace('%s', value),
 		captureModalHiddenDefaults,
 		resetCredentialModal,
+		syncModalNonce,
 		updateCredentialFields() {},
 		updateCredentialSelfDestructFields() {},
 		ensureWebhookTargetOption() {},
@@ -692,21 +726,13 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	const populateDeleteCredentialModal = loadFunction(
 		'populateDeleteCredentialModal',
 		{
-			__: (text) => text,
-			_n: (s, p, n) => (n === 1 ? s : p),
-			sprintf: (format, value) =>
-				format.replace('%s', value).replace('%d', String(value)),
-			captureModalHiddenDefaults,
+			populateCredentialUsageBase,
 		}
 	);
 	const populateSwapCredentialModal = loadFunction(
 		'populateSwapCredentialModal',
 		{
-			__: (text) => text,
-			_n: (s, p, n) => (n === 1 ? s : p),
-			sprintf: (format, value) =>
-				format.replace('%s', value).replace('%d', String(value)),
-			captureModalHiddenDefaults,
+			populateCredentialUsageBase,
 		}
 	);
 
@@ -822,11 +848,19 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 			},
 		},
 		__: (text) => text,
+		bindFieldErrorValidation() {},
 		captureModalHiddenDefaults,
+		clearAllFieldErrors() {},
+		clearFieldError() {},
+		clearFormSummaryError() {},
+		isModifiedClick: loadFunction('isModifiedClick'),
 		resetCredentialModal,
 		populateCredentialModal,
 		updateCredentialFields() {},
 		updateCredentialSelfDestructFields() {},
+		validateCredentialForm() {
+			return [];
+		},
 	});
 	initCredentialEditor();
 
@@ -971,6 +1005,7 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 			deleteCredentialModalStates: new WeakMap(),
 			captureModalHiddenDefaults,
 			restoreModalHiddenDefaults,
+			isModifiedClick: loadFunction('isModifiedClick'),
 			populateDeleteCredentialModal,
 			clearAllFieldErrors() {},
 			clearFormSummaryError() {},
@@ -1105,6 +1140,7 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 		activeSwapDialogs: new WeakMap(),
 		captureModalHiddenDefaults,
 		restoreModalHiddenDefaults,
+		isModifiedClick: loadFunction('isModifiedClick'),
 		populateSwapCredentialModal,
 		clearAllFieldErrors() {},
 		clearFormSummaryError() {},

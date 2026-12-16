@@ -68,22 +68,32 @@ final class ReleaseManagementControlsTest extends TestCase {
 	}
 
 	public function test_both_picker_observation_regions_remain_outside_candidate_only_fieldsets(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			foreach ( array( 'create', 'edit' ) as $mode ) {
-				$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type ) ) );
-				ob_start();
-				$controls->render_advanced_source_section( $mode, $type, 'release_asset', 'edit' === $mode ? new PackageProjection( 'release_asset', $type ) : null, 'https://example.test/wp-admin/admin.php' );
-				$html     = (string) ob_get_clean();
-				$document = new \DOMDocument();
-				$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-				$xpath = new \DOMXPath( $document );
-				if ( 'edit' === $mode ) {
-					self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @hidden and @role="status"])' ) );
-					self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
-				} else {
-					self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations])' ) );
-				}
-			}
+			$status = ReleaseManagementFixture::status( 'release_asset', $type );
+			ob_start();
+			$display->render_managed_candidate_results(
+				array(
+					'code'       => 'no_releases',
+					'successful' => true,
+					'data'       => array(
+						'candidates'  => array(),
+						'diagnostics' => array(
+							'scanned_count' => 2,
+							'dropped_count' => 1,
+							'drops'         => array(),
+						),
+					),
+				),
+				$status,
+				'stable'
+			);
+			$html     = (string) ob_get_clean();
+			$document = new \DOMDocument();
+			$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $document );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @role="status"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
 		}
 	}
 
@@ -123,14 +133,14 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'admin_post_ran_booster_release_switch_check',
 				'admin_post_ran_booster_release_install',
 				'admin_post_ran_booster_release_install_chosen',
-				'wp_ajax_ran_booster_release_list_candidates',
-				'wp_ajax_ran_booster_release_inspect',
-				'wp_ajax_ran_booster_release_switch_preflight',
-				'wp_ajax_ran_booster_branch_return_preflight',
-				'wp_ajax_ran_booster_branch_return_lookup',
-				'wp_ajax_ran_booster_branch_return_list',
-				'wp_ajax_ran_booster_managed_release_list_candidates',
-				'wp_ajax_ran_booster_managed_release_inspect',
+				'admin_post_ran_booster_release_list_candidates',
+				'admin_post_ran_booster_release_inspect',
+				'admin_post_ran_booster_release_switch_preflight',
+				'admin_post_ran_booster_branch_return_preflight',
+				'admin_post_ran_booster_branch_return_lookup',
+				'admin_post_ran_booster_branch_return_list',
+				'admin_post_ran_booster_managed_release_list',
+				'admin_post_ran_booster_managed_release_inspect',
 			),
 			$actions
 		);
@@ -435,5 +445,182 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'list_candidates' => 'list-nonce' ) ) );
 		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'inspect_candidate' => 'inspect-nonce' ) ) );
 		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, $nonces, 'release_repository_conflict' ) );
+	}
+
+	/**
+	 * @return iterable<string, array{0: string, 1: array<string, string>, 2: int}>
+	 */
+	public static function provide_htmx_fail_closed_cases(): iterable {
+		yield 'switch preflight invalid nonce' => array(
+			'process_switch_preflight_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'return lookup invalid nonce' => array(
+			'process_return_branch_lookup_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'return list invalid nonce' => array(
+			'process_return_branch_list_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'return preflight invalid nonce' => array(
+			'process_return_preflight_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'managed list invalid nonce' => array(
+			'process_managed_release_list_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'managed inspect invalid nonce' => array(
+			'process_managed_release_inspect_htmx_request',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'bad',
+			),
+			400,
+		);
+		yield 'prospective list invalid nonce' => array(
+			'process_prospective_list_htmx_request',
+			array(
+				'expected_type'   => 'plugin',
+				'release_channel' => 'stable',
+				'_wpnonce'        => 'bad',
+			),
+			400,
+		);
+		yield 'prospective inspect invalid nonce' => array(
+			'process_prospective_inspect_htmx_request',
+			array(
+				'expected_type'   => 'plugin',
+				'release_channel' => 'stable',
+				'_wpnonce'        => 'bad',
+			),
+			400,
+		);
+	}
+
+	/**
+	 * @param array<string, string> $request
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'provide_htmx_fail_closed_cases' )]
+	public function test_htmx_fragment_endpoints_fail_closed_with_empty_html_on_invalid_nonce_and_forbidden( string $method, array $request, int $expected_invalid_status ): void {
+		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
+		/** @var array{status:int,html:string} $invalid */
+		$invalid = $controls->{$method}( $request );
+		self::assertSame( $expected_invalid_status, $invalid['status'] );
+		self::assertSame( '', $invalid['html'] );
+
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options', 'update_plugins', 'install_plugins', 'update_themes', 'install_themes' );
+		/** @var array{status:int,html:string} $forbidden */
+		$forbidden = $controls->{$method}( $request );
+		self::assertSame( 403, $forbidden['status'] );
+		self::assertSame( '', $forbidden['html'] );
+	}
+
+	public function test_htmx_fragments_escape_untrusted_branch_and_release_values(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$xss     = 'feat/<script>alert(1)</script>';
+
+		ob_start();
+		$display->render_return_branch_picker_fragment(
+			array(
+				'successful' => true,
+				'code'       => 'ok',
+				'data'       => array(
+					'branches'       => array( $xss ),
+					'default_branch' => $xss,
+					'message'        => '',
+				),
+			)
+		);
+		$picker_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-return-branch-picker-fragment', $picker_html );
+		self::assertStringNotContainsString( '<script>', $picker_html );
+		self::assertStringContainsString( '&lt;script&gt;alert(1)&lt;/script&gt;', $picker_html );
+
+		ob_start();
+		$display->render_managed_candidate_results(
+			array(
+				'successful' => true,
+				'code'       => 'release_candidates_available',
+				'data'       => array(
+					'installed_version' => '1.0.0',
+					'candidates'        => array(
+						array(
+							'release_id'           => 'r1',
+							'tag'                  => $xss,
+							'version'              => '2.0.0',
+							'prerelease'           => false,
+							'version_relationship' => 'newer',
+						),
+					),
+				),
+			),
+			ReleaseManagementFixture::status( 'release_asset', 'plugin' ),
+			'stable'
+		);
+		$managed_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-managed-release-results-fragment', $managed_html );
+		self::assertStringNotContainsString( '<script>', $managed_html );
+		self::assertStringContainsString( 'data-ran-booster-review-enabled="1"', $managed_html );
+	}
+
+	public function test_qualified_save_summary_warning_renders_one_standalone_feedback_item_without_success_notice(): void {
+		$messages = array(
+			array(
+				'type'         => 'warning',
+				'code'         => 'ran_booster_package_branch_check',
+				'feedback'     => 'package_branch_check',
+				'summary_only' => true,
+				'message'      => 'Plugin saved, but the saved branch was not found.',
+				'action_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins#ran-booster-branch-readiness',
+				'action_label' => 'Branch readiness',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 3 ) . '/views/notices.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-feedback-key="package_branch_check"', $html );
+		self::assertStringContainsString( 'data-intent="warning"', $html );
+		self::assertStringContainsString( 'data-feedback-standalone="1"', $html );
+		self::assertStringContainsString( '>Branch readiness</a>', $html );
+		self::assertStringNotContainsString( 'notice-success', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $html );
 	}
 }

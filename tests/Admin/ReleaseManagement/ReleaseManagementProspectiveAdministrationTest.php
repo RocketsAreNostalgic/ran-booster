@@ -797,18 +797,12 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			)
 		);
 		$controls                                = ReleaseManagementFixture::controls( prospective: $prospective );
-		$_POST                                   = $this->request( 'list_candidates' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Production callback fixture.
+		$response                                = $controls->process_prospective_list_htmx_request( $this->request( 'list_candidates' ) );
 
-		try {
-			$controls->handle_prospective_list_candidates();
-			self::fail( 'AJAX transport must terminate.' );
-		} catch ( RuntimeException $error ) {
-			self::assertSame( 'json-response', $error->getMessage() );
-		}
-		$response = $GLOBALS['ran_booster_release_management_test_json']['response'] ?? null;
-		self::assertIsArray( $response );
-		self::assertSame( array( 'successful', 'code', 'data' ), array_keys( $response ) );
-		self::assertTrue( $response['successful'] );
+		self::assertSame( 200, $response['status'] );
+		self::assertStringContainsString( 'data-ran-booster-prospective-list-fragment', $response['html'] );
+		self::assertStringContainsString( 'data-state="available"', $response['html'] );
+		self::assertStringContainsString( 'data-release-tag="v1.2.3"', $response['html'] );
 	}
 
 	public function test_browser_prospective_handoff_decodes_slashed_locator_and_opaque_repository_id_once(): void {
@@ -1178,18 +1172,20 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assertSame( 'connected_unchanged', $wc_query['ran_booster_release_result'] ?? null );
 			self::assertSame( 1, $update_calls, 'Working-copy Releases Connect must not call update_plugin.' );
 
-			// Verify Edit notice copy for both connected and connected_unchanged.
+			// Verify Edit notice copy for both connected and connected_unchanged (#1287 FeedbackFlash).
 			$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 			ob_start();
 			$display->render_operation_notice( 'connected', true, 'plugin', 'example/example.php' );
 			$connected_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'notice-success', $connected_html );
+			self::assertStringContainsString( 'data-feedback-key="connected"', $connected_html );
+			self::assertStringContainsString( 'data-intent="success"', $connected_html );
 			self::assertStringContainsString( 'Plugin connected. Booster replaced its files with the published release. WordPress activation was not changed.', $connected_html );
 
 			ob_start();
 			$display->render_operation_notice( 'connected_unchanged', true, 'plugin', 'example/example.php' );
 			$unchanged_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'notice-success', $unchanged_html );
+			self::assertStringContainsString( 'data-feedback-key="connected_unchanged"', $unchanged_html );
+			self::assertStringContainsString( 'data-intent="success"', $unchanged_html );
 			self::assertStringContainsString( 'Plugin connected with updates disabled. Its files were not changed.', $unchanged_html );
 		} finally {
 			foreach ( $artifact_paths as $path ) {

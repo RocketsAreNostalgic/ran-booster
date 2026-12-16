@@ -57,8 +57,10 @@
 						}),
 						explicitDismiss: true,
 						// The inline failure a pointer leads to owns the
-						// announcement, so the pointer stays silent.
-						...(timed(item.intent) ? {} : { spokenMessage: '' }),
+						// announcement; standalone warnings and successes speak.
+						...(timed(item.intent) || item.standalone
+							? {}
+							: { spokenMessage: '' }),
 						actions: item.action ? [item.action] : [],
 					})),
 					onRemove: remove,
@@ -142,6 +144,7 @@
 		restoreFocus();
 		const { host, root, items } = state;
 		state = null;
+		branchCheckConsumed = false;
 		items.forEach((item) => window.clearTimeout(item.timer));
 		root.unmount();
 		host.remove();
@@ -337,12 +340,18 @@
 	// persistent inline message (options.target), never timed or shown alone.
 	// Returns false when nothing was shown so the caller keeps its own result.
 	function show(message, options = {}) {
-		const { intent = 'success', target = null, action = null } = options;
+		const {
+			intent = 'success',
+			target = null,
+			action = null,
+			standalone = false,
+		} = options;
 		const text = typeof message === 'string' ? message.trim() : '';
+		const allowStandaloneWarning = standalone && intent === 'warning';
 		if (
 			!text ||
 			!INTENTS.includes(intent) ||
-			(!timed(intent) && !target?.isConnected)
+			(!timed(intent) && !allowStandaloneWarning && !target?.isConnected)
 		) {
 			return false;
 		}
@@ -357,7 +366,7 @@
 			if (timed(intent)) {
 				// The component speaks only on mount; a repeat is spoken here.
 				window.wp?.a11y?.speak?.(text, 'polite');
-			} else {
+			} else if (target) {
 				duplicate.target = target;
 				duplicate.notice = false;
 				duplicate.action = pointerAction(duplicate, action);
@@ -381,8 +390,9 @@
 			focus: false,
 			action,
 			target,
+			standalone: allowStandaloneWarning,
 		};
-		if (!timed(intent)) {
+		if (!timed(intent) && target) {
 			item.action = pointerAction(item, action);
 		}
 
@@ -446,9 +456,17 @@
 				? { label: link.textContent.trim(), url: link.href }
 				: null;
 		const id = node.getAttribute('data-feedback-key');
+		const standalone =
+			!notice && node.getAttribute('data-feedback-standalone') === '1';
 		const target = notice && !timed(intent) ? node : null;
-		if (show(text, { intent, id, target, action })) {
-			// The notice is the record, so it stays; a success item goes.
+		if (show(text, { intent, id, target, action, standalone })) {
+			if (
+				id === 'package_branch_check' ||
+				id === 'package_branch_check_verified'
+			) {
+				branchCheckConsumed = true;
+			}
+			// The notice is the record, so it stays; a standalone flash item goes.
 			if (notice) {
 				node.setAttribute(TAKEN, '');
 				const pointer = state.items.find(
@@ -470,6 +488,8 @@
 		return 0;
 	}
 
+	let branchCheckConsumed = false;
+
 	function consume() {
 		let taken = 0;
 		place();
@@ -487,10 +507,16 @@
 		document
 			.querySelectorAll('[data-ran-booster-ui-notice][data-feedback-key]')
 			.forEach((notice) => {
-				taken +=
-					notice.hidden || notice.hasAttribute(TAKEN)
-						? 0
-						: present(notice);
+				if (
+					notice.hidden ||
+					notice.hasAttribute(TAKEN) ||
+					notice.closest?.(
+						'[aria-modal="true"], [role="dialog"], [role="alertdialog"]'
+					)
+				) {
+					return;
+				}
+				taken += present(notice);
 			});
 		return taken;
 	}
@@ -512,7 +538,8 @@
 			const keys = Array.from(url.searchParams.keys()).filter(
 				(key) =>
 					RESULT_ARGUMENT.test(key) ||
-					(savedEdit && SAVE_BRANCH_CHECK_ARGUMENT.test(key))
+					((savedEdit || branchCheckConsumed) &&
+						SAVE_BRANCH_CHECK_ARGUMENT.test(key))
 			);
 			if (keys.length) {
 				keys.forEach((key) => url.searchParams.delete(key));

@@ -593,8 +593,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$display->render_operation_notice( 'installed', true );
 		$success = (string) ob_get_clean();
-		self::assertStringContainsString( 'notice-success', $success );
-		self::assertStringContainsString( 'data-ran-booster-package-success', $success );
+		self::assertStringContainsString( 'data-ran-booster-feedback', $success );
+		self::assertStringContainsString( 'data-feedback-key="installed"', $success );
+		self::assertStringContainsString( 'data-intent="success"', $success );
 		self::assertStringContainsString( 'The published release was installed and is now managed by Booster.', $success );
 		self::assertStringNotContainsString( 'Installation outcome needs review', $success );
 
@@ -602,6 +603,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$display->render_operation_notice( 'preflight_unavailable', false );
 		$failure = (string) ob_get_clean();
 		self::assertStringContainsString( 'notice-error', $failure );
+		self::assertStringContainsString( 'data-feedback-key="preflight_unavailable"', $failure );
+		self::assertStringContainsString( 'role="alert"', $failure );
 		self::assertStringContainsString( 'Why this happened and how to fix it', $failure );
 		self::assertStringContainsString( 'Open Troubleshooting', $failure );
 		self::assertStringNotContainsString( 'Installation outcome needs review', $failure );
@@ -919,7 +922,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '>Save setting</button>', $html );
 		self::assertStringNotContainsString( 'ran-booster-release-track-option', $html );
 		self::assertStringNotContainsString( 'does not install or downgrade', $html );
-		self::assertStringNotContainsString( 'type="hidden" name="release_channel"', $html );
+		self::assertSame( 1, preg_match( '/<form id="ran-booster-release-track-form".*?<\/form>/s', $html, $track_form ) );
+		$track_form_html = $track_form[0] ?? '';
+		self::assertNotSame( '', $track_form_html );
+		self::assertStringNotContainsString( 'type="hidden" name="release_channel"', $track_form_html );
 		self::assertStringNotContainsString( 'Use published releases', $html );
 	}
 
@@ -1053,10 +1059,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note">Checking published releases…</p>', $html );
 		self::assertStringNotContainsString( 'Published releases appear here once releases are in use.', $html );
 		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note" data-ran-booster-managed-release-no-js-note>Enable JavaScript to browse and review individual published releases here, or use Check now above.</p>', $html );
-		self::assertStringContainsString( '<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates hidden>', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-list-form', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-inspect-form', $html );
 		// Release track has no buttons and no footer band; Review lives in the Update source footer (#894).
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
-		self::assertStringContainsString( '<div hidden data-ran-booster-managed-release-chosen></div>', $html );
+		self::assertStringContainsString( '<div id="ran-booster-managed-release-review-stage" hidden data-ran-booster-managed-release-chosen></div>', $html );
 		self::assertStringNotContainsString( 'Downgrades are unavailable because package data migrations may not be reversible.', $html );
 		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'A Manual package allows older releases.' );
 		self::assertStringNotContainsString( 'downgrades-url', $html );
@@ -3552,7 +3559,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', $html );
-		self::assertStringContainsString( 'data-ran-booster-switch-preflight-url="https://example.test/wp-admin/admin-ajax.php"', $html );
+		self::assertStringContainsString( 'data-ran-booster-switch-preflight-url="https://example.test/wp-admin/admin-post.php"', $html );
 		self::assertStringContainsString( 'data-ran-booster-switch-preflight-action="ran_booster_release_switch_preflight"', $html );
 		if ( 1 !== preg_match( '/data-ran-booster-switch-preflight-nonces="([^"]+)"/', $html, $matches ) ) {
 			self::fail( 'Expected preflight nonces attribute.' );

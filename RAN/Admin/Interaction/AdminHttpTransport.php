@@ -108,4 +108,20 @@ final readonly class AdminHttpTransport {
 			null !== $emit_header ? $emit_header( 'HX-Trigger-After-Swap', $trigger ) : header( 'HX-Trigger-After-Swap: ' . $trigger );
 		}
 	}
+
+	/**
+	 * Send an HTMX HTML partial response, or fail closed with `HX-Reswap: none` when `$html` is empty.
+	 */
+	public static function send_htmx_fragment( int $status, string $html ): never {
+		status_header( $status );
+		if ( '' === $html ) {
+			header( 'HX-Reswap: none' );
+		} else {
+			$charset = get_option( 'blog_charset', 'UTF-8' );
+			header( 'Content-Type: text/html; charset=' . ( is_string( $charset ) && '' !== $charset ? $charset : 'UTF-8' ) );
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered by Core admin display presenters with escaped output.
+			echo $html;
+		}
+		exit;
+	}
 }

@@ -350,7 +350,7 @@ final readonly class PackageEditCheckCoordinator {
 	 * @param array{update_label: ?string, branch_check_label: ?string, update_uses_credential: bool, branch_check_uses_credential: bool, provider_unavailable: bool} $branch_check_context
 	 * @param array<string, string>                                                                                          $return_context
 	 * @param array<string, mixed>|null                                                                                      $query
-	 * @return array{type: string, code: string, feedback: string, message: string}|null
+	 * @return array{type: string, code: string, feedback: string, message: string, summary_only?: bool, action_url?: string, action_label?: string}|null
 	 */
 	public function branch_check_save_notice( PackagePagePresenter $package_view, Package $package, string $identifier, ?string $outcome, array $package_provider_settings, array $branch_check_context, bool $superseded, array $return_context, ?array $query = null ): ?array {
 		if ( $superseded ) {
@@ -379,17 +379,40 @@ final readonly class PackageEditCheckCoordinator {
 		);
 		$save_check_lead   = (string) array_shift( $save_check_sentences );
 		$save_check_tail   = implode( ' ', $save_check_sentences );
-		$save_check_html   = '<a href="' . esc_url( $card_url . '#ran-booster-branch-readiness' ) . '">' . esc_html( $save_check_lead ) . '</a>';
+		$subject           = 'theme' === $package_view->get_type() ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' );
 		$save_check_follow = $this->branch_check_tail_html( $outcome, $save_check_tail, $package, $package_provider_settings );
-		if ( '' !== $save_check_follow ) {
-			$save_check_html .= ' ' . $save_check_follow;
+		$combined_plain    = sprintf(
+			/* translators: 1: Plugin or Theme, 2: post-save check warning or error sentence. */
+			__( '%1$s saved, but %2$s', 'ran-booster' ),
+			$subject,
+			'' !== $save_check_tail ? $save_check_lead . ' ' . $save_check_tail : $save_check_lead
+		);
+		if ( str_contains( $save_check_follow, '<a ' ) ) {
+			$save_check_html = esc_html(
+				sprintf(
+					/* translators: 1: Plugin or Theme, 2: post-save check warning or error sentence. */
+					__( '%1$s saved, but %2$s', 'ran-booster' ),
+					$subject,
+					$save_check_lead
+				)
+			) . ' ' . $save_check_follow;
+
+			return array(
+				'type'     => 'warning',
+				'code'     => 'ran_booster_package_branch_check',
+				'feedback' => 'package_branch_check',
+				'message'  => $save_check_html,
+			);
 		}
 
 		return array(
-			'type'     => 'warning',
-			'code'     => 'ran_booster_package_branch_check',
-			'feedback' => 'package_branch_check',
-			'message'  => $save_check_html,
+			'type'         => 'warning',
+			'code'         => 'ran_booster_package_branch_check',
+			'feedback'     => 'package_branch_check',
+			'message'      => $combined_plain,
+			'summary_only' => true,
+			'action_url'   => $card_url . '#ran-booster-branch-readiness',
+			'action_label' => __( 'Branch readiness', 'ran-booster' ),
 		);
 	}
 
@@ -397,7 +420,7 @@ final readonly class PackageEditCheckCoordinator {
 	 * Build the post-save release-check warning notice payload, or null when no warning should be emitted.
 	 *
 	 * @param array<string, string> $return_context
-	 * @return array{type: string, code: string, feedback: string, message: string, title?: string}|null
+	 * @return array{type: string, code: string, feedback: string, message: string, title?: string, summary_only?: bool, action_url?: string, action_label?: string}|null
 	 */
 	public function release_save_check_notice( PackagePagePresenter $package_view, Package $package, string $identifier, string $release_save_check_code, array $return_context ): ?array {
 		$type                 = $package_view->get_type();
@@ -418,8 +441,14 @@ final readonly class PackageEditCheckCoordinator {
 		if ( null === $release_notice_type ) {
 			return null;
 		}
+		$subject        = 'theme' === $type ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' );
+		$qualified_lead = sprintf(
+			/* translators: 1: Plugin or Theme, 2: post-save check warning or error sentence. */
+			__( '%1$s saved, but %2$s', 'ran-booster' ),
+			$subject,
+			$release_notice_lead
+		);
 		$card_url          = $this->advanced_card_url( $package_view, $identifier, 'release_asset', $return_context );
-		$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>';
 		$release_tail_html = '' !== $release_notice_tail
 			? FeedbackFlash::check_result_detail_html(
 				$release_save_check_code,
@@ -428,6 +457,18 @@ final readonly class PackageEditCheckCoordinator {
 				$identifier
 			)
 			: '';
+		if ( 'warning' === $release_notice_type && '' === $release_tail_html ) {
+			return array(
+				'type'         => 'warning',
+				'code'         => 'ran_booster_package_release_check',
+				'feedback'     => 'package_release_check',
+				'message'      => $qualified_lead,
+				'summary_only' => true,
+				'action_url'   => $card_url . '#ran-booster-advanced-source-settings',
+				'action_label' => __( 'Release readiness', 'ran-booster' ),
+			);
+		}
+		$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $qualified_lead ) . '</a>';
 		$release_message   = array(
 			'type'     => $release_notice_type,
 			'code'     => 'ran_booster_package_release_check',

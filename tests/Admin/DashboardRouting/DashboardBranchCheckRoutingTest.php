@@ -550,29 +550,25 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		$data = $dashboard->get_plugins()['data'];
 
 		self::assertSame( $outcome, $data['repository_branch_check_outcome'] );
-		self::assertSame( 'Plugin was successfully saved.', $dashboard->messages[0]['message'] );
-		self::assertSame( 'success', $dashboard->messages[0]['type'] );
 		if ( '' === $warning ) {
 			self::assertCount( 1, $dashboard->messages, 'A passing or deferred check adds nothing to the saved notice.' );
+			self::assertSame( 'Plugin was successfully saved.', $dashboard->messages[0]['message'] );
+			self::assertSame( 'success', $dashboard->messages[0]['type'] );
 			self::assertFalse( $data['package_source']['advanced_open'] );
 		} else {
-			self::assertCount( 2, $dashboard->messages );
-			if ( 1 !== preg_match( '/\A<a href="([^"]+)">/', $dashboard->messages[1]['message'], $link ) ) {
-				self::fail( 'The warning starts with its link.' );
-			}
-			self::assertSame(
-				array(
-					'type'     => 'warning',
-					'code'     => 'ran_booster_package_branch_check',
-					'feedback' => 'package_branch_check',
-					'message'  => str_replace( '{href}', $link[1], $warning ),
-				),
-				$dashboard->messages[1]
-			);
+			self::assertCount( 1, $dashboard->messages, 'Qualified save collapses into ONE single amber result (#1379).' );
+			$notice = $dashboard->messages[0];
+			self::assertSame( 'warning', $notice['type'] );
+			self::assertSame( 'ran_booster_package_branch_check', $notice['code'] );
+			self::assertSame( 'package_branch_check', $notice['feedback'] );
+			self::assertTrue( $notice['summary_only'] ?? false );
+			self::assertSame( 'Branch readiness', $notice['action_label'] ?? null );
+			self::assertStringStartsWith( 'Plugin saved, but ', $notice['message'] );
+			self::assertSame( 'Plugin saved, but ' . wp_strip_all_tags( str_replace( '{href}', '', $warning ) ), $notice['message'] );
 			self::assertTrue( $data['package_source']['advanced_open'], 'Advanced settings open on the card the warning links to.' );
 
-			// The link reopens this package's card with Advanced settings open, on the save's own check and without its result marker.
-			$href = html_entity_decode( $link[1], ENT_QUOTES );
+			// The action link reopens this package's card with Advanced settings open, on the save's own check and without its result marker.
+			$href = (string) ( $notice['action_url'] ?? '' );
 			self::assertSame( 1, preg_match( '/\A(.+\/admin\.php)\?([^#]+)#ran-booster-branch-readiness\z/', $href, $parts ) );
 			parse_str( $parts[2] ?? '', $target );
 			// WordPress leaves value encoding to the caller; this routing double encodes again, so undo one layer.
@@ -651,8 +647,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
 			) + $check;
 			$dashboard->get_plugins();
-			self::assertCount( 2, $dashboard->messages );
-			return (string) $dashboard->messages[1]['message'];
+			self::assertCount( 1, $dashboard->messages );
+			return (string) $dashboard->messages[0]['message'];
 		};
 
 		try {
@@ -696,8 +692,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
 			) + $check;
 			$dashboard->get_plugins();
-			self::assertCount( 2, $dashboard->messages );
-			return (string) $dashboard->messages[1]['message'];
+			self::assertCount( 1, $dashboard->messages );
+			return (string) $dashboard->messages[0]['message'];
 		};
 
 		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
@@ -756,8 +752,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		$data      = $dashboard->get_plugins()['data'];
 
 		self::assertSame( 'not_found_or_no_access', $data['repository_branch_check_outcome'] );
-		self::assertCount( 2, $dashboard->messages );
-		$warning_message = (string) ( $dashboard->messages[1]['message'] ?? '' );
+		self::assertCount( 1, $dashboard->messages );
+		$warning_message = (string) ( $dashboard->messages[0]['message'] ?? '' );
 		self::assertStringContainsString( 'The repository was not found, or it is private and requires a credential.', $warning_message );
 		self::assertStringContainsString( 'Check that the repository exists, or select a credential that can access it.', $warning_message );
 		self::assertStringNotContainsString( 'selected credential', $warning_message );
@@ -1038,11 +1034,13 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				self::assertCount( 1, $dashboard->messages );
 				self::assertFalse( $data['package_source']['advanced_open'] );
 			} else {
-				self::assertCount( 2, $dashboard->messages );
-				self::assertSame( $expected_notice_type, $dashboard->messages[1]['type'] );
-				self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
-				self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
+				self::assertCount( 1, $dashboard->messages, 'Qualified release save collapses into ONE single result (#1379).' );
+				$notice = $dashboard->messages[0];
+				self::assertSame( $expected_notice_type, $notice['type'] );
+				self::assertSame( 'ran_booster_package_release_check', $notice['code'] );
+				self::assertSame( 'package_release_check', $notice['feedback'] );
 				$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
+				$subject              = 'theme' === $type ? 'Theme' : 'Plugin';
 				if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
 					$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
 						$outcome_code,
@@ -1050,27 +1048,27 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 						$type,
 						$identifier
 					);
-					self::assertIsString( $dashboard->messages[1]['title'] ?? null );
-					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
-					self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
-					self::assertSame( $expected_detail_html, $dashboard->messages[1]['message'] );
+					self::assertIsString( $notice['title'] ?? null );
+					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $notice['title'] );
+					self::assertStringContainsString( $expected_snippet, (string) $notice['title'] . ' ' . (string) $notice['message'] );
+					self::assertSame( $expected_detail_html, $notice['message'] );
 					if ( in_array( $outcome_code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
-						self::assertStringContainsString( 'panel=activity&amp;activity_package=', $dashboard->messages[1]['message'] );
-						self::assertStringContainsString( '>Activity</a>', $dashboard->messages[1]['message'] );
+						self::assertStringContainsString( 'panel=activity&amp;activity_package=', $notice['message'] );
+						self::assertStringContainsString( '>Activity</a>', $notice['message'] );
 					}
 
 					ob_start();
-					$messages = array( $dashboard->messages[1] );
+					$messages = array( $notice );
 					require dirname( __DIR__, 3 ) . '/views/notices.php';
 					$rendered_notice = (string) ob_get_clean();
 					self::assertMatchesRegularExpression(
-						'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
+						'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $subject . ' saved, but ' . $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
 						$rendered_notice
 					);
 				} else {
-					self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
-					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['message'] );
-					self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['message'] );
+					self::assertArrayNotHasKey( 'title', $notice );
+					self::assertStringContainsString( $expected_snippet, (string) $notice['message'] );
+					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $notice['action_url'] ?? $notice['message'] ) );
 				}
 				self::assertTrue( $data['package_source']['advanced_open'] );
 			}
@@ -1186,13 +1184,13 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$data      = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
 
 				self::assertSame( 0, $calls->count(), 'A failed ticket write must not invoke the provider.' );
-				self::assertCount( 2, $dashboard->messages );
-				self::assertSame( 'error', $dashboard->messages[1]['type'] );
-				self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
-				self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
-				self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
-				self::assertStringContainsString( 'The release check could not start.', $dashboard->messages[1]['message'] );
-				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[1]['message'] );
+				self::assertCount( 1, $dashboard->messages, 'Qualified release save collapses into ONE single result (#1379).' );
+				self::assertSame( 'error', $dashboard->messages[0]['type'] );
+				self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[0]['code'] );
+				self::assertSame( 'package_release_check', $dashboard->messages[0]['feedback'] );
+				self::assertArrayNotHasKey( 'title', $dashboard->messages[0] );
+				self::assertStringContainsString( 'The release check could not start.', $dashboard->messages[0]['message'] );
+				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[0]['message'] );
 				self::assertTrue( $data['package_source']['advanced_open'] );
 
 				// Unsigned or forged failed sentinel values must be ignored.
@@ -1207,7 +1205,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				self::assertFalse( $unsigned['package_source']['advanced_open'] );
 
 				// A valid ticket evicted before the first redirect GET still makes zero provider calls
-				// and reports an unconfirmed warning notice opening Advanced settings.
+				// and reports ONE collapsed qualified-save amber warning opening Advanced settings (#1379).
 				$evicted_check                                    = \RAN\Admin\PackageAdminController::release_check_args( $package, $type );
 				$GLOBALS['ran_booster_dashboard_test_transients'] = array();
 				$evicted_dashboard                                = $this->dashboard(
@@ -1219,13 +1217,14 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$_GET    = $saved + $evicted_check;
 				$evicted = 'plugin' === $type ? $evicted_dashboard->get_plugins()['data'] : $evicted_dashboard->get_themes()['data'];
 				self::assertSame( 0, $calls->count(), 'An evicted ticket must not invoke the provider.' );
-				self::assertCount( 2, $evicted_dashboard->messages );
-				self::assertSame( 'warning', $evicted_dashboard->messages[1]['type'] );
-				self::assertSame( 'ran_booster_package_release_check', $evicted_dashboard->messages[1]['code'] );
-				self::assertSame( 'package_release_check', $evicted_dashboard->messages[1]['feedback'] );
-				self::assertArrayNotHasKey( 'title', $evicted_dashboard->messages[1] );
-				self::assertStringContainsString( 'Releases were not checked.', $evicted_dashboard->messages[1]['message'] );
-				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $evicted_dashboard->messages[1]['message'] );
+				self::assertCount( 1, $evicted_dashboard->messages );
+				self::assertSame( 'warning', $evicted_dashboard->messages[0]['type'] );
+				self::assertSame( 'ran_booster_package_release_check', $evicted_dashboard->messages[0]['code'] );
+				self::assertSame( 'package_release_check', $evicted_dashboard->messages[0]['feedback'] );
+				self::assertTrue( $evicted_dashboard->messages[0]['summary_only'] ?? false );
+				self::assertArrayNotHasKey( 'title', $evicted_dashboard->messages[0] );
+				self::assertStringContainsString( 'Releases were not checked.', $evicted_dashboard->messages[0]['message'] );
+				self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $evicted_dashboard->messages[0]['action_url'] ?? '' ) );
 				self::assertTrue( $evicted['package_source']['advanced_open'] );
 			} finally {
 				$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;

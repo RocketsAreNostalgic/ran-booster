@@ -757,9 +757,10 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		self::assertSame(
 			array(
 				array(
-					'type'     => 'warning',
-					'feedback' => 'package_edit_unverified',
-					'message'  => "Your settings were saved using the stored repository details. Booster couldn't recheck them with the Git provider.",
+					'type'         => 'warning',
+					'feedback'     => 'package_edit_unverified',
+					'summary_only' => true,
+					'message'      => "Your settings were saved using the stored repository details. Booster couldn't recheck them with the Git provider.",
 				),
 			),
 			$dashboard->messages
@@ -785,9 +786,10 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		self::assertSame(
 			array(
 				array(
-					'type'     => 'warning',
-					'feedback' => 'package_edit_unverified',
-					'message'  => 'Your settings were saved using the repository details Booster already had. The Git provider is limiting lookups from this site. Try again later.',
+					'type'         => 'warning',
+					'feedback'     => 'package_edit_unverified',
+					'summary_only' => true,
+					'message'      => 'Your settings were saved using the repository details Booster already had. The Git provider is limiting lookups from this site. Try again later.',
 				),
 			),
 			$dashboard->messages

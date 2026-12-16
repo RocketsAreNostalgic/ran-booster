@@ -1,9 +1,11 @@
 /**
- * Release management client for managed release browsing, source switching,
- * direct branch-switch preflight, and prospective create/connect release installs.
- * Binds `submit`, HTMX, `pageshow`, and `ran-booster:*` lifecycle events on Core package forms.
+ * Release management client for HTMX-rendered managed release browsing, source
+ * switching, direct branch-switch preflight, and prospective create/connect flows.
+ * Binds `submit`, HTMX fragment lifecycle, `pageshow`, and `ran-booster:*` events
+ * on Core package forms while keeping PHP as the single presentation source.
  */
 const managedReleaseBrowsers = new WeakSet();
+const managedReleaseDocuments = new WeakSet();
 const createReleaseForms = new WeakSet();
 const readinessSessionHosts = new WeakSet();
 const readinessSessionDocuments = new WeakSet();
@@ -19,7 +21,6 @@ const directBranchPreflightSeq = new WeakMap();
 const reviewButtonStates = new WeakMap();
 const reviewButtonReappliers = new WeakMap();
 let activeCreateReleaseCleanup = null;
-let managedReleaseFormId = 0;
 
 const switchToBranchLockReason = () => {
 	const translate =
@@ -39,266 +40,241 @@ const switchToReleasesLockReason = () => {
 	);
 };
 
-/**
- * Closed operator-facing copy for Core-projected ProviderFailure request reasons.
- *
- * @param {unknown} reason Closed ProviderFailure reason identifier.
- * @return {string} Localized operator sentence, or empty string when unrecognized.
- */
-const providerFailureMessage = (reason) => {
-	if (typeof reason !== 'string' || !reason) {
-		return '';
+const DIALOG_CANCEL_BUTTON_CLASS =
+	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
+
+const hasExpectedFragment = (html, selector, marker) => {
+	if (!html || (marker && !html.includes(marker))) {
+		return false;
 	}
-	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-	switch (reason) {
-		case 'credential_missing':
-			return __(
-				'No credential is saved for this request.',
-				'ran-booster'
-			);
-		case 'credential_store_unavailable':
-			return __(
-				'Booster could not read the saved credential.',
-				'ran-booster'
-			);
-		case 'credential_format_invalid':
-			return __(
-				'The saved credential is not in a format the provider accepts.',
-				'ran-booster'
-			);
-		case 'credential_rejected':
-			return __(
-				'The Git provider rejected the credential.',
-				'ran-booster'
-			);
-		case 'credential_expired':
-			return __('The credential has expired.', 'ran-booster');
-		case 'permission_denied':
-			return __(
-				'The credential lacks permission for this request.',
-				'ran-booster'
-			);
-		case 'rate_limited':
-			return __(
-				'The Git provider rate limit has been reached.',
-				'ran-booster'
-			);
-		case 'rate_limited_secondary':
-			return __(
-				'The Git provider is throttling requests.',
-				'ran-booster'
-			);
-		case 'repository_not_found_or_no_access':
-			return __(
-				'The repository was not found, or the credential cannot access it.',
-				'ran-booster'
-			);
-		case 'repository_not_found':
-			return __('The repository does not exist.', 'ran-booster');
-		case 'ref_not_found':
-			return __(
-				'The requested revision is not available.',
-				'ran-booster'
-			);
-		case 'owner_not_found':
-			return __(
-				'The repository owner could not be found.',
-				'ran-booster'
-			);
-		case 'repository_identity_changed':
-			return __(
-				'The repository changed identity. Review the package source.',
-				'ran-booster'
-			);
-		case 'repository_no_default_branch':
-			return __('The repository has no default branch.', 'ran-booster');
-		case 'http_timeout':
-			return __(
-				'The Git provider took too long to respond.',
-				'ran-booster'
-			);
-		case 'dns_failed':
-			return __(
-				'This site could not look up the Git provider host.',
-				'ran-booster'
-			);
-		case 'tls_failed':
-			return __(
-				'This site could not make a secure connection to the Git provider.',
-				'ran-booster'
-			);
-		case 'blocked_by_site':
-			return __(
-				'This site blocks outbound requests to the Git provider.',
-				'ran-booster'
-			);
-		case 'redirect_blocked':
-			return __(
-				'The Git provider redirected the request somewhere that is not allowed.',
-				'ran-booster'
-			);
-		case 'transport_other':
-			return __('The Git provider could not be reached.', 'ran-booster');
-		case 'http_4xx_other':
-			return __('The Git provider refused the request.', 'ran-booster');
-		case 'http_5xx':
-			return __('The Git provider reported an error.', 'ran-booster');
-		case 'response_invalid':
-			return __(
-				'The Git provider returned an invalid response.',
-				'ran-booster'
-			);
-		case 'response_too_large':
-			return __(
-				'The Git provider returned too much data.',
-				'ran-booster'
-			);
-		case 'site_filesystem_unsupported':
-			return __(
-				'This site’s filesystem method does not support the operation.',
-				'ran-booster'
-			);
-		case 'site_zip_unavailable':
-			return __('This server cannot read ZIP packages.', 'ran-booster');
-		case 'operation_superseded':
-			return __('A newer operation replaced this one.', 'ran-booster');
-		default:
-			return '';
+	if (typeof document.createElement === 'function') {
+		const tpl = document.createElement('template');
+		if ('innerHTML' in tpl && tpl.content?.querySelector) {
+			tpl.innerHTML = html;
+			return Boolean(tpl.content.querySelector(selector));
+		}
 	}
+	return true;
 };
 
-/**
- * Closed operator-facing copy for managed release inspection rejections.
- *
- * @param {unknown} reason       Closed rejection_reason identifier.
- * @param {unknown} responseCode Response code for identity-mismatch parity.
- * @return {string} Localized rejection sentence, or empty string when unrecognized.
- */
-const managedInspectionRejectionMessage = (reason, responseCode = '') => {
+const parseHtmlFragment = (html, selector, marker = '') => {
+	if (!html || (marker && !html.includes(marker))) {
+		return null;
+	}
+	if (typeof document.createElement !== 'function') {
+		return null;
+	}
+	const tpl = document.createElement('template');
+	if (!('innerHTML' in tpl) || !tpl.content?.querySelector) {
+		return null;
+	}
+	tpl.innerHTML = html;
+	return tpl.content.querySelector(selector);
+};
+
+const htmxFragmentError = (status, fallback = '') => {
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-	if (
-		reason === 'repository_identity_changed' ||
-		responseCode === 'provider_repository_changed'
-	) {
+	if (status === 400) {
 		return __(
-			'The live repository no longer matches the saved repository identity. No files were changed.',
+			'The published release request was invalid. No package was installed or adopted. Reload and try again.',
 			'ran-booster'
 		);
 	}
-	switch (reason) {
-		case 'digest_missing':
-			return __(
-				'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.',
-				'ran-booster'
-			);
-		case 'download_digest_mismatch':
-			return __(
-				'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_asset_missing':
-			return __(
-				'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.',
-				'ran-booster'
-			);
-		case 'package_asset_ambiguous':
-			return __(
-				'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.',
-				'ran-booster'
-			);
-		case 'package_type_mismatch':
-			return __(
-				'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_header_missing':
-			return __(
-				'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_header_invalid':
-			return __(
-				'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_header_ambiguous':
-			return __(
-				'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'release_version_mismatch':
-			return __(
-				'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'release_version_invalid':
-			return __(
-				'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.',
-				'ran-booster'
-			);
-		case 'package_update_uri_missing':
-			return __(
-				'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_update_uri_invalid':
-			return __(
-				'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_compatibility_invalid':
-			return __(
-				'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
-				'ran-booster'
-			);
-		case 'archive_php_requirement_incompatible':
-			return __(
-				'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.',
-				'ran-booster'
-			);
-		case 'archive_wordpress_requirement_incompatible':
-			return __(
-				'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_unreadable':
-			return __(
-				'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_size_invalid':
-			return __(
-				'The downloaded release ZIP size does not match the size reported by the release. Verify the published release asset is intact or re-upload the ZIP if truncated or corrupted, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_too_large':
-			return __(
-				'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_path_unsafe':
-			return __(
-				'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_path_duplicate':
-			return __(
-				'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_root_invalid':
-			return __(
-				'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.',
-				'ran-booster'
-			);
-		case 'package_archive_entry_limit':
-			return __(
-				'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.',
-				'ran-booster'
-			);
-		default:
-			return '';
+	if (status === 403) {
+		return __(
+			'You are not authorized to perform this published release operation. No package was installed or adopted.',
+			'ran-booster'
+		);
 	}
+	if (status === 409) {
+		return __(
+			'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
+			'ran-booster'
+		);
+	}
+	return (
+		fallback ||
+		__(
+			'Published releases could not be checked. No package was installed and no package settings were changed.',
+			'ran-booster'
+		)
+	);
+};
+
+const sameOriginPostUrl = (rawUrl) => {
+	if (!rawUrl || typeof rawUrl !== 'string') {
+		return '';
+	}
+	try {
+		const parsed = new URL(rawUrl, window.location.href);
+		return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	} catch {
+		return rawUrl;
+	}
+};
+
+const postHtmxFragment = async (url, body, selector, marker = '') => {
+	const targetUrl = sameOriginPostUrl(url);
+	if (!targetUrl || typeof window.fetch !== 'function') {
+		return { ok: false, status: 0, fragment: null };
+	}
+	try {
+		const headers = { 'HX-Request': 'true' };
+		let requestBody = body;
+		if (
+			!(body instanceof FormData) &&
+			!(body instanceof URLSearchParams) &&
+			body &&
+			typeof body === 'object'
+		) {
+			const params = new URLSearchParams();
+			Object.entries(body).forEach(([key, value]) => {
+				if (value !== undefined && value !== null) {
+					params.set(key, String(value));
+				}
+			});
+			headers['Content-Type'] =
+				'application/x-www-form-urlencoded; charset=UTF-8';
+			requestBody = params.toString();
+		} else if (body instanceof URLSearchParams) {
+			headers['Content-Type'] =
+				'application/x-www-form-urlencoded; charset=UTF-8';
+			requestBody = body.toString();
+		}
+		const response = await window.fetch(targetUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers,
+			body: requestBody,
+		});
+		const html = await response.text().catch(() => '');
+		if (!response.ok) {
+			return { ok: false, status: response.status, fragment: null };
+		}
+		const fragment = parseHtmlFragment(html, selector, marker);
+		return {
+			ok: Boolean(fragment),
+			status: response.status,
+			fragment,
+		};
+	} catch {
+		return { ok: false, status: 0, fragment: null };
+	}
+};
+
+const restoreSwappedPanelFocus = (
+	panel,
+	getTarget,
+	wasInPanel = false,
+	requireLost = false
+) => {
+	if (!panel) {
+		return;
+	}
+	const doc = panel.ownerDocument || document;
+	const active = doc?.activeElement;
+	const focusLost =
+		!active || active === doc?.body || active === doc?.documentElement;
+	if (
+		requireLost
+			? !wasInPanel || !focusLost
+			: !focusLost && !wasInPanel && !(active && panel.contains?.(active))
+	) {
+		return;
+	}
+	getTarget?.()?.focus?.({ preventScroll: true });
+};
+
+const createInlineAlertNotice = (message, attrName = '') => {
+	let host;
+	let content;
+	if (typeof window.ranBoosterNotice?.create === 'function') {
+		const created = window.ranBoosterNotice.create('error');
+		host = created.host;
+		content = created.content;
+	} else {
+		host = document.createElement('div');
+		content = host;
+	}
+	host.setAttribute('role', 'alert');
+	if (attrName) {
+		host.setAttribute(attrName, '');
+	}
+	const paragraph = document.createElement('p');
+	paragraph.textContent = message;
+	content.appendChild(paragraph);
+	return host;
+};
+
+const replaceWithFragmentChildren = (target, content, fallback = '') => {
+	if (!target) {
+		return;
+	}
+	target.replaceChildren();
+	if (content && typeof content === 'object' && content.childNodes) {
+		target.append(...Array.from(content.childNodes));
+		return;
+	}
+	const text =
+		typeof content === 'string' && content.trim()
+			? content.trim()
+			: fallback;
+	if (text) {
+		target.appendChild(document.createTextNode(text));
+	}
+};
+
+const openFragmentDialog = (trigger, host, fragment, options = {}) => {
+	if (!fragment || typeof window.ranBoosterOpenDialog !== 'function') {
+		return null;
+	}
+	const body = fragment.querySelector?.('[data-ran-booster-dialog-body]');
+	const footer = fragment.querySelector?.('[data-ran-booster-dialog-footer]');
+	if (!body) {
+		return null;
+	}
+	const mountHost = host || trigger?.parentElement || document.body;
+	if (mountHost && typeof mountHost.replaceChildren === 'function') {
+		mountHost.replaceChildren(body, ...(footer ? [footer] : []));
+	}
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	const handle = window.ranBoosterOpenDialog(trigger, body, {
+		title:
+			options.title ||
+			fragment.getAttribute?.('data-ran-booster-dialog-title') ||
+			'',
+		description:
+			options.description ??
+			(fragment.getAttribute?.('data-ran-booster-dialog-description') ||
+				''),
+		footer: footer || undefined,
+		size: options.size || 'medium',
+		className: options.className || 'ran-booster-switch-dialog',
+		closeLabel: options.closeLabel || __('Close', 'ran-booster'),
+		disablePointerDismissal: options.disablePointerDismissal ?? true,
+		canClose: options.canClose,
+		onClose() {
+			if (mountHost && typeof mountHost.replaceChildren === 'function') {
+				mountHost.replaceChildren();
+			}
+			options.onClose?.();
+		},
+	});
+	if (!handle) {
+		return null;
+	}
+	footer
+		?.querySelectorAll?.(
+			'[data-ran-booster-switch-dialog-cancel], [data-ran-booster-branch-switch-dialog-cancel]'
+		)
+		?.forEach((button) => {
+			button.addEventListener('click', () => {
+				if (!button.disabled) {
+					handle.close();
+				}
+			});
+		});
+	return { handle, body, footer };
 };
 
 const syncPreviewToggleBadge = (input, checked, saving = false) => {
@@ -723,253 +699,169 @@ const initializeReadinessSessionHold = (scope = document) => {
 	});
 };
 
-const earlierReleasesDisclosure = (summaryText) => {
-	const host = document.createElement('div');
-	host.setAttribute(
-		'data-ran-booster-ui-disclosure',
-		'release-earlier-releases'
-	);
-	host.setAttribute('data-ran-booster-ui-disclosure-density', 'compact');
-	host.className = 'ran-booster-release-settings-disclosure';
-	const disclosure = document.createElement('details');
-	disclosure.className = 'ran-booster-disclosure';
-	disclosure.setAttribute('data-ran-booster-ui-disclosure-fallback', '');
-	const summary = document.createElement('summary');
-	summary.textContent = summaryText;
-	const body = document.createElement('div');
-	body.className = 'ran-booster-disclosure__body';
-	body.setAttribute('data-ran-booster-ui-disclosure-content', '');
-	disclosure.append(summary, body);
-	host.append(disclosure);
-	return { host, body };
-};
-const mountDisclosure = (host) =>
-	host.dispatchEvent(
-		new CustomEvent('ran-booster:ui-disclosure-update', {
-			bubbles: true,
-		})
-	);
+const managedBrowserControllers = new WeakMap();
 
-// Dialog footers read [Cancel] [Action]; Cancel is the neutral outline Button.
-const DIALOG_CANCEL_BUTTON_CLASS =
-	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
-
-// The shared anonymous rate-limit hint from the server: its sentence and a link to the lookup card.
-const appendLookupHint = (target, hint) => {
-	if (!target || !hint || !hint.text || !hint.link || !hint.url) {
+const registerManagedReleaseHtmxHandlers = () => {
+	if (!document || managedReleaseDocuments.has(document)) {
 		return;
 	}
-	try {
-		const url = new URL(hint.url, window.location.href);
-		if (url.origin !== window.location.origin) {
+	managedReleaseDocuments.add(document);
+	document.addEventListener('htmx:beforeRequest', (event) => {
+		const form = event.detail?.elt;
+		if (form?.matches?.('[data-ran-booster-managed-release-list-form]')) {
+			const browser = form.closest?.(
+				'[data-ran-booster-managed-release-browser]'
+			);
+			managedBrowserControllers.get(browser)?.onListBeforeRequest?.();
+		}
+	});
+	document.addEventListener('htmx:beforeSwap', (event) => {
+		const target =
+			event.detail?.target || event.detail?.elt || event.target;
+		const isList = target?.matches?.(
+			'[data-ran-booster-managed-release-results]'
+		);
+		const isReview = target?.matches?.(
+			'#ran-booster-managed-release-review-stage'
+		);
+		if (!isList && !isReview) {
 			return;
 		}
-		const link = document.createElement('a');
-		link.href = url.href;
-		link.textContent = hint.link;
-		target.append(` ${hint.text} `, link);
-	} catch {
-		// An unusable link leaves the notice without the hint.
-	}
-};
-
-// Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
-const appendCredentialLink = (target, credentialLink) => {
-	const rawUrl =
-		typeof credentialLink?.url === 'string'
-			? credentialLink.url.trim()
-			: '';
-	const label =
-		typeof credentialLink?.label === 'string'
-			? credentialLink.label.trim()
-			: '';
-	if (!target || !rawUrl || !label) {
-		return;
-	}
-	try {
-		const parsed = new URL(rawUrl, window.location.href);
+		const xhr = event.detail?.xhr;
+		const status = Number(xhr?.status || 0);
 		if (
-			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-			parsed.origin !== window.location.origin
+			event.detail?.shouldSwap === false ||
+			status < 200 ||
+			status >= 300
 		) {
 			return;
 		}
-		const link = document.createElement('a');
-		link.href = parsed.href;
-		link.setAttribute?.('href', parsed.href);
-		link.textContent = label;
-		target.appendChild(document.createTextNode(' '));
-		target.appendChild(link);
-	} catch {
-		// An unusable link leaves the error message plain text.
-	}
-};
-
-// The shared rate-limit sentence: the provider and its retry time on this browser's clock.
-const rateLimitMessage = (rateLimit) =>
-	window.ranBoosterRateLimit.message(rateLimit);
-
-const renderListingObservations = (
-	target,
-	data = null,
-	showZeroSkips = true
-) => {
-	if (!target) {
-		return;
-	}
-	target.replaceChildren();
-	target.hidden = true;
-	if (!data) {
-		return;
-	}
-	const { __, sprintf } = wp.i18n;
-	const paragraph = (text) => {
-		const row = document.createElement('p');
-		row.textContent = text;
-		target.append(row);
-		target.hidden = false;
-	};
-	if (data.search_exhausted === true) {
-		paragraph(
-			__(
-				'The release search stopped at its limit. Older eligible releases may not be shown.',
-				'ran-booster'
-			)
+		const browser = target.closest?.(
+			'[data-ran-booster-managed-release-browser]'
 		);
-	}
-	const report = data.diagnostics;
-	if (!report) {
-		if (Array.isArray(data.candidates) && data.candidates.length === 0) {
-			paragraph(
-				__(
-					'Skipped-release details are unavailable for this search.',
-					'ran-booster'
+		const controller = managedBrowserControllers.get(browser);
+		const body = String(event.detail?.serverResponse || '');
+		const valid = isList
+			? hasExpectedFragment(
+					body,
+					'[data-ran-booster-managed-release-results-fragment]',
+					'data-ran-booster-managed-release-results-fragment'
 				)
+			: hasExpectedFragment(
+					body,
+					'[data-ran-booster-managed-review-fragment]',
+					'data-ran-booster-managed-review-fragment'
+				);
+		if (!valid) {
+			event.detail.shouldSwap = false;
+			if (isList) {
+				controller?.onListError?.(0);
+			} else {
+				controller?.onReviewError?.(0);
+			}
+			return;
+		}
+		if (isList) {
+			controller?.onListBeforeSwap?.();
+		}
+	});
+	document.addEventListener('htmx:afterSettle', (event) => {
+		const elt = event.detail?.elt || event.target;
+		if (elt?.matches?.('[data-ran-booster-managed-release-results]')) {
+			const browser = elt.closest?.(
+				'[data-ran-booster-managed-release-browser]'
 			);
+			managedBrowserControllers.get(browser)?.onListSettled?.();
+			return;
 		}
-		return;
-	}
-	if (showZeroSkips || report.dropped_count > 0) {
-		paragraph(
-			sprintf(
-				/* translators: 1: number of release records scanned, 2: number rejected by listing rules. */
-				__(
-					'%1$d release records checked; %2$d skipped by listing rules.',
-					'ran-booster'
-				),
-				report.scanned_count,
-				report.dropped_count
-			)
-		);
-	}
-
-	const reasons = {
-		release_metadata_invalid: __(
-			'Release metadata is invalid.',
-			'ran-booster'
-		),
-		release_immutable_invalid: __(
-			'The release immutable field is missing or invalid.',
-			'ran-booster'
-		),
-		release_publication_invalid: __(
-			'The release publication time is invalid.',
-			'ran-booster'
-		),
-		release_page_invalid: __(
-			'The release page does not match this repository.',
-			'ran-booster'
-		),
-		release_draft: __('Draft releases are excluded.', 'ran-booster'),
-		tag_not_version: __(
-			'The release tag is not an accepted version.',
-			'ran-booster'
-		),
-		prerelease_not_allowed: __(
-			'Pre-releases are excluded from the selected track.',
-			'ran-booster'
-		),
-	};
-	for (const drop of Array.isArray(report.drops)
-		? report.drops.slice(0, 8)
-		: []) {
-		if (!drop || !Object.hasOwn(reasons, drop.reason)) {
-			continue;
+		if (elt?.matches?.('#ran-booster-managed-release-review-stage')) {
+			const browser = elt.closest?.(
+				'[data-ran-booster-managed-release-browser]'
+			);
+			managedBrowserControllers.get(browser)?.onReviewSettled?.();
 		}
-		paragraph(
-			drop.tag
-				? sprintf(
-						/* translators: 1: screened original release tag, 2: fixed reason the release was skipped. */
-						__('%1$s: %2$s', 'ran-booster'),
-						drop.tag,
-						reasons[drop.reason]
-					)
-				: reasons[drop.reason]
-		);
-	}
-	if (report.truncated === true) {
-		paragraph(
-			__(
-				'The skipped-release sample is incomplete. Counts include skips not shown here.',
-				'ran-booster'
-			)
-		);
-	}
+	});
+	[
+		'htmx:responseError',
+		'htmx:sendError',
+		'htmx:timeout',
+		'htmx:swapError',
+		'htmx:sendAbort',
+	].forEach((eventName) => {
+		document.addEventListener(eventName, (event) => {
+			const elt = event.detail?.elt || event.target;
+			const target = event.detail?.target;
+			const isList =
+				elt?.matches?.(
+					'[data-ran-booster-managed-release-list-form]'
+				) ||
+				target?.matches?.('[data-ran-booster-managed-release-results]');
+			const isReview =
+				elt?.matches?.(
+					'[data-ran-booster-managed-release-inspect-form]'
+				) ||
+				target?.matches?.('#ran-booster-managed-release-review-stage');
+			if (!isList && !isReview) {
+				return;
+			}
+			const browser =
+				elt?.closest?.('[data-ran-booster-managed-release-browser]') ||
+				target?.closest?.('[data-ran-booster-managed-release-browser]');
+			const controller = managedBrowserControllers.get(browser);
+			if (eventName === 'htmx:sendAbort') {
+				if (isList) {
+					controller?.setBusy?.(false);
+				}
+				return;
+			}
+			const status = Number(event.detail?.xhr?.status || 0);
+			if (isList) {
+				controller?.onListError?.(status);
+			} else {
+				controller?.onReviewError?.(status);
+			}
+		});
+	});
 };
 
 const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const { __, sprintf } = wp.i18n;
-	const branch = Boolean(managedBrowser.dataset.ranBoosterBranchStable);
 	if (
 		managedBrowser.dataset.ranBoosterManagedReleaseBrowserDisabled ===
-			'true' ||
-		!managedBrowser.dataset.ranBoosterManagedReleaseListNonce ||
-		(!branch &&
-			!managedBrowser.dataset.ranBoosterManagedReleaseInspectNonce)
+		'true'
 	) {
+		return;
+	}
+	const listForm = managedBrowser.querySelector(
+		'[data-ran-booster-managed-release-list-form]'
+	);
+	const inspectForm = managedBrowser.querySelector(
+		'[data-ran-booster-managed-release-inspect-form]'
+	);
+	const resultsHost = managedBrowser.querySelector(
+		'[data-ran-booster-managed-release-results]'
+	);
+	const reviewStage = managedBrowser.querySelector(
+		'#ran-booster-managed-release-review-stage'
+	);
+	if (!listForm || !inspectForm || !resultsHost || !reviewStage) {
 		return;
 	}
 	if (managedReleaseBrowsers.has(managedBrowser)) {
 		return;
 	}
 	managedReleaseBrowsers.add(managedBrowser);
-	const observations = managedBrowser.querySelector(
-		'[data-ran-booster-release-observations]'
-	);
-	const candidates = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-candidates]'
-	);
-	const candidateList = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-candidate-list]'
-	);
-	const placeholder = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-placeholder]'
-	);
-	const showPlaceholder = (visible) => {
-		if (placeholder) {
-			placeholder.hidden = !visible;
-		}
-	};
-	const heading = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-heading]'
-	);
-	const message = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-message]'
-	);
-	const review = branch
-		? null
-		: managedBrowser.querySelector(
-				'[data-ran-booster-managed-release-review]'
-			) ||
-			managedBrowser
-				.closest?.('#ran-booster-advanced-source-settings')
-				?.querySelector?.(
-					'[data-ran-booster-managed-release-review]'
-				) ||
-			document.querySelector?.(
-				'[data-ran-booster-managed-release-review]'
-			) ||
-			null;
+	registerManagedReleaseHtmxHandlers();
+
+	const review =
+		managedBrowser.querySelector(
+			'[data-ran-booster-managed-release-review]'
+		) ||
+		managedBrowser
+			.closest?.('#ran-booster-advanced-source-settings')
+			?.querySelector?.('[data-ran-booster-managed-release-review]') ||
+		document.querySelector?.('[data-ran-booster-managed-release-review]') ||
+		null;
 	const reviewWrapper =
 		review?.closest?.('.ran-booster-reason-tooltip') || null;
 	const reviewReason =
@@ -981,23 +873,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'[data-ran-booster-managed-release-review-reason]'
 		) ||
 		null;
-	const errorNotice = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-error]'
-	);
-	const errorMessage = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-error-message]'
-	);
+
 	let selected = null;
-	let sequence = 0;
-	const setStatus = (title, text) => {
-		if (heading) {
-			heading.textContent = title;
-		}
-		if (message) {
-			message.textContent = text;
-		}
-	};
+	let loadedOnce = false;
+	let focusWasInBrowser = false;
+	let activeDialog = null;
+
 	const defaultReviewLabel = () => __('Review release', 'ran-booster');
+
 	const applyReviewButtonState = (
 		{
 			enabled = false,
@@ -1066,6 +949,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			review.setAttribute('title', reasonText);
 		}
 	};
+
 	const syncReviewButton = (state = {}) => {
 		if (!review) {
 			return;
@@ -1074,299 +958,333 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		reviewButtonReappliers.set(review, applyReviewButtonState);
 		applyReviewButtonState(state);
 	};
-	const promptReview = () => {
-		if (selected) {
-			const isNewer = selected.candidate.version_relationship === 'newer';
-			syncReviewButton({
-				enabled: true,
-				label: sprintf(
-					/* translators: %s: selected release version. */
-					__('Review %s', 'ran-booster'),
-					selected.candidate.version
-				),
-				primary: isNewer,
-			});
-		}
-		setStatus(__('Releases loaded', 'ran-booster'), '');
-	};
-	const canInspect = (relationship) =>
-		relationship === 'newer' ||
-		relationship === 'same' ||
-		(relationship === 'older' &&
-			managedBrowser.dataset.ranBoosterManagedReleaseOlder === 'true');
-	const clearError = () => {
-		if (errorNotice) {
-			errorNotice.hidden = true;
-		}
-	};
-	const showError = (text, hint = null) => {
-		if (errorMessage) {
-			errorMessage.textContent = text;
-			appendLookupHint(errorMessage, hint);
-		}
-		if (errorNotice) {
-			errorNotice.hidden = false;
-		}
-	};
-	const setListBusy = (busy) => {
+
+	const setBusy = (busy) => {
 		managedBrowser.setAttribute('aria-busy', busy ? 'true' : 'false');
-		if (candidates) {
-			candidates.disabled = busy;
+		const fieldset = resultsHost.querySelector(
+			'[data-ran-booster-managed-release-candidates]'
+		);
+		if (fieldset) {
+			fieldset.disabled = busy;
 		}
 		if (busy) {
 			syncReviewButton({
 				enabled: false,
 				reason: __('Loading releases…', 'ran-booster'),
 			});
-		} else if (selected) {
-			promptReview();
 		}
 	};
-	const request = async (operation, extra = {}) => {
-		const data = new FormData();
-		if (branch) {
-			data.append('view_source', 'branch');
-		}
-		data.append(
-			'action',
-			operation === 'list'
-				? 'ran_booster_managed_release_list_candidates'
-				: 'ran_booster_managed_release_inspect'
-		);
-		data.append(
-			'expected_type',
-			managedBrowser.dataset.ranBoosterManagedReleaseType
-		);
-		data.append(
-			'expected_identifier',
-			managedBrowser.dataset.ranBoosterManagedReleaseIdentifier
-		);
-		data.append(
-			'expected_source_revision',
-			managedBrowser.dataset.ranBoosterManagedReleaseRevision
-		);
-		data.append(
-			'release_channel',
-			managedBrowser.dataset.ranBoosterManagedReleaseChannel
-		);
-		data.append(
-			'_wpnonce',
-			operation === 'list'
-				? managedBrowser.dataset.ranBoosterManagedReleaseListNonce
-				: managedBrowser.dataset.ranBoosterManagedReleaseInspectNonce
-		);
-		Object.entries(extra).forEach(([key, value]) =>
-			data.append(key, value)
-		);
-		const ajaxUrl = managedBrowser.dataset.ranBoosterManagedReleaseAjaxUrl;
-		let requestUrl = ajaxUrl;
-		try {
-			const parsedUrl = new URL(ajaxUrl);
-			requestUrl = `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
-		} catch {
-			// Relative AJAX URLs are already safe for same-origin requests.
-		}
-		const response = await window.fetch(requestUrl, {
-			method: 'POST',
-			credentials: 'same-origin',
-			body: data,
-		});
-		if (!response.ok) {
-			throw new Error('request_failed', { cause: response.status });
-		}
-		return response.json();
-	};
-	const chosenHost = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-chosen]'
-	);
-	let activeReview;
-	const clearChosen = () => {
-		activeReview?.teardown();
-		activeReview = null;
-		chosenHost?.replaceChildren();
-	};
-	const hasValidChosenFields = (
-		fields,
-		candidate,
-		version,
-		installedVersion
-	) =>
-		Boolean(
-			fields?._wpnonce &&
-			fields.release_id === candidate.release_id &&
-			fields.release_tag === candidate.tag &&
-			fields.release_version === version &&
-			fields.artifact_identity &&
-			fields.artifact_sha256 &&
-			fields.installed_version === installedVersion
-		);
-	const resolveNativeUpdateUrl = (responseData) => {
-		const footerLink =
+
+	const syncGoBackVersion = (version) => {
+		const trackForm =
 			managedBrowser
 				.closest?.('#ran-booster-advanced-source-settings')
-				?.querySelector?.(
-					'[data-ran-booster-managed-release-native-update]'
-				) ||
-			document.querySelector?.(
-				'[data-ran-booster-managed-release-native-update]'
-			) ||
-			null;
-		const footerHref =
-			footerLink &&
-			!footerLink.disabled &&
-			footerLink.getAttribute?.('aria-disabled') !== 'true'
-				? footerLink.getAttribute?.('href') || ''
-				: '';
-		const rawUrl = responseData?.native_update_url || footerHref;
-		if (!rawUrl) {
-			return '';
-		}
-		try {
-			const parsed = new URL(rawUrl, window.location.href);
-			return parsed.origin === window.location.origin ? parsed.href : '';
-		} catch {
-			return '';
+				?.querySelector?.('form.ran-booster-release-channel-form') ||
+			document.querySelector?.('form.ran-booster-release-channel-form');
+		if (trackForm) {
+			if (version) {
+				trackForm.dataset.ranBoosterGoBackVersion = version;
+			} else {
+				delete trackForm.dataset.ranBoosterGoBackVersion;
+			}
+			const waiting = trackForm.querySelector?.(
+				'[data-ran-booster-release-track-go-back]'
+			);
+			if (waiting) {
+				if (version) {
+					waiting.textContent = sprintf(
+						/* translators: %s: available stable release version without leading v. */
+						__(
+							'To go back sooner, choose v%s below.',
+							'ran-booster'
+						),
+						version
+					);
+					waiting.hidden = false;
+				} else {
+					waiting.textContent = '';
+					waiting.hidden = true;
+				}
+			}
 		}
 	};
-	const showChosen = (
-		fields,
-		relationship,
-		version,
-		body,
-		footer,
-		labelOverride = ''
-	) => {
-		const form = document.createElement('form');
-		form.className = 'ran-booster-switch-confirmation__form';
-		form.id = 'ran-booster-managed-release-form-' + ++managedReleaseFormId;
-		form.method = 'post';
-		form.action = managedBrowser.dataset.ranBoosterManagedReleasePostUrl;
-		form.setAttribute('data-ran-booster-submit-busy', '');
-		const values = {
-			action: 'ran_booster_release_install_chosen',
-			expected_type: managedBrowser.dataset.ranBoosterManagedReleaseType,
-			expected_identifier:
-				managedBrowser.dataset.ranBoosterManagedReleaseIdentifier,
-			expected_source_revision:
-				managedBrowser.dataset.ranBoosterManagedReleaseRevision,
-			release_channel:
-				managedBrowser.dataset.ranBoosterManagedReleaseChannel,
-			...fields,
-		};
-		for (const [name, value] of Object.entries(values)) {
-			const input = document.createElement('input');
-			input.type = 'hidden';
-			input.name = name;
-			input.value = value;
-			form.append(input);
-		}
-		const button = document.createElement('button');
-		button.type = 'submit';
-		button.className = review.className;
-		button.classList?.remove?.('is-outline');
-		button.classList?.add?.('is-solid');
-		button.setAttribute('form', form.id);
-		button.setAttribute(
-			'data-ran-booster-busy-label',
-			__('Installing…', 'ran-booster')
+
+	const applyListFragment = (fragment) => {
+		setBusy(false);
+		const enabled =
+			fragment.getAttribute('data-ran-booster-review-enabled') === '1';
+		const label =
+			fragment.getAttribute('data-ran-booster-review-label') ||
+			defaultReviewLabel();
+		const primary =
+			fragment.getAttribute('data-ran-booster-review-primary') === '1';
+		const reason =
+			fragment.getAttribute('data-ran-booster-review-reason') || '';
+		const selectedId =
+			fragment.getAttribute('data-ran-booster-selected-release-id') || '';
+		const selectedTag =
+			fragment.getAttribute('data-ran-booster-selected-release-tag') ||
+			'';
+		const selectedVersion =
+			fragment.getAttribute(
+				'data-ran-booster-selected-release-version'
+			) || '';
+		selected =
+			enabled && selectedId && selectedTag
+				? {
+						id: selectedId,
+						tag: selectedTag,
+						version: selectedVersion,
+					}
+				: null;
+		syncReviewButton({ enabled, label, primary, reason });
+		syncGoBackVersion(
+			fragment.getAttribute('data-ran-booster-go-back-version') || ''
 		);
-		button.setAttribute(
-			'data-ran-booster-busy-message',
+		const announce =
+			fragment.getAttribute('data-ran-booster-managed-announce') || '';
+		if (announce) {
+			window.ranBoosterAnnounce?.(announce, 'polite');
+		}
+		restoreSwappedPanelFocus(
+			managedBrowser,
+			() =>
+				resultsHost.querySelector(
+					'input[name="ran_booster_managed_release_candidate"]:checked, input[name="ran_booster_managed_release_candidate"]:not(:disabled)'
+				),
+			focusWasInBrowser,
+			true
+		);
+		focusWasInBrowser = false;
+	};
+
+	const showListError = (status) => {
+		setBusy(false);
+		focusWasInBrowser = false;
+		selected = null;
+		const message = htmxFragmentError(
+			status,
 			__(
-				'Installing the selected release. This can take a few seconds.',
+				'Booster did not receive a usable response from this site. Refresh the page and try again.',
 				'ran-booster'
 			)
 		);
-		const busyStatus = document.createElement('span');
-		busyStatus.className = 'screen-reader-text';
-		busyStatus.setAttribute('role', 'status');
-		busyStatus.setAttribute('aria-live', 'polite');
-		busyStatus.setAttribute('data-ran-booster-submit-busy-status', '');
-		form.append(busyStatus);
-		if (relationship === 'older') {
-			const warning = document.createElement('p');
-			warning.className = 'ran-booster-switch-dialog__database';
-			warning.textContent = __(
-				'Installing the older release replaces the package files. Database changes will remain. Have a recent database backup ready.',
-				'ran-booster'
-			);
-			const label = document.createElement('label');
-			label.className = 'ran-booster-switch-dialog__consent';
-			const input = document.createElement('input');
-			input.type = 'checkbox';
-			input.name = 'confirm_older';
-			input.value = '1';
-			input.required = true;
-			button.disabled = true;
-			input.addEventListener('change', () => {
-				button.disabled = !input.checked;
-			});
-			label.append(
-				input,
-				__(
-					"I understand the database won't be rolled back.",
-					'ran-booster'
-				)
-			);
-			form.append(warning, label);
-		}
-		if (labelOverride) {
-			button.textContent = labelOverride;
-		} else if (relationship === 'same') {
-			button.textContent = sprintf(
-				/* translators: %s: selected release version. */
-				wp.i18n._x(
-					'Reinstall %s',
-					'chosen release version',
-					'ran-booster'
-				),
-				version
-			);
-		} else if (relationship === 'older') {
-			button.textContent = sprintf(
-				/* translators: %s: selected release version. */
-				__('Downgrade to %s', 'ran-booster'),
-				version
-			);
-		} else {
-			button.textContent = sprintf(
-				/* translators: %s: selected release version. */
-				__('Upgrade to %s', 'ran-booster'),
-				version
-			);
-		}
-		const title = sprintf(
-			/* translators: %s: versioned installation action, such as Upgrade to 2.0. */
-			__('%s?', 'ran-booster'),
-			button.textContent
+		resultsHost
+			.querySelector('[data-ran-booster-managed-release-placeholder]')
+			?.setAttribute('hidden', '');
+		resultsHost
+			.querySelector('[data-ran-booster-managed-release-error]')
+			?.remove();
+		const notice = createInlineAlertNotice(
+			message,
+			'data-ran-booster-managed-release-error'
 		);
-		body.append(form);
-		footer.append(button);
-		return title;
+		resultsHost.prepend(notice);
+		syncReviewButton({
+			enabled: false,
+			reason: __(
+				'Releases could not be loaded. Use Check now and try again.',
+				'ran-booster'
+			),
+		});
+		window.ranBoosterAnnounce?.(message, 'assertive', notice);
 	};
 
-	const inspect = async () => {
+	const closeActiveDialog = () => {
+		const current = activeDialog;
+		activeDialog = null;
+		current?.handle?.close?.();
+	};
+
+	const applyReviewFragment = (fragment) => {
+		if (!activeDialog) {
+			return;
+		}
+		const body = fragment.querySelector('[data-ran-booster-dialog-body]');
+		if (!body) {
+			showReviewError(0);
+			return;
+		}
+		const footer = fragment.querySelector(
+			'[data-ran-booster-dialog-footer]'
+		);
+		const title =
+			fragment.getAttribute('data-ran-booster-dialog-title') || '';
+		activeDialog.body.replaceChildren(body);
+		if (footer) {
+			activeDialog.footer.replaceChildren(footer);
+		}
+		if (title) {
+			activeDialog.handle.setTitle?.(title);
+		}
+		const cancelButton = activeDialog.footer.querySelector(
+			'[data-ran-booster-switch-dialog-cancel]'
+		);
+		cancelButton?.addEventListener('click', () => {
+			if (!cancelButton.disabled) {
+				closeActiveDialog();
+			}
+		});
+		const form = activeDialog.body.querySelector(
+			'form.ran-booster-switch-confirmation__form'
+		);
+		const submitButton = activeDialog.footer.querySelector(
+			'button[type="submit"]'
+		);
+		const consent = form?.querySelector(
+			'[data-ran-booster-switch-consent]'
+		);
+		if (consent && submitButton) {
+			const sync = () => {
+				submitButton.disabled = !consent.checked;
+			};
+			sync();
+			consent.addEventListener('change', sync);
+		}
+		if (form && submitButton) {
+			form.addEventListener('submit', () => {
+				if (cancelButton) {
+					cancelButton.disabled = true;
+				}
+				submitButton.setAttribute('aria-busy', 'true');
+				const busyLabel = submitButton.getAttribute(
+					'data-ran-booster-busy-label'
+				);
+				if (busyLabel) {
+					submitButton.textContent = busyLabel;
+				}
+			});
+		}
+	};
+
+	const showReviewError = (status) => {
+		if (!activeDialog) {
+			return;
+		}
+		const message = htmxFragmentError(
+			status,
+			__(
+				'Booster could not check the selected release. Use Check now and try again.',
+				'ran-booster'
+			)
+		);
+		const notice = createInlineAlertNotice(message);
+		activeDialog.body.replaceChildren(notice);
+		window.ranBoosterAnnounce?.(message, 'assertive', notice);
+	};
+
+	managedBrowserControllers.set(managedBrowser, {
+		setBusy,
+		onListBeforeRequest() {
+			setBusy(true);
+		},
+		onListBeforeSwap() {
+			const doc = managedBrowser.ownerDocument || document;
+			focusWasInBrowser = Boolean(
+				doc?.activeElement &&
+				managedBrowser.contains?.(doc.activeElement)
+			);
+		},
+		onListSettled() {
+			const fragment = resultsHost.querySelector(
+				'[data-ran-booster-managed-release-results-fragment]'
+			);
+			if (fragment) {
+				applyListFragment(fragment);
+			} else {
+				showListError(0);
+			}
+		},
+		onListError: showListError,
+		onReviewSettled() {
+			const fragment = reviewStage.querySelector(
+				'[data-ran-booster-managed-review-fragment]'
+			);
+			if (fragment) {
+				applyReviewFragment(fragment);
+			} else {
+				showReviewError(0);
+			}
+		},
+		onReviewError: showReviewError,
+	});
+
+	const triggerList = async () => {
+		loadedOnce = true;
+		if (typeof window.htmx?.trigger === 'function') {
+			window.htmx.trigger(listForm, 'submit');
+			return;
+		}
+		setBusy(true);
+		const result = await postHtmxFragment(
+			listForm.getAttribute('hx-post') || listForm.action,
+			new FormData(listForm),
+			'[data-ran-booster-managed-release-results-fragment]',
+			'data-ran-booster-managed-release-results-fragment'
+		);
+		if (result.ok && result.fragment) {
+			resultsHost.replaceChildren(result.fragment);
+			applyListFragment(result.fragment);
+		} else {
+			showListError(result.status);
+		}
+	};
+
+	resultsHost.addEventListener('change', (event) => {
+		const input = event.target?.closest?.(
+			'input[name="ran_booster_managed_release_candidate"]'
+		);
+		if (!input || input.disabled) {
+			return;
+		}
+		const id = input.getAttribute('data-release-id') || '';
+		const tag = input.getAttribute('data-release-tag') || '';
+		const version = input.getAttribute('data-release-version') || '';
+		const relationship =
+			input.getAttribute('data-release-relationship') || '';
+		if (!id || !tag) {
+			return;
+		}
+		selected = { id, tag, version };
+		syncReviewButton({
+			enabled: true,
+			label: sprintf(
+				/* translators: %s: selected release version. */
+				__('Review %s', 'ran-booster'),
+				version
+			),
+			primary: relationship === 'newer',
+		});
+	});
+
+	review?.addEventListener('click', async () => {
 		if (
-			activeReview?.isOpen ||
 			!selected ||
-			review?.getAttribute('aria-disabled') === 'true'
+			review.disabled ||
+			review.getAttribute('aria-disabled') === 'true' ||
+			review.getAttribute('data-ran-booster-switch-locked') === '1' ||
+			typeof window.ranBoosterOpenDialog !== 'function'
 		) {
 			return;
 		}
-		const { candidate, input, renderRelationship } = selected;
-		clearChosen();
-		clearError();
-		const current = ++sequence;
-		const body = document.createElement('div');
-		body.className = 'ran-booster-switch-dialog';
-		const outcome = document.createElement('p');
-		outcome.setAttribute('role', 'status');
-		outcome.textContent = sprintf(
-			/* translators: %s: selected release version. */
-			__('Checking release %s…', 'ran-booster'),
-			candidate.version
+		closeActiveDialog();
+		let dialogHost = managedBrowser.querySelector(
+			'[data-ran-booster-managed-review-dialog-host]'
 		);
-		body.append(outcome);
+		if (!dialogHost) {
+			dialogHost = document.createElement('div');
+			dialogHost.hidden = true;
+			dialogHost.setAttribute(
+				'data-ran-booster-managed-review-dialog-host',
+				''
+			);
+			managedBrowser.append(dialogHost);
+		}
+		const body = document.createElement('div');
+		const statusLine = document.createElement('p');
+		statusLine.setAttribute('role', 'status');
+		statusLine.textContent = __('Checking release…', 'ran-booster');
+		body.append(statusLine);
 		const footer = document.createElement('div');
 		footer.className = 'ran-booster-switch-dialog__actions';
 		const cancel = document.createElement('button');
@@ -1374,773 +1292,60 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		cancel.className = DIALOG_CANCEL_BUTTON_CLASS;
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
-		chosenHost.append(body, footer);
-		const canClose = () =>
-			Array.from(body.children || []).every(
-				(node) =>
-					node.tagName?.toLowerCase?.() !== 'form' ||
-					node.getAttribute?.('aria-busy') !== 'true'
-			);
-		const handle = window.ranBoosterOpenDialog?.(review, body, {
-			/* translators: %s: selected release version. */
-			title: sprintf(__('Review %s', 'ran-booster'), candidate.version),
-			size: 'medium',
+		dialogHost.replaceChildren(body, footer);
+		let handle = null;
+		handle = window.ranBoosterOpenDialog(review, body, {
+			title: sprintf(
+				/* translators: %s: selected release version. */
+				__('Review %s', 'ran-booster'),
+				selected.version
+			),
 			footer,
-			canClose,
+			size: 'medium',
+			className: 'ran-booster-switch-dialog',
+			closeLabel: __('Close', 'ran-booster'),
+			disablePointerDismissal: true,
+			onClose() {
+				if (handle && activeDialog?.handle === handle) {
+					activeDialog = null;
+				}
+				dialogHost.replaceChildren();
+			},
 		});
 		if (!handle) {
-			clearChosen();
-			showError(
-				__(
-					'The release review could not open. Refresh the page and try again.',
-					'ran-booster'
-				)
-			);
 			return;
 		}
-		activeReview = handle;
-		cancel.addEventListener('click', () => {
-			if (!canClose()) {
-				return;
+		activeDialog = { handle, body, footer };
+		cancel.addEventListener('click', closeActiveDialog);
+
+		const setField = (name, value) => {
+			const input = inspectForm.querySelector(`input[name="${name}"]`);
+			if (input) {
+				input.value = value;
 			}
-			++sequence;
-			handle.close();
-		});
-		const isCurrent = () =>
-			current === sequence &&
-			handle.isOpen &&
-			body.isConnected &&
-			body.parentNode !== chosenHost;
-		try {
-			const response = await request('inspect', {
-				release_id: candidate.release_id,
-				release_tag: candidate.tag,
-			});
-			if (!isCurrent()) {
-				return;
-			}
-			if (!response.successful || response.code !== 'release_ready') {
-				const reason = response.data?.rejection_reason;
-				if (
-					response.code === 'unable_to_check' &&
-					reason === 'rate_limited'
-				) {
-					const { host, content } =
-						window.ranBoosterNotice.create('warning');
-					const text = document.createElement('p');
-					text.textContent = rateLimitMessage(
-						response.data?.rate_limit
-					);
-					appendLookupHint(text, response.data?.lookup_hint);
-					content.append(text);
-					host.setAttribute('role', 'alert');
-					body.replaceChildren(host);
-					return;
-				}
-				const rejection = managedInspectionRejectionMessage(
-					reason,
-					response.code
-				);
-				if (rejection) {
-					outcome.textContent = rejection;
-					return;
-				}
-				const providerFailureText =
-					response.code === 'unable_to_check'
-						? providerFailureMessage(
-								response.data?.provider_failure
-							)
-						: '';
-				if (providerFailureText) {
-					outcome.textContent = providerFailureText;
-					return;
-				}
-				throw new Error('inspection_failed');
-			}
-			const { version, version_relationship: relationship } =
-				response.data;
-			candidate.version_relationship = relationship;
-			renderRelationship(relationship, version);
-			if (input.disabled) {
-				input.checked = false;
-				selected = null;
-			}
-			const fields = response.data.chosen_install;
-			if (!canInspect(relationship) || !version) {
-				const blockedReason =
-					relationship === 'older'
-						? __(
-								'Older releases need Updates set to Manual.',
-								'ran-booster'
-							)
-						: __('Version comparison unavailable', 'ran-booster');
-				outcome.textContent = blockedReason;
-				if (!selected) {
-					syncReviewButton({
-						enabled: false,
-						reason: blockedReason,
-					});
-				} else {
-					promptReview();
-				}
-				return;
-			}
-			if (selected) {
-				promptReview();
-			}
-			outcome.textContent = sprintf(
-				/* translators: 1: installed package version, 2: selected release version. */
-				__('Installed: %1$s → Selected: %2$s', 'ran-booster'),
-				response.data.installed_version,
-				version
-			);
-			if (
-				hasValidChosenFields(
-					fields,
-					candidate,
-					version,
-					response.data.installed_version
-				)
-			) {
-				handle.setTitle(
-					showChosen(fields, relationship, version, body, footer)
-				);
-			} else {
-				const refusal = response.data.chosen_refusal || '';
-				const screenUrl =
-					managedBrowser.dataset.ranBoosterManagedReleaseWordpressUrl;
-				const appendScreenLink = () => {
-					if (!screenUrl) {
-						return;
-					}
-					const link = document.createElement('a');
-					link.href = screenUrl;
-					link.textContent =
-						managedBrowser.dataset.ranBoosterManagedReleaseType ===
-						'theme'
-							? __('Open WordPress Themes', 'ran-booster')
-							: __('Open WordPress Plugins', 'ran-booster');
-					body.append(link);
-				};
-				if (refusal === 'native_offer') {
-					const nativeUrl = resolveNativeUpdateUrl(response.data);
-					if (nativeUrl) {
-						const updateLabel = sprintf(
-							/* translators: %s: release version. */
-							__('Update to %s', 'ran-booster'),
-							version
-						);
-						const updateLink = document.createElement('a');
-						updateLink.className = (
-							review.className ||
-							'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline'
-						).replace(
-							/\bran-wp-ui-reset-button\b/,
-							'ran-wp-ui-reset-a'
-						);
-						updateLink.classList?.remove?.('is-outline');
-						updateLink.classList?.add?.('is-solid');
-						updateLink.href = nativeUrl;
-						updateLink.setAttribute('href', nativeUrl);
-						updateLink.setAttribute(
-							'data-ran-booster-review-native-update',
-							''
-						);
-						updateLink.textContent = updateLabel;
-						footer.append(updateLink);
-					} else {
-						appendScreenLink();
-					}
-				} else if (refusal === 'manual_required') {
-					const reason = document.createElement('p');
-					if (relationship === 'older') {
-						reason.textContent = __(
-							'Older releases need Updates set to Manual.',
-							'ran-booster'
-						);
-						body.append(reason);
-					} else {
-						const trackForm =
-							host?.querySelector?.(
-								'form.ran-booster-release-channel-form'
-							) ||
-							document.querySelector?.(
-								'form.ran-booster-release-channel-form'
-							);
-						const policy =
-							response.data.deployment_policy ||
-							trackForm?.dataset
-								?.ranBoosterReleaseChannelPolicy ||
-							'';
-						reason.textContent =
-							policy === 'automatic'
-								? __(
-										"This release passed inspection. Choosing a release needs Updates set to Manual, so WordPress doesn't replace it with the newest release.",
-										'ran-booster'
-									)
-								: __(
-										'This release passed inspection. Choosing a release needs Updates set to Manual.',
-										'ran-booster'
-									);
-						body.append(reason);
-						const manualFields = response.data.manual_install;
-						if (
-							manualFields?.switch_to_manual === '1' &&
-							hasValidChosenFields(
-								manualFields,
-								candidate,
-								version,
-								response.data.installed_version
-							)
-						) {
-							const manualLabel =
-								relationship === 'same'
-									? sprintf(
-											/* translators: %s: selected release version. */
-											__(
-												'Set to Manual and reinstall %s',
-												'ran-booster'
-											),
-											version
-										)
-									: sprintf(
-											/* translators: %s: selected release version. */
-											__(
-												'Set to Manual and install %s',
-												'ran-booster'
-											),
-											version
-										);
-							showChosen(
-								manualFields,
-								relationship,
-								version,
-								body,
-								footer,
-								manualLabel
-							);
-						}
-					}
-				} else {
-					const refusalMessages = {
-						forced_off: __(
-							"Updates are turned off by this site's configuration.",
-							'ran-booster'
-						),
-						blocked: __(
-							'Resolve the repository notice above before reviewing a release.',
-							'ran-booster'
-						),
-						ineligible: __(
-							'The installed plugin or theme identity is not eligible for published release tracking.',
-							'ran-booster'
-						),
-						source_changed: __(
-							'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
-							'ran-booster'
-						),
-						self_target: __(
-							'Booster itself cannot be installed from this picker. Use WordPress Updates instead.',
-							'ran-booster'
-						),
-					};
-					const reason = document.createElement('p');
-					if (Object.hasOwn(refusalMessages, refusal)) {
-						reason.textContent = refusalMessages[refusal];
-						body.append(reason);
-						if (refusal === 'self_target') {
-							appendScreenLink();
-						}
-					} else {
-						reason.textContent =
-							relationship === 'same'
-								? __(
-										'This release matches the installed version. Reinstallation is unavailable.',
-										'ran-booster'
-									)
-								: __(
-										'This release passed inspection. Installation from this picker is unavailable.',
-										'ran-booster'
-									);
-						body.append(reason);
-						if (relationship === 'newer') {
-							appendScreenLink();
-						}
-					}
-				}
-			}
-		} catch {
-			if (isCurrent()) {
-				outcome.textContent = __(
-					'Booster could not check the selected release. Use Check now and try again.',
-					'ran-booster'
-				);
-			}
+		};
+		setField('release_id', selected.id);
+		setField('release_tag', selected.tag);
+		setField('release_version', selected.version);
+
+		if (typeof window.htmx?.trigger === 'function') {
+			window.htmx.trigger(inspectForm, 'submit');
+			return;
 		}
-	};
-	const list = async () => {
-		clearChosen();
-		const current = ++sequence;
-		renderListingObservations(observations);
-		selected = null;
-		clearError();
-		setListBusy(true);
-		if (candidateList) {
-			if (window.htmx?.swap) {
-				window.htmx.swap(candidateList, '', {
-					swapStyle: 'innerHTML',
-					swapDelay: 0,
-					settleDelay: 0,
-					transition: false,
-					ignoreTitle: true,
-				});
-			} else {
-				candidateList.replaceChildren();
-			}
-		}
-		if (candidates) {
-			candidates.hidden = true;
-		}
-		showPlaceholder(true);
-		setStatus(
-			wp.i18n.__('Checking published releases…', 'ran-booster'),
-			wp.i18n.__(
-				'Reading eligible candidates for this managed package.',
-				'ran-booster'
-			)
+		const result = await postHtmxFragment(
+			inspectForm.getAttribute('hx-post') || inspectForm.action,
+			new FormData(inspectForm),
+			'[data-ran-booster-managed-review-fragment]',
+			'data-ran-booster-managed-review-fragment'
 		);
-		let lookupHint = null;
-		let failureMessage;
-		try {
-			const response = await request('list');
-			if (current !== sequence) {
-				return;
-			}
-			if (response.successful === false) {
-				if (response.code === 'unable_to_check') {
-					lookupHint = response.data?.lookup_hint;
-					const providerFailureText = providerFailureMessage(
-						response.data?.provider_failure
-					);
-					failureMessage =
-						lookupHint ||
-						response.data?.rejection_reason === 'rate_limited'
-							? rateLimitMessage(response.data?.rate_limit)
-							: providerFailureText ||
-								wp.i18n.__(
-									'Booster could not list releases for this package. Try again.',
-									'ran-booster'
-								);
-				} else if (
-					response.code === 'source_changed' ||
-					response.code === 'invalid_request'
-				) {
-					failureMessage = wp.i18n.__(
-						'Refresh the package page and try again.',
-						'ran-booster'
-					);
-				}
-			}
-			const releases = Array.isArray(response.data?.candidates)
-				? response.data.candidates.slice(0, 8)
-				: [];
-			if (
-				!response.successful ||
-				!['release_candidates_available', 'no_releases'].includes(
-					response.code
-				) ||
-				!candidateList
-			) {
-				throw new Error('no_releases');
-			}
-			if (response.code === 'no_releases') {
-				const empty = document.createElement('p');
-				empty.className = 'ran-booster-release-candidate';
-				empty.textContent = wp.i18n.__(
-					'No eligible releases were found in this search.',
-					'ran-booster'
-				);
-				candidateList.append(empty);
-				if (candidates) {
-					candidates.hidden = false;
-					showPlaceholder(false);
-				}
-				setStatus(
-					wp.i18n.__('No eligible releases found', 'ran-booster'),
-					empty.textContent
-				);
-				if (!branch) {
-					syncReviewButton({
-						enabled: false,
-						reason: __(
-							'No eligible releases are available to review.',
-							'ran-booster'
-						),
-					});
-				}
-				renderListingObservations(observations, response.data, branch);
-				return;
-			}
-			if (releases.length === 0) {
-				throw new Error('invalid_candidates');
-			}
-			renderListingObservations(observations, response.data, branch);
-			const inspectable = releases.filter((candidate) =>
-				canInspect(candidate.version_relationship)
-			);
-			const newerCandidate = inspectable.find(
-				(candidate) => candidate.version_relationship === 'newer'
-			);
-			const isComparableRelationship = (relationship) =>
-				relationship === 'older' || canInspect(relationship);
-			const preferredCandidate = branch
-				? releases.find(
-						(candidate) => candidate.latest_eligible === true
-					) || releases[0]
-				: inspectable[0] || releases[0];
-			let latestStableCandidate = null;
-			let latestPrereleaseCandidate = null;
-			if (branch) {
-				if (preferredCandidate?.latest_eligible === true) {
-					if (preferredCandidate.prerelease) {
-						latestPrereleaseCandidate = preferredCandidate;
-					} else {
-						latestStableCandidate = preferredCandidate;
-					}
-				}
-			} else {
-				latestStableCandidate =
-					releases.find(
-						(candidate) =>
-							!candidate.prerelease &&
-							isComparableRelationship(
-								candidate.version_relationship
-							)
-					) || null;
-				if (
-					preferredCandidate?.prerelease &&
-					isComparableRelationship(
-						preferredCandidate.version_relationship
-					)
-				) {
-					latestPrereleaseCandidate = preferredCandidate;
-				}
-			}
-			const installedCandidate = releases.find(
-				(candidate) => candidate.version_relationship === 'same'
-			);
-			const installedInspectable = inspectable.find(
-				(candidate) => candidate.version_relationship === 'same'
-			);
-			const preselected =
-				installedInspectable || newerCandidate || inspectable[0];
-			const visible = [preferredCandidate];
-			if (installedCandidate && !visible.includes(installedCandidate)) {
-				visible.push(installedCandidate);
-			}
-			const earlier = releases.filter(
-				(candidate) => !visible.includes(candidate)
-			);
-			const appendCandidate = (candidate, target) => {
-				const label = document.createElement('label');
-				label.className = 'ran-booster-release-candidate';
-				const input = document.createElement('input');
-				input.type = 'radio';
-				input.name = 'ran_booster_managed_release_candidate';
-				input.dataset.releaseId = String(candidate.release_id);
-				const description = document.createElement('span');
-				const renderRelationship = (relationship, version) => {
-					input.disabled = branch || !canInspect(relationship);
-					const comparable = isComparableRelationship(relationship);
-					let choiceName = '';
-					if (comparable && candidate === latestStableCandidate) {
-						choiceName = __('Latest stable', 'ran-booster');
-					} else if (
-						comparable &&
-						candidate === latestPrereleaseCandidate
-					) {
-						choiceName = __('Latest pre-release', 'ran-booster');
-					} else if (candidate.prerelease) {
-						choiceName = __('Pre-release', 'ran-booster');
-					}
-					let marker;
-					if (relationship === 'older') {
-						marker = __('Older than installed', 'ran-booster');
-					} else if (relationship === 'same') {
-						marker = __('Installed', 'ran-booster');
-					} else if (!canInspect(relationship)) {
-						marker = __(
-							'Version comparison unavailable',
-							'ran-booster'
-						);
-					} else {
-						marker = __('Newer than installed', 'ran-booster');
-					}
-					const tag =
-						candidate.tag?.replace(/^v/i, '') === version
-							? ''
-							: candidate.tag;
-					description.textContent = [version, tag, choiceName, marker]
-						.filter(Boolean)
-						.join(' · ');
-				};
-				renderRelationship(
-					candidate.version_relationship,
-					candidate.version
-				);
-				const row = { candidate, input, renderRelationship };
-				input.addEventListener('change', () => {
-					if (
-						!input.checked ||
-						input.disabled ||
-						candidates?.disabled ||
-						selected === row
-					) {
-						return;
-					}
-					clearChosen();
-					selected = row;
-					review?.setAttribute('aria-disabled', 'false');
-					clearError();
-					promptReview();
-				});
-				if (!branch && candidate === preselected) {
-					input.checked = true;
-					selected = row;
-				}
-				label.append(input, description);
-				target.append(label);
-			};
-			visible.forEach((candidate) =>
-				appendCandidate(candidate, candidateList)
-			);
-			if (response.data.installed_version && !installedCandidate) {
-				const installed = document.createElement('p');
-				installed.className =
-					'ran-booster-release-candidate ran-booster-release-installed-version';
-				installed.textContent = wp.i18n.sprintf(
-					/* translators: %s: installed package version. */
-					wp.i18n.__('Installed version: %s', 'ran-booster'),
-					response.data.installed_version
-				);
-				candidateList.append(installed);
-			}
-			// Explain older releases blocked by Updates policy once: in the earlier list when one is there, else under
-			// the shown release. A switch from Branch may land on an older release, so its browser never explains this.
-			const hasOlder = (rows) =>
-				rows.some(
-					(candidate) => candidate.version_relationship === 'older'
-				);
-			let olderNote = null;
-			if (!branch && !canInspect('older') && hasOlder(releases)) {
-				olderNote = document.createElement('p');
-				olderNote.textContent = wp.i18n.__(
-					'Older releases need Updates set to Manual.',
-					'ran-booster'
-				);
-				if (!hasOlder(earlier)) {
-					candidateList.append(olderNote);
-				}
-			}
-			if (earlier.length > 0) {
-				const { host: disclosure, body } = earlierReleasesDisclosure(
-					wp.i18n.sprintf(
-						/* translators: %d: number of earlier releases. */
-						wp.i18n._n(
-							'Show %d earlier release',
-							'Show %d earlier releases',
-							earlier.length,
-							'ran-booster'
-						),
-						earlier.length
-					)
-				);
-				if (olderNote && hasOlder(earlier)) {
-					body.append(olderNote);
-				}
-				earlier.forEach((candidate) =>
-					appendCandidate(candidate, body)
-				);
-				candidateList.append(disclosure);
-				mountDisclosure(disclosure);
-			}
-			if (candidates) {
-				candidates.hidden = false;
-				showPlaceholder(false);
-			}
-			if (!branch) {
-				const trackForm =
-					host?.querySelector?.(
-						'form.ran-booster-release-channel-form'
-					) ||
-					document.querySelector?.(
-						'form.ran-booster-release-channel-form'
-					);
-				const policy =
-					trackForm?.dataset?.ranBoosterReleaseChannelPolicy || '';
-				const isDisabledPolicy = policy === 'disabled';
-				const isManualPolicy = policy === 'manual';
-				const canGoBack = (relationship) =>
-					!isDisabledPolicy &&
-					(relationship === 'same' || relationship === 'older');
-				const goBackCandidate = releases.find(
-					(candidate) =>
-						!candidate.prerelease &&
-						canGoBack(candidate.version_relationship)
-				);
-				const goBackVersion = goBackCandidate?.version
-					? String(goBackCandidate.version).replace(/^v/i, '')
-					: '';
-				if (trackForm) {
-					if (goBackVersion) {
-						trackForm.dataset.ranBoosterGoBackVersion =
-							goBackVersion;
-					} else {
-						delete trackForm.dataset.ranBoosterGoBackVersion;
-					}
-					const goBackNode = trackForm.querySelector?.(
-						'[data-ran-booster-release-track-go-back]'
-					);
-					if (goBackNode) {
-						if (isManualPolicy && goBackVersion) {
-							goBackNode.textContent = sprintf(
-								/* translators: %s: available stable release version without leading v. */
-								__(
-									'To go back sooner, choose v%s below.',
-									'ran-booster'
-								),
-								goBackVersion
-							);
-							goBackNode.hidden = false;
-						} else {
-							goBackNode.textContent = '';
-							goBackNode.hidden = true;
-						}
-					}
-				}
-			}
-			if (branch) {
-				setStatus(__('Releases loaded', 'ran-booster'), '');
-			} else if (selected) {
-				promptReview();
-			} else if (
-				releases.some(
-					(candidate) => candidate.version_relationship !== 'older'
-				)
-			) {
-				syncReviewButton({
-					enabled: false,
-					reason: __(
-						'Version comparison unavailable.',
-						'ran-booster'
-					),
-				});
-				setStatus(
-					__('Version comparison unavailable', 'ran-booster'),
-					__(
-						'Booster could not compare these release versions with the installed version.',
-						'ran-booster'
-					)
-				);
-			} else {
-				syncReviewButton({
-					enabled: false,
-					reason: __(
-						'No current or newer release is available to review.',
-						'ran-booster'
-					),
-				});
-				if (
-					managedBrowser.dataset.ranBoosterManagedReleaseChannel ===
-					'prerelease'
-				) {
-					const { host: warning, content } =
-						window.ranBoosterNotice.create('warning', {
-							className: 'ran-booster-release-candidate__warning',
-							scope: 'global',
-						});
-					const text = document.createElement('p');
-					text.textContent = wp.i18n.__(
-						'Preview track currently offers only versions older than installed. WordPress Updates will not downgrade this package.',
-						'ran-booster'
-					);
-					content.append(text);
-					candidateList.append(warning);
-				}
-				setStatus(
-					wp.i18n.__(
-						'No current or newer published release found',
-						'ran-booster'
-					),
-					wp.i18n.__(
-						'Every available release is older. WordPress Updates will not downgrade this package.',
-						'ran-booster'
-					)
-				);
-			}
-		} catch (error) {
-			if (current === sequence) {
-				if (
-					error?.message === 'request_failed' &&
-					Number.isInteger(error.cause)
-				) {
-					failureMessage = sprintf(
-						/* translators: %d: HTTP status returned by the site's release list endpoint. */
-						__(
-							'This site returned HTTP %d while loading releases. Try again. If this continues, check the site’s server logs.',
-							'ran-booster'
-						),
-						error.cause
-					);
-				}
-				showPlaceholder(false);
-				failureMessage ??= wp.i18n.__(
-					'Booster did not receive a usable response from this site. Refresh the page and try again.',
-					'ran-booster'
-				);
-				if (!branch) {
-					syncReviewButton({
-						enabled: false,
-						reason: __(
-							'Releases could not be loaded. Use Check now and try again.',
-							'ran-booster'
-						),
-					});
-				}
-				showError(failureMessage, lookupHint);
-				setStatus(
-					wp.i18n.__(
-						'Published releases could not be checked',
-						'ran-booster'
-					),
-					failureMessage
-				);
-			}
-		} finally {
-			if (current === sequence) {
-				setListBusy(false);
-			}
+		if (result.ok && result.fragment) {
+			applyReviewFragment(result.fragment);
+		} else {
+			showReviewError(result.status);
 		}
-	};
-	review?.addEventListener('click', inspect);
+	});
+
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
-	if (branch) {
-		host?.addEventListener('change', (event) => {
-			if (!event.target.matches('[data-ran-booster-release-channel]')) {
-				return;
-			}
-			let channel = event.target.value;
-			if (event.target.type === 'checkbox') {
-				channel = event.target.checked ? 'prerelease' : 'stable';
-			}
-			managedBrowser.dataset.ranBoosterManagedReleaseChannel = channel;
-			managedBrowser.dataset.ranBoosterManagedReleaseListNonce =
-				channel === 'stable'
-					? managedBrowser.dataset.ranBoosterBranchStable
-					: managedBrowser.dataset.ranBoosterBranchPreview;
-			list();
-		});
-	}
 	if (host && window.MutationObserver) {
 		const loadWhenOpen = () => {
 			const native = host.querySelector(':scope > details');
@@ -2151,10 +1356,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						?.getAttribute('aria-expanded') === 'true';
 			if (open) {
 				observer.disconnect();
-				if (!sequence) {
-					list();
+				if (!loadedOnce) {
+					triggerList();
 				}
-			} else if (!branch && !sequence) {
+			} else if (!loadedOnce) {
 				syncReviewButton({
 					enabled: false,
 					reason: __(
@@ -2174,7 +1379,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		loadWhenOpen();
 		return;
 	}
-	list();
+	triggerList();
 };
 (() => {
 	'use strict';
@@ -3155,29 +2360,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const OUTLINE_BUTTON_CLASS =
 		'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
 
-	function setHiddenInput(form, name, value) {
-		let input = form.querySelector(
-			'input[type="hidden"][name="' + name + '"]'
-		);
-		if (!input) {
-			input = document.createElement('input');
-			input.type = 'hidden';
-			input.name = name;
-			form.appendChild(input);
-		}
-		input.value = value;
-	}
-
-	function setHiddenInputs(form, fields) {
-		Object.entries(fields).forEach(([name, value]) => {
-			if (value === null || value === undefined) {
-				removeHiddenInput(form, name);
-			} else {
-				setHiddenInput(form, name, value);
-			}
-		});
-	}
-
 	function removeHiddenInput(form, name) {
 		const input = form.querySelector(
 			'input[type="hidden"][name="' + name + '"]'
@@ -3246,24 +2428,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'ranBoosterSwitchNativeFallback',
 			clearSwitchConfirmation
 		);
-	}
-
-	function appendPreflightErrorContent(target, data, fallbackMessage) {
-		let message =
-			typeof data?.message === 'string' && data.message
-				? data.message
-				: fallbackMessage;
-		if (data?.rate_limit && typeof data.rate_limit === 'object') {
-			message = rateLimitMessage(data.rate_limit);
-			if (
-				typeof data.message_suffix === 'string' &&
-				data.message_suffix
-			) {
-				message += ` ${data.message_suffix}`;
-			}
-		}
-		target.appendChild(document.createTextNode(message));
-		appendCredentialLink(target, data?.credential_link);
 	}
 
 	// The shared package error is reused: once this check rewrites or hides it,
@@ -3364,7 +2528,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			);
 			if (primary) {
 				primary.replaceChildren();
-				appendPreflightErrorContent(primary, data, fallback);
+				replaceWithFragmentChildren(primary, data, fallback);
 				const actions = ensureNoticeActions(sharedNotice);
 				actions.replaceChildren();
 				appendRetry(actions);
@@ -3409,7 +2573,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		notice.setAttribute('tabindex', '-1');
 		notice.setAttribute('data-ran-booster-switch-preflight-error', '');
 		const paragraph = document.createElement('p');
-		appendPreflightErrorContent(paragraph, data, fallback);
+		replaceWithFragmentChildren(paragraph, data, fallback);
 		target.appendChild(paragraph);
 		if (typeof form.requestSubmit === 'function') {
 			const actions = ensureNoticeActions(notice, target);
@@ -3453,86 +2617,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return checked ? checked.value : 'stable';
 	}
 
-	const PRIMARY_BUTTON_CLASS =
-		'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
-
-	const READINESS_STATE_ICONS = {
-		'is-ok': {
-			modifier: 'is-success',
-			paths: [
-				[
-					'M12 19.25C16.0041 19.25 19.25 16.0041 19.25 12C19.25 7.99594 16.0041 4.75 12 4.75C7.99594 4.75 4.75 7.99594 4.75 12C4.75 16.0041 7.99594 19.25 12 19.25Z',
-					true,
-				],
-				['M9 12L11 14L15 10', false],
-			],
-		},
-		'is-warning': {
-			modifier: 'is-warning',
-			paths: [
-				[
-					'M12 8L12 13M12 14.5L12 16M4.75 12C4.75 7.99593 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12Z',
-					true,
-				],
-			],
-		},
-		'is-error': {
-			modifier: 'is-error',
-			paths: [
-				[
-					'M12 9L12 14M12 15.5V17M11.1284 5.04947L3.83827 18.0097C3.46331 18.6763 3.94502 19.5 4.70985 19.5H19.2902C20.055 19.5 20.5367 18.6763 20.1617 18.0097L12.8716 5.04947C12.4893 4.36982 11.5107 4.36982 11.1284 5.04947Z',
-					false,
-				],
-			],
-		},
-		'is-pending': {
-			modifier: 'is-not-checked',
-			paths: [
-				[
-					'M10.49 4.91A7.25 7.25 0 0 1 13.51 4.91M15.95 5.92A7.25 7.25 0 0 1 18.08 8.05M19.09 10.49A7.25 7.25 0 0 1 19.09 13.51M18.08 15.95A7.25 7.25 0 0 1 15.95 18.08M13.51 19.09A7.25 7.25 0 0 1 10.49 19.09M8.05 18.08A7.25 7.25 0 0 1 5.92 15.95M4.91 13.51A7.25 7.25 0 0 1 4.91 10.49M5.92 8.05A7.25 7.25 0 0 1 8.05 5.92',
-					false,
-				],
-			],
-		},
-		'is-neutral': {
-			modifier: 'is-not-applicable',
-			paths: [
-				[
-					'M12 19.25C16.0041 19.25 19.25 16.0041 19.25 12C19.25 7.99594 16.0041 4.75 12 4.75C7.99594 4.75 4.75 7.99594 4.75 12C4.75 16.0041 7.99594 19.25 12 19.25Z',
-					true,
-				],
-				['M8.5 12H15.5', false],
-			],
-		},
-	};
-
-	function createReadinessStateIcon(state) {
-		const spec = READINESS_STATE_ICONS[state];
-		if (!spec || typeof document.createElementNS !== 'function') {
-			return null;
-		}
-		const ns = 'http://www.w3.org/2000/svg';
-		const svg = document.createElementNS(ns, 'svg');
-		svg.setAttribute('class', `ran-booster-status-icon ${spec.modifier}`);
-		svg.setAttribute('viewBox', '0 0 24 24');
-		svg.setAttribute('width', '20');
-		svg.setAttribute('height', '20');
-		svg.setAttribute('fill', 'none');
-		svg.setAttribute('stroke', 'currentColor');
-		svg.setAttribute('stroke-width', '1.5');
-		svg.setAttribute('aria-hidden', 'true');
-		svg.setAttribute('focusable', 'false');
-		spec.paths.forEach(([d, round]) => {
-			const path = document.createElementNS(ns, 'path');
-			path.setAttribute('d', d);
-			if (round) {
-				path.setAttribute('stroke-linejoin', 'round');
-			}
-			svg.appendChild(path);
-		});
-		return svg;
-	}
-
 	function readExpectedPackageFields(form) {
 		return {
 			expected_type:
@@ -3544,34 +2628,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				form.querySelector('input[name="expected_source_revision"]')
 					?.value || '',
 		};
-	}
-
-	async function postPreflightRequest(url, fields) {
-		const body = new URLSearchParams(fields);
-		try {
-			const response = await window.fetch(url, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type':
-						'application/x-www-form-urlencoded; charset=UTF-8',
-				},
-				body: body.toString(),
-			});
-			return {
-				failed: false,
-				payload: response.ok ? await response.json() : null,
-			};
-		} catch {
-			return { failed: true, payload: null };
-		}
-	}
-
-	function relationshipValue(relationship, same, older, fallback) {
-		if (relationship === 'same') {
-			return same;
-		}
-		return relationship === 'older' ? older : fallback;
 	}
 
 	function cleanSwitchConfirmationUrl() {
@@ -3669,99 +2725,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	// The sentence a same or older target adds to the switch notice; a newer
-	// target (and a same-version branch switch) adds none.
-	function switchRelationshipNote(relationship, branch) {
-		const { __ } = wp.i18n;
-		if (relationship === 'same') {
-			return branch
-				? ''
-				: __(
-						'Same version: this replaces the installed files with the release.',
-						'ran-booster'
-					);
-		}
-		if (relationship === 'older') {
-			return branch
-				? __(
-						"This branch version is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.",
-						'ran-booster'
-					)
-				: __(
-						"This release is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.",
-						'ran-booster'
-					);
-		}
-		return '';
-	}
-
-	function createSwitchNotice(parts, lead = '', intent = 'warning') {
-		const text = parts.filter(Boolean).join(' ');
-		if (!text && !lead) {
-			return null;
-		}
-		const safeIntent = intent === 'info' ? 'info' : 'warning';
-		let host;
-		let content;
-		if (typeof window.ranBoosterNotice?.create === 'function') {
-			const created = window.ranBoosterNotice.create(safeIntent, {
-				className: 'ran-booster-switch-confirmation__note',
-			});
-			host = created.host;
-			content = created.content;
-		} else {
-			host = document.createElement('div');
-			host.className = 'ran-booster-switch-confirmation__note';
-			content = host;
-		}
-		host.setAttribute('data-ran-booster-switch-notice', '');
-		const paragraph = document.createElement('p');
-		if (lead) {
-			const strong = document.createElement('strong');
-			strong.textContent = lead;
-			paragraph.append(strong, document.createTextNode(' '));
-		}
-		paragraph.append(document.createTextNode(text));
-		content.appendChild(paragraph);
-		return host;
-	}
-
-	// Every switch button stays disabled until its own consent box is checked.
-	// A downgrade names the signed older-consent field the server enforces.
-	function createSwitchConsent(older, button, branch = false) {
-		const { __ } = wp.i18n;
-		const label = document.createElement('label');
-		label.className = 'ran-booster-switch-confirmation__consent';
-		const checkbox = document.createElement('input');
-		checkbox.type = 'checkbox';
-		checkbox.setAttribute('data-ran-booster-switch-consent', '');
-		const text = document.createElement('span');
-		if (older) {
-			text.textContent = branch
-				? __(
-						"I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won't be rolled back.",
-						'ran-booster'
-					)
-				: __(
-						"I understand this will immediately replace the installed files with the older release, Updates will be set to Manual, and the database won't be rolled back.",
-						'ran-booster'
-					);
-		} else {
-			text.textContent = branch
-				? __(
-						'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.',
-						'ran-booster'
-					)
-				: __(
-						'I understand this will immediately replace the installed files with the release build. Updates will be set to Manual.',
-						'ran-booster'
-					);
-		}
-		label.append(checkbox, text);
-		gateSwitchConsent(checkbox, button);
-		return { label, checkbox };
-	}
-
 	function gateSwitchConsent(checkbox, button) {
 		if (!checkbox || !button) {
 			return;
@@ -3775,441 +2738,60 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		checkbox.addEventListener('change', sync);
 	}
 
-	function createSwitchButton(className, attr, text) {
-		const button = document.createElement('button');
-		button.type = 'button';
-		button.className = className;
-		button.setAttribute(attr, '');
-		button.textContent = text;
-		return button;
-	}
-
-	function createSwitchChanges(lines) {
-		const { __ } = wp.i18n;
-		const box = document.createElement('div');
-		box.className = 'ran-booster-switch-confirmation__changes';
-		const heading = document.createElement('h5');
-		heading.textContent = __('What changes', 'ran-booster');
-		const list = document.createElement('ul');
-		lines.forEach((line) => {
-			const item = document.createElement('li');
-			item.textContent = line;
-			list.appendChild(item);
-		});
-		box.append(heading, list);
-		return box;
-	}
-
-	function createSwitchSummary(versionText, changeLines) {
-		const summary = document.createElement('div');
-		summary.className = 'ran-booster-switch-confirmation__summary';
-		const overview = document.createElement('div');
-		overview.className = 'ran-booster-switch-confirmation__overview';
-		if (versionText) {
-			const versions = document.createElement('p');
-			versions.className = 'ran-booster-switch-confirmation__versions';
-			versions.textContent = versionText;
-			overview.appendChild(versions);
-		}
-		summary.append(overview, createSwitchChanges(changeLines));
-		return summary;
-	}
-
-	// The final switch confirmation opens in the shared Dialog. Its nodes wait
-	// in a hidden host on the page while the Dialog is closed, so the card does
-	// not change. The Dialog cannot be dismissed while the switch is submitting.
-	function openSwitchDialog(trigger, host, form, body, footer, options) {
-		host.replaceChildren(body, footer);
-		const handle =
-			typeof window.ranBoosterOpenDialog === 'function'
-				? window.ranBoosterOpenDialog(trigger, body, {
-						title: options.title,
-						size: 'medium',
-						footer,
-						className: 'ran-booster-switch-confirmation-dialog',
-						disablePointerDismissal: true,
-						canClose: () => !switchProgress.has(form),
-						onClose: options.onClose,
-					})
-				: null;
-		if (!handle) {
-			host.replaceChildren();
-		}
-		return handle;
-	}
-
-	function openSwitchConfirmationDialog(
-		form,
-		submitter,
-		payload,
-		expectedChannel,
-		expectedChoice,
-		isLatest = true
-	) {
-		const { __, sprintf } = wp.i18n;
-		const _x = wp.i18n._x || ((text) => text);
-		const str = (key, fallback = '') =>
-			typeof payload?.[key] === 'string' ? payload[key] : fallback;
-		const installedVersion = str('installed_version');
-		const releaseVersion = str('release_version');
-		const relationship = str('version_relationship', 'newer');
-		const isOlder = relationship === 'older';
-		const confirmedInstalledVersion = str('confirmed_installed_version');
-		if (
-			!str('release_identity') ||
-			!str('release_tag') ||
-			!releaseVersion ||
-			!str('confirmed_release_nonce') ||
-			(expectedChoice === 'installed' &&
-				(!confirmedInstalledVersion ||
-					confirmedInstalledVersion !== installedVersion))
-		) {
-			showSwitchPreflightError(form, null);
-			return;
-		}
-
-		const panel = form.closest?.(
-			'[data-ran-booster-switch-to-releases-panel]'
+	function wireSwitchDialogForms(dialog) {
+		const cancelBtn = dialog.footer?.querySelector?.(
+			'[data-ran-booster-switch-dialog-cancel]'
 		);
-		const confirmStep = panel?.querySelector?.(
-			'[data-ran-booster-switch-releases-step="confirm"]'
+		const forms = Array.from(
+			dialog.body.querySelectorAll?.(
+				'form.ran-booster-switch-confirmation__form'
+			) || []
 		);
-		if (!panel || !confirmStep) {
-			submitSwitchForm(form, submitter, false);
-			return;
-		}
-
-		let versionText = '';
-		if (installedVersion && releaseVersion && !isLatest) {
-			versionText = sprintf(
-				/* translators: 1: currently installed version, 2: release version chosen in the Release select. */
-				__('Installed: %1$s. Selected release: %2$s.', 'ran-booster'),
-				installedVersion,
-				releaseVersion
+		forms.forEach((dialogForm) => {
+			const submitBtn =
+				(dialogForm.id
+					? dialog.footer?.querySelector?.(
+							`button[type="submit"][form="${dialogForm.id}"]`
+						)
+					: null) ||
+				dialogForm.querySelector?.('button[type="submit"]');
+			const consent = dialogForm.querySelector?.(
+				'[data-ran-booster-switch-consent]'
 			);
-		} else if (installedVersion && releaseVersion) {
-			versionText = sprintf(
-				/* translators: 1: currently installed version, 2: published release version to install. */
-				__(
-					'Installed: %1$s. Latest eligible release: %2$s.',
-					'ran-booster'
-				),
-				installedVersion,
-				releaseVersion
-			);
-		} else if (releaseVersion) {
-			versionText = sprintf(
-				/* translators: %s: published release version to install. */
-				__('Latest eligible release: %s.', 'ran-booster'),
-				releaseVersion
-			);
-		}
-		const matching = isLatest ? payload?.matching_release : null;
-		const matchingRelationship =
-			matching?.version_relationship || matching?.relationship || '';
-		const hasMatching = Boolean(
-			matching?.release_identity &&
-			matching?.release_tag &&
-			matching?.release_version &&
-			matching?.confirmed_release_nonce &&
-			matching?.confirmed_installed_version === installedVersion &&
-			(matchingRelationship === 'same' ||
-				matchingRelationship === 'older') &&
-			installedVersion
-		);
-		const extraIsOlder = hasMatching && matchingRelationship === 'older';
-		/* translators: %s: release version to install. */
-		const sameLabel = __('Install the %s release', 'ran-booster');
-		let olderLabel;
-		let newerLabel;
-		if (isLatest) {
-			/* translators: %s: release version to install. */
-			olderLabel = __('Install %s (latest)', 'ran-booster');
-			/* translators: %s: release version to install. */
-			newerLabel = __('Upgrade to %s (latest)', 'ran-booster');
-		} else {
-			/* translators: %s: release version to install. */
-			olderLabel = _x('Install %s', 'release version', 'ran-booster');
-			/* translators: %s: selected release version. */
-			newerLabel = __('Upgrade to %s', 'ran-booster');
-		}
-		const confirmLabel = sprintf(
-			relationshipValue(relationship, sameLabel, olderLabel, newerLabel),
-			releaseVersion
-		);
-
-		const branch = (
-			str('branch') ||
-			panel.getAttribute?.('data-ran-booster-switch-branch') ||
-			document
-				.querySelector?.('[data-ran-booster-saved-branch]')
-				?.getAttribute?.('data-ran-booster-saved-branch') ||
-			''
-		).trim();
-		const commit = (
-			str('commit') ||
-			panel.getAttribute?.('data-ran-booster-switch-commit') ||
-			document
-				.querySelector?.('[data-ran-booster-deployed-commit]')
-				?.getAttribute?.('data-ran-booster-deployed-commit') ||
-			''
-		).trim();
-		const bareRelease = releaseVersion.replace(/^[vV]+/, '');
-		const bareSecond = hasMatching
-			? matching.release_version.replace(/^[vV]+/, '')
-			: '';
-		const versionDisplay =
-			bareRelease && bareSecond
-				? sprintf(
-						/* translators: 1: latest release version without leading v, 2: alternative release version without leading v. */
-						__('%1$s or v%2$s', 'ran-booster'),
-						bareRelease,
-						bareSecond
-					)
-				: bareRelease;
-		const changeLines = [];
-		if (versionDisplay) {
-			if (branch) {
-				changeLines.push(
-					commit
-						? sprintf(
-								/* translators: 1: tracked branch name, 2: short deployed commit hash, 3: release version without leading v. */
-								__(
-									'%1$s @ %2$s → v%3$s (built ZIP)',
-									'ran-booster'
-								),
-								branch,
-								commit,
-								versionDisplay
-							)
-						: sprintf(
-								/* translators: 1: tracked branch name, 2: release version without leading v. */
-								__('%1$s → v%2$s (built ZIP)', 'ran-booster'),
-								branch,
-								versionDisplay
-							)
-				);
-			} else {
-				changeLines.push(
-					commit
-						? sprintf(
-								/* translators: 1: short deployed commit hash, 2: release version without leading v. */
-								__(
-									'Tracked branch @ %1$s → v%2$s (built ZIP)',
-									'ran-booster'
-								),
-								commit,
-								versionDisplay
-							)
-						: sprintf(
-								/* translators: %s: release version without leading v. */
-								__(
-									'Tracked branch → v%s (built ZIP)',
-									'ran-booster'
-								),
-								versionDisplay
-							)
-				);
-			}
-		}
-		changeLines.push(
-			branch
-				? sprintf(
-						/* translators: %s: tracked branch name. */
-						__(
-							'Pushes to %s are ignored on this site.',
-							'ran-booster'
+			gateSwitchConsent(consent, submitBtn);
+			dialogForm.addEventListener(
+				'submit',
+				(submitEvent) => {
+					if (submitEvent.defaultPrevented) {
+						return;
+					}
+					if (switchProgress.has(dialogForm)) {
+						submitEvent.preventDefault();
+						submitEvent.stopPropagation();
+						return;
+					}
+					if (
+						submitBtn?.disabled ||
+						submitBtn?.getAttribute?.('aria-disabled') === 'true'
+					) {
+						submitEvent.preventDefault();
+						return;
+					}
+					const otherButtons = Array.from(
+						dialog.body.querySelectorAll?.(
+							'button[type="submit"], [data-ran-booster-switch-consent]'
+						) || []
+					).concat([cancelBtn]);
+					holdSwitchProgress(dialogForm, submitBtn, {
+						event: submitEvent,
+						others: otherButtons.filter(
+							(node) => node && node !== submitBtn
 						),
-						branch
-					)
-				: __(
-						'Pushes to the tracked branch are ignored on this site.',
-						'ran-booster'
-					)
-		);
-
-		const container = document.createElement('div');
-		container.className = 'ran-booster-switch-confirmation';
-		container.setAttribute('data-ran-booster-switch-confirmation', '');
-		const confirmButton = createSwitchButton(
-			PRIMARY_BUTTON_CLASS,
-			'data-ran-booster-switch-confirm',
-			confirmLabel
-		);
-		const consent = createSwitchConsent(isOlder, confirmButton, false);
-		const fallbackMessage = str('fallback_message');
-		const switchNotice = createSwitchNotice(
-			[fallbackMessage, switchRelationshipNote(relationship, false)],
-			'',
-			isOlder || fallbackMessage ? 'warning' : 'info'
-		);
-		container.append(createSwitchSummary(versionText, changeLines));
-		if (switchNotice) {
-			container.append(switchNotice);
-		}
-		container.append(consent.label);
-
-		let extraButton = null;
-		let extraConsent = null;
-		if (hasMatching) {
-			extraButton = createSwitchButton(
-				OUTLINE_BUTTON_CLASS,
-				'data-ran-booster-switch-choice',
-				extraIsOlder
-					? sprintf(
-							/* translators: %s: release version to install. */
-							_x('Install %s', 'release version', 'ran-booster'),
-							matching.release_version
-						)
-					: sprintf(
-							/* translators: %s: release version to install. */
-							__('Install the %s release', 'ran-booster'),
-							matching.release_version
-						)
-			);
-			extraButton.setAttribute(
-				'data-ran-booster-switch-choice',
-				extraIsOlder ? 'older' : 'installed'
-			);
-			extraConsent = createSwitchConsent(
-				extraIsOlder,
-				extraButton,
-				false
-			);
-			const target = document.createElement('div');
-			target.className = 'ran-booster-switch-confirmation__older-target';
-			target.setAttribute('data-ran-booster-switch-older-target', '');
-			const actions = document.createElement('div');
-			actions.className =
-				'ran-booster-switch-confirmation__older-actions';
-			actions.appendChild(extraButton);
-			const extraNotice = createSwitchNotice(
-				[switchRelationshipNote(matchingRelationship, false)],
-				sprintf(
-					/* translators: %s: button label for the secondary release target. */
-					__('%s:', 'ran-booster'),
-					extraButton.textContent
-				),
-				extraIsOlder ? 'warning' : 'info'
-			);
-			if (extraNotice) {
-				target.append(extraNotice);
-			}
-			target.append(extraConsent.label, actions);
-			container.appendChild(target);
-		}
-
-		const footer = document.createElement('div');
-		footer.className = 'ran-booster-switch-dialog__actions';
-		const cancelButton = createSwitchButton(
-			DIALOG_CANCEL_BUTTON_CLASS,
-			'data-ran-booster-switch-dialog-cancel',
-			__('Cancel', 'ran-booster')
-		);
-		footer.append(cancelButton, confirmButton);
-
-		const scrollY = window.scrollY;
-		const handle = openSwitchDialog(
-			submitter || form,
-			confirmStep,
-			form,
-			container,
-			footer,
-			{
-				title: __('Switch to releases?', 'ran-booster'),
-				onClose() {
-					confirmStep.replaceChildren();
-					if (!switchProgress.has(form)) {
-						removeHiddenInput(form, 'switch_release_choice');
-						clearSwitchConfirmation(form);
-					}
-					cleanSwitchConfirmationUrl();
+					});
 				},
-			}
-		);
-		if (!handle) {
-			submitSwitchForm(form, submitter, false);
-			return;
-		}
-		cancelButton.addEventListener('click', () => handle.close());
-
-		const stepControls = [
-			confirmButton,
-			extraButton,
-			cancelButton,
-			consent.checkbox,
-			extraConsent?.checkbox,
-		];
-		function installChoice(candidate, choice, button, checkbox) {
-			if (switchProgress.has(form) || !checkbox?.checked) {
-				return;
-			}
-			if (getSelectedReleaseChannel(form) !== expectedChannel) {
-				handle.close();
-				return;
-			}
-			const candidateOlder =
-				(candidate.version_relationship ||
-					candidate.relationship ||
-					relationship) === 'older';
-			const progress = holdSwitchProgress(form, button, {
-				label: submitter?.getAttribute?.('data-ran-booster-busy-label'),
-				message: submitter?.getAttribute?.(
-					'data-ran-booster-busy-message'
-				),
-				others: stepControls,
-				scrollY,
-				onEnd: ({ succeeded } = {}) => {
-					if (succeeded) {
-						handle.close();
-					} else if (typeof handle.teardown === 'function') {
-						handle.teardown();
-					} else {
-						handle.close();
-					}
-				},
-			});
-			setHiddenInputs(form, {
-				switch_release_choice: choice,
-				confirm_switch: '1',
-				confirmed_release_identity: candidate.release_identity,
-				confirmed_release_tag: candidate.release_tag,
-				confirmed_release_version: candidate.release_version,
-				confirmed_release_nonce: candidate.confirmed_release_nonce,
-				artifact_identity: candidate.artifact_identity,
-				artifact_sha256: candidate.artifact_sha256,
-				confirmed_installed_version:
-					candidate.confirmed_installed_version || null,
-				confirmed_release_older: candidateOlder ? '1' : '0',
-				confirm_older_release: candidateOlder ? '1' : null,
-				...(candidateOlder
-					? {}
-					: {
-							confirmed_older_release_identity: null,
-							confirmed_older_release_tag: null,
-							confirmed_older_release_nonce: null,
-						}),
-			});
-			submitHeldSwitchForm(form, progress, () =>
-				submitSwitchForm(form, submitter, true)
+				true
 			);
-		}
-		confirmButton.addEventListener('click', () =>
-			installChoice(
-				payload,
-				expectedChoice,
-				confirmButton,
-				consent.checkbox
-			)
-		);
-		extraButton?.addEventListener('click', () =>
-			installChoice(
-				matching,
-				extraIsOlder ? 'older' : 'installed',
-				extraButton,
-				extraConsent.checkbox
-			)
-		);
+		});
 	}
 
 	async function runTransitionPreflightSubmit(event, spec) {
@@ -4271,10 +2853,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 		let result;
 		try {
-			result = await postPreflightRequest(request.url, {
-				...readExpectedPackageFields(form),
-				...request.fields,
-			});
+			result = await postHtmxFragment(
+				request.url,
+				{
+					...readExpectedPackageFields(form),
+					...request.fields,
+				},
+				request.selector,
+				request.marker || ''
+			);
 		} finally {
 			lockedControls.forEach((control) => {
 				control.disabled = false;
@@ -4285,12 +2872,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 
-		const { failed, payload } = result;
-		if (failed || !payload || payload.successful !== true) {
-			spec.onFailure(form, payload?.data || null, payload?.code || '');
+		if (!result.ok || !result.fragment) {
+			spec.onFailure(form, null, result.status);
 			return;
 		}
-		spec.onSuccess(form, submitter, payload.data || {}, request);
+		spec.onFragment(form, submitter, result.fragment, request);
 	}
 
 	function handleReleaseSwitchSubmit(event) {
@@ -4333,10 +2919,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'[data-ran-booster-switch-to-releases-panel]'
 					)
 				);
+				const isLatest = !release || release.latest_eligible === true;
 				return {
 					url,
 					channel,
 					release,
+					selector:
+						'[data-ran-booster-switch-dialog-fragment], [data-ran-booster-switch-preflight-error-fragment]',
 					fields: {
 						action:
 							form.getAttribute(
@@ -4344,6 +2933,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							) || 'ran_booster_release_switch_preflight',
 						release_channel: channel,
 						switch_release_choice: 'latest',
+						is_latest_eligible: isLatest ? '1' : '0',
 						...(release
 							? {
 									release_id: String(release.release_id),
@@ -4366,53 +2956,48 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					panel?.querySelector?.('[data-ran-booster-switch-recheck]'),
 				];
 			},
-			onFailure(form, data) {
+			onFailure(form, fragment, status = 0) {
 				removeHiddenInput(form, 'switch_release_choice');
-				showSwitchPreflightError(form, data);
-			},
-			onSuccess(form, submitter, data, request) {
-				const payloadChannel =
-					typeof data?.channel === 'string' ? data.channel : '';
-				if (
-					getSelectedReleaseChannel(form) !== request.channel ||
-					(payloadChannel && payloadChannel !== request.channel)
-				) {
-					return;
-				}
-				const { release } = request;
-				if (
-					release &&
-					(data.release_identity !== String(release.release_id) ||
-						data.release_tag !== release.tag)
-				) {
-					showSwitchPreflightError(form, null);
-					return;
-				}
-				const isLatest = !release || release.latest_eligible === true;
-				openSwitchConfirmationDialog(
+				showSwitchPreflightError(
 					form,
-					submitter,
-					data,
-					request.channel,
-					isLatest
-						? 'latest'
-						: relationshipValue(
-								data.version_relationship,
-								'installed',
-								'older',
-								'latest'
-							),
-					isLatest
+					fragment,
+					htmxFragmentError(status)
 				);
+			},
+			onFragment(form, submitter, fragment, request) {
+				if (
+					fragment.matches?.(
+						'[data-ran-booster-switch-preflight-error-fragment]'
+					)
+				) {
+					removeHiddenInput(form, 'switch_release_choice');
+					showSwitchPreflightError(form, fragment);
+					return;
+				}
+				if (getSelectedReleaseChannel(form) !== request.channel) {
+					return;
+				}
+				const panel = form.closest?.(
+					'[data-ran-booster-switch-to-releases-panel]'
+				);
+				const host =
+					panel?.querySelector?.(
+						'[data-ran-booster-switch-releases-step="confirm"]'
+					) || form;
+				const dialog = openFragmentDialog(submitter, host, fragment, {
+					onClose() {
+						clearSwitchConfirmation(form);
+						cleanSwitchConfirmationUrl();
+					},
+				});
+				if (!dialog) {
+					submitSwitchForm(form, submitter, false);
+					return;
+				}
+				wireSwitchDialogForms(dialog);
 			},
 		});
 	}
-
-	const RETURN_BRANCH_FIELD_ERROR_CODES = new Set([
-		'invalid_branch',
-		'provider_reference_unavailable',
-		'package_type_mismatch',
-	]);
 
 	function getReturnBranchInput(panel) {
 		return (
@@ -4471,25 +3056,24 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return statusEl;
 	}
 
-	function setReturnBranchFieldError(panel, data, fallbackMessage) {
+	function setReturnBranchFieldError(panel, content, fallbackMessage) {
 		const indicator = panel?.querySelector?.(
 			'[data-ran-booster-return-branch-error]'
 		);
 		if (!indicator) {
-			setReturnLookupStatus(panel, 'error', data, fallbackMessage);
+			setReturnLookupStatus(panel, 'error', content, fallbackMessage);
 			return;
 		}
 		resetReturnLookupStatusElement(panel);
-		const message = formatSwitchBranchError(data, fallbackMessage);
 		const textEl =
 			indicator.querySelector?.(
 				'[data-ran-booster-return-branch-error-text]'
 			) || indicator.querySelector?.('span');
-		if (textEl) {
-			textEl.textContent = message;
-		} else {
-			indicator.textContent = message;
-		}
+		replaceWithFragmentChildren(
+			textEl || indicator,
+			content,
+			fallbackMessage
+		);
 		indicator.hidden = false;
 		const branchInput = getReturnBranchInput(panel);
 		if (branchInput) {
@@ -4511,52 +3095,63 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	function showReturnBranchError(panel, code, data, fallbackMessage) {
-		if (
-			!data?.rate_limit &&
-			typeof code === 'string' &&
-			RETURN_BRANCH_FIELD_ERROR_CODES.has(code)
-		) {
-			setReturnBranchFieldError(panel, data, fallbackMessage);
-			return;
-		}
-		clearReturnBranchFieldError(panel);
-		setReturnLookupStatus(panel, 'error', data, fallbackMessage);
-	}
-
-	function setReturnLookupStatus(panel, state, data, fallbackMessage) {
+	function setReturnLookupStatus(panel, state, content, fallbackMessage) {
 		if (state === 'clear' || state === 'ok') {
 			clearReturnBranchFieldError(panel);
 		}
 		const statusEl = resetReturnLookupStatusElement(panel);
-		if (!statusEl) {
-			return;
-		}
-		if (state === 'clear') {
+		if (!statusEl || state === 'clear') {
 			return;
 		}
 		if (state === 'ok') {
 			statusEl.classList?.toggle?.('is-ok', true);
-			const message = typeof data === 'string' ? data : '';
-			statusEl.textContent = message;
-			statusEl.hidden = !message;
-			if (message) {
-				window.ranBoosterAnnounce?.(message, 'polite', statusEl);
+			replaceWithFragmentChildren(statusEl, content, '');
+			const text = (statusEl.textContent || '').trim();
+			statusEl.hidden = !text;
+			if (text) {
+				window.ranBoosterAnnounce?.(text, 'polite', statusEl);
 			}
 			return;
 		}
 		statusEl.classList?.toggle?.('is-error', true);
-		appendPreflightErrorContent(statusEl, data, fallbackMessage);
+		replaceWithFragmentChildren(statusEl, content, fallbackMessage);
 		statusEl.hidden = false;
 		const errorText = (
 			statusEl.textContent ||
-			(typeof data === 'string' ? data : data?.message) ||
 			fallbackMessage ||
 			''
 		).trim();
 		if (errorText) {
 			window.ranBoosterAnnounce?.(errorText, 'assertive', statusEl);
 		}
+	}
+
+	function applyReturnLookupFragment(
+		panel,
+		branchInput,
+		fragment,
+		fallbackMessage
+	) {
+		const state =
+			fragment?.getAttribute?.('data-ran-booster-return-lookup-state') ||
+			'error';
+		if (state === 'ok') {
+			const resolvedBranch =
+				fragment.getAttribute?.(
+					'data-ran-booster-return-resolved-branch'
+				) || '';
+			if (branchInput && !branchInput.value.trim() && resolvedBranch) {
+				branchInput.value = resolvedBranch;
+			}
+			setReturnLookupStatus(panel, 'ok', fragment);
+			return;
+		}
+		if (state === 'field_error') {
+			setReturnBranchFieldError(panel, fragment, fallbackMessage);
+			return;
+		}
+		clearReturnBranchFieldError(panel);
+		setReturnLookupStatus(panel, 'error', fragment, fallbackMessage);
 	}
 
 	function cleanReturnConfirmationUrl() {
@@ -4619,73 +3214,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 	}
 
-	// Append a translated sentence whose placeholders may sit in <code> tags,
-	// building the code elements instead of parsing markup.
-	function appendCodeSentence(target, format, values) {
-		const pattern = /(<code>)?%(?:(\d+)\$)?s(<\/code>)?/g;
-		let last = 0;
-		let next = 0;
-		let match;
-		while ((match = pattern.exec(format)) !== null) {
-			target.append(
-				document.createTextNode(format.slice(last, match.index))
-			);
-			const value = String(
-				values[match[2] ? Number(match[2]) - 1 : next++] ?? ''
-			);
-			if (match[1] && match[3]) {
-				const code = document.createElement('code');
-				code.textContent = value;
-				target.append(code);
-			} else {
-				target.append(
-					document.createTextNode(
-						(match[1] || '') + value + (match[3] || '')
-					)
-				);
-			}
-			last = pattern.lastIndex;
-		}
-		target.append(document.createTextNode(format.slice(last)));
-	}
-
-	function createReadyReadinessItem(label, format, values) {
-		const item = document.createElement('li');
-		item.className = 'ran-booster-readiness-item is-ok';
-		const icon = createReadinessStateIcon('is-ok');
-		if (icon) {
-			item.appendChild(icon);
-		}
-		const strong = document.createElement('strong');
-		strong.textContent = label;
-		const text = document.createElement('span');
-		appendCodeSentence(text, format, values);
-		item.append(strong, text);
-		return item;
-	}
-
-	function validReturnPreview(data) {
-		return Boolean(
-			typeof data?.branch === 'string' &&
-			data.branch.trim() &&
-			typeof data.commit === 'string' &&
-			/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(data.commit) &&
-			typeof data.branch_version === 'string' &&
-			data.branch_version &&
-			typeof data.installed_version === 'string' &&
-			data.installed_version &&
-			['newer', 'same', 'older'].includes(data.relationship) &&
-			typeof data.return_nonce === 'string' &&
-			data.return_nonce &&
-			typeof data.confirmed_return_nonce === 'string' &&
-			data.confirmed_return_nonce
-		);
-	}
-
-	// Step 2 stays in the card: the branch's readiness, then a button that
-	// opens the final confirmation in the shared Dialog.
-	function showReturnReadinessStep(form, data) {
-		const { __ } = wp.i18n;
+	function mountReturnReadinessStep(form, fragment) {
 		const panel = form.closest?.(
 			'[data-ran-booster-switch-to-branch-panel]'
 		);
@@ -4696,240 +3225,73 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'[data-ran-booster-return-step="confirm"]'
 		);
 		if (!panel || !confirmStep) {
-			submitReturnForm(form, false);
 			return;
 		}
-		const shortCommit =
-			typeof data.short_commit === 'string' && data.short_commit
-				? data.short_commit
-				: data.commit.slice(0, 7);
-		const subdirectory = (
-			panel.getAttribute?.('data-ran-booster-return-subdirectory') || ''
-		).trim();
-
-		const readiness = document.createElement('div');
-		readiness.className = 'ran-booster-return-readiness';
-		const heading = document.createElement('h4');
-		heading.className = 'ran-booster-return-readiness__heading';
-		heading.tabIndex = -1;
-		heading.textContent = __('Branch readiness', 'ran-booster');
-		const list = document.createElement('ul');
-		list.className = 'ran-booster-readiness-list';
-		list.append(
-			createReadyReadinessItem(
-				__('Branch', 'ran-booster'),
-				/* translators: 1: target branch name, 2: short commit hash. */
-				__(
-					'Branch <code>%1$s</code> found @ <code>%2$s</code>.',
-					'ran-booster'
-				),
-				[data.branch, shortCommit]
-			),
-			subdirectory
-				? createReadyReadinessItem(
-						__('Package build', 'ran-booster'),
-						/* translators: 1: branch package version, 2: configured subdirectory. */
-						__(
-							'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.',
-							'ran-booster'
-						),
-						[data.branch_version, subdirectory]
-					)
-				: createReadyReadinessItem(
-						__('Package build', 'ran-booster'),
-						/* translators: %s: branch package version. */
-						__(
-							'Version <code>%s</code> found at repository root.',
-							'ran-booster'
-						),
-						[data.branch_version]
-					)
+		const list = fragment.querySelector?.(
+			'[data-ran-booster-return-readiness-list]'
 		);
-		// The webhook rows come from the page, rendered by the same template
-		// as the no-JavaScript Step 2.
 		const webhookRows = panel
 			.querySelector?.('[data-ran-booster-return-webhook-readiness]')
 			?.content?.cloneNode?.(true)?.children;
-		list.append(...Array.from(webhookRows || []));
-		readiness.append(heading, list);
-
-		const footer = document.createElement('div');
-		footer.className = 'ran-booster-switch-panel__footer';
-		const review = createSwitchButton(
-			PRIMARY_BUTTON_CLASS,
-			'data-ran-booster-return-review',
-			__('Use branch', 'ran-booster')
-		);
-		const changeBranch = createSwitchButton(
-			OUTLINE_BUTTON_CLASS,
-			'data-ran-booster-return-change-branch',
-			__('Choose another branch', 'ran-booster')
-		);
-		const cancel = createSwitchButton(
-			OUTLINE_BUTTON_CLASS,
-			'data-ran-booster-return-cancel',
-			__('Cancel', 'ran-booster')
-		);
-		footer.append(review, changeBranch, cancel);
-		const dialogHost = document.createElement('div');
-		dialogHost.hidden = true;
-
+		if (list && webhookRows?.length) {
+			list.append(...Array.from(webhookRows));
+		}
 		transitionSwitchPanel(panel, () => {
-			confirmStep.replaceChildren(readiness, footer, dialogHost);
+			confirmStep.replaceChildren(fragment);
 			if (chooseStep) {
 				chooseStep.hidden = true;
 			}
 			confirmStep.hidden = false;
 		});
+		const heading = confirmStep.querySelector?.(
+			'.ran-booster-return-readiness__heading'
+		);
 		focusSwitchStep(heading);
 
-		changeBranch.addEventListener('click', () => {
+		const changeBranch = confirmStep.querySelector?.(
+			'[data-ran-booster-return-change-branch]'
+		);
+		changeBranch?.addEventListener('click', () => {
 			if (!switchProgress.has(form)) {
 				resetReturnStepToChoose(panel, { focusBranch: true });
 			}
 		});
-		review.addEventListener('click', () =>
-			openReturnConfirmationDialog(form, data, review, dialogHost, [
-				changeBranch,
-				cancel,
-			])
+		const review = confirmStep.querySelector?.(
+			'[data-ran-booster-return-review]'
 		);
-	}
-
-	function openReturnConfirmationDialog(form, data, review, host, others) {
-		const { __, sprintf } = wp.i18n;
-		if (switchProgress.has(form)) {
-			return;
-		}
-		const relationship = data.relationship;
-		const isOlder = relationship === 'older';
-		const shortCommit =
-			typeof data.short_commit === 'string' && data.short_commit
-				? data.short_commit
-				: data.commit.slice(0, 7);
-		const confirmLabel = sprintf(
-			relationshipValue(
-				relationship,
-				/* translators: %s: branch version to install. */
-				__('Switch and reinstall %s', 'ran-booster'),
-				/* translators: %s: branch version to install. */
-				__('Switch and downgrade to %s', 'ran-booster'),
-				/* translators: %s: branch version to install. */
-				__('Switch and update to %s', 'ran-booster')
-			),
-			data.branch_version
+		const host = confirmStep.querySelector?.(
+			'[data-ran-booster-return-dialog-host]'
 		);
-		const body = document.createElement('div');
-		body.className = 'ran-booster-switch-confirmation';
-		body.setAttribute('data-ran-booster-return-confirmation', '');
-		const confirm = createSwitchButton(
-			PRIMARY_BUTTON_CLASS,
-			'data-ran-booster-return-confirm-submit',
-			confirmLabel
+		const dialogTpl = confirmStep.querySelector?.(
+			'[data-ran-booster-return-dialog-template]'
 		);
-		const consent = createSwitchConsent(isOlder, confirm, true);
-		const returnNotice = createSwitchNotice(
-			[
-				switchRelationshipNote(relationship, true),
-				__(
-					'Existing repository Push-to-Deploy webhook configuration will not be changed.',
-					'ran-booster'
-				),
-			],
-			'',
-			isOlder ? 'warning' : 'info'
-		);
-		body.append(
-			createSwitchSummary(
-				sprintf(
-					/* translators: 1: currently installed version, 2: target branch name, 3: 7-character commit SHA, 4: branch package version. */
-					__(
-						'Installed: %1$s → Branch %2$s @ %3$s (%4$s).',
-						'ran-booster'
-					),
-					data.installed_version,
-					data.branch,
-					shortCommit,
-					data.branch_version
-				),
-				[
-					__(
-						'Installs the branch build immediately and replaces the current package files.',
-						'ran-booster'
-					),
-					__(
-						'New releases are no longer offered as updates on this site.',
-						'ran-booster'
-					),
-				]
-			)
-		);
-		if (returnNotice) {
-			body.append(returnNotice);
-		}
-		body.append(consent.label);
-		const footer = document.createElement('div');
-		footer.className = 'ran-booster-switch-dialog__actions';
-		const cancel = createSwitchButton(
-			DIALOG_CANCEL_BUTTON_CLASS,
-			'data-ran-booster-switch-dialog-cancel',
-			__('Cancel', 'ran-booster')
-		);
-		footer.append(cancel, confirm);
-
-		const scrollY = window.scrollY;
-		const handle = openSwitchDialog(review, host, form, body, footer, {
-			title: __('Switch to Branch?', 'ran-booster'),
-			onClose() {
-				host.replaceChildren();
-				if (!switchProgress.has(form)) {
-					clearReturnConfirmation(form);
-				}
-			},
-		});
-		if (!handle) {
-			submitReturnForm(form, false);
-			return;
-		}
-		cancel.addEventListener('click', () => handle.close());
-		confirm.addEventListener('click', () => {
-			if (switchProgress.has(form) || !consent.checkbox.checked) {
+		review?.addEventListener('click', () => {
+			if (!dialogTpl?.content) {
+				submitReturnForm(form, false);
 				return;
 			}
-			const progress = holdSwitchProgress(form, confirm, {
-				message: __(
-					'Switching to Branch. This can take a few seconds.',
-					'ran-booster'
-				),
-				label: __('Switching…', 'ran-booster'),
-				others: [consent.checkbox, cancel, review, ...others],
-				scrollY,
-				onEnd: ({ succeeded } = {}) => {
-					if (succeeded) {
-						handle.close();
-					} else if (typeof handle.teardown === 'function') {
-						handle.teardown();
-					} else {
-						handle.close();
-					}
-				},
-			});
-			if (typeof data.return_nonce === 'string' && data.return_nonce) {
-				setHiddenInput(form, '_wpnonce', data.return_nonce);
-			}
-			setHiddenInputs(form, {
-				confirm_return: '1',
-				confirmed_branch: data.branch,
-				confirmed_commit: data.commit,
-				confirmed_branch_version: data.branch_version,
-				confirmed_installed_version: data.installed_version,
-				confirmed_branch_older: isOlder ? '1' : '0',
-				confirmed_return_nonce: data.confirmed_return_nonce,
-				confirm_older_branch: isOlder ? '1' : null,
-			});
-			submitHeldSwitchForm(form, progress, () =>
-				submitReturnForm(form, true)
+			const clone = document.createElement('div');
+			clone.setAttribute(
+				'data-ran-booster-dialog-title',
+				dialogTpl.getAttribute('data-ran-booster-dialog-title') || ''
 			);
+			clone.append(dialogTpl.content.cloneNode(true));
+			const dialog = openFragmentDialog(
+				review,
+				host || confirmStep,
+				clone,
+				{
+					onClose() {
+						clearReturnConfirmation(form);
+						cleanReturnConfirmationUrl();
+					},
+				}
+			);
+			if (!dialog) {
+				submitReturnForm(form, false);
+				return;
+			}
+			wireSwitchDialogForms(dialog);
 		});
 	}
 
@@ -5130,15 +3492,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				typeof branchInput?.value === 'string'
 					? branchInput.value.trim()
 					: '';
-			result = await postPreflightRequest(url, {
-				...readExpectedPackageFields(form),
-				action:
-					form.getAttribute?.(
-						'data-ran-booster-return-lookup-action'
-					) || 'ran_booster_branch_return_lookup',
-				target_branch: rawBranch,
-				_wpnonce: nonce,
-			});
+			result = await postHtmxFragment(
+				url,
+				{
+					...readExpectedPackageFields(form),
+					action:
+						form.getAttribute?.(
+							'data-ran-booster-return-lookup-action'
+						) || 'ran_booster_branch_return_lookup',
+					target_branch: rawBranch,
+					_wpnonce: nonce,
+				},
+				'[data-ran-booster-return-lookup-fragment]',
+				'data-ran-booster-return-lookup-fragment'
+			);
 		} finally {
 			if (inputLocked) {
 				branchInput.disabled = false;
@@ -5149,47 +3516,24 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 
-		const { __, sprintf } = wp.i18n;
-		const fallbackMessage = __(
-			'The target branch could not be checked. No package was installed and no package settings were changed.',
-			'ran-booster'
+		const fallbackMessage = htmxFragmentError(
+			result.status,
+			wp.i18n.__(
+				'The target branch could not be checked. No package was installed and no package settings were changed.',
+				'ran-booster'
+			)
 		);
-		const { failed, payload } = result;
-		if (failed || !payload || payload.successful !== true) {
-			showReturnBranchError(
-				panel,
-				payload?.code || '',
-				payload?.data || null,
-				fallbackMessage
-			);
+		if (!result.ok || !result.fragment) {
+			clearReturnBranchFieldError(panel);
+			setReturnLookupStatus(panel, 'error', null, fallbackMessage);
 			return true;
 		}
-		const data = payload.data || {};
-		const resolvedBranch =
-			typeof data.branch === 'string' ? data.branch.trim() : '';
-		const fallbackShortCommit =
-			typeof data.commit === 'string' ? data.commit.slice(0, 7) : '';
-		const shortCommit =
-			typeof data.short_commit === 'string' && data.short_commit
-				? data.short_commit
-				: fallbackShortCommit;
-		if (!resolvedBranch || !shortCommit) {
-			showReturnBranchError(panel, '', null, fallbackMessage);
-			return true;
-		}
-		if (branchInput && !branchInput.value.trim()) {
-			branchInput.value = resolvedBranch;
-		}
-		const message =
-			typeof data.message === 'string' && data.message
-				? data.message
-				: sprintf(
-						/* translators: 1: branch name, 2: short commit hash. */
-						__('Branch %1$s found @ %2$s.', 'ran-booster'),
-						resolvedBranch,
-						shortCommit
-					);
-		setReturnLookupStatus(panel, 'ok', message);
+		applyReturnLookupFragment(
+			panel,
+			branchInput,
+			result.fragment,
+			fallbackMessage
+		);
 		return true;
 	}
 
@@ -5214,11 +3558,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (!url || !nonce) {
 				return null;
 			}
+			const panel = form.closest?.(
+				'[data-ran-booster-switch-to-branch-panel]'
+			);
 			const branchInput = form.querySelector?.(
 				'input[name="target_branch"]'
 			);
 			return {
 				url,
+				selector:
+					'[data-ran-booster-return-step-fragment], [data-ran-booster-return-lookup-fragment]',
 				fields: {
 					action:
 						form.getAttribute?.(
@@ -5228,6 +3577,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						typeof branchInput?.value === 'string'
 							? branchInput.value.trim()
 							: '',
+					return_subdirectory:
+						panel?.getAttribute?.(
+							'data-ran-booster-return-subdirectory'
+						) || '',
 					_wpnonce: nonce,
 				},
 			};
@@ -5248,27 +3601,40 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'clear'
 			);
 		},
-		onFailure(form, data, code = '') {
-			showReturnBranchError(
-				form.closest?.('[data-ran-booster-switch-to-branch-panel]'),
-				code,
-				data,
+		onFailure(form, fragment, status = 0) {
+			const panel = form.closest?.(
+				'[data-ran-booster-switch-to-branch-panel]'
+			);
+			const fallback = htmxFragmentError(
+				status,
 				wp.i18n.__(
 					'The target branch could not be checked. No package was installed and no package settings were changed.',
 					'ran-booster'
 				)
 			);
+			clearReturnBranchFieldError(panel);
+			setReturnLookupStatus(panel, 'error', fragment, fallback);
 		},
-		onSuccess(form, submitter, data) {
-			if (!validReturnPreview(data)) {
-				RETURN_PREFLIGHT_SPEC.onFailure(form, null);
+		onFragment(form, _submitter, fragment) {
+			const panel = form.closest?.(
+				'[data-ran-booster-switch-to-branch-panel]'
+			);
+			if (
+				fragment.matches?.('[data-ran-booster-return-lookup-fragment]')
+			) {
+				applyReturnLookupFragment(
+					panel,
+					form.querySelector?.('input[name="target_branch"]'),
+					fragment,
+					wp.i18n.__(
+						'The target branch could not be checked. No package was installed and no package settings were changed.',
+						'ran-booster'
+					)
+				);
 				return;
 			}
-			setReturnLookupStatus(
-				form.closest?.('[data-ran-booster-switch-to-branch-panel]'),
-				'clear'
-			);
-			showReturnReadinessStep(form, data);
+			setReturnLookupStatus(panel, 'clear');
+			mountReturnReadinessStep(form, fragment);
 		},
 	};
 
@@ -5598,40 +3964,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		initializeDirectBranchSwitcher(scope);
 	}
 
-	const returnBranchListState = new WeakMap();
 	const directBranchSwitchDocuments = new WeakSet();
 
-	function formatSwitchBranchError(data, fallback) {
-		if (
-			data &&
-			data.rate_limit &&
-			typeof data.rate_limit === 'object' &&
-			window.ranBoosterRateLimit &&
-			typeof window.ranBoosterRateLimit.message === 'function'
-		) {
-			const base = window.ranBoosterRateLimit.message(data.rate_limit);
-			const suffix =
-				typeof data.message_suffix === 'string' && data.message_suffix
-					? ` ${data.message_suffix}`
-					: '';
-			if (base) {
-				return (base + suffix).trim();
-			}
-		}
-		if (data && typeof data.message === 'string' && data.message.trim()) {
-			return data.message.trim();
-		}
-		return fallback;
-	}
-
-	function renderReturnBranchPickerRows(
-		pickerPanel,
-		branches,
-		defaultBranch,
-		filterValue,
-		partialMessage
-	) {
-		const { __ } = wp.i18n;
+	function filterReturnBranchPickerRows(pickerPanel, query = '') {
 		const listEl = pickerPanel?.querySelector?.(
 			'[data-ran-booster-branch-picker-list]'
 		);
@@ -5641,67 +3976,43 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!listEl) {
 			return;
 		}
-		listEl.replaceChildren();
-		const query = (filterValue || '').trim().toLowerCase();
-		const filtered = branches.filter(
-			(name) => !query || name.toLowerCase().includes(query)
-		);
-		if (filtered.length === 0) {
-			listEl.hidden = true;
-			if (statusEl) {
-				const statusMessage =
-					branches.length === 0
-						? __(
-								'No branches were returned for this repository. Type a branch name directly if needed.',
-								'ran-booster'
-							)
-						: __(
-								'No listed branches match your filter. Type a branch name directly if needed.',
-								'ran-booster'
-							);
-				statusEl.classList?.remove?.('is-error');
-				statusEl.textContent = statusMessage;
-				statusEl.hidden = false;
-				window.ranBoosterAnnounce?.(statusMessage, 'polite', statusEl);
+		const needle = String(query || '')
+			.trim()
+			.toLowerCase();
+		const rows = Array.from(listEl.children || []);
+		let visible = 0;
+		rows.forEach((row) => {
+			const name = (
+				row.getAttribute?.('data-ran-booster-branch-row') ||
+				row
+					.querySelector?.('[data-ran-booster-branch-option]')
+					?.getAttribute?.('data-ran-booster-branch-option') ||
+				''
+			).toLowerCase();
+			const matches = !needle || name.includes(needle);
+			row.hidden = !matches;
+			if (matches) {
+				visible += 1;
 			}
-			return;
-		}
-		filtered.forEach((branchName) => {
-			const li = document.createElement('li');
-			li.className =
-				'ran-booster-repository-picker__item-row ran-booster-branch-picker__row';
-			const btn = document.createElement('button');
-			btn.type = 'button';
-			btn.className =
-				'ran-booster-repository-picker__item ran-booster-branch-picker__item';
-			btn.setAttribute('data-ran-booster-branch-option', branchName);
-			const nameWrap = document.createElement('span');
-			nameWrap.className =
-				'ran-booster-repository-picker__repo ran-booster-branch-picker__name';
-			const code = document.createElement('code');
-			code.className = 'ran-booster-branch-picker__branch';
-			code.textContent = branchName;
-			nameWrap.appendChild(code);
-			if (defaultBranch && branchName === defaultBranch) {
-				const badge = document.createElement('span');
-				badge.className =
-					'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent ran-booster-branch-picker__default';
-				badge.setAttribute('data-ran-booster-badge', '');
-				badge.setAttribute('data-ran-booster-badge-intent', 'none');
-				badge.textContent = __('Default', 'ran-booster');
-				nameWrap.appendChild(badge);
-			}
-			btn.appendChild(nameWrap);
-			li.appendChild(btn);
-			listEl.appendChild(li);
 		});
-		listEl.hidden = false;
+		listEl.hidden = visible === 0;
 		if (statusEl) {
+			const baseMessage =
+				pickerPanel.getAttribute?.(
+					'data-ran-booster-branch-picker-base-status'
+				) || '';
 			statusEl.classList?.remove?.('is-error');
-			statusEl.textContent = partialMessage || '';
-			statusEl.hidden = !partialMessage;
-			if (partialMessage) {
-				window.ranBoosterAnnounce?.(partialMessage, 'polite', statusEl);
+			if (rows.length > 0 && visible === 0 && needle) {
+				const msg = wp.i18n.__(
+					'No listed branches match your filter. Type a branch name directly if needed.',
+					'ran-booster'
+				);
+				statusEl.textContent = msg;
+				statusEl.hidden = false;
+				window.ranBoosterAnnounce?.(msg, 'polite', statusEl);
+			} else {
+				statusEl.textContent = baseMessage;
+				statusEl.hidden = !baseMessage;
 			}
 		}
 	}
@@ -5784,14 +4095,19 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 		let result;
 		try {
-			result = await postPreflightRequest(url, {
-				...readExpectedPackageFields(form),
-				action:
-					form.getAttribute?.(
-						'data-ran-booster-return-list-action'
-					) || 'ran_booster_branch_return_list',
-				_wpnonce: nonce,
-			});
+			result = await postHtmxFragment(
+				url,
+				{
+					...readExpectedPackageFields(form),
+					action:
+						form.getAttribute?.(
+							'data-ran-booster-return-list-action'
+						) || 'ran_booster_branch_return_list',
+					_wpnonce: nonce,
+				},
+				'[data-ran-booster-return-branch-picker-fragment]',
+				'data-ran-booster-return-branch-picker-fragment'
+			);
 		} finally {
 			delete form.dataset.ranBoosterReturnChecking;
 			listEl.classList?.remove?.('is-checking');
@@ -5802,13 +4118,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 
-		const { failed, payload } = result;
-		if (failed || !payload || payload.successful !== true) {
-			returnBranchListState.delete(pickerPanel);
+		if (!result.ok || !result.fragment) {
 			listEl.hidden = true;
 			if (statusEl) {
-				const errorMessage = formatSwitchBranchError(
-					payload?.data,
+				const errorMessage = htmxFragmentError(
+					result.status,
 					__(
 						'Booster could not list branches. Type a branch name directly or try again later.',
 						'ran-booster'
@@ -5816,7 +4130,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				statusEl.classList?.add?.('is-error');
 				statusEl.textContent = errorMessage;
-				appendCredentialLink(statusEl, payload?.data?.credential_link);
 				statusEl.hidden = false;
 				window.ranBoosterAnnounce?.(
 					errorMessage,
@@ -5827,38 +4140,48 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return true;
 		}
 
-		const data = payload.data || {};
-		const branches = Array.isArray(data.branches)
-			? data.branches.filter((b) => typeof b === 'string' && b)
-			: [];
-		const defaultBranch =
-			typeof data.default_branch === 'string' ? data.default_branch : '';
-		const partialMessage =
-			typeof data.message === 'string' ? data.message : '';
-		returnBranchListState.set(pickerPanel, {
-			branches,
-			defaultBranch,
-			partialMessage,
-		});
-		if (filterInput) {
-			filterInput.value = '';
-		}
-		renderReturnBranchPickerRows(
-			pickerPanel,
-			branches,
-			defaultBranch,
-			'',
-			partialMessage
+		const ok =
+			result.fragment.getAttribute(
+				'data-ran-booster-return-branch-list-ok'
+			) === '1';
+		const nextStatus = result.fragment.querySelector(
+			'[data-ran-booster-branch-picker-status]'
 		);
-		filterInput?.focus?.();
+		const nextList = result.fragment.querySelector(
+			'[data-ran-booster-branch-picker-list]'
+		);
+		if (statusEl && nextStatus) {
+			statusEl.classList?.toggle?.('is-error', !ok);
+			replaceWithFragmentChildren(statusEl, nextStatus);
+			statusEl.hidden = nextStatus.hidden;
+			pickerPanel.setAttribute(
+				'data-ran-booster-branch-picker-base-status',
+				ok ? (statusEl.textContent || '').trim() : ''
+			);
+			if (!statusEl.hidden && statusEl.textContent?.trim()) {
+				window.ranBoosterAnnounce?.(
+					statusEl.textContent.trim(),
+					ok ? 'polite' : 'assertive',
+					statusEl
+				);
+			}
+		}
+		if (nextList) {
+			listEl.replaceChildren(...Array.from(nextList.children));
+			listEl.hidden = nextList.hidden;
+		} else {
+			listEl.hidden = true;
+		}
+		if (ok) {
+			if (filterInput) {
+				filterInput.value = '';
+			}
+			filterInput?.focus?.();
+		}
 		return true;
 	}
 
-	function setDirectBranchSwitchError(
-		container,
-		message,
-		credentialLink = null
-	) {
+	function setDirectBranchSwitchError(container, content) {
 		const notice = container?.querySelector?.(
 			'[data-ran-booster-branch-switch-error]'
 		);
@@ -5868,15 +4191,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!notice || !text) {
 			return;
 		}
-		if (!message) {
-			text.textContent = '';
+		if (!content) {
+			text.replaceChildren();
 			notice.hidden = true;
 			return;
 		}
-		text.textContent = message;
-		appendCredentialLink(text, credentialLink);
+		replaceWithFragmentChildren(text, content);
 		notice.hidden = false;
-		window.ranBoosterAnnounce?.(message, 'assertive', notice);
+		const announcement = (text.textContent || '').trim();
+		if (announcement) {
+			window.ranBoosterAnnounce?.(announcement, 'assertive', notice);
+		}
 	}
 
 	function readDirectBranchFormField(form, selector) {
@@ -5967,7 +4292,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	async function runDirectBranchSwitchPreflight(form, trigger) {
-		const { __, sprintf } = wp.i18n;
+		const { __ } = wp.i18n;
 		const config = window.ranBoosterRepoPicker;
 		const branchInput = readDirectBranchFormField(
 			form,
@@ -6082,21 +4407,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 		params.set('branch', String(branchInput.value || '').trim());
 
-		let response;
-		let payload = null;
+		let result;
 		try {
-			response = await window.fetch(config.ajaxUrl, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type':
-						'application/x-www-form-urlencoded; charset=UTF-8',
-				},
-				body: params.toString(),
-			});
-			payload = await response.json().catch(() => null);
-		} catch {
-			response = null;
+			result = await postHtmxFragment(
+				config.ajaxUrl,
+				params,
+				'[data-ran-booster-branch-switch-dialog-fragment], [data-ran-booster-branch-switch-error-fragment]'
+			);
 		} finally {
 			if (directBranchPreflightSeq.get(form) === seq) {
 				delete form.dataset.ranBoosterBranchSwitchChecking;
@@ -6123,55 +4440,34 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 
-		if (!response?.ok || !payload || payload.success !== true) {
+		if (
+			!result.ok ||
+			!result.fragment ||
+			result.fragment.matches?.(
+				'[data-ran-booster-branch-switch-error-fragment]'
+			)
+		) {
 			setDirectBranchSwitchError(
 				field,
-				formatSwitchBranchError(
-					payload?.data,
-					__(
-						'The target branch could not be checked. No package was installed and no package settings were changed.',
-						'ran-booster'
+				result.fragment ||
+					htmxFragmentError(
+						result.status,
+						__(
+							'The target branch could not be checked. No package was installed and no package settings were changed.',
+							'ran-booster'
+						)
 					)
-				),
-				payload?.data?.credential_link
 			);
 			return;
 		}
 
-		const data = payload.data || {};
-		const currentBranch =
-			typeof data.current_branch === 'string' && data.current_branch
-				? data.current_branch
-				: (
-						preview.getAttribute?.(
-							'data-ran-booster-saved-branch'
-						) || ''
-					).trim();
-		const targetBranch =
-			typeof data.target_branch === 'string'
-				? data.target_branch.trim()
-				: '';
-		const targetCommit =
-			typeof data.commit === 'string' ? data.commit.trim() : '';
-		const confirmNonce =
-			typeof data.confirm_nonce === 'string'
-				? data.confirm_nonce.trim()
-				: '';
+		const fragment = result.fragment;
+		const targetBranch = fragment.getAttribute('data-target-branch') || '';
+		const targetCommit = fragment.getAttribute('data-target-commit') || '';
 		const targetSubdirectory =
-			typeof data.subdirectory === 'string'
-				? data.subdirectory.trim()
-				: '';
-		let shortCommit = '';
-		if (typeof data.short_commit === 'string' && data.short_commit) {
-			shortCommit = data.short_commit;
-		} else if (targetCommit) {
-			shortCommit = targetCommit.slice(0, 7);
-		}
-		if (
-			!targetBranch ||
-			!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(targetCommit) ||
-			!confirmNonce
-		) {
+			fragment.getAttribute('data-target-subdirectory') || '';
+		const confirmNonce = fragment.getAttribute('data-confirm-nonce') || '';
+		if (!targetBranch || !targetCommit || !confirmNonce) {
 			setDirectBranchSwitchError(
 				field,
 				__(
@@ -6182,128 +4478,76 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 
-		const resetsToManual = data.resets_to_manual === true;
-		const subdirUnverified = data.subdirectory_unverified === true;
-		const body = document.createElement('div');
-		body.className = 'ran-booster-switch-confirmation';
-		const versionLine = shortCommit
-			? sprintf(
-					/* translators: 1: current branch, 2: target branch, 3: 7-character commit SHA. */
-					__(
-						'Current branch %1$s → Branch %2$s @ %3$s.',
-						'ran-booster'
-					),
-					currentBranch,
-					targetBranch,
-					shortCommit
-				)
-			: sprintf(
-					/* translators: 1: current branch, 2: target branch. */
-					__('Current branch %1$s → Branch %2$s.', 'ran-booster'),
-					currentBranch,
-					targetBranch
-				);
-		const changeLines = [
-			__(
-				'Installs the selected branch immediately and replaces the current package files.',
-				'ran-booster'
-			),
-			resetsToManual
-				? __(
-						'Updates will be reset from Automatic to Manual so you can opt back in intentionally.',
-						'ran-booster'
-					)
-				: __('Updates remain set to Manual.', 'ran-booster'),
-		];
-		if (subdirUnverified) {
-			changeLines.push(
-				__(
-					'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.',
-					'ran-booster'
-				)
-			);
-		}
-		body.append(createSwitchSummary(versionLine, changeLines));
-		const noticeParts = [
-			__(
-				'Changing the branch replaces the code, but it cannot roll back database changes. Have a recent database backup ready.',
-				'ran-booster'
-			),
-		];
-		if (resetsToManual) {
-			noticeParts.push(
-				__(
-					'Existing repository Push-to-Deploy webhook configuration will not be changed.',
-					'ran-booster'
-				)
-			);
-		}
-		const switchNotice = createSwitchNotice(noticeParts, '', 'info');
-		if (switchNotice) {
-			body.append(switchNotice);
-		}
-
-		const confirm = createSwitchButton(
-			PRIMARY_BUTTON_CLASS,
-			'data-ran-booster-branch-switch-dialog-confirm',
-			__('Switch branch', 'ran-booster')
+		const dialog = openFragmentDialog(
+			trigger || branchInput,
+			host,
+			fragment,
+			{
+				onClose() {
+					if (!switchProgress.has(form)) {
+						clearDirectBranchConfirmedFields(form);
+					}
+				},
+			}
 		);
-		const consent = createSwitchConsent(false, confirm, true);
-		body.append(consent.label);
-
-		const footer = document.createElement('div');
-		footer.className = 'ran-booster-switch-dialog__actions';
-		const cancel = createSwitchButton(
-			DIALOG_CANCEL_BUTTON_CLASS,
-			'data-ran-booster-switch-dialog-cancel',
-			__('Cancel', 'ran-booster')
-		);
-		footer.append(cancel, confirm);
-
-		const scrollY = window.scrollY;
-		const handle = openSwitchDialog(trigger, host, form, body, footer, {
-			title: __('Switch branch?', 'ran-booster'),
-			onClose() {
-				host.replaceChildren();
-				if (!switchProgress.has(form)) {
-					clearDirectBranchConfirmedFields(form);
-				}
-			},
-		});
-		// Fail closed if the shared Dialog cannot open; never submit unconfirmed.
-		if (!handle) {
+		if (!dialog) {
 			setDirectBranchSwitchError(
 				field,
 				__(
-					'The branch switch confirmation dialog could not open. Refresh the page and try again.',
+					'The branch switch confirmation dialog is unavailable. Refresh the page and try again.',
 					'ran-booster'
 				)
 			);
 			return;
 		}
 
-		// Neutralize any server-rendered inline confirmation once the modal takes over
-		// so its required checkbox and hidden fields cannot duplicate inputs or stall submit.
-		clearInlineDirectBranchConfirm(field, form);
-
-		cancel.addEventListener('click', () => handle.close());
-		confirm.addEventListener('click', () => {
-			if (switchProgress.has(form) || !consent.checkbox.checked) {
+		const consent = dialog.body.querySelector(
+			'[data-ran-booster-switch-consent]'
+		);
+		const cancelBtn = dialog.footer?.querySelector(
+			'[data-ran-booster-branch-switch-dialog-cancel]'
+		);
+		const confirmBtn = dialog.footer?.querySelector(
+			'[data-ran-booster-branch-switch-dialog-confirm]'
+		);
+		gateSwitchConsent(consent, confirmBtn);
+		confirmBtn?.addEventListener('click', () => {
+			if (confirmBtn.disabled || switchProgress.has(form)) {
 				return;
 			}
+			const liveBlocked =
+				form.isConnected === false ||
+				branchInput.isConnected === false ||
+				directBranchSwitchBlocked(preview, form) ||
+				!directBranchPreflightSnapshotMatches(
+					preflightSnapshot,
+					readDirectBranchPreflightSnapshot(
+						form,
+						branchInput,
+						preview
+					)
+				);
+			if (liveBlocked) {
+				dialog.handle.close();
+				setDirectBranchSwitchError(
+					field,
+					__(
+						'Branch settings changed before confirmation. Try again.',
+						'ran-booster'
+					)
+				);
+				return;
+			}
+			const progress = holdSwitchProgress(form, confirmBtn, {
+				label: __('Switching…', 'ran-booster'),
+				message: __(
+					'Switching to the selected branch. This can take a few seconds.',
+					'ran-booster'
+				),
+				others: [cancelBtn, consent],
+			});
 			clearInlineDirectBranchConfirm(field, form);
 			branchInput.value = targetBranch;
-			const policySelect = readDirectBranchFormField(
-				form,
-				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
-			);
-			if (
-				resetsToManual &&
-				policySelect &&
-				policySelect.value === 'automatic'
-			) {
-				policySelect.value = 'manual';
-			}
 			setDirectBranchHiddenField(
 				form,
 				'ran_booster[confirm_branch_switch]',
@@ -6329,47 +4573,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'ran_booster[confirmed_branch_switch_nonce]',
 				confirmNonce
 			);
-			if (
-				typeof form.checkValidity === 'function' &&
-				!form.checkValidity()
-			) {
-				clearDirectBranchConfirmedFields(form);
-				handle.close();
-				form.reportValidity?.();
-				return;
-			}
-			const progress = holdSwitchProgress(form, confirm, {
-				message: __(
-					'Switching branch. This can take a few seconds.',
-					'ran-booster'
-				),
-				label: __('Switching…', 'ran-booster'),
-				others: [consent.checkbox, cancel, trigger],
-				scrollY,
-				onEnd: ({ succeeded } = {}) => {
-					if (!succeeded) {
-						delete form.dataset.ranBoosterBranchSwitchConfirmed;
-					}
-					if (succeeded) {
-						handle.close();
-					} else if (typeof handle.teardown === 'function') {
-						handle.teardown();
-					} else {
-						handle.close();
-					}
-				},
-			});
 			form.dataset.ranBoosterBranchSwitchConfirmed = '1';
-			if (progress) {
-				// Let the form submit synchronously or via HTMX with fail-safe progress recovery.
-				submitHeldSwitchForm(form, progress, () => {
-					if (typeof form.requestSubmit === 'function') {
-						form.requestSubmit();
-					} else {
-						form.submit?.();
-					}
-				});
-			}
+			submitHeldSwitchForm(form, progress, () => {
+				if (typeof form.requestSubmit === 'function') {
+					form.requestSubmit();
+				} else {
+					form.submit();
+				}
+			});
 		});
 	}
 
@@ -6536,47 +4747,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const pickerPanel = filter.closest?.(
 					'[data-ran-booster-return-branch-picker-panel]'
 				);
-				if (!pickerPanel) {
-					return;
+				if (pickerPanel) {
+					filterReturnBranchPickerRows(pickerPanel, filter.value);
 				}
-				let state = returnBranchListState.get(pickerPanel);
-				if (!state) {
-					const listEl = pickerPanel.querySelector?.(
-						'[data-ran-booster-branch-picker-list]'
-					);
-					let defaultBranch = '';
-					const branches = Array.from(
-						listEl?.querySelectorAll?.(
-							'[data-ran-booster-branch-option]'
-						) || []
-					).map((btn) => {
-						const name =
-							btn.getAttribute?.(
-								'data-ran-booster-branch-option'
-							) || '';
-						if (
-							btn.querySelector?.(
-								'.ran-booster-branch-picker__default'
-							)
-						) {
-							defaultBranch = name;
-						}
-						return name;
-					});
-					state = {
-						branches,
-						defaultBranch,
-						partialMessage: '',
-					};
-					returnBranchListState.set(pickerPanel, state);
-				}
-				renderReturnBranchPickerRows(
-					pickerPanel,
-					state.branches,
-					state.defaultBranch,
-					filter.value,
-					state.partialMessage
-				);
 			});
 
 			document.addEventListener('click', (event) => {
@@ -6895,33 +5068,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	let pendingSwitchCheckFocus = null;
 	let pendingSwitchCheckFocusInPanel = false;
 
-	function switchCheckErrorMessage(status) {
-		const __ =
-			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-		if (status === 400) {
-			return __(
-				'The published release request was invalid. No package was installed or adopted. Reload and try again.',
-				'ran-booster'
-			);
-		}
-		if (status === 403) {
-			return __(
-				'You are not authorized to perform this published release operation. No package was installed or adopted.',
-				'ran-booster'
-			);
-		}
-		if (status === 409) {
-			return __(
-				'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
-				'ran-booster'
-			);
-		}
-		return __(
-			'Published releases could not be checked. No package was installed and no package settings were changed.',
-			'ran-booster'
-		);
-	}
-
 	function clearSwitchCheckError(panel) {
 		panel
 			?.querySelector?.('[data-ran-booster-switch-check-error]')
@@ -6935,20 +5081,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 		if (checkStep && typeof document.createElement === 'function') {
 			clearSwitchCheckError(panel);
-			let target;
-			if (typeof window.ranBoosterNotice?.create === 'function') {
-				const created = window.ranBoosterNotice.create('error');
-				notice = created.host;
-				target = created.content;
-			} else {
-				notice = document.createElement('div');
-				target = notice;
-			}
-			notice.setAttribute('role', 'alert');
-			notice.setAttribute('data-ran-booster-switch-check-error', '');
-			const paragraph = document.createElement('p');
-			paragraph.textContent = message;
-			target.appendChild(paragraph);
+			notice = createInlineAlertNotice(
+				message,
+				'data-ran-booster-switch-check-error'
+			);
 			const checkRow = checkStep.querySelector?.(
 				'.ran-booster-switch-releases__check-row'
 			);
@@ -6959,20 +5095,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 		window.ranBoosterAnnounce?.(message, 'assertive', notice);
-	}
-
-	function hasExpectedSwitchFragment(html, selector, marker) {
-		if (!html || !html.includes(marker)) {
-			return false;
-		}
-		if (typeof document.createElement === 'function') {
-			const tpl = document.createElement('template');
-			if ('innerHTML' in tpl && tpl.content?.querySelector) {
-				tpl.innerHTML = html;
-				return Boolean(tpl.content.querySelector(selector));
-			}
-		}
-		return true;
 	}
 
 	function markSwitchReadinessStale(panel) {
@@ -7087,29 +5209,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	function restoreSwitchCheckFocus(panel, focusKind, wasInPanel = false) {
-		if (!panel) {
-			return;
-		}
-		const doc = panel.ownerDocument || document;
-		const active = doc?.activeElement;
-		const focusLost =
-			!active || active === doc?.body || active === doc?.documentElement;
-		if (
+		restoreSwappedPanelFocus(
+			panel,
+			() => {
+				if (focusKind === 'channel') {
+					focusSwitchChannelControl(panel);
+					return null;
+				}
+				return panel.querySelector?.(
+					'[data-ran-booster-switch-recheck]'
+				);
+			},
+			wasInPanel,
 			focusKind === 'auto'
-				? !wasInPanel || !focusLost
-				: !focusLost &&
-					!wasInPanel &&
-					!(active && panel.contains?.(active))
-		) {
-			return;
-		}
-		if (focusKind === 'channel') {
-			focusSwitchChannelControl(panel);
-			return;
-		}
-		panel
-			.querySelector?.('[data-ran-booster-switch-recheck]')
-			?.focus?.({ preventScroll: true });
+		);
 	}
 
 	const isStaleSwitchPicker = (panel) =>
@@ -7266,12 +5379,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				}
 				const body = String(event.detail?.serverResponse || '');
 				const valid = isPanelTarget
-					? hasExpectedSwitchFragment(
+					? hasExpectedFragment(
 							body,
 							'#ran-booster-switch-to-releases-panel[data-ran-booster-switch-to-releases-panel]',
 							'ran-booster-switch-to-releases-panel'
 						)
-					: hasExpectedSwitchFragment(
+					: hasExpectedFragment(
 							body,
 							'[data-ran-booster-switch-release-field]',
 							'data-ran-booster-switch-release-field'
@@ -7283,7 +5396,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						pendingSwitchCheckFocusInPanel = false;
 						setSwitchCheckBusy(panel, false);
 					}
-					showSwitchCheckError(panel, switchCheckErrorMessage(0));
+					showSwitchCheckError(panel, htmxFragmentError(0));
 					return;
 				}
 				if (isPanelTarget) {
@@ -7373,7 +5486,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					}
 					showSwitchCheckError(
 						panel,
-						switchCheckErrorMessage(
+						htmxFragmentError(
 							Number(event.detail?.xhr?.status || 0)
 						)
 					);
@@ -8226,21 +6339,27 @@ function initializeCreateReleaseWorkflow() {
 		installErrorNotice.hidden = true;
 	};
 
-	const showInstallErrorNotice = (errorMessage, hint = null) => {
+	const showInstallErrorNotice = (content, fallbackMessage = '') => {
 		if (!installErrorNotice) {
 			return;
 		}
-		const content = installErrorNotice.querySelector(
+		const host = installErrorNotice.querySelector(
 			'[data-ran-booster-ui-notice-content]'
 		);
-		if (content) {
+		if (host) {
 			const p = document.createElement('p');
-			p.textContent = errorMessage;
-			appendLookupHint(p, hint);
-			content.replaceChildren(p);
+			replaceWithFragmentChildren(p, content, fallbackMessage);
+			host.replaceChildren(p);
 		}
 		installErrorNotice.hidden = false;
-		window.ranBoosterAnnounce?.(errorMessage, 'assertive');
+		const text = (
+			installErrorNotice.textContent ||
+			fallbackMessage ||
+			''
+		).trim();
+		if (text) {
+			window.ranBoosterAnnounce?.(text, 'assertive');
+		}
 	};
 
 	const clearReleaseFieldError = () => {
@@ -8316,273 +6435,6 @@ function initializeCreateReleaseWorkflow() {
 			url.searchParams.set('return_repository', repository);
 		}
 		return url.toString();
-	};
-
-	const appendOtherTypeInstallLink = (host) => {
-		const href = otherTypeInstallUrl();
-		if (!href) {
-			return '';
-		}
-		/* translators: %s: link to the Install a plugin or Install a theme form. */
-		const template = wp.i18n.__('Install it from %s.', 'ran-booster');
-		const label =
-			config.type === 'theme'
-				? wp.i18n.__('Install a plugin', 'ran-booster')
-				: wp.i18n.__('Install a theme', 'ran-booster');
-		const [before, after = ''] = template.split('%s');
-		const link = document.createElement('a');
-		link.href = href;
-		link.textContent = label;
-		host.append(' ' + before, link, after);
-		return ' ' + before + label + after;
-	};
-
-	const releaseFieldErrorMessage = (reason) => {
-		const isTheme = config.type === 'theme';
-		if (reason === 'package_type_mismatch') {
-			return isTheme
-				? wp.i18n.__('This repository holds a plugin.', 'ran-booster')
-				: wp.i18n.__('This repository holds a theme.', 'ran-booster');
-		}
-		const branchPaused = isBranchPaused();
-		if (reason === 'connect_folder_mismatch') {
-			const mismatchBase = isTheme
-				? wp.i18n.__(
-						'This release installs into a different folder than the installed theme. No files were changed.',
-						'ran-booster'
-					)
-				: wp.i18n.__(
-						'This release installs into a different folder or main file than the installed plugin. No files were changed.',
-						'ran-booster'
-					);
-			return branchPaused
-				? mismatchBase
-				: `${mismatchBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
-		}
-		if (reason === 'installed_update_uri_missing') {
-			const missingBase = wp.i18n.__(
-				"This working copy's installed header has no Update URI for this repository, so Releases can't connect without changing files. No files were changed.",
-				'ran-booster'
-			);
-			return branchPaused
-				? missingBase
-				: `${missingBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
-		}
-		if (reason === 'installed_update_uri_mismatch') {
-			const uriMismatchBase = wp.i18n.__(
-				"This working copy's installed Update URI doesn't match this repository, so Releases can't connect without changing files. No files were changed.",
-				'ran-booster'
-			);
-			return branchPaused
-				? uriMismatchBase
-				: `${uriMismatchBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
-		}
-		const cleanVersion = String(selectedRelease?.version || '')
-			.trim()
-			.replace(/^[vV]+/, '');
-		const versionLabel = cleanVersion
-			? `v${cleanVersion}`
-			: String(selectedRelease?.tag || '').trim();
-		const nextStep = branchPaused
-			? wp.i18n.__('Choose a different release.', 'ran-booster')
-			: wp.i18n.__(
-					'Choose a different release, or use Branch.',
-					'ran-booster'
-				);
-		let detail = '';
-		switch (reason) {
-			case 'digest_missing':
-				detail = wp.i18n.__(
-					'It has no published ZIP checksum, so Booster cannot verify it.',
-					'ran-booster'
-				);
-				break;
-			case 'download_digest_mismatch':
-				detail = wp.i18n.__(
-					'The downloaded ZIP does not match the published digest.',
-					'ran-booster'
-				);
-				break;
-			case 'package_asset_missing':
-				detail = wp.i18n.__(
-					'It has no installable ZIP asset.',
-					'ran-booster'
-				);
-				break;
-			case 'package_asset_ambiguous':
-				detail = wp.i18n.__(
-					'It has more than one ZIP asset, so Booster cannot tell which to install.',
-					'ran-booster'
-				);
-				break;
-			case 'package_header_missing':
-				detail = isTheme
-					? wp.i18n.__(
-							'The release ZIP is missing a required theme header.',
-							'ran-booster'
-						)
-					: wp.i18n.__(
-							'The release ZIP is missing a required plugin header.',
-							'ran-booster'
-						);
-				break;
-			case 'package_header_invalid':
-				detail = isTheme
-					? wp.i18n.__(
-							'The release ZIP has an invalid theme header.',
-							'ran-booster'
-						)
-					: wp.i18n.__(
-							'The release ZIP has an invalid plugin header.',
-							'ran-booster'
-						);
-				break;
-			case 'package_header_ambiguous':
-				detail = isTheme
-					? wp.i18n.__(
-							'The release ZIP contains multiple or duplicate theme headers.',
-							'ran-booster'
-						)
-					: wp.i18n.__(
-							'The release ZIP contains multiple or duplicate plugin headers.',
-							'ran-booster'
-						);
-				break;
-			case 'release_version_mismatch':
-				detail = wp.i18n.__(
-					'The release ZIP version does not match the release tag.',
-					'ran-booster'
-				);
-				break;
-			case 'release_version_invalid':
-				detail = wp.i18n.__(
-					'The published release tag does not contain a valid package version.',
-					'ran-booster'
-				);
-				break;
-			case 'package_update_uri_missing':
-				detail = wp.i18n.__(
-					'The published ZIP is missing the required Update URI header.',
-					'ran-booster'
-				);
-				break;
-			case 'package_update_uri_invalid':
-				detail = wp.i18n.__(
-					'The published ZIP’s Update URI does not match its configured repository.',
-					'ran-booster'
-				);
-				break;
-			case 'package_compatibility_invalid':
-				detail = wp.i18n.__(
-					'The published release is not compatible with this WordPress site.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_unreadable':
-				detail = wp.i18n.__(
-					'The published release archive could not be inspected.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_size_invalid':
-				detail = wp.i18n.__(
-					'The downloaded release ZIP size does not match the size reported by the release.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_too_large':
-				detail = wp.i18n.__(
-					'The published ZIP exceeds the maximum allowed size.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_path_unsafe':
-				detail = wp.i18n.__(
-					'The published ZIP contains an unsafe file path.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_path_duplicate':
-				detail = wp.i18n.__(
-					'The published ZIP contains duplicate file paths.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_root_invalid':
-				detail = wp.i18n.__(
-					'The published ZIP does not have a single top-level package folder.',
-					'ran-booster'
-				);
-				break;
-			case 'package_archive_entry_limit':
-				detail = wp.i18n.__(
-					'The published ZIP exceeds the maximum allowed number of files.',
-					'ran-booster'
-				);
-				break;
-			case 'package_identity_mismatch':
-				detail = isTheme
-					? wp.i18n.__(
-							'The release folder does not match an installable theme layout.',
-							'ran-booster'
-						)
-					: wp.i18n.__(
-							'The release folder does not match an installable plugin layout.',
-							'ran-booster'
-						);
-				break;
-			case 'release_identity_mismatch':
-				detail = wp.i18n.__(
-					'The release changed on the Git provider while checking.',
-					'ran-booster'
-				);
-				break;
-			default:
-				detail = '';
-				break;
-		}
-		if (versionLabel && detail) {
-			return wp.i18n.sprintf(
-				/* translators: 1: release version such as v0.3.0; 2: specific check failure reason; 3: next-step guidance. */
-				wp.i18n.__(
-					"Version %1$s didn't pass its checks. %2$s No files were changed. %3$s",
-					'ran-booster'
-				),
-				versionLabel,
-				detail,
-				nextStep
-			);
-		}
-		if (versionLabel) {
-			return wp.i18n.sprintf(
-				/* translators: 1: release version such as v0.3.0; 2: next-step guidance. */
-				wp.i18n.__(
-					"Version %1$s didn't pass its checks. No files were changed. %2$s",
-					'ran-booster'
-				),
-				versionLabel,
-				nextStep
-			);
-		}
-		if (detail) {
-			return wp.i18n.sprintf(
-				/* translators: 1: specific check failure reason; 2: next-step guidance. */
-				wp.i18n.__(
-					"The selected release didn't pass its checks. %1$s No files were changed. %2$s",
-					'ran-booster'
-				),
-				detail,
-				nextStep
-			);
-		}
-		return wp.i18n.sprintf(
-			/* translators: %s: next-step guidance. */
-			wp.i18n.__(
-				"The selected release didn't pass its checks. No files were changed. %s",
-				'ran-booster'
-			),
-			nextStep
-		);
 	};
 
 	const setStatus = (title, description, options) => {
@@ -8868,114 +6720,159 @@ function initializeCreateReleaseWorkflow() {
 		return data;
 	};
 
-	const request = async (operation, extra = {}) => {
+	const postProspectiveFragment = async (
+		operation,
+		extra,
+		selector,
+		marker
+	) => {
 		const data = repositoryData();
 		data.append('action', config.actions[operation]);
 		data.append('expected_type', config.type);
 		data.append('release_channel', releaseChannel());
 		data.append('_wpnonce', config.nonces[operation]);
-		Object.entries(extra).forEach(([key, value]) => {
+		Object.entries(extra || {}).forEach(([key, value]) => {
 			data.append(key, String(value));
 		});
-		const response = await window.fetch(config.ajaxUrl, {
-			method: 'POST',
-			credentials: 'same-origin',
-			body: data,
-		});
-		if (!response.ok) {
-			throw new Error('request_failed');
-		}
-		return response.json();
+		return postHtmxFragment(config.ajaxUrl, data, selector, marker);
 	};
 
-	const showUnavailable = (
-		code,
-		hint = null,
-		rateLimit = null,
-		options,
-		providerFailure = ''
-	) => {
+	const parseNullableBoolAttr = (el, attr) => {
+		const raw = el.getAttribute(attr);
+		if (raw === '1') {
+			return true;
+		}
+		return raw === '0' ? false : null;
+	};
+
+	const optionToCandidate = (option) => ({
+		release_id: option.value,
+		tag: option.getAttribute('data-release-tag') || '',
+		version: option.getAttribute('data-release-version') || '',
+		artifact_identity: option.getAttribute('data-artifact-identity') || '',
+		artifact_sha256: option.getAttribute('data-artifact-sha256') || '',
+		listing_proof: option.getAttribute('data-listing-proof') || '',
+		publication_immutable: parseNullableBoolAttr(
+			option,
+			'data-publication-immutable'
+		),
+		provenance_verified: parseNullableBoolAttr(
+			option,
+			'data-provenance-verified'
+		),
+	});
+
+	const applyProspectiveListFragment = (fragment, options) => {
 		const opts = options || {};
-		if (code === 'unsupported_provider') {
+		const state = fragment?.getAttribute?.('data-state') || 'unavailable';
+		if (state === 'unsupported_provider') {
 			forceBranchForUnsupportedProvider(false);
 			return;
 		}
-		const noRelease = code === 'no_releases' || code === 'release_invalid';
-		let statusHeading = wp.i18n.__(
-			'Published releases could not be checked',
-			'ran-booster'
-		);
-		let statusMessage = wp.i18n.__(
-			'Repository access or the Git provider may be temporarily unavailable.',
-			'ran-booster'
-		);
-		const providerFailureText = providerFailureMessage(providerFailure);
-		if (noRelease && includesPrereleases()) {
-			statusHeading = wp.i18n.__(
-				'No eligible stable release or pre-release found',
-				'ran-booster'
+		if (state === 'available' && releaseSelect) {
+			const optionNodes = Array.from(
+				fragment.querySelectorAll(
+					'[data-ran-booster-prospective-options] option'
+				)
 			);
-			statusMessage = wp.i18n.__(
-				'No eligible releases were found in this search.',
-				'ran-booster'
-			);
-		} else if (noRelease) {
-			statusHeading = wp.i18n.__(
-				'No eligible stable published release found',
-				'ran-booster'
-			);
-			statusMessage = wp.i18n.__(
-				'No eligible releases were found in this search.',
-				'ran-booster'
-			);
-		} else if (rateLimit && typeof rateLimit === 'object') {
-			statusMessage = rateLimitMessage(rateLimit);
-		} else if (providerFailureText) {
-			statusMessage = providerFailureText;
+			if (optionNodes.length > 0) {
+				const releases = optionNodes.map(optionToCandidate);
+				loadedCandidates = releases;
+				loadedCandidatesKey = currentCandidatesKey();
+				loadedRepositoryKey = currentRepositoryKey();
+				clearReleaseFieldError();
+				clearInstallErrorNotice();
+				setReleaseSelectBusy(false);
+				releaseSelect.replaceChildren(...optionNodes);
+				const preserved = userSelectedReleaseId
+					? releases.find(
+							(candidate) =>
+								String(candidate.release_id) ===
+								userSelectedReleaseId
+						) || null
+					: null;
+				if (!preserved) {
+					userSelectedReleaseId = '';
+				}
+				const preferred = preserved || releases[0];
+				releaseSelect.value = String(preferred.release_id);
+				selectedRelease = {
+					id: preferred.release_id,
+					tag: preferred.tag,
+					version: preferred.version,
+					channel: releaseChannel(),
+					artifactIdentity: preferred.artifact_identity,
+					artifactSha256: preferred.artifact_sha256,
+					listingProof: preferred.listing_proof,
+					publicationImmutable: preferred.publication_immutable,
+					provenanceVerified: preferred.provenance_verified,
+				};
+				setChoiceState('available');
+				const willAutoSelectRelease =
+					opts.autoSelect && !userSelectedSource;
+				const willBeSelected = releaseSelected || willAutoSelectRelease;
+				setReleaseCardVisual({
+					description: releaseCardSubtitle(preferred.version),
+					badge: willBeSelected
+						? wp.i18n.__('Selected', 'ran-booster')
+						: wp.i18n.__('Available', 'ran-booster'),
+					badgeIntent: willBeSelected ? 'informational' : 'stable',
+				});
+				setStatus(
+					fragment.getAttribute('data-status-heading') ||
+						wp.i18n.__('Releases loaded', 'ran-booster'),
+					fragment.getAttribute('data-status-message') || '',
+					{ screenReaderOnly: true, hidden: false }
+				);
+				setHidden(candidates, false);
+				setReleaseInstallBlocked(false);
+				if (willAutoSelectRelease) {
+					selectSourceCard('release_asset', false);
+				}
+				syncSelectionBadges();
+				if (typeof syncReleaseImmutabilityWarning === 'function') {
+					syncReleaseImmutabilityWarning();
+				}
+				emitInstallSummarySync();
+				return;
+			}
 		}
+
 		selectedRelease = null;
 		userSelectedReleaseId = '';
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
 		setReleaseSelectBusy(false);
-		if (releaseSelect) {
-			releaseSelect.replaceChildren();
-		}
+		releaseSelect?.replaceChildren();
 		setHidden(candidates, true);
-		if (noRelease) {
-			const typeWord =
-				config.type === 'theme'
-					? wp.i18n.__('theme', 'ran-booster')
-					: wp.i18n.__('plugin', 'ran-booster');
-			const noReleaseDescription = isConnecting()
-				? wp.i18n.sprintf(
-						/* translators: %s: plugin or theme. */
-						wp.i18n.__(
-							"No releases published yet. Connect on Branch; this %s's settings will show how to set up releases.",
-							'ran-booster'
-						),
-						typeWord
-					)
-				: wp.i18n.sprintf(
-						/* translators: %s: plugin or theme. */
-						wp.i18n.__(
-							"No releases published yet. Install on Branch; this %s's settings will show how to set up releases.",
-							'ran-booster'
-						),
-						typeWord
-					);
+		const statusHeading =
+			fragment?.getAttribute?.('data-status-heading') ||
+			wp.i18n.__(
+				'Published releases could not be checked',
+				'ran-booster'
+			);
+		if (state === 'no_releases') {
 			setChoiceState('no_releases');
 			setReleaseCardVisual({
-				description: noReleaseDescription,
-				badge: wp.i18n.__('No releases', 'ran-booster'),
-				badgeIntent: 'none',
+				description:
+					fragment.getAttribute('data-card-description') ||
+					staticDescription,
+				badge:
+					fragment.getAttribute('data-card-badge') ||
+					wp.i18n.__('No releases', 'ran-booster'),
+				badgeIntent:
+					fragment.getAttribute('data-card-badge-intent') || 'none',
 			});
-			setStatus(statusHeading, statusMessage, {
-				retry: false,
-				switchBranch: true,
-				hidden: !releaseSelected,
-			});
+			setStatus(
+				statusHeading,
+				fragment.getAttribute('data-status-message') || '',
+				{
+					retry: false,
+					switchBranch: true,
+					hidden: !releaseSelected,
+				}
+			);
 			setReleaseInstallBlocked(true);
 			if (
 				opts.autoSelect ||
@@ -8987,226 +6884,30 @@ function initializeCreateReleaseWorkflow() {
 			syncSelectionBadges();
 			return;
 		}
+
 		setChoiceState('unavailable');
 		setReleaseCardVisual({ description: staticDescription });
-		setStatus(statusHeading, statusMessage, {
+		setStatus(statusHeading, '', {
 			retry: true,
 			switchBranch: true,
 			hidden: false,
 		});
-		appendLookupHint(message, hint);
+		const statusHtmlEl = fragment?.querySelector?.(
+			'[data-ran-booster-prospective-status-html]'
+		);
+		replaceWithFragmentChildren(
+			message,
+			statusHtmlEl,
+			wp.i18n.__(
+				'Repository access or the Git provider may be temporarily unavailable.',
+				'ran-booster'
+			)
+		);
 		setReleaseInstallBlocked(releaseSelected);
 		syncSelectionBadges();
 		if (typeof syncReleaseImmutabilityWarning === 'function') {
 			syncReleaseImmutabilityWarning();
 		}
-	};
-
-	const showCandidateUnavailable = (code, data = null) => {
-		const reason =
-			typeof data?.rejection_reason === 'string'
-				? data.rejection_reason
-				: '';
-		if (code === 'release_invalid') {
-			const typeMismatch = reason === 'package_type_mismatch';
-			let errorText = releaseFieldErrorMessage(reason);
-			revealReleaseAdvancedDisclosure();
-			setHidden(candidates, false);
-			if (releaseFieldErrorText) {
-				releaseFieldErrorText.textContent = errorText;
-				if (typeMismatch) {
-					errorText += appendOtherTypeInstallLink(
-						releaseFieldErrorText
-					);
-				}
-			}
-			setHidden(releaseFieldError, false);
-			// The line names the remedy; Use Branch instead would contradict it.
-			setHidden(releaseFieldActions, isBranchPaused() || typeMismatch);
-			if (releaseSelect) {
-				releaseSelect.setAttribute?.('aria-invalid', 'true');
-				if (releaseFieldError?.id) {
-					const ids = (
-						releaseSelect.getAttribute?.('aria-describedby') || ''
-					)
-						.split(/\s+/)
-						.filter(Boolean);
-					if (!ids.includes(releaseFieldError.id)) {
-						ids.unshift(releaseFieldError.id);
-						releaseSelect.setAttribute?.(
-							'aria-describedby',
-							ids.join(' ')
-						);
-					}
-				}
-				releaseSelect.focus?.();
-			}
-			window.ranBoosterAnnounce?.(errorText, 'assertive');
-			return;
-		}
-
-		let noticeText = wp.i18n.__(
-			'The selected release could not be checked. Try again or choose another release.',
-			'ran-booster'
-		);
-		const providerFailureText = providerFailureMessage(
-			data?.provider_failure
-		);
-		if (data?.rate_limit && typeof data.rate_limit === 'object') {
-			noticeText = rateLimitMessage(data.rate_limit);
-		} else if (providerFailureText) {
-			noticeText = providerFailureText;
-		} else if (code === 'source_paused') {
-			noticeText = wp.i18n.__(
-				'Release installs are paused by a site setting.',
-				'ran-booster'
-			);
-		} else if (code === 'connect_ineligible') {
-			noticeText =
-				config.type === 'theme'
-					? wp.i18n.__(
-							"This theme can't be connected to this release. No files were changed. Refresh the page and try again.",
-							'ran-booster'
-						)
-					: wp.i18n.__(
-							"This plugin can't be connected to this release. No files were changed. Refresh the page and try again.",
-							'ran-booster'
-						);
-		} else if (code === 'package_already_exists') {
-			noticeText = wp.i18n.__(
-				'This package is already managed by Booster. No files were changed.',
-				'ran-booster'
-			);
-		} else if (code === 'working_copy_policy_required') {
-			noticeText = wp.i18n.__(
-				'A working copy connects with Updates set to Disabled. No files were changed.',
-				'ran-booster'
-			);
-		}
-		showInstallErrorNotice(noticeText, data?.lookup_hint);
-	};
-
-	const formatCandidateOptionLabel = (
-		candidate,
-		latestStable,
-		latestPrerelease
-	) => {
-		let choiceName = '';
-		if (candidate === latestStable) {
-			choiceName = wp.i18n.__('Latest stable', 'ran-booster');
-		} else if (candidate === latestPrerelease) {
-			choiceName = wp.i18n.__('Latest pre-release', 'ran-booster');
-		} else if (candidate.prerelease) {
-			choiceName = wp.i18n.__('Pre-release', 'ran-booster');
-		}
-		const tag =
-			candidate.tag?.replace(/^v/i, '') === candidate.version
-				? ''
-				: candidate.tag;
-		return [candidate.version, tag, choiceName].filter(Boolean).join(' · ');
-	};
-
-	const showCandidates = (data, options) => {
-		const opts = options || {};
-		const releases = Array.isArray(data.candidates)
-			? data.candidates.slice(0, 8)
-			: [];
-		if (!releaseSelect || releases.length === 0) {
-			showUnavailable('no_releases', null, null, opts);
-			return;
-		}
-		loadedCandidates = releases;
-		loadedCandidatesKey = currentCandidatesKey();
-		loadedRepositoryKey = currentRepositoryKey();
-		clearReleaseFieldError();
-		clearInstallErrorNotice();
-		setReleaseSelectBusy(false);
-		releaseSelect.replaceChildren();
-		const latestStable =
-			releases.find((candidate) => !candidate.prerelease) || null;
-		const latestPrerelease =
-			releases.find((candidate) => Boolean(candidate.prerelease)) || null;
-		releases.forEach((candidate) => {
-			const option = document.createElement('option');
-			option.value = String(candidate.release_id);
-			option.textContent = formatCandidateOptionLabel(
-				candidate,
-				latestStable,
-				latestPrerelease
-			);
-			releaseSelect.append(option);
-		});
-		const preserved = userSelectedReleaseId
-			? releases.find(
-					(candidate) =>
-						String(candidate.release_id) === userSelectedReleaseId
-				) || null
-			: null;
-		if (!preserved) {
-			userSelectedReleaseId = '';
-		}
-		const preferred = preserved || releases[0];
-		releaseSelect.value = String(preferred.release_id);
-		selectedRelease = {
-			id: preferred.release_id,
-			tag: preferred.tag,
-			version: preferred.version,
-			channel: releaseChannel(),
-			artifactIdentity:
-				typeof preferred.artifact_identity === 'string'
-					? preferred.artifact_identity
-					: '',
-			artifactSha256:
-				typeof preferred.artifact_sha256 === 'string'
-					? preferred.artifact_sha256
-					: '',
-			listingProof:
-				typeof preferred.listing_proof === 'string'
-					? preferred.listing_proof
-					: '',
-			publicationImmutable:
-				typeof preferred.publication_immutable === 'boolean'
-					? preferred.publication_immutable
-					: null,
-			provenanceVerified:
-				typeof preferred.provenance_verified === 'boolean'
-					? preferred.provenance_verified
-					: null,
-		};
-		setChoiceState('available');
-		const willAutoSelectRelease = opts.autoSelect && !userSelectedSource;
-		const willBeSelected = releaseSelected || willAutoSelectRelease;
-		setReleaseCardVisual({
-			description: releaseCardSubtitle(preferred.version),
-			badge: willBeSelected
-				? wp.i18n.__('Selected', 'ran-booster')
-				: wp.i18n.__('Available', 'ran-booster'),
-			badgeIntent: willBeSelected ? 'informational' : 'stable',
-		});
-		setStatus(
-			wp.i18n.__('Releases loaded', 'ran-booster'),
-			wp.i18n.sprintf(
-				/* translators: %d: number of eligible releases. */
-				wp.i18n._n(
-					'%d eligible release available.',
-					'%d eligible releases available.',
-					releases.length,
-					'ran-booster'
-				),
-				releases.length
-			),
-			{ screenReaderOnly: true, hidden: false }
-		);
-		setHidden(candidates, false);
-		setReleaseInstallBlocked(false);
-		if (willAutoSelectRelease) {
-			selectSourceCard('release_asset', false);
-		}
-		syncSelectionBadges();
-		if (typeof syncReleaseImmutabilityWarning === 'function') {
-			syncReleaseImmutabilityWarning();
-		}
-		emitInstallSummarySync();
 	};
 
 	const listCandidates = async (options) => {
@@ -9232,43 +6933,31 @@ function initializeCreateReleaseWorkflow() {
 			setReleaseSelectBusy(true);
 		}
 		setChecking(true, 'list_candidates');
-		try {
-			const response = await request('listCandidates');
-			if (sequence !== requestSequence) {
-				return;
-			}
-			setChecking(false);
-			if (
-				response.successful &&
-				response.code === 'release_candidates_available'
-			) {
-				showCandidates(response.data, opts);
-			} else {
-				showUnavailable(
-					response.code,
-					response.data?.lookup_hint,
-					response.data?.rate_limit,
-					opts,
-					response.data?.provider_failure
-				);
-			}
-		} catch {
-			if (sequence === requestSequence) {
-				setChecking(false);
-				showUnavailable('unable_to_check', null, null, opts);
-			}
+		const result = await postProspectiveFragment(
+			'listCandidates',
+			{ connecting: isConnecting() ? '1' : '0' },
+			'[data-ran-booster-prospective-list-fragment]',
+			'data-ran-booster-prospective-list-fragment'
+		);
+		if (sequence !== requestSequence) {
+			return;
 		}
+		setChecking(false);
+		applyProspectiveListFragment(result.ok ? result.fragment : null, opts);
 	};
 
-	const showReady = (data) => {
+	const applyReadyFragment = (fragment) => {
+		const releaseId = fragment.getAttribute('data-release-id') || '';
+		const tag = fragment.getAttribute('data-release-tag') || '';
+		const fingerprint = fragment.getAttribute('data-fingerprint') || '';
+		const installNonce = fragment.getAttribute('data-install-nonce') || '';
 		if (
 			!selectedRelease ||
-			data.release_id !== selectedRelease.id ||
-			data.tag !== selectedRelease.tag ||
+			releaseId !== selectedRelease.id ||
+			tag !== selectedRelease.tag ||
 			releaseChannel() !== selectedRelease.channel ||
-			!validFingerprint(data.fingerprint) ||
-			typeof data.install_nonce !== 'string' ||
-			!data.install_nonce
+			!validFingerprint(fingerprint) ||
+			!installNonce
 		) {
 			showInstallErrorNotice(
 				wp.i18n.__(
@@ -9278,14 +6967,14 @@ function initializeCreateReleaseWorkflow() {
 			);
 			return false;
 		}
-		selectedRelease.fingerprint = data.fingerprint;
-		selectedRelease.installNonce = data.install_nonce;
-		selectedRelease.workingCopy = data.working_copy === true;
-		selectedRelease.isOlder = data.is_older === true;
+		selectedRelease.fingerprint = fingerprint;
+		selectedRelease.installNonce = installNonce;
+		selectedRelease.workingCopy =
+			fragment.getAttribute('data-working-copy') === '1';
+		selectedRelease.isOlder =
+			fragment.getAttribute('data-is-older') === '1';
 		selectedRelease.installedVersion =
-			typeof data.installed_version === 'string'
-				? data.installed_version
-				: '';
+			fragment.getAttribute('data-installed-version') || '';
 		return true;
 	};
 
@@ -9536,6 +7225,7 @@ function initializeCreateReleaseWorkflow() {
 			} else {
 				form.setAttribute('hx-post', createPostUrl);
 			}
+			window.htmx?.process?.(form);
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
@@ -9594,6 +7284,7 @@ function initializeCreateReleaseWorkflow() {
 			branchAction.disabled = true;
 		}
 		form.setAttribute('hx-post', config.adminPostUrl);
+		window.htmx?.process?.(form);
 		form.addEventListener('htmx:afterRequest', restoreForm);
 		form.addEventListener('htmx:sendAbort', restoreForm);
 		form.addEventListener('htmx:beforeRequest', restoreOnCancel);
@@ -9703,229 +7394,88 @@ function initializeCreateReleaseWorkflow() {
 		};
 	};
 
-	const openConnectReleaseDialog = (submitter, options) => {
-		const doc = form.ownerDocument || document;
-		const isTheme = config.type === 'theme';
-		const typeWord = isTheme
-			? wp.i18n.__('theme', 'ran-booster')
-			: wp.i18n.__('plugin', 'ran-booster');
-		const packageName = connectPackageName();
-		const providerSelect = form.querySelector?.(
-			'.ran-booster-provider-input'
+	const openConnectReleaseDialog = (submitter, fragment) => {
+		const workingCopy = selectedRelease?.workingCopy === true;
+		const isOlder = !workingCopy && selectedRelease?.isOlder === true;
+		const tpl = fragment?.querySelector?.(
+			'[data-ran-booster-connect-dialog-template]'
 		);
-		const providerOption =
-			providerSelect?.selectedOptions?.[0] ||
-			providerSelect?.options?.[providerSelect.selectedIndex] ||
-			Array.from(providerSelect?.children || []).find(
-				(child) => child?.value === providerSelect?.value
-			) ||
-			null;
-		const providerLabel =
-			(
-				providerOption?.getAttribute?.('data-label') ||
-				providerOption?.textContent ||
-				''
-			).trim() || wp.i18n.__('the Git provider', 'ran-booster');
-		const cleanVersion = String(selectedRelease?.version || '')
-			.trim()
-			.replace(/^[vV]+/, '');
-		const versionLabel = cleanVersion
-			? `v${cleanVersion}`
-			: String(selectedRelease?.tag || '').trim();
-		const workingCopy = options.workingCopy === true;
-		const isOlder = !workingCopy && options.isOlder === true;
-		const marker = connectWorkingCopyMarker() || '.git';
-		let title = wp.i18n.__('Connect installed plugin', 'ran-booster');
-		if (workingCopy) {
-			title = wp.i18n.sprintf(
-				/* translators: %s: plugin or theme name. */
-				wp.i18n.__('Connect %s without changing files?', 'ran-booster'),
-				packageName
+		const host =
+			form.querySelector?.(
+				'[data-ran-booster-connect-release-dialog-host]'
+			) || form;
+		if (tpl?.content) {
+			const clone = document.createElement('div');
+			clone.setAttribute(
+				'data-ran-booster-dialog-title',
+				tpl.getAttribute('data-ran-booster-dialog-title') || ''
 			);
-		} else if (isTheme) {
-			title = wp.i18n.__('Connect installed theme', 'ran-booster');
-		}
-		const subheading = workingCopy
-			? ''
-			: wp.i18n.sprintf(
-					/* translators: %s: plugin or theme name. */
-					wp.i18n.__('Replace the files of %s?', 'ran-booster'),
-					packageName
-				);
-		let summaryText = '';
-		if (workingCopy) {
-			summaryText = wp.i18n.sprintf(
-				/* translators: 1: plugin or theme, 2: version-control marker such as .git, 3: release version such as v1.2.3. */
-				wp.i18n.__(
-					'This %1$s is a working copy (%2$s). Booster will connect it to release %3$s with Updates set to Disabled. No files will be changed.',
-					'ran-booster'
-				),
-				typeWord,
-				marker,
-				versionLabel
+			clone.setAttribute(
+				'data-ran-booster-dialog-description',
+				tpl.getAttribute('data-ran-booster-dialog-description') || ''
 			);
-		} else if (isTheme) {
-			summaryText = wp.i18n.sprintf(
-				/* translators: 1: Git provider label, 2: release version such as v1.2.3. */
-				wp.i18n.__(
-					'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (release %2$s). Any file changes you have made locally will be lost.',
-					'ran-booster'
-				),
-				providerLabel,
-				versionLabel
-			);
-		} else {
-			summaryText = wp.i18n.sprintf(
-				/* translators: 1: Git provider label, 2: release version such as v1.2.3. */
-				wp.i18n.__(
-					'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (release %2$s). Any file changes you have made locally will be lost.',
-					'ran-booster'
-				),
-				providerLabel,
-				versionLabel
-			);
-		}
-		const consents = workingCopy
-			? [
-					{
-						attribute: 'data-ran-booster-connect-release-consent',
-						value: 'working',
-						label: wp.i18n.__(
-							"I understand Booster will connect this working copy with Updates set to Disabled and won't change its files.",
-							'ran-booster'
-						),
-					},
-				]
-			: [
-					{
-						attribute: 'data-ran-booster-connect-release-consent',
-						value: 'replace',
-						label: wp.i18n.__(
-							'I understand this will replace the installed files.',
-							'ran-booster'
-						),
-					},
-				];
-		if (isOlder) {
-			consents.push({
-				attribute: 'data-ran-booster-connect-release-consent',
-				value: 'older',
-				label: wp.i18n.__(
-					'I have a database backup. Install the older release.',
-					'ran-booster'
-				),
+			clone.append(tpl.content.cloneNode(true));
+			const dialog = openFragmentDialog(submitter || form, host, clone, {
+				className: 'ran-booster-connect-release-confirmation-dialog',
+				onClose() {
+					submitter?.focus?.();
+				},
 			});
-		}
-
-		let confirmLabel = wp.i18n.__(
-			'Replace files and connect',
-			'ran-booster'
-		);
-		if (workingCopy) {
-			confirmLabel = isTheme
-				? wp.i18n.__('Connect theme', 'ran-booster')
-				: wp.i18n.__('Connect plugin', 'ran-booster');
-		}
-
-		const proceed = () => {
-			const busy = setInstallSubmitBusy(
-				submitter,
-				wp.i18n.__('Connecting…', 'ran-booster')
-			);
-			activeInspectBusy = busy;
-			const restoreBusy = () => {
-				if (activeInspectBusy === busy) {
-					busy.restore();
-					activeInspectBusy = null;
-				}
-			};
-			try {
-				installRelease(
-					null,
-					false,
-					{
-						connect: true,
-						workingCopy,
-						confirmReplace: !workingCopy,
-						confirmOlder: isOlder,
-					},
-					{ onRestore: restoreBusy }
+			if (dialog) {
+				const checkboxes = Array.from(
+					dialog.body.querySelectorAll(
+						'[data-ran-booster-connect-release-consent]'
+					)
 				);
-			} catch (error) {
-				restoreBusy();
-				throw error;
-			}
-		};
-
-		if (typeof window.ranBoosterOpenDialog?.consent === 'function') {
-			const extraNodes = [];
-			if (workingCopy && connectDocsUrl) {
-				const docsParagraph = doc.createElement('p');
-				const docsLink = doc.createElement('a');
-				docsLink.href = connectDocsUrl;
-				docsLink.textContent = wp.i18n.__(
-					'Learn about connecting working copies',
-					'ran-booster'
+				const confirmBtn = dialog.footer?.querySelector(
+					'[data-ran-booster-connect-release-confirm]'
 				);
-				docsParagraph.appendChild(docsLink);
-				extraNodes.push(docsParagraph);
-			}
-
-			if (isOlder) {
-				const olderText = wp.i18n.__(
-					"This release is older than what's installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready.",
-					'ran-booster'
+				const syncConsent = () => {
+					if (confirmBtn) {
+						confirmBtn.disabled = !checkboxes.every(
+							(box) => box.checked
+						);
+					}
+				};
+				syncConsent();
+				checkboxes.forEach((box) =>
+					box.addEventListener('change', syncConsent)
 				);
-				if (typeof window.ranBoosterNotice?.create === 'function') {
-					const notice = window.ranBoosterNotice.create('warning');
-					const p = doc.createElement('p');
-					p.textContent = olderText;
-					notice.content.replaceChildren(p);
-					extraNodes.push(notice.host);
-				} else {
-					const p = doc.createElement('p');
-					p.textContent = olderText;
-					extraNodes.push(p);
-				}
-			}
-
-			const handle = window.ranBoosterOpenDialog.consent(
-				submitter || form,
-				{
-					form,
-					document: doc,
-					hostAttribute:
-						'data-ran-booster-connect-release-dialog-host',
-					className:
-						'ran-booster-connect-release-confirmation-dialog',
-					title,
-					description: subheading,
-					summaryText,
-					extraNodes,
-					consents,
-					cancelLabel: wp.i18n.__('Cancel', 'ran-booster'),
-					confirmLabel,
-					confirmAttribute:
-						'data-ran-booster-connect-release-confirm',
-					onConfirm: proceed,
-					onCancel() {
-						submitter?.focus?.();
-					},
-				}
-			);
-			if (handle) {
+				confirmBtn?.addEventListener('click', () => {
+					if (confirmBtn.disabled) {
+						return;
+					}
+					dialog.handle.close();
+					const busy = setInstallSubmitBusy(
+						submitter,
+						wp.i18n.__('Connecting…', 'ran-booster')
+					);
+					activeInspectBusy = busy;
+					const restoreBusy = () => {
+						if (activeInspectBusy === busy) {
+							busy.restore();
+							activeInspectBusy = null;
+						}
+					};
+					try {
+						installRelease(
+							null,
+							false,
+							{
+								connect: true,
+								workingCopy,
+								confirmReplace: !workingCopy,
+								confirmOlder: isOlder,
+							},
+							{ onRestore: restoreBusy }
+						);
+					} catch (error) {
+						restoreBusy();
+						throw error;
+					}
+				});
 				return;
 			}
-		}
-
-		if (isOlder) {
-			showInstallErrorNotice(
-				wp.i18n.__(
-					"This release is older than what's installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.",
-					'ran-booster'
-				)
-			);
-			return;
 		}
 		showInstallErrorNotice(
 			wp.i18n.__(
@@ -10068,72 +7618,135 @@ function initializeCreateReleaseWorkflow() {
 			typeof installInspectSequence !== 'undefined'
 				? ++installInspectSequence
 				: 0;
-		try {
-			const response = await request('inspect', {
+		const providerSelect = form.querySelector?.(
+			'.ran-booster-provider-input'
+		);
+		const providerOption =
+			providerSelect?.selectedOptions?.[0] ||
+			providerSelect?.options?.[providerSelect.selectedIndex] ||
+			null;
+		const providerLabel = (
+			providerOption?.getAttribute?.('data-label') ||
+			providerOption?.textContent ||
+			''
+		).trim();
+		const cleanVersion = String(selectedRelease?.version || '')
+			.trim()
+			.replace(/^[vV]+/, '');
+		const versionLabel = cleanVersion
+			? `v${cleanVersion}`
+			: String(selectedRelease?.tag || '').trim();
+		const result = await postProspectiveFragment(
+			'inspect',
+			{
 				release_id: selectedRelease.id,
 				release_tag: selectedRelease.tag,
-			});
-			if (
-				sequence !== requestSequence ||
-				(typeof installInspectSequence !== 'undefined' &&
-					inspectSequence !== installInspectSequence)
-			) {
-				if (activeInspectBusy === busy) {
-					busy.restore();
-					activeInspectBusy = null;
-					installInFlight = false;
-				}
-				return;
-			}
-			if (
-				response.successful &&
-				response.code === 'release_ready' &&
-				showReady(response.data)
-			) {
-				if (connecting) {
-					busy.restore();
-					activeInspectBusy = null;
-					installInFlight = false;
-					openConnectReleaseDialog(submitter, {
-						workingCopy: selectedRelease.workingCopy === true,
-						isOlder: selectedRelease.isOlder === true,
-					});
-					return;
-				}
-				busy.updateLabel(wp.i18n.__('Installing…', 'ran-booster'));
-				const restoreBusy = () => {
-					if (activeInspectBusy === busy) {
-						busy.restore();
-						activeInspectBusy = null;
-					}
-				};
-				installInFlight = false;
-				try {
-					installRelease(null, installAnother, null, {
-						onRestore: restoreBusy,
-					});
-				} catch (error) {
-					restoreBusy();
-					throw error;
-				}
-				return;
-			}
-			busy.restore();
-			activeInspectBusy = null;
-			installInFlight = false;
-			showCandidateUnavailable(response.code, response.data);
-		} catch {
-			if (
-				sequence === requestSequence &&
-				(typeof installInspectSequence === 'undefined' ||
-					inspectSequence === installInspectSequence)
-			) {
+				version_label: versionLabel,
+				branch_paused: isBranchPaused() ? '1' : '0',
+				connecting: connecting ? '1' : '0',
+				package_name: connectPackageName(),
+				provider_label: providerLabel,
+				working_copy_marker: connectWorkingCopyMarker() || '.git',
+				connect_docs_url: connectDocsUrl || '',
+				other_install_url: otherTypeInstallUrl(),
+			},
+			'[data-ran-booster-prospective-inspect-fragment]',
+			'data-ran-booster-prospective-inspect-fragment'
+		);
+		if (
+			sequence !== requestSequence ||
+			(typeof installInspectSequence !== 'undefined' &&
+				inspectSequence !== installInspectSequence)
+		) {
+			if (activeInspectBusy === busy) {
 				busy.restore();
 				activeInspectBusy = null;
 				installInFlight = false;
-				showCandidateUnavailable('unable_to_check');
 			}
+			return;
 		}
+		const fragment = result.ok ? result.fragment : null;
+		const state = fragment?.getAttribute?.('data-state') || 'notice_error';
+		if (state === 'ready' && applyReadyFragment(fragment)) {
+			if (connecting) {
+				busy.restore();
+				activeInspectBusy = null;
+				installInFlight = false;
+				openConnectReleaseDialog(submitter, fragment);
+				return;
+			}
+			busy.updateLabel(wp.i18n.__('Installing…', 'ran-booster'));
+			const restoreBusy = () => {
+				if (activeInspectBusy === busy) {
+					busy.restore();
+					activeInspectBusy = null;
+				}
+			};
+			installInFlight = false;
+			try {
+				installRelease(null, installAnother, null, {
+					onRestore: restoreBusy,
+				});
+			} catch (error) {
+				restoreBusy();
+				throw error;
+			}
+			return;
+		}
+		busy.restore();
+		activeInspectBusy = null;
+		installInFlight = false;
+		if (state === 'field_error' && fragment) {
+			const errorHtml = fragment.querySelector(
+				'[data-ran-booster-prospective-error-html]'
+			);
+			revealReleaseAdvancedDisclosure();
+			setHidden(candidates, false);
+			if (releaseFieldErrorText) {
+				replaceWithFragmentChildren(releaseFieldErrorText, errorHtml);
+			}
+			setHidden(releaseFieldError, false);
+			setHidden(
+				releaseFieldActions,
+				fragment.getAttribute('data-show-switch-branch') !== '1'
+			);
+			if (releaseSelect) {
+				releaseSelect.setAttribute?.('aria-invalid', 'true');
+				if (releaseFieldError?.id) {
+					const ids = (
+						releaseSelect.getAttribute?.('aria-describedby') || ''
+					)
+						.split(/\s+/)
+						.filter(Boolean);
+					if (!ids.includes(releaseFieldError.id)) {
+						ids.unshift(releaseFieldError.id);
+						releaseSelect.setAttribute?.(
+							'aria-describedby',
+							ids.join(' ')
+						);
+					}
+				}
+				releaseSelect.focus?.();
+			}
+			window.ranBoosterAnnounce?.(
+				(releaseFieldErrorText?.textContent || '').trim(),
+				'assertive'
+			);
+			return;
+		}
+		const errorHtml = fragment?.querySelector?.(
+			'[data-ran-booster-prospective-error-html]'
+		);
+		showInstallErrorNotice(
+			errorHtml,
+			htmxFragmentError(
+				result.status,
+				wp.i18n.__(
+					'The selected release could not be checked. Try again or choose another release.',
+					'ran-booster'
+				)
+			)
+		);
 	};
 
 	const scheduleDiscovery = (options) => {

@@ -85,12 +85,23 @@ final class FeedbackFlash {
 	}
 
 	/** One static feedback item: a closed key and fixed Core copy, which the client host turns into a snackbar. */
-	public static function item( string $key, string $intent, string $text, ?string $activity_url = null ): string {
-		$activity = null !== $activity_url && '' !== $activity_url
-			? ' <a class="ran-booster-feedback__activity" href="' . esc_url( $activity_url ) . '">' . esc_html__( 'View Activity', 'ran-booster' ) . '</a>'
+	public static function item(
+		string $key,
+		string $intent,
+		string $text,
+		?string $activity_url = null,
+		?string $action_label = null,
+		bool $standalone = false
+	): string {
+		$link_label      = null !== $action_label && '' !== trim( $action_label )
+			? trim( $action_label )
+			: __( 'View Activity', 'ran-booster' );
+		$activity        = null !== $activity_url && '' !== $activity_url
+			? ' <a class="ran-booster-feedback__activity" href="' . esc_url( $activity_url ) . '">' . esc_html( $link_label ) . '</a>'
 			: '';
+		$standalone_attr = $standalone ? ' data-feedback-standalone="1"' : '';
 
-		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . esc_html( $text ) . $activity . '</div>';
+		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '"' . $standalone_attr . ' role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . esc_html( $text ) . $activity . '</div>';
 	}
 
 	/** The container the client host consumes, or nothing when there are no items. */

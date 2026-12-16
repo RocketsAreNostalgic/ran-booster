@@ -324,6 +324,7 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 				'package_branch_check_evidence_projection',
 				'repository_branch_check_args',
 				'repository_confirm_result',
+				'is_save_landing',
 				'package_readopt',
 			),
 			array_keys( $result['data'] )

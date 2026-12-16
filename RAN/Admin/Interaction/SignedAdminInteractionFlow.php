@@ -64,26 +64,14 @@ final class SignedAdminInteractionFlow {
 		?callable $terminate = null
 	) {
 		$this->resolve_pending_request = Closure::fromCallable( $resolve_pending_request );
-		$this->emit_header             = null === $emit_header
-			? static function ( string $name, string $value ): void {
-				header( $name . ': ' . $value );
-			}
-			: Closure::fromCallable( $emit_header );
-		$this->emit_status             = null === $emit_status
-			? static function ( int $status ): void {
-				status_header( $status );
-			}
-			: Closure::fromCallable( $emit_status );
-		$this->redirect                = null === $redirect
-			? static function ( string $url ): void {
-				wp_safe_redirect( $url );
-			}
-			: Closure::fromCallable( $redirect );
-		$this->terminate               = null === $terminate
-			? static function (): never {
-				exit;
-			}
-			: Closure::fromCallable( $terminate );
+		$this->emit_header             = null !== $emit_header ? Closure::fromCallable( $emit_header ) : static fn ( string $name, string $value ) => header( $name . ': ' . $value );
+		$this->emit_status             = null !== $emit_status ? Closure::fromCallable( $emit_status ) : static fn ( int $status ) => status_header( $status );
+		$this->redirect                = null !== $redirect ? Closure::fromCallable( $redirect ) : static function ( string $url ): void {
+			wp_safe_redirect( $url );
+		};
+		$this->terminate               = null !== $terminate ? Closure::fromCallable( $terminate ) : static function (): never {
+			exit;
+		};
 	}
 	public function is_enhanced_request( SignedAdminInteractionRequest $request ): bool {
 		// Transport metadata never authorizes an operation.
@@ -175,15 +163,8 @@ final class SignedAdminInteractionFlow {
 	}
 
 	private function success_trigger( SignedAdminInteractionRequest $request, string $message ): string {
-		$trigger = wp_json_encode(
-			array(
-				'ran-booster:admin-mutation-success' => array(
-					'message'   => $message,
-					'operation' => $request->operation,
-				),
-			)
-		);
-		if ( ! is_string( $trigger ) ) {
+		$trigger = AdminHttpTransport::success_trigger_header( $message, $request->operation );
+		if ( null === $trigger ) {
 			throw new InvalidArgumentException( 'Administration interaction feedback could not be encoded.' );
 		}
 
@@ -212,17 +193,7 @@ final class SignedAdminInteractionFlow {
 		if ( $this->is_htmx_target( $request ) ) {
 			// The neutral fallback is a persistent notice, never a timed success event.
 			if ( ! $outcome['fallback'] && $this->has_success_feedback( $outcome['kind'] ) ) {
-				$trigger = wp_json_encode(
-					array(
-						'ran-booster:admin-mutation-success' => array(
-							'message'   => $outcome['message'],
-							'operation' => $request->operation,
-						),
-					)
-				);
-				if ( is_string( $trigger ) ) {
-					( $this->emit_header )( 'HX-Trigger-After-Swap', $trigger );
-				}
+				AdminHttpTransport::emit_success_trigger( $outcome['message'], $request->operation, $this->emit_header );
 			}
 			( $this->emit_header )( 'HX-Replace-Url', wp_make_link_relative( $request->canonical_url ) );
 
@@ -372,7 +343,7 @@ final class SignedAdminInteractionFlow {
 		if ( null !== $lock ) {
 			$args[ self::QUERY_LOCK ] = $lock;
 		}
-		if ( false === wp_verify_nonce( $nonce, $this->nonce_action( $args ) ) ) {
+		if ( ! AdminHttpTransport::verify_nonce( $nonce, $this->nonce_action( $args ), wp_verify_nonce( ... ) ) ) {
 			return null;
 		}
 		$held     = self::claim_message( $this->nonce_action( $args ) );
@@ -516,11 +487,9 @@ final class SignedAdminInteractionFlow {
 	}
 
 	private function is_htmx_target( SignedAdminInteractionRequest $request ): bool {
-		$hx_request = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-		$hx_target  = $_SERVER['HTTP_HX_TARGET'] ?? null;
+		$hx_target = $_SERVER['HTTP_HX_TARGET'] ?? null;
 
-		return is_string( $hx_request )
-			&& 'true' === strtolower( trim( $hx_request ) )
+		return AdminHttpTransport::is_htmx_request()
 			&& is_string( $hx_target )
 			&& hash_equals( $request->target_element_id(), trim( $hx_target ) );
 	}

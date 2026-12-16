@@ -26,6 +26,7 @@ use RAN\Admin\DevelopmentEnvironmentDetector;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\GitHubVisibility;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\PackageConnectionEligibility;
@@ -1043,7 +1044,7 @@ class Dashboard {
 		) + self::normalize_install_return_fields( $_GET );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only presentation draft after a rejected POST save.
 		$request = $_POST['ran_booster'] ?? null;
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || 'true' === ( $_SERVER['HTTP_HX_REQUEST'] ?? '' ) || ! is_array( $request )
+		if ( ! AdminHttpTransport::is_post_request() || AdminHttpTransport::is_htmx_request() || ! is_array( $request )
 			|| 'save-access-profile' !== ( $request['action'] ?? null ) || ( $provider['code'] ?? '' ) !== ( $request['provider'] ?? null )
 			|| ! in_array( 'ran_booster_credentials_error', array_column( $this->messages, 'code' ), true ) ) {
 			return $form;

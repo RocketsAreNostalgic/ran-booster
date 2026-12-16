@@ -20,6 +20,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderTabLinks;
@@ -1098,24 +1099,14 @@ final class ReleaseManagementControls {
 	}
 
 	private function redirect_to( string $url, bool $preserve_scroll = false ): never {
-		$hx_request = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-		if ( is_string( $hx_request ) && 'true' === strtolower( $hx_request ) ) {
-			$location = wp_json_encode(
-				array(
-					'path'   => wp_make_link_relative( $url ),
-					'target' => '#wpbody-content',
-					'select' => '#wpbody-content',
-					'swap'   => ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top',
-				)
-			);
-			if ( is_string( $location ) ) {
-				header( 'HX-Location: ' . $location );
-				exit;
-			}
-		}
-
-		wp_safe_redirect( $url );
-		exit;
+		$swap = ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top';
+		AdminHttpTransport::redirect(
+			$url,
+			'#wpbody-content',
+			$swap,
+			emit_header: static fn ( string $name, string $value ) => header( $name . ': ' . $value ),
+			redirect: static fn ( string $target ) => wp_safe_redirect( $target )
+		);
 	}
 
 	/**

@@ -13,6 +13,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\DeploymentAdminController;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderProfileAdminController;
@@ -120,11 +121,14 @@ class Dispatcher {
 			$deployment_attempts,
 			updater_lock: $updater_lock
 		);
+		$assert_htmx_nonce           = static function ( string $action, ?string $error_region_id = null ): void {
+			NonceField::assert_htmx_nonce( $action, '_wpnonce', $error_region_id );
+		};
 		$this->settings_admin        = new SettingsAdminController(
 			$dashboard,
 			$secrets_storage,
 			$this->redirect_to( ... ),
-			$this->assert_htmx_nonce( ... ),
+			$assert_htmx_nonce,
 			function ( bool $saved, string $scope, int $status ): never {
 				$this->general_scope  = $scope;
 				$this->general_status = $status;
@@ -135,7 +139,7 @@ class Dispatcher {
 			$dashboard,
 			$debug_capture,
 			$this->redirect_to( ... ),
-			$this->assert_htmx_nonce( ... ),
+			$assert_htmx_nonce,
 			$this->respond_to_htmx_debug_capture( ... ),
 			$this->respond_to_htmx_diagnostics( ... )
 		);
@@ -156,8 +160,8 @@ class Dispatcher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified in the selected action branch below.
 		$request = $_POST['ran_booster'];
 		$action  = isset( $request['action'] ) && is_string( $request['action'] ) ? $request['action'] : '';
-		$is_post = $this->is_post_request();
-		$is_htmx = $this->is_htmx_request();
+		$is_post = AdminHttpTransport::is_post_request();
+		$is_htmx = AdminHttpTransport::is_htmx_request();
 
 		if ( in_array( $action, SettingsAdminController::ACTIONS, true ) ) {
 			$this->settings_admin->handle( $action, $request, $is_post, $is_htmx );
@@ -192,41 +196,16 @@ class Dispatcher {
 		}
 	}
 
-	private function is_post_request(): bool {
-		$request_method = $_SERVER['REQUEST_METHOD'] ?? null;
-
-		return is_string( $request_method ) && 'POST' === strtoupper( $request_method );
-	}
-
 	protected function redirect_to( string $url ): never {
 		ActivityStore::announce_held();
-		$location = $this->htmx_location_header( $url );
-		if ( is_string( $location ) ) {
-			header( 'HX-Location: ' . $location );
-			exit;
-		}
-		wp_safe_redirect( $url );
-		exit;
+		$scoped = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
+		AdminHttpTransport::redirect( $url, $scoped ? '#ran-booster-package-edit-region' : '#wpbody-content', 'outerHTML show:none', $scoped ? 'false' : null );
 	}
 
 	protected function htmx_location_header( string $url ): ?string {
-		if ( ! $this->is_htmx_request() ) {
-			return null;
-		}
-		$scoped_edit = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
-		$target      = $scoped_edit ? '#ran-booster-package-edit-region' : '#wpbody-content';
-		$payload     = array(
-			'path'   => wp_make_link_relative( $url ),
-			'target' => $target,
-			'select' => $target,
-			'swap'   => 'outerHTML show:none',
-		);
-		if ( $scoped_edit ) {
-			$payload['push'] = 'false';
-		}
-		$location = wp_json_encode( $payload );
+		$scoped = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
 
-		return is_string( $location ) ? $location : null;
+		return AdminHttpTransport::htmx_location_header( $url, $scoped ? '#ran-booster-package-edit-region' : '#wpbody-content', 'outerHTML show:none', $scoped ? 'false' : null );
 	}
 
 	protected function respond_to_htmx_general_settings( bool $saved ): never {
@@ -235,31 +214,12 @@ class Dispatcher {
 		}
 		$scope = $this->general_scope;
 		if ( $saved ) {
-			$this->send_htmx_success_trigger(
+			AdminHttpTransport::emit_success_trigger(
 				'numeric' === $scope ? __( 'Numeric settings saved.', 'ran-booster' ) : ( 'all' === $scope ? __( 'Settings saved.', 'ran-booster' ) : __( 'Setting saved.', 'ran-booster' ) )
 			);
 		}
 		echo $this->dashboard->render_general_settings_region( $saved, $scope ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned escaped view fragment.
 		exit;
-	}
-
-	private function assert_htmx_nonce( string $action, ?string $error_region_id = null ): void {
-		NonceField::assert_htmx_nonce(
-			$action,
-			'_wpnonce',
-			$error_region_id,
-			fn ( string $message ): never => $this->respond_to_htmx_expired_nonce( $message, $error_region_id )
-		);
-	}
-
-	protected function respond_to_htmx_expired_nonce( string $message, ?string $error_region_id = null ): never {
-		NonceField::respond_htmx_expired( $message, $error_region_id );
-	}
-
-	private function is_htmx_request(): bool {
-		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-
-		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
 	}
 
 	/**
@@ -269,7 +229,7 @@ class Dispatcher {
 	protected function respond_to_htmx_debug_capture( ?string $message, ?string $error, int $status ): never {
 		status_header( $status );
 		if ( null !== $message ) {
-			$this->send_htmx_success_trigger( $message );
+			AdminHttpTransport::emit_success_trigger( $message );
 		}
 
 		echo $this->dashboard->render_debug_capture_region( $error ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned, escaped view fragment.
@@ -283,14 +243,10 @@ class Dispatcher {
 	protected function respond_to_htmx_diagnostics( bool $succeeded ): never {
 		ActivityStore::announce_held();
 		if ( $succeeded ) {
-			$this->send_htmx_success_trigger( __( 'Diagnostics completed successfully.', 'ran-booster' ) );
+			AdminHttpTransport::emit_success_trigger( __( 'Diagnostics completed successfully.', 'ran-booster' ) );
 		}
 
 		echo $this->dashboard->render_troubleshooting_diagnostics_region(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned, escaped view fragment.
 		exit;
-	}
-
-	private function send_htmx_success_trigger( string $message ): void {
-		header( 'HX-Trigger-After-Swap: ' . wp_json_encode( array( 'ran-booster:admin-mutation-success' => array( 'message' => $message ) ) ) );
 	}
 }

@@ -141,7 +141,7 @@ $aside_installed_version             = ltrim(
 );
 $package_field_errors                = \RAN\Admin\PackageAdminController::take_form_field_errors( 'edit:' . $package_view->get_type() );
 $package_field_errors_taken          = true;
-$package_field_autofocus_enabled     = 'true' !== ( $_SERVER['HTTP_HX_REQUEST'] ?? '' );
+$package_field_autofocus_enabled     = ! \RAN\Admin\Interaction\AdminHttpTransport::is_htmx_request();
 $package_first_error_field           = match ( true ) {
 	isset( $package_field_errors['branch'] ) && '' !== $package_field_errors['branch'] => 'branch',
 	isset( $package_field_errors['subdirectory'] ) && '' !== $package_field_errors['subdirectory'] => 'subdirectory',

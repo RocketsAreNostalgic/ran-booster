@@ -162,8 +162,7 @@ $general_scope          = $general_scope ?? 'all';
 $general_tokens         = $general_tokens ?? array();
 $general_error_notice   = false === $general_save_succeeded || 'all' === $general_failed_scope;
 $global_failure         = 'all' === $general_scope && null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) && ( false === $general_save_succeeded || 'all' === $general_failed_scope );
-$hx_request_header      = $_SERVER['HTTP_HX_REQUEST'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact header equality check against 'true'.
-$is_htmx_fragment       = ( is_string( $hx_request_header ) && 'true' === strtolower( trim( $hx_request_header ) ) ) || null !== $general_save_succeeded || 'all' !== $general_scope;
+$is_htmx_fragment       = \RAN\Admin\Interaction\AdminHttpTransport::is_htmx_request() || null !== $general_save_succeeded || 'all' !== $general_scope;
 $first_invalid_numeric  = null;
 if ( ! $is_htmx_fragment ) {
 	foreach ( array_keys( $numeric_fields ) as $numeric_key ) {

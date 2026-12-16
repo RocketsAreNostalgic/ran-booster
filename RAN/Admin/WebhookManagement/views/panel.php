@@ -35,7 +35,7 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 			<div class="ran-booster-repository-webhook-management__result">
 			<?php foreach ( $result_notices as $notice ) : ?>
 				<?php
-				$intent       = substr( (string) $notice['class'], 7 );
+				$intent       = \RAN\Admin\Component\AdminNotice::intent_from_class( (string) $notice['class'] );
 				$listen       = is_array( $notice['listen'] ?? null ) ? $notice['listen'] : null;
 				$operation    = is_string( $notice['operation'] ?? null ) && '' !== $notice['operation'] ? $notice['operation'] : 'upsert';
 				$role         = 'error' === $intent && 'validate' !== $operation ? 'alert' : 'status';

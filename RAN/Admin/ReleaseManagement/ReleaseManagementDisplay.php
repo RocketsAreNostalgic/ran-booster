@@ -12,6 +12,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
@@ -1569,9 +1570,7 @@ final class ReleaseManagementDisplay {
 		$branch_describedby = '' !== $branch_field_error
 			? $branch_error_id . ' ran-booster-release-return-branch-hint'
 			: 'ran-booster-release-return-branch-hint';
-		$hx_request         = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-		$is_htmx_request    = is_string( $hx_request ) && 'true' === strtolower( $hx_request );
-		$branch_autofocus   = '' !== $branch_field_error && ! $is_htmx_request;
+		$branch_autofocus   = '' !== $branch_field_error && ! AdminHttpTransport::is_htmx_request();
 		?>
 		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel<?php echo '' !== $retained_subdirectory ? ' data-ran-booster-return-subdirectory="' . esc_attr( $retained_subdirectory ) . '"' : ''; ?>>
 			<?php if ( $has_preflight && ! $showing_confirm ) { ?>
@@ -2525,11 +2524,11 @@ final class ReleaseManagementDisplay {
 		$title             = $review
 			? ( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) )
 			: ( $check_split ? $message : '' );
-		$tone              = $successful
-			? 'notice-success'
-			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
-				? 'notice-warning'
-				: 'notice-error' ) );
+		$intent            = $successful
+			? 'success'
+			: ( null !== $check ? $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
+				? 'warning'
+				: 'error' ) );
 		$review_guidance   = ! $review
 			? ''
 			: ( 'installed_but_unmanaged' === $code || null === $status
@@ -2540,7 +2539,7 @@ final class ReleaseManagementDisplay {
 						: __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or Connect an installed theme, or retrying.', 'ran-booster' ) ) )
 				: __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' ) );
 		?>
-		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?><?php echo ! $successful && self::is_return_branch_field_error_code( $code ) ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
+		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '"'; ?><?php echo ! $successful && self::is_return_branch_field_error_code( $code ) ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
 		<?php if ( '' !== $title ) { ?>
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $title ); ?></div>
 		<?php } ?>
@@ -2560,7 +2559,7 @@ final class ReleaseManagementDisplay {
 			<?php if ( $review ) { ?>
 				<p><?php echo esc_html( $review_guidance ); ?></p>
 			<?php } ?>
-		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( substr( $tone, 7 ) ); ?>
+		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?>
 			<?php if ( ! $successful && $this->is_diagnostic_code( $code ) ) { ?>
 				<?php $this->render_failure_help( $code, $message, $reason, $detail ); ?>
 			<?php } ?>

@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin\Component;
 
+use RAN\Admin\Interaction\AdminHttpTransport;
+
 /**
  * Prints WordPress's nonce field without its duplicate-prone element id.
  *
@@ -64,8 +66,7 @@ final class NonceField {
 		?string $nonce_value = null,
 		?callable $verify_nonce = null
 	): void {
-		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-		if ( ! is_string( $header ) || 'true' !== strtolower( trim( $header ) ) ) {
+		if ( ! AdminHttpTransport::is_htmx_request() ) {
 			return;
 		}
 		if ( null === $nonce_value ) {
@@ -77,12 +78,7 @@ final class NonceField {
 		} else {
 			$nonce = $nonce_value;
 		}
-		$verified = '' !== $nonce && (
-			null !== $verify_nonce
-				? false !== $verify_nonce( $nonce, $action )
-				: ( function_exists( 'wp_verify_nonce' ) && false !== \wp_verify_nonce( $nonce, $action ) )
-		);
-		if ( $verified ) {
+		if ( AdminHttpTransport::verify_nonce( $nonce, $action, $verify_nonce ) ) {
 			return;
 		}
 
@@ -162,12 +158,8 @@ final class NonceField {
 		?callable $terminate = null,
 		?string $error_field = null
 	): never {
-		$status_fn = $emit_status ?? static function ( int $code ): void {
-			status_header( $code );
-		};
-		$header_fn = $emit_header ?? static function ( string $name, string $value ): void {
-			header( $name . ': ' . $value );
-		};
+		$status_fn = $emit_status ?? static fn ( int $code ) => status_header( $code );
+		$header_fn = $emit_header ?? static fn ( string $name, string $value ) => header( $name . ': ' . $value );
 		$end_fn    = $terminate ?? static function (): never {
 			exit;
 		};
@@ -208,9 +200,5 @@ final class NonceField {
 				'attributes' => $attributes,
 			)
 		);
-	}
-
-	public static function expired_notice_markup( string $error_region_id, string $message ): string {
-		return self::scoped_error_notice_markup( $error_region_id, $message );
 	}
 }

@@ -1297,15 +1297,16 @@ final class ReleaseManagementControls {
 			);
 		}
 
-		$data         = $result['data'];
-		$type         = ReleaseSwitchWorkflowController::strict_requested_type( $request );
-		$identifier   = ReleaseSwitchWorkflowController::requested_identifier( $request );
-		$revision     = ReleaseSwitchWorkflowController::requested_revision( $request );
-		$channel      = 'prerelease' === ( $data['channel'] ?? '' ) ? 'prerelease' : 'stable';
-		$branch       = is_string( $data['branch'] ?? null ) ? $data['branch'] : '';
-		$commit       = is_string( $data['commit'] ?? null ) ? $data['commit'] : '';
-		$enable       = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( 'enable', $type, $identifier, $revision ), '' );
-		$package      = new AdminPackageProjection(
+		$data          = $result['data'];
+		$type          = ReleaseSwitchWorkflowController::strict_requested_type( $request );
+		$identifier    = ReleaseSwitchWorkflowController::requested_identifier( $request );
+		$revision      = ReleaseSwitchWorkflowController::requested_revision( $request );
+		$channel       = 'prerelease' === ( $data['channel'] ?? '' ) ? 'prerelease' : 'stable';
+		$branch        = is_string( $data['branch'] ?? null ) ? $data['branch'] : '';
+		$commit        = is_string( $data['commit'] ?? null ) ? $data['commit'] : '';
+		$enable_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( 'enable', $type, $identifier, $revision ), '' );
+		$enable        = '' !== $enable_action ? wp_create_nonce( $enable_action ) : '';
+		$package       = new AdminPackageProjection(
 			$type,
 			$identifier,
 			$identifier,
@@ -1317,9 +1318,9 @@ final class ReleaseManagementControls {
 			'',
 			$branch
 		);
-		$rel_val      = (string) ( $data['version_relationship'] ?? 'newer' );
-		$relationship = in_array( $rel_val, array( 'newer', 'same', 'older' ), true ) ? $rel_val : 'newer';
-		$confirmation = array(
+		$rel_val       = (string) ( $data['version_relationship'] ?? 'newer' );
+		$relationship  = in_array( $rel_val, array( 'newer', 'same', 'older' ), true ) ? $rel_val : 'newer';
+		$confirmation  = array(
 			'relationship'            => $relationship,
 			'channel'                 => $channel,
 			'commit'                  => $commit,
@@ -1592,14 +1593,15 @@ final class ReleaseManagementControls {
 			);
 		}
 
-		$data         = $result['data'];
-		$type         = ReleaseSwitchWorkflowController::strict_requested_type( $request );
-		$identifier   = ReleaseSwitchWorkflowController::requested_identifier( $request );
-		$revision     = ReleaseSwitchWorkflowController::requested_revision( $request );
-		$settings_url = ReleaseSwitchWorkflowController::return_url( $type, $identifier, true );
-		$subdirectory = is_string( $request['return_subdirectory'] ?? null ) ? sanitize_text_field( wp_unslash( $request['return_subdirectory'] ) ) : '';
-		$return_act   = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( 'return_to_branch', $type, $identifier, $revision ), '' );
-		$package      = new AdminPackageProjection(
+		$data          = $result['data'];
+		$type          = ReleaseSwitchWorkflowController::strict_requested_type( $request );
+		$identifier    = ReleaseSwitchWorkflowController::requested_identifier( $request );
+		$revision      = ReleaseSwitchWorkflowController::requested_revision( $request );
+		$settings_url  = ReleaseSwitchWorkflowController::return_url( $type, $identifier, true );
+		$subdirectory  = is_string( $request['return_subdirectory'] ?? null ) ? sanitize_text_field( wp_unslash( $request['return_subdirectory'] ) ) : '';
+		$return_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( 'return_to_branch', $type, $identifier, $revision ), '' );
+		$return_act    = '' !== $return_action ? wp_create_nonce( $return_action ) : '';
+		$package       = new AdminPackageProjection(
 			$type,
 			$identifier,
 			$identifier,
@@ -1610,7 +1612,7 @@ final class ReleaseManagementControls {
 			$settings_url,
 			$subdirectory
 		);
-		$confirmation = array(
+		$confirmation  = array(
 			'branch'                 => (string) $data['branch'],
 			'commit'                 => (string) $data['commit'],
 			'short_commit'           => '' !== (string) $data['short_commit'] ? (string) $data['short_commit'] : substr( (string) $data['commit'], 0, 7 ),

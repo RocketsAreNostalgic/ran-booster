@@ -72,19 +72,29 @@ const parseHtmlFragment = (html, selector, marker = '') => {
 	return tpl.content.querySelector(selector);
 };
 
-const htmxFragmentError = (status, fallback = '') => {
+const htmxFragmentError = (status, fallback = '', { branch = false } = {}) => {
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 	if (status === 400) {
-		return __(
-			'The published release request was invalid. No package was installed or adopted. Reload and try again.',
-			'ran-booster'
-		);
+		return branch
+			? __(
+					'The branch switch request was invalid. No package was installed and no package settings were changed. Reload and try again.',
+					'ran-booster'
+				)
+			: __(
+					'The published release request was invalid. No package was installed or adopted. Reload and try again.',
+					'ran-booster'
+				);
 	}
 	if (status === 403) {
-		return __(
-			'You are not authorized to perform this published release operation. No package was installed or adopted.',
-			'ran-booster'
-		);
+		return branch
+			? __(
+					'You are not authorized to perform this branch switch. No package was installed and no package settings were changed.',
+					'ran-booster'
+				)
+			: __(
+					'You are not authorized to perform this published release operation. No package was installed or adopted.',
+					'ran-booster'
+				);
 	}
 	if (status === 409) {
 		return __(
@@ -233,10 +243,19 @@ const openFragmentDialog = (trigger, host, fragment, options = {}) => {
 	if (!body) {
 		return null;
 	}
-	const mountHost = host || trigger?.parentElement || document.body;
-	if (mountHost && typeof mountHost.replaceChildren === 'function') {
-		mountHost.replaceChildren(body, ...(footer ? [footer] : []));
+	if (
+		!host ||
+		host === document.body ||
+		host.tagName?.toUpperCase?.() === 'FORM' ||
+		typeof host.replaceChildren !== 'function'
+	) {
+		return null;
 	}
+	host.replaceChildren(body, ...(footer ? [footer] : []));
+	const canClose =
+		typeof options.canClose === 'function'
+			? () => options.canClose(body)
+			: undefined;
 	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 	const handle = window.ranBoosterOpenDialog(trigger, body, {
 		title:
@@ -252,15 +271,14 @@ const openFragmentDialog = (trigger, host, fragment, options = {}) => {
 		className: options.className || 'ran-booster-switch-dialog',
 		closeLabel: options.closeLabel || __('Close', 'ran-booster'),
 		disablePointerDismissal: options.disablePointerDismissal ?? true,
-		canClose: options.canClose,
+		canClose,
 		onClose() {
-			if (mountHost && typeof mountHost.replaceChildren === 'function') {
-				mountHost.replaceChildren();
-			}
+			host.replaceChildren();
 			options.onClose?.();
 		},
 	});
 	if (!handle) {
+		host.replaceChildren();
 		return null;
 	}
 	footer
@@ -269,7 +287,7 @@ const openFragmentDialog = (trigger, host, fragment, options = {}) => {
 		)
 		?.forEach((button) => {
 			button.addEventListener('click', () => {
-				if (!button.disabled) {
+				if (!button.disabled && canClose?.() !== false) {
 					handle.close();
 				}
 			});
@@ -876,6 +894,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 	let selected = null;
 	let loadedOnce = false;
+	let loadScheduled = false;
 	let focusWasInBrowser = false;
 	let activeDialog = null;
 
@@ -1090,10 +1109,37 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		window.ranBoosterAnnounce?.(message, 'assertive', notice);
 	};
 
-	const closeActiveDialog = () => {
+	const closeActiveDialog = (force = false) => {
 		const current = activeDialog;
 		activeDialog = null;
+		if (force && typeof current?.handle?.teardown === 'function') {
+			current.handle.teardown();
+			return;
+		}
 		current?.handle?.close?.();
+	};
+
+	const focusActiveDialog = () => {
+		if (!activeDialog) {
+			return;
+		}
+		const selector =
+			'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+		const isVisibleStop = (node) =>
+			node &&
+			!node.disabled &&
+			node.getAttribute?.('aria-hidden') !== 'true' &&
+			!node.closest?.('[hidden], [inert]');
+		const findStop = (container) =>
+			Array.from(container?.querySelectorAll?.(selector) || []).find(
+				isVisibleStop
+			);
+		const target =
+			findStop(activeDialog.body) ||
+			findStop(activeDialog.footer) ||
+			activeDialog.body.closest?.('[role="dialog"]') ||
+			null;
+		target?.focus?.({ preventScroll: true });
 	};
 
 	const applyReviewFragment = (fragment) => {
@@ -1120,8 +1166,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const cancelButton = activeDialog.footer.querySelector(
 			'[data-ran-booster-switch-dialog-cancel]'
 		);
+		const canCloseDialog = () =>
+			!activeDialog || activeDialog.canClose?.() !== false;
 		cancelButton?.addEventListener('click', () => {
-			if (!cancelButton.disabled) {
+			if (!cancelButton.disabled && canCloseDialog()) {
 				closeActiveDialog();
 			}
 		});
@@ -1142,9 +1190,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			consent.addEventListener('change', sync);
 		}
 		if (form && submitButton) {
-			form.addEventListener('submit', () => {
+			form.addEventListener('submit', (submitEvent) => {
+				if (submitEvent.defaultPrevented) {
+					return;
+				}
+				form.setAttribute('aria-busy', 'true');
 				if (cancelButton) {
 					cancelButton.disabled = true;
+				}
+				if (consent) {
+					consent.setAttribute('aria-disabled', 'true');
 				}
 				submitButton.setAttribute('aria-busy', 'true');
 				const busyLabel = submitButton.getAttribute(
@@ -1154,7 +1209,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					submitButton.textContent = busyLabel;
 				}
 			});
+			const releaseOnFailure = (event) => {
+				if (
+					event.type === 'htmx:afterRequest' &&
+					event.detail?.successful
+				) {
+					return;
+				}
+				form.removeAttribute('aria-busy');
+				closeActiveDialog(true);
+			};
+			form.addEventListener('htmx:afterRequest', releaseOnFailure);
+			form.addEventListener('htmx:onLoadError', releaseOnFailure);
 		}
+		focusActiveDialog();
 	};
 
 	const showReviewError = (status) => {
@@ -1171,6 +1239,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const notice = createInlineAlertNotice(message);
 		activeDialog.body.replaceChildren(notice);
 		window.ranBoosterAnnounce?.(message, 'assertive', notice);
+		const active = activeDialog.body.ownerDocument?.activeElement;
+		if (
+			!activeDialog.body.contains(active) &&
+			!activeDialog.footer.contains(active)
+		) {
+			focusActiveDialog();
+		}
 	};
 
 	managedBrowserControllers.set(managedBrowser, {
@@ -1210,11 +1285,30 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	});
 
 	const triggerList = async () => {
-		loadedOnce = true;
+		if (loadedOnce || !listForm.isConnected) {
+			return;
+		}
 		if (typeof window.htmx?.trigger === 'function') {
+			if (document.readyState === 'loading') {
+				if (!loadScheduled) {
+					loadScheduled = true;
+					document.addEventListener(
+						'DOMContentLoaded',
+						() => {
+							loadScheduled = false;
+							triggerList();
+						},
+						{ once: true }
+					);
+				}
+				return;
+			}
+			window.htmx.process?.(listForm);
+			loadedOnce = true;
 			window.htmx.trigger(listForm, 'submit');
 			return;
 		}
+		loadedOnce = true;
 		setBusy(true);
 		const result = await postHtmxFragment(
 			listForm.getAttribute('hx-post') || listForm.action,
@@ -1293,6 +1387,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
 		dialogHost.replaceChildren(body, footer);
+		const canClose = () =>
+			Array.from(body.querySelectorAll('form')).every(
+				(dialogForm) => dialogForm.getAttribute('aria-busy') !== 'true'
+			);
 		let handle = null;
 		handle = window.ranBoosterOpenDialog(review, body, {
 			title: sprintf(
@@ -1305,6 +1403,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			className: 'ran-booster-switch-dialog',
 			closeLabel: __('Close', 'ran-booster'),
 			disablePointerDismissal: true,
+			canClose,
 			onClose() {
 				if (handle && activeDialog?.handle === handle) {
 					activeDialog = null;
@@ -1315,8 +1414,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!handle) {
 			return;
 		}
-		activeDialog = { handle, body, footer };
-		cancel.addEventListener('click', closeActiveDialog);
+		activeDialog = { handle, body, footer, canClose };
+		cancel.addEventListener('click', () => {
+			if (canClose()) {
+				closeActiveDialog();
+			}
+		});
 
 		const setField = (name, value) => {
 			const input = inspectForm.querySelector(`input[name="${name}"]`);
@@ -1329,6 +1432,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		setField('release_version', selected.version);
 
 		if (typeof window.htmx?.trigger === 'function') {
+			window.htmx.process?.(inspectForm);
 			window.htmx.trigger(inspectForm, 'submit');
 			return;
 		}
@@ -1348,12 +1452,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
 	if (host && window.MutationObserver) {
 		const loadWhenOpen = () => {
-			const native = host.querySelector(':scope > details');
+			const native = findDisclosureFallbackDetails(host);
 			const open = native
-				? native.open
-				: host
-						.querySelector('[role="button"]')
-						?.getAttribute('aria-expanded') === 'true';
+				? Boolean(native.open || native.hasAttribute?.('open'))
+				: findDisclosureTrigger(host)?.getAttribute('aria-expanded') ===
+					'true';
 			if (open) {
 				observer.disconnect();
 				if (!loadedOnce) {
@@ -2140,12 +2243,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	function noteSwitchProgressResponse(event) {
 		const xhr = event.detail?.xhr;
 		const record = switchProgressForXhr(xhr);
-		if (
-			record?.xhr !== xhr ||
-			event.defaultPrevented ||
-			xhr.status < 200 ||
-			xhr.status >= 300
-		) {
+		if (!record || event.defaultPrevented) {
+			return;
+		}
+		if (xhr.status < 200 || xhr.status >= 300) {
+			// Tear down any open modal before htmx:responseError renders or
+			// focuses a page-level error notice behind an inert #wpwrap.
+			releaseSwitchProgress(record.form);
+			record.onEnd?.({ succeeded: false });
+			return;
+		}
+		if (record.xhr !== xhr) {
 			return;
 		}
 		const followUpPath = parseSwitchHxLocationPath(
@@ -2351,7 +2459,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		initializeCreateReleaseWorkflow();
 	});
 	document.addEventListener(
-		'htmx:afterSwap',
+		'htmx:afterSettle',
 		initializeManagedReleaseBrowserAfterSwap
 	);
 
@@ -2738,6 +2846,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		checkbox.addEventListener('change', sync);
 	}
 
+	function isDialogSubmitting(body, outerForm = null) {
+		if (outerForm && switchProgress.has(outerForm)) {
+			return true;
+		}
+		return Array.from(body?.querySelectorAll?.('form') || []).some(
+			(candidate) =>
+				switchProgress.has(candidate) ||
+				candidate.getAttribute?.('aria-busy') === 'true'
+		);
+	}
+
+	function closeDialogOnEnd(handle, succeeded) {
+		if (succeeded) {
+			handle?.close?.();
+		} else if (typeof handle?.teardown === 'function') {
+			handle.teardown();
+		} else {
+			handle?.close?.();
+		}
+	}
+
 	function wireSwitchDialogForms(dialog) {
 		const cancelBtn = dialog.footer?.querySelector?.(
 			'[data-ran-booster-switch-dialog-cancel]'
@@ -2787,6 +2916,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						others: otherButtons.filter(
 							(node) => node && node !== submitBtn
 						),
+						onEnd: ({ succeeded } = {}) => {
+							closeDialogOnEnd(dialog.handle, succeeded);
+						},
 					});
 				},
 				true
@@ -2983,8 +3115,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const host =
 					panel?.querySelector?.(
 						'[data-ran-booster-switch-releases-step="confirm"]'
-					) || form;
+					) || null;
 				const dialog = openFragmentDialog(submitter, host, fragment, {
+					canClose: (body) => !isDialogSubmitting(body, form),
 					onClose() {
 						clearSwitchConfirmation(form);
 						cleanSwitchConfirmationUrl();
@@ -3276,17 +3409,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				dialogTpl.getAttribute('data-ran-booster-dialog-title') || ''
 			);
 			clone.append(dialogTpl.content.cloneNode(true));
-			const dialog = openFragmentDialog(
-				review,
-				host || confirmStep,
-				clone,
-				{
-					onClose() {
-						clearReturnConfirmation(form);
-						cleanReturnConfirmationUrl();
-					},
-				}
-			);
+			const dialog = openFragmentDialog(review, host, clone, {
+				canClose: (body) => !isDialogSubmitting(body, form),
+				onClose() {
+					clearReturnConfirmation(form);
+					cleanReturnConfirmationUrl();
+				},
+			});
 			if (!dialog) {
 				submitReturnForm(form, false);
 				return;
@@ -3521,7 +3650,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			wp.i18n.__(
 				'The target branch could not be checked. No package was installed and no package settings were changed.',
 				'ran-booster'
-			)
+			),
+			{ branch: true }
 		);
 		if (!result.ok || !result.fragment) {
 			clearReturnBranchFieldError(panel);
@@ -3610,7 +3740,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				wp.i18n.__(
 					'The target branch could not be checked. No package was installed and no package settings were changed.',
 					'ran-booster'
-				)
+				),
+				{ branch: true }
 			);
 			clearReturnBranchFieldError(panel);
 			setReturnLookupStatus(panel, 'error', fragment, fallback);
@@ -4126,7 +4257,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					__(
 						'Booster could not list branches. Type a branch name directly or try again later.',
 						'ran-booster'
-					)
+					),
+					{ branch: true }
 				);
 				statusEl.classList?.add?.('is-error');
 				statusEl.textContent = errorMessage;
@@ -4332,6 +4464,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 
 		if (
+			!field.querySelector?.(
+				'[data-ran-booster-branch-switch-confirm]'
+			) &&
+			typeof form.checkValidity === 'function' &&
+			!form.checkValidity()
+		) {
+			form.reportValidity?.();
+			return;
+		}
+		if (
 			form.dataset?.ranBoosterBranchSwitchChecking === '1' ||
 			trigger?.getAttribute?.('aria-disabled') === 'true'
 		) {
@@ -4455,7 +4597,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						__(
 							'The target branch could not be checked. No package was installed and no package settings were changed.',
 							'ran-booster'
-						)
+						),
+						{ branch: true }
 					)
 			);
 			return;
@@ -4483,6 +4626,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			host,
 			fragment,
 			{
+				canClose: () => !switchProgress.has(form),
 				onClose() {
 					if (!switchProgress.has(form)) {
 						clearDirectBranchConfirmedFields(form);
@@ -4538,14 +4682,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				return;
 			}
-			const progress = holdSwitchProgress(form, confirmBtn, {
-				label: __('Switching…', 'ran-booster'),
-				message: __(
-					'Switching to the selected branch. This can take a few seconds.',
-					'ran-booster'
-				),
-				others: [cancelBtn, consent],
-			});
 			clearInlineDirectBranchConfirm(field, form);
 			branchInput.value = targetBranch;
 			setDirectBranchHiddenField(
@@ -4573,6 +4709,30 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'ran_booster[confirmed_branch_switch_nonce]',
 				confirmNonce
 			);
+			if (
+				typeof form.checkValidity === 'function' &&
+				!form.checkValidity()
+			) {
+				clearDirectBranchConfirmedFields(form);
+				dialog.handle.close();
+				form.reportValidity?.();
+				return;
+			}
+			const progress = holdSwitchProgress(form, confirmBtn, {
+				label: __('Switching…', 'ran-booster'),
+				message: __(
+					'Switching to the selected branch. This can take a few seconds.',
+					'ran-booster'
+				),
+				others: [cancelBtn, consent, trigger],
+				onEnd: ({ succeeded } = {}) => {
+					if (!succeeded) {
+						delete form.dataset.ranBoosterBranchSwitchConfirmed;
+						clearDirectBranchConfirmedFields(form);
+					}
+					closeDialogOnEnd(dialog.handle, succeeded);
+				},
+			});
 			form.dataset.ranBoosterBranchSwitchConfirmed = '1';
 			submitHeldSwitchForm(form, progress, () => {
 				if (typeof form.requestSubmit === 'function') {
@@ -5854,13 +6014,9 @@ function initializeCreateReleaseWorkflow() {
 	const channelControl = setup.querySelector(
 		'[data-ran-booster-release-channel-control]'
 	);
-	const connectWrapper = form.querySelector('[data-ran-booster-connect]');
 	const connectSelect = form.querySelector(
 		'[data-ran-booster-connect-select]'
 	);
-	const connectDocsUrl =
-		connectWrapper?.getAttribute?.('data-ran-booster-connect-docs-url') ||
-		'';
 	const selectedConnectOption = () =>
 		connectSelect?.selectedOptions?.[0] || null;
 	const connectIdentifier = () => selectedConnectOption()?.value || '';
@@ -6109,9 +6265,6 @@ function initializeCreateReleaseWorkflow() {
 			});
 		}
 	};
-
-	const isBranchPaused = () =>
-		Boolean(form.querySelector('#ran-booster-branch-paused-warning'));
 
 	const setCardBadge = (badgeEl, label, intent = 'informational') => {
 		if (!badgeEl) {
@@ -6406,35 +6559,6 @@ function initializeCreateReleaseWorkflow() {
 		if (!trigger && details) {
 			details.open = true;
 		}
-	};
-
-	// #1534: Install links the other type's Install form with the provider and
-	// repository filled in. Connect (linking an installed package) names the
-	// other type without a link.
-	const otherTypeInstallUrl = () => {
-		const base = setup.dataset?.ranBoosterReleaseOtherInstallUrl || '';
-		if (
-			!base ||
-			isConnecting() ||
-			form.querySelector(
-				'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)'
-			)
-		) {
-			return '';
-		}
-		const url = new URL(base, window.location.href);
-		const provider = selectedProvider();
-		const repository =
-			form
-				.querySelector('[name="ran_booster[repository]"]')
-				?.value?.trim() || '';
-		if (provider) {
-			url.searchParams.set('provider', provider);
-		}
-		if (repository) {
-			url.searchParams.set('return_repository', repository);
-		}
-		return url.toString();
 	};
 
 	const setStatus = (title, description, options) => {
@@ -7186,6 +7310,16 @@ function initializeCreateReleaseWorkflow() {
 		const branchAction = form.elements.namedItem('ran_booster[action]');
 		const branchActionWasDisabled = branchAction?.disabled === true;
 		const createPostUrl = form.getAttribute('hx-post');
+		const createSwap = form.getAttribute('hx-swap');
+		let injectedInstallAction = null;
+		if (ownerDocument && typeof form.appendChild === 'function') {
+			injectedInstallAction = ownerDocument.createElement('input');
+			injectedInstallAction.type = 'hidden';
+			injectedInstallAction.name = 'action';
+			injectedInstallAction.value =
+				config.actions?.install || 'ran_booster_release_install';
+			form.appendChild(injectedInstallAction);
+		}
 		const ownerWindow =
 			ownerDocument?.defaultView ||
 			(typeof window !== 'undefined' ? window : null);
@@ -7225,6 +7359,12 @@ function initializeCreateReleaseWorkflow() {
 			} else {
 				form.setAttribute('hx-post', createPostUrl);
 			}
+			if (createSwap === null) {
+				form.removeAttribute('hx-swap');
+			} else {
+				form.setAttribute('hx-swap', createSwap);
+			}
+			injectedInstallAction?.remove?.();
 			window.htmx?.process?.(form);
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
@@ -7284,6 +7424,7 @@ function initializeCreateReleaseWorkflow() {
 			branchAction.disabled = true;
 		}
 		form.setAttribute('hx-post', config.adminPostUrl);
+		form.setAttribute('hx-swap', 'none');
 		window.htmx?.process?.(form);
 		form.addEventListener('htmx:afterRequest', restoreForm);
 		form.addEventListener('htmx:sendAbort', restoreForm);
@@ -7400,10 +7541,26 @@ function initializeCreateReleaseWorkflow() {
 		const tpl = fragment?.querySelector?.(
 			'[data-ran-booster-connect-dialog-template]'
 		);
-		const host =
-			form.querySelector?.(
+		let host =
+			form.parentElement?.querySelector?.(
 				'[data-ran-booster-connect-release-dialog-host]'
-			) || form;
+			) ||
+			document.querySelector?.(
+				'[data-ran-booster-connect-release-dialog-host]'
+			) ||
+			null;
+		if (
+			(!host || form.contains?.(host)) &&
+			typeof document.createElement === 'function'
+		) {
+			host = document.createElement('div');
+			host.hidden = true;
+			host.setAttribute(
+				'data-ran-booster-connect-release-dialog-host',
+				''
+			);
+			(form.parentElement || document.body)?.append?.(host);
+		}
 		if (tpl?.content) {
 			const clone = document.createElement('div');
 			clone.setAttribute(
@@ -7630,25 +7787,16 @@ function initializeCreateReleaseWorkflow() {
 			providerOption?.textContent ||
 			''
 		).trim();
-		const cleanVersion = String(selectedRelease?.version || '')
-			.trim()
-			.replace(/^[vV]+/, '');
-		const versionLabel = cleanVersion
-			? `v${cleanVersion}`
-			: String(selectedRelease?.tag || '').trim();
 		const result = await postProspectiveFragment(
 			'inspect',
 			{
 				release_id: selectedRelease.id,
 				release_tag: selectedRelease.tag,
-				version_label: versionLabel,
-				branch_paused: isBranchPaused() ? '1' : '0',
-				connecting: connecting ? '1' : '0',
-				package_name: connectPackageName(),
-				provider_label: providerLabel,
-				working_copy_marker: connectWorkingCopyMarker() || '.git',
-				connect_docs_url: connectDocsUrl || '',
-				other_install_url: otherTypeInstallUrl(),
+				release_version: String(selectedRelease?.version || '').trim(),
+				connect_package_name: connectPackageName(),
+				connect_provider_label: providerLabel,
+				connect_working_copy_marker:
+					connectWorkingCopyMarker() || '.git',
 			},
 			'[data-ran-booster-prospective-inspect-fragment]',
 			'data-ran-booster-prospective-inspect-fragment'

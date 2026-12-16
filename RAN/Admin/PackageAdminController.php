@@ -1627,6 +1627,14 @@ final class PackageAdminController {
 	 * @return array{status:int,html:string}
 	 */
 	public function process_branch_switch_preflight_htmx_request( array $request ): array {
+		$package_type = is_string( $request['package_type'] ?? null ) ? sanitize_key( wp_unslash( $request['package_type'] ) ) : 'plugin';
+		$required_cap = 'theme' === $package_type ? 'update_themes' : 'update_plugins';
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $required_cap ) ) {
+			return array(
+				'status' => 403,
+				'html'   => '',
+			);
+		}
 		$nonce = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
 		if ( ! AdminHttpTransport::verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
 			return array(

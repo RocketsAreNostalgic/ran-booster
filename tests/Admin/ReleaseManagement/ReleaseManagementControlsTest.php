@@ -607,7 +607,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'code'         => 'ran_booster_package_branch_check',
 				'feedback'     => 'package_branch_check',
 				'summary_only' => true,
-				'message'      => 'Plugin saved, but the saved branch was not found.',
+				'message'      => 'Plugin saved. The saved branch could not be found.',
 				'action_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins#ran-booster-branch-readiness',
 				'action_label' => 'Branch readiness',
 			),
@@ -622,5 +622,82 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertStringContainsString( '>Branch readiness</a>', $html );
 		self::assertStringNotContainsString( 'notice-success', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $html );
+	}
+
+	public function test_prospective_inspect_js_and_php_connect_field_names_match_contract(): void {
+		$root = dirname( __DIR__, 3 );
+		$js   = (string) file_get_contents( $root . '/assets/ran-booster-release-management.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Contract read of repository JS source.
+		$php  = (string) file_get_contents( $root . '/RAN/Admin/ReleaseManagement/ReleaseManagementControls.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Contract read of repository PHP source.
+
+		self::assertSame(
+			1,
+			preg_match( "/postProspectiveFragment\(\s*'inspect',\s*\{(?P<fields>[^}]+)\}/s", $js, $js_match ),
+			'JS prospective inspect payload must be discoverable.'
+		);
+		self::assertSame(
+			1,
+			preg_match( '/function process_prospective_inspect_htmx_request\(.*?\n\t\}/s', $php, $php_match ),
+			'PHP prospective inspect HTMX handler must be discoverable.'
+		);
+		$js_fields = $js_match['fields'] ?? '';
+		$php_body  = $php_match[0] ?? '';
+
+		$expected_fields = array(
+			'release_id',
+			'release_tag',
+			'release_version',
+			'connect_package_name',
+			'connect_provider_label',
+			'connect_working_copy_marker',
+		);
+		foreach ( $expected_fields as $field ) {
+			self::assertMatchesRegularExpression( '/\b' . preg_quote( $field, '/' ) . '\s*:/', $js_fields, "JS must send {$field}." );
+			if ( in_array( $field, array( 'release_version', 'release_tag', 'connect_package_name', 'connect_provider_label', 'connect_working_copy_marker' ), true ) ) {
+				self::assertStringContainsString( "\$request['{$field}']", $php_body, "PHP must read {$field}." );
+			}
+		}
+
+		// Verify end-to-end rendering of Connect dialog with those exact fields for both working-copy and replace modes.
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$render  = static function ( bool $working_copy ) use ( $display ): string {
+			ob_start();
+			$display->render_prospective_inspect_fragment(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'sample/sample.php',
+					'code'       => 'release_ready',
+					'successful' => true,
+					'data'       => array(
+						'release_id'        => 'rel-42',
+						'tag'               => 'v2.4.0',
+						'fingerprint'       => str_repeat( 'a', 64 ),
+						'install_nonce'     => 'nonce-42',
+						'working_copy'      => $working_copy,
+						'is_older'          => false,
+						'installed_version' => '2.0.0',
+					),
+				),
+				'plugin',
+				'v2.4.0',
+				false,
+				true,
+				'Sample Plugin',
+				'Bitbucket',
+				'.hg',
+				'https://example.test/docs',
+				''
+			);
+			return (string) ob_get_clean();
+		};
+		$wc_html = $render( true );
+		self::assertStringContainsString( 'Sample Plugin', $wc_html );
+		self::assertStringContainsString( 'v2.4.0', $wc_html );
+		self::assertStringContainsString( '.hg', $wc_html );
+
+		$replace_html = $render( false );
+		self::assertStringContainsString( 'Sample Plugin', $replace_html );
+		self::assertStringContainsString( 'Bitbucket', $replace_html );
+		self::assertStringContainsString( 'v2.4.0', $replace_html );
+		self::assertStringNotContainsString( 'the Git provider', $replace_html );
 	}
 }

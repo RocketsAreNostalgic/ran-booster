@@ -1784,7 +1784,8 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   the chosen `release_id`, `release_tag`, and `is_latest_eligible` when
   selected) and opens the PHP-rendered `"Switch to releases?"` fragment inside
   the shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `size: 'medium'`). The server-rendered dialog shows installed-to-release
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting). The server-rendered dialog shows installed-to-release
   versions (selected release or latest eligible release), `What changes`, any
   skipped-release fallback or same-version / downgrade notice, a required
   consent checkbox (`data-ran-booster-switch-consent`) that keeps the primary
@@ -1817,7 +1818,8 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   fragment request (`HX-Request: true` on `ran_booster_branch_switch_preflight`)
   that verifies the target branch and returns a PHP-rendered `"Switch branch?"`
   confirmation fragment for the shared `@wordpress/ui` `Dialog`
-  (`window.ranBoosterOpenDialog`, failing closed if the dialog cannot open or on
+  (`window.ranBoosterOpenDialog`, `disablePointerDismissal: true`,
+  non-closable while submitting, failing closed if the dialog cannot open or on
   `403`/`409`) gated by the required consent checkbox
   (`data-ran-booster-switch-consent`). Without JavaScript, submitting `Switch
   branch` renders an inline confirmation region inside
@@ -1853,7 +1855,8 @@ source footer), while the final confirmation opens in the shared
   branch**, and **Cancel** (`outline` neutral). Clicking **Use branch** clones
   the PHP-rendered `<template data-ran-booster-return-dialog-template>` into the
   shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `size: 'medium'`), showing the installed-to-branch version and commit line,
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting), showing the installed-to-branch version and commit line,
   `What changes` (including `"New releases are no longer offered as updates on
   this site."`), the webhook/downgrade notice, the required consent checkbox
   (`data-ran-booster-switch-consent`, keeping the primary confirm button

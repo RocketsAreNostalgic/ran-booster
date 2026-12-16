@@ -1158,8 +1158,11 @@ class Dashboard {
 				$this->messages,
 				static fn ( mixed $existing ): bool => ! (
 					is_array( $existing )
-					&& 'success' === ( $existing['type'] ?? null )
-					&& ( isset( $existing['saved_package'] ) || 'package_edit' === ( $existing['feedback'] ?? null ) )
+					&& (
+						( 'success' === ( $existing['type'] ?? null )
+							&& ( isset( $existing['saved_package'] ) || 'package_edit' === ( $existing['feedback'] ?? null ) ) )
+						|| 'package_edit_unverified' === ( $existing['feedback'] ?? null )
+					)
 				)
 			)
 		);

@@ -563,8 +563,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			self::assertSame( 'package_branch_check', $notice['feedback'] );
 			self::assertTrue( $notice['summary_only'] ?? false );
 			self::assertSame( 'Branch readiness', $notice['action_label'] ?? null );
-			self::assertStringStartsWith( 'Plugin saved, but ', $notice['message'] );
-			self::assertSame( 'Plugin saved, but ' . wp_strip_all_tags( str_replace( '{href}', '', $warning ) ), $notice['message'] );
+			self::assertStringStartsWith( 'Plugin saved. ', $notice['message'] );
+			self::assertSame( 'Plugin saved. ' . wp_strip_all_tags( str_replace( '{href}', '', $warning ) ), $notice['message'] );
 			self::assertTrue( $data['package_source']['advanced_open'], 'Advanced settings open on the card the warning links to.' );
 
 			// The action link reopens this package's card with Advanced settings open, on the save's own check and without its result marker.
@@ -627,7 +627,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 
-		$run = function ( bool $activate_plugins ) use ( $package, $plugins ): string {
+		$run = function ( bool $activate_plugins ) use ( $package, $plugins ): array {
 			$GLOBALS['ran_booster_dashboard_test_transients']             = array();
 			$GLOBALS['ran_booster_test_capabilities']['manage_options']   = true;
 			$GLOBALS['ran_booster_test_capabilities']['update_plugins']   = true;
@@ -648,20 +648,25 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			) + $check;
 			$dashboard->get_plugins();
 			self::assertCount( 1, $dashboard->messages );
-			return (string) $dashboard->messages[0]['message'];
+			return $dashboard->messages[0];
 		};
 
 		try {
 			$authorized = $run( true );
-			self::assertStringContainsString(
-				'Replace or update it. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-77">Check saved credentials</a>',
-				$authorized
+			self::assertTrue( $authorized['summary_only'] ?? false );
+			self::assertSame( 'Plugin saved. The Git provider rejected the selected credential. Replace or update it.', $authorized['message'] );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-77',
+				$authorized['action_url'] ?? null
 			);
+			self::assertSame( 'Check saved credentials', $authorized['action_label'] ?? null );
 
 			$unauthorized = $run( false );
-			self::assertStringContainsString( 'Replace or update it.', $unauthorized );
-			self::assertStringNotContainsString( 'view=credentials', $unauthorized );
-			self::assertStringNotContainsString( 'cred-77', $unauthorized );
+			self::assertTrue( $unauthorized['summary_only'] ?? false );
+			self::assertStringContainsString( 'Replace or update it.', (string) $unauthorized['message'] );
+			self::assertStringNotContainsString( 'view=credentials', (string) ( $unauthorized['action_url'] ?? '' ) );
+			self::assertStringNotContainsString( 'cred-77', (string) ( $unauthorized['action_url'] ?? '' ) );
+			self::assertSame( 'Branch readiness', $unauthorized['action_label'] ?? null );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
 		}
@@ -672,7 +677,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 
-		$run = function ( string $prepare_failure, bool $activate_plugins ) use ( $package, $plugins ): string {
+		$run = function ( string $prepare_failure, bool $activate_plugins ) use ( $package, $plugins ): array {
 			$GLOBALS['ran_booster_dashboard_test_transients']             = array();
 			$GLOBALS['ran_booster_test_capabilities']['manage_options']   = true;
 			$GLOBALS['ran_booster_test_capabilities']['update_plugins']   = true;
@@ -693,34 +698,40 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			) + $check;
 			$dashboard->get_plugins();
 			self::assertCount( 1, $dashboard->messages );
-			return (string) $dashboard->messages[0]['message'];
+			return $dashboard->messages[0];
 		};
 
 		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
 		try {
-			// Single-sentence credential_unavailable (from provider_credential_unavailable) still gets the link when authorized.
+			// Single-sentence credential_unavailable (from provider_credential_unavailable) still gets the summary-only action link when authorized.
 			$unavailable_authorized = $run( 'credential_store_unavailable', true );
-			self::assertStringContainsString( 'Booster could not read the saved credential.', $unavailable_authorized );
-			self::assertStringContainsString(
-				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-88">Check saved credentials</a>',
-				$unavailable_authorized
+			self::assertTrue( $unavailable_authorized['summary_only'] ?? false );
+			self::assertStringContainsString( 'Booster could not read the saved credential.', (string) $unavailable_authorized['message'] );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-88',
+				$unavailable_authorized['action_url'] ?? null
 			);
+			self::assertSame( 'Check saved credentials', $unavailable_authorized['action_label'] ?? null );
 
 			$unavailable_unauthorized = $run( 'credential_store_unavailable', false );
-			self::assertStringContainsString( 'Booster could not read the saved credential.', $unavailable_unauthorized );
-			self::assertStringNotContainsString( 'view=credentials', $unavailable_unauthorized );
-			self::assertStringNotContainsString( 'cred-88', $unavailable_unauthorized );
+			self::assertTrue( $unavailable_unauthorized['summary_only'] ?? false );
+			self::assertStringContainsString( 'Booster could not read the saved credential.', (string) $unavailable_unauthorized['message'] );
+			self::assertStringNotContainsString( 'view=credentials', (string) ( $unavailable_unauthorized['action_url'] ?? '' ) );
+			self::assertStringNotContainsString( 'cred-88', (string) ( $unavailable_unauthorized['action_url'] ?? '' ) );
 
-			// Non-English translated sentence without the English substring still renders the standalone link cleanly.
+			// Non-English translated sentence without the English substring still carries the translated action label cleanly.
 			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
 				'Replace or update it.'   => 'Ersetzen oder aktualisieren Sie die Zugangsdaten.',
 				'Check saved credentials' => 'Gespeicherte Zugangsdaten prüfen',
 			);
 			$translated_authorized = $run( 'credential_rejected', true );
-			self::assertStringContainsString(
-				'Ersetzen oder aktualisieren Sie die Zugangsdaten. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-88">Gespeicherte Zugangsdaten prüfen</a>',
-				$translated_authorized
+			self::assertTrue( $translated_authorized['summary_only'] ?? false );
+			self::assertStringContainsString( 'Ersetzen oder aktualisieren Sie die Zugangsdaten.', (string) $translated_authorized['message'] );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-88',
+				$translated_authorized['action_url'] ?? null
 			);
+			self::assertSame( 'Gespeicherte Zugangsdaten prüfen', $translated_authorized['action_label'] ?? null );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
 			if ( null === $previous_translations ) {
@@ -729,6 +740,31 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				$GLOBALS['ran_booster_admin_test_translations'] = $previous_translations;
 			}
 		}
+	}
+
+	public function test_unverified_save_with_branch_check_warning_emits_strictly_one_warning_notice(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
+		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$dashboard = $this->dashboard(
+			$this->throwing_secrets(),
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( new DashboardBranchCheckProvider( prepare_failure: 'ref_not_found' ) ) )
+		);
+		$check     = \RAN\Admin\PackageAdminController::repository_branch_check_args( $package, 'plugin' );
+		$_GET      = array(
+			'package'                   => 'example/example.php',
+			'ran_booster_result'        => 'edit-unverified',
+			'ran_booster_package'       => 'example/example.php',
+			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit-unverified|example/example.php' ),
+		) + $check;
+		$dashboard->get_plugins();
+
+		self::assertCount( 1, $dashboard->messages, 'Unverified save + branch check warning must consolidate into strictly 1 amber warning.' );
+		self::assertSame( 'package_branch_check', $dashboard->messages[0]['feedback'] ?? null );
+		self::assertTrue( $dashboard->messages[0]['summary_only'] ?? false );
 	}
 
 	public function test_anonymous_public_package_not_found_save_and_check_notice_does_not_mention_selected_credential(): void {
@@ -1041,7 +1077,26 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 				self::assertSame( 'package_release_check', $notice['feedback'] );
 				$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
 				$subject              = 'theme' === $type ? 'Theme' : 'Plugin';
-				if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
+				if ( in_array( $expected_notice_type, array( 'warning', 'info' ), true ) ) {
+					self::assertTrue( $notice['summary_only'] ?? false );
+					self::assertArrayNotHasKey( 'title', $notice );
+					self::assertStringStartsWith( $subject . ' saved. ', (string) $notice['message'] );
+					self::assertStringContainsString( $expected_snippet, (string) $notice['message'] );
+					if ( 'refresh_rejected' === $outcome_code ) {
+						self::assertStringContainsString( 'panel=activity&activity_package=', (string) ( $notice['action_url'] ?? '' ) );
+						self::assertSame( 'View Activity', $notice['action_label'] ?? null );
+					} else {
+						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $notice['action_url'] ?? '' ) );
+						self::assertSame( 'Release readiness', $notice['action_label'] ?? null );
+					}
+					ob_start();
+					$messages = array( $notice );
+					require dirname( __DIR__, 3 ) . '/views/notices.php';
+					$rendered_notice = (string) ob_get_clean();
+					self::assertStringContainsString( 'data-feedback-key="package_release_check"', $rendered_notice );
+					self::assertStringContainsString( 'data-intent="' . $expected_notice_type . '"', $rendered_notice );
+					self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $rendered_notice );
+				} elseif ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
 					$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
 						$outcome_code,
 						(string) ( $package->get_provider_code() ?? '' ),
@@ -1052,7 +1107,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $notice['title'] );
 					self::assertStringContainsString( $expected_snippet, (string) $notice['title'] . ' ' . (string) $notice['message'] );
 					self::assertSame( $expected_detail_html, $notice['message'] );
-					if ( in_array( $outcome_code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
+					if ( 'refresh_check_failed' === $outcome_code ) {
 						self::assertStringContainsString( 'panel=activity&amp;activity_package=', $notice['message'] );
 						self::assertStringContainsString( '>Activity</a>', $notice['message'] );
 					}
@@ -1062,7 +1117,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 					require dirname( __DIR__, 3 ) . '/views/notices.php';
 					$rendered_notice = (string) ob_get_clean();
 					self::assertMatchesRegularExpression(
-						'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $subject . ' saved, but ' . $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
+						'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $subject . ' saved. ' . $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
 						$rendered_notice
 					);
 				} else {

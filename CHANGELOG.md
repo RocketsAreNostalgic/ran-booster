@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.57](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.56...v1.0.0-beta.57) (2026-12-16)
+
+
+### Bug Fixes
+
+* **admin:** redirect after settings and troubleshooting actions ([#1989](https://github.com/RocketsAreNostalgic/ran-booster/issues/1989)) ([396969d](https://github.com/RocketsAreNostalgic/ran-booster/commit/396969d2d16d12e63bfe5cd3072ad3ee8d1b85c3))
+
 ## [1.0.0-beta.56](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.55...v1.0.0-beta.56) (2026-12-14)
 
 

@@ -68,8 +68,8 @@ function element(attributes = {}, text = '') {
 	return node;
 }
 
-function setup() {
-	const listeners = { document: {}, window: {} };
+function setup({ withNavigation = false } = {}) {
+	const listeners = { document: {}, window: {}, navigation: {} };
 	const buttons = [
 		element(
 			{
@@ -122,6 +122,14 @@ function setup() {
 			listeners.window[type] = handler;
 		},
 	};
+	if (withNavigation) {
+		window.navigation = {
+			addEventListener: (type, handler) => {
+				listeners.navigation[type] = listeners.navigation[type] || [];
+				listeners.navigation[type].push(handler);
+			},
+		};
+	}
 	Function('window', 'document', source)(window, document);
 
 	function submit(submitter, { defaultPrevented = false } = {}) {
@@ -137,7 +145,7 @@ function setup() {
 		return event;
 	}
 
-	return { buttons, form, status, listeners, window, submit };
+	return { buttons, form, status, listeners, document, window, submit };
 }
 
 test('the pressed button gets the shared busy pattern without being disabled', () => {
@@ -255,42 +263,72 @@ test('pageshow from the back/forward cache restores prior state exactly', () => 
 	assert.equal(status.textContent, '');
 });
 
-test('cancelled beforeunload clears aria-busy and allows resubmission while uncancelled keeps busy lock', async () => {
-	const { buttons, form, status, listeners, submit } = setup();
+test('Navigation API navigateerror clears aria-busy, label, disabled siblings, and status text for resubmission', () => {
+	const { buttons, form, status, listeners, document, window, submit } =
+		setup({ withNavigation: true });
+
+	// Repeated initialization must not leak duplicate navigateerror listeners.
+	Function('window', 'document', source)(window, document);
+	assert.equal(listeners.navigation.navigateerror.length, 1);
+
 	submit(buttons[0]);
 	assert.equal(form.getAttribute('aria-busy'), 'true');
 	assert.equal(buttons[0].getAttribute('aria-busy'), 'true');
+	assert.equal(buttons[0].textContent, 'Setting up…');
+	assert.equal(buttons[1].disabled, true);
+	assert.equal(status.textContent, 'Creating the webhook.');
 
-	// Normal navigation without beforeunload cancellation keeps the busy lock active.
-	const uncancelled = { defaultPrevented: false, returnValue: '' };
-	listeners.window.beforeunload(uncancelled);
-	await Promise.resolve();
-	assert.equal(form.getAttribute('aria-busy'), 'true');
-	assert.equal(submit(buttons[1]).defaultPrevented, true);
-
-	// A beforeunload guard cancelling after this listener runs still clears busy state.
-	const cancelled = {
-		defaultPrevented: false,
-		returnValue: '',
-		preventDefault() {
-			this.defaultPrevented = true;
-		},
-	};
-	listeners.window.beforeunload(cancelled);
-	cancelled.preventDefault();
-	cancelled.returnValue = '';
-	await Promise.resolve();
+	listeners.navigation.navigateerror.forEach((handler) => handler());
 
 	assert.equal(form.getAttribute('aria-busy'), null);
+	assert.equal(
+		form.classList.contains('ran-booster-enhanced-mutation-is-busy'),
+		false
+	);
 	assert.equal(buttons[0].getAttribute('aria-busy'), null);
 	assert.equal(buttons[0].textContent, 'Set up');
+	assert.equal(buttons[0].style.minInlineSize, '');
 	assert.equal(buttons[1].disabled, false);
+	assert.equal(buttons[1].getAttribute('aria-disabled'), 'false');
+	assert.equal(
+		buttons[2].disabled,
+		true,
+		'Rule-disabled buttons stay disabled.'
+	);
 	assert.equal(status.textContent, '');
 
 	const resubmitted = submit(buttons[0]);
 	assert.equal(resubmitted.defaultPrevented, false);
 	assert.equal(form.getAttribute('aria-busy'), 'true');
 	assert.equal(buttons[0].getAttribute('aria-busy'), 'true');
+});
+
+test('without navigateerror firing or without window.navigation, the submit-busy lock stays intact and blocks duplicate submits', () => {
+	// With window.navigation present, accepted navigation (no navigateerror) keeps the lock active.
+	const withNav = setup({ withNavigation: true });
+	withNav.submit(withNav.buttons[0]);
+	assert.equal(withNav.form.getAttribute('aria-busy'), 'true');
+	assert.equal(withNav.buttons[0].getAttribute('aria-busy'), 'true');
+	assert.equal(withNav.submit(withNav.buttons[1]).defaultPrevented, true);
+	assert.equal(withNav.form.getAttribute('aria-busy'), 'true');
+	assert.equal(withNav.buttons[0].textContent, 'Setting up…');
+	assert.equal(withNav.buttons[1].disabled, true);
+	assert.equal(withNav.listeners.window.beforeunload, undefined);
+
+	// Without window.navigation, initialization succeeds and the duplicate-submit lock remains active.
+	const withoutNav = setup();
+	assert.equal(withoutNav.window.navigation, undefined);
+	assert.equal(withoutNav.listeners.window.beforeunload, undefined);
+	withoutNav.submit(withoutNav.buttons[0]);
+	assert.equal(withoutNav.form.getAttribute('aria-busy'), 'true');
+	assert.equal(withoutNav.buttons[0].getAttribute('aria-busy'), 'true');
+	assert.equal(
+		withoutNav.submit(withoutNav.buttons[1]).defaultPrevented,
+		true
+	);
+	assert.equal(withoutNav.form.getAttribute('aria-busy'), 'true');
+	assert.equal(withoutNav.buttons[0].textContent, 'Setting up…');
+	assert.equal(withoutNav.buttons[1].disabled, true);
 });
 
 test('the shared busy styling covers the opt-in form and its busy label', () => {

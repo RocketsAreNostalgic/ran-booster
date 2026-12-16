@@ -362,22 +362,17 @@
 			Array.from(busyForms).forEach(resetSubmitBusy);
 		}
 
-		// A beforeunload guard (such as unsaved settings) can cancel navigation
-		// after submit; clear the busy lock once dispatch finishes if cancelled.
-		window.addEventListener('beforeunload', function (event) {
-			if (busyForms.size === 0) {
-				return;
-			}
-			queueMicrotask(function () {
-				if (
-					event.defaultPrevented ||
-					(typeof event.returnValue === 'string' &&
-						event.returnValue !== '')
-				) {
-					resetAllSubmitBusy();
-				}
+		// Clear the busy lock when a cancelled navigation aborts (for example,
+		// choosing Stay in a beforeunload prompt) on browsers with the
+		// Navigation API; other browsers keep the duplicate-submit lock intact.
+		if (
+			window.navigation &&
+			typeof window.navigation.addEventListener === 'function'
+		) {
+			window.navigation.addEventListener('navigateerror', function () {
+				resetAllSubmitBusy();
 			});
-		});
+		}
 		// Back/forward cache restores the page exactly as it was left.
 		window.addEventListener('pageshow', function (event) {
 			if (!event.persisted) {

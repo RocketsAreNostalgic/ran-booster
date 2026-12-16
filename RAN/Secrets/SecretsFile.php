@@ -152,6 +152,11 @@ class SecretsFile {
 		return $this->store->has_healthy_managed_storage();
 	}
 
+	/** Report whether a site encryption key already exists in the database without mutating storage. */
+	public function has_site_key(): bool {
+		return $this->store->has_site_key();
+	}
+
 	/**
 	 * Return display-safe credential profiles for one provider.
 	 *
@@ -794,8 +799,8 @@ class SecretsFile {
 	}
 
 	protected function replace_file( string $source, string $destination ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Same-directory native rename supplies the atomic replacement required by the verified local-file transaction.
-		return rename( $source, $destination );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename, WordPress.PHP.NoSilencedErrors.Discouraged -- Same-directory native rename supplies the atomic replacement required by the verified local-file transaction without leaking paths if raced.
+		return @rename( $source, $destination );
 	}
 
 	protected function remove_file( string $path ): bool {

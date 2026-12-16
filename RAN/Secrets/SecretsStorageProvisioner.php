@@ -127,6 +127,20 @@ class SecretsStorageProvisioner {
 			}
 		}
 
+		try {
+			if ( $this->has_database_site_key() ) {
+				return SecretsStorageProvisioningResult::manual_required(
+					'storage_key_present_without_path',
+					__( 'An existing database encryption key is present, but no encrypted storage path constant is configured. Point RAN_BOOSTER_ENCRYPTED_SECRETS_DIR at the existing encrypted file from the source site, or remove the existing database key (ran_booster_secrets_key_v1) before setting up fresh storage.', 'ran-booster' )
+				);
+			}
+		} catch ( Throwable ) {
+			return SecretsStorageProvisioningResult::manual_required(
+				'storage_key_unavailable',
+				__( 'Booster could not read the database-held encryption key. Restore the database and encrypted files from the same backup.', 'ran-booster' )
+			);
+		}
+
 		if ( ! $this->supported_automatic_platform() ) {
 			return SecretsStorageProvisioningResult::unsupported(
 				'local_posix_unavailable',
@@ -359,6 +373,8 @@ class SecretsStorageProvisioner {
 			in_array( $code, self::WP_CONFIG_WRITE_CODES, true ) => __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
 			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			'wp_config_unavailable' === $code                    => __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			'storage_key_present_without_path' === $code         => __( 'Nothing was saved. An existing database encryption key is present without a configured storage path. Open Secure credential storage in Settings to point to the existing file or start fresh.', 'ran-booster' ),
 			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			default                                              => __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
 		};
@@ -812,6 +828,11 @@ class SecretsStorageProvisioner {
 
 	protected function managed_storage_healthy(): bool {
 		return null !== $this->secrets && $this->secrets->has_healthy_managed_storage();
+	}
+
+	/** Report whether a site encryption key already exists in the database without mutating storage. */
+	protected function has_database_site_key(): bool {
+		return null !== $this->secrets && $this->secrets->has_site_key();
 	}
 
 	private function supported_posix_platform(): bool {

@@ -95,7 +95,7 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, true> Managed package keys snapshotted before Booster replaces itself on disk. */
 	private array $post_self_update_managed_keys = array();
 
-	/** @var array<string, array{authority: array<string, int|string>, automatic: bool, lock: ?string, restore: bool, target: array{type: 'plugin'|'theme', identifier: string}, previous: ?string, offer: array{}|array{string, string}, native_owner?:string, switch_upgrader?:object}> */
+	/** @var array<string, array{authority: array<string, int|string>, automatic: bool, fenced: bool, lock: ?string, restore: bool, target: array{type: 'plugin'|'theme', identifier: string}, previous: ?string, offer: array{}|array{string, string}, upgrader: object, native_owner?:string, switch_upgrader?:object}> */
 	private array $native_updates = array();
 
 	/** @var array<string, int> */
@@ -110,8 +110,11 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, array{status: string, reason: string}> Last observed check result by target key. */
 	private array $check_outcomes = array();
 
-	/** @var array<string, array{configuration: ManagedReleaseConfiguration, revision: int, token: string, user: int, installed_version?:string}> This request's Branch-to-release switch, never stored. */
+	/** @var array<string, array{configuration: ManagedReleaseConfiguration, revision: int, token: string, user: int, installed_version?:string, activity_before: int}> This request's Branch-to-release switch, never stored. */
 	private array $switches = array();
+
+	/** @var array<string, int> Count of native update/switch Activity recordings per target key in this request. */
+	private array $native_activity_counts = array();
 
 	/** @var array<string, string> Request-local lock token for an admitted Release-to-Branch return, never stored. */
 	private array $returning = array();
@@ -133,6 +136,9 @@ final class ManagedReleaseTargetRegistrar {
 
 	/** @var array<string, true|array{type: string, identifier: string, source: string, trigger: string, version: ?string, previous_version: ?string, release_tag: ?string}> install_release() in progress, then its completed install, announced only if it reports installed. */
 	private static array $exact_installs = array();
+
+	/** @var array<string, \WeakReference<self>> Active registrar per target key for static install_release() fallback recording. */
+	private static array $active_registrars = array();
 
 	/**
 	 * @param (callable(): void)|null $on_self_update
@@ -363,10 +369,17 @@ final class ManagedReleaseTargetRegistrar {
 	 */
 	public static function install_release( string $type, string $identifier, string $release_identity, string $tag, bool $allow_older, string $version, ?array $confirmation = null, ?callable $chosen_guard = null ): string {
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-		$key = self::key( $type, $identifier );
+		$key       = self::key( $type, $identifier );
+		$registrar = ( self::$active_registrars[ $key ] ?? null )?->get();
+		if ( ! ( $registrar instanceof self ) || ! isset( $registrar->registered_authorities[ $key ] ) ) {
+			$registrar = null;
+		}
 		if ( isset( self::$chosen_guards[ $key ] ) ) {
+			$registrar?->record_pre_upgrader_install_outcome( $type, $identifier, isset( $registrar->switches[ $key ] ), 'refused' );
 			return 'refused';
 		}
+		$before_activity = $registrar?->native_activity_counts[ $key ] ?? 0;
+		$is_switch       = null !== $registrar && isset( $registrar->switches[ $key ] );
 		if ( null !== $chosen_guard ) {
 			self::$chosen_guards[ $key ] = $chosen_guard;
 		}
@@ -383,6 +396,11 @@ final class ManagedReleaseTargetRegistrar {
 		// The completed install released its updater lock; announce it only when the updater also reports it installed.
 		if ( 'installed' === $outcome && null !== $installed ) {
 			PackageInstalledAction::announce( ...array( 'release_tag' => $tag ) + $installed );
+		} elseif ( 'installed' !== $outcome
+			&& null !== $registrar
+			&& ! isset( $registrar->native_updates[ $key ] )
+			&& ( $registrar->native_activity_counts[ $key ] ?? 0 ) === $before_activity ) {
+			$registrar->record_pre_upgrader_install_outcome( $type, $identifier, $is_switch, $outcome );
 		}
 
 		return $outcome;
@@ -464,13 +482,15 @@ final class ManagedReleaseTargetRegistrar {
 				'token'             => $token,
 				'user'              => $user_id,
 				'installed_version' => $installed_version,
+				'activity_before'   => $this->native_activity_counts[ $key ] ?? 0,
 			);
 			$this->targets[ $key ]  = $this->register_package( $type, $package, $configuration );
 			$this->invalidate_offer_cache( $type, $identifier );
 			if ( $this->native_target_is_active( $type, $identifier ) ) {
 				return true;
 			}
-			$this->withdraw_switch( $type, $identifier );
+			unset( $this->switches[ $key ] );
+			$this->invalidate_offer_cache( $type, $identifier );
 			$this->refuse_switch_pre_handoff( $type, $identifier, (string) ( $package->get_provider_code() ?? '' ), 'target_inactive' );
 		} catch ( Throwable $failure ) {
 			unset( $this->switches[ $key ], $this->targets[ $key ], $this->registered_authorities[ $key ] );
@@ -488,8 +508,21 @@ final class ManagedReleaseTargetRegistrar {
 
 	/** The target stays registered, so a later download in this request is refused. */
 	public function withdraw_switch( string $type, string $identifier ): void {
-		unset( $this->switches[ self::key( $type, $identifier ) ] );
+		$key    = self::key( $type, $identifier );
+		$switch = $this->switches[ $key ] ?? null;
+		unset( $this->switches[ $key ] );
 		$this->invalidate_offer_cache( $type, $identifier );
+		if ( null !== $switch
+			&& ! isset( $this->native_updates[ $key ] )
+			&& ( $this->native_activity_counts[ $key ] ?? 0 ) === $switch['activity_before'] ) {
+			$authority = $this->registered_authorities[ $key ] ?? null;
+			$provider  = is_string( $authority['provider'] ?? null ) ? $authority['provider'] : null;
+			BoosterLogger::log(
+				'release switch withdrawn before installation',
+				$this->native_log_context( $type, $identifier, $provider, 'release_switch', 'withdraw_switch', 'release_switch_refused' )
+			);
+			$this->record_native_activity( 'package.switch', $type, $identifier, $authority, 'rejected', 'release_switch_refused' );
+		}
 	}
 
 	/** Register one already-release-managed package after its policy was saved to Manual in this request. */
@@ -718,19 +751,23 @@ final class ManagedReleaseTargetRegistrar {
 		$this->native_updates[ $key ] = array(
 			'authority' => $authority,
 			'automatic' => $automatic,
+			'fenced'    => false,
 			'lock'      => $outer_lock,
 			'restore'   => ! empty( $hook_extra['temp_backup'] ),
 			'target'    => $target,
 			'previous'  => $this->installed_version( $target['type'], $target['identifier'] ),
 			'offer'     => null === $offer ? array() : array( $offer->candidate_package_header_version, $offer->candidate_release_tag ),
+			'upgrader'  => $upgrader,
 		);
 		if ( $switch ) {
 			$this->native_updates[ $key ]['switch_upgrader'] = $upgrader;
+		}
+		if ( function_exists( 'add_action' ) ) {
 			add_action(
 				'shutdown',
 				function () use ( $key, $upgrader ): void {
-					if ( ( $this->native_updates[ $key ]['switch_upgrader'] ?? null ) === $upgrader ) {
-						$this->complete_pending_native_mutation( $upgrader, $key );
+					if ( ( $this->native_updates[ $key ]['upgrader'] ?? null ) === $upgrader ) {
+						$this->complete_pending_native_mutation( $upgrader, $key, true );
 					}
 				},
 				PHP_INT_MAX - 1,
@@ -852,6 +889,7 @@ final class ManagedReleaseTargetRegistrar {
 				// The version this install replaces, read again now that no other update can change it.
 				$this->native_updates[ $key ]['previous'] = $this->installed_version( $target['type'], $target['identifier'] );
 			}
+			$this->native_updates[ $key ]['fenced'] = true;
 			BoosterLogger::log(
 				'native release mutation handoff',
 				$this->native_log_context(
@@ -1037,7 +1075,7 @@ final class ManagedReleaseTargetRegistrar {
 		$this->complete_pending_native_mutation( $upgrader, self::key( $target['type'], $target['identifier'] ) );
 	}
 
-	private function complete_pending_native_mutation( object $upgrader, string $key ): void {
+	private function complete_pending_native_mutation( object $upgrader, string $key, bool $from_shutdown = false ): void {
 		$pending = $this->native_updates[ $key ] ?? null;
 		if ( isset( $pending['switch_upgrader'] ) && $pending['switch_upgrader'] !== $upgrader ) {
 			return;
@@ -1051,8 +1089,10 @@ final class ManagedReleaseTargetRegistrar {
 			return;
 		}
 		$this->invalidate_offer_cache( $pending['target']['type'], $pending['target']['identifier'] );
-		$failed     = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
-			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
+		$failed     = ! $pending['fenced']
+			|| ! is_array( $upgrader->result ?? null )
+			|| ( $upgrader->skin->result ?? null ) instanceof \WP_Error
+			|| self::upgrader_skin_has_errors( $upgrader );
 		$is_switch  = isset( $pending['switch_upgrader'] );
 		$provider   = is_string( $pending['authority']['provider'] ?? null ) ? $pending['authority']['provider'] : null;
 		$operation  = $is_switch ? 'release_switch' : 'native_release_update';
@@ -1085,7 +1125,7 @@ final class ManagedReleaseTargetRegistrar {
 				);
 			}
 		};
-		if ( $failed && $pending['restore'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'shutdown' ) ) ) {
+		if ( $failed && $pending['restore'] && $pending['fenced'] && ! $from_shutdown && ( ! function_exists( 'doing_action' ) || ! doing_action( 'shutdown' ) ) ) {
 			$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], $is_switch, 'native release update failed', 'upgrader_failed_restore_deferred', 'failed', 'upgrader_failed' );
 			BoosterLogger::log(
 				'native release lock release deferred for backup restore',
@@ -1113,6 +1153,20 @@ final class ManagedReleaseTargetRegistrar {
 		} elseif ( $is_switch ) {
 			$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], true, 'release switch did not complete', 'release_switch_failed', 'failed', 'release_switch_failed' );
 		}
+	}
+
+	private static function upgrader_skin_has_errors( object $upgrader ): bool {
+		$skin = $upgrader->skin ?? null;
+		if ( ! is_object( $skin ) || ! method_exists( $skin, 'get_errors' ) ) {
+			return false;
+		}
+		try {
+			$errors = $skin->get_errors();
+		} catch ( Throwable ) {
+			return true;
+		}
+
+		return $errors instanceof \WP_Error && $errors->has_errors();
 	}
 
 	/**
@@ -1531,10 +1585,12 @@ final class ManagedReleaseTargetRegistrar {
 		if ( ! $target->register() ) {
 			throw new \RuntimeException( 'The managed release target could not be registered.' );
 		}
-		$this->registered_authorities[ self::key( $type, $identifier ) ] = $this->authority(
+		$key                                  = self::key( $type, $identifier );
+		$this->registered_authorities[ $key ] = $this->authority(
 			$package,
 			$configuration
 		);
+		self::$active_registrars[ $key ]      = \WeakReference::create( $this );
 
 		return $target;
 	}
@@ -2192,6 +2248,32 @@ final class ManagedReleaseTargetRegistrar {
 		$this->record_native_activity( $is_switch ? 'package.switch' : 'package.update', $type, $identifier, $authority, $activity_status, $activity_code );
 	}
 
+	private function record_pre_upgrader_install_outcome( string $type, string $identifier, bool $is_switch, string $outcome ): void {
+		$key       = self::key( $type, $identifier );
+		$authority = $this->registered_authorities[ $key ] ?? null;
+		$provider  = is_string( $authority['provider'] ?? null ) ? $authority['provider'] : null;
+		$operation = $is_switch ? 'release_switch' : 'native_release_update';
+		$refused   = in_array( $outcome, array( 'refused', 'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off' ), true );
+		if ( 'uncertain' === $outcome ) {
+			$status      = null;
+			$code        = $is_switch ? 'release_switch.unconfirmed' : 'release_update.unconfirmed';
+			$log_message = $is_switch ? 'release switch outcome uncertain' : 'native release update outcome uncertain';
+		} elseif ( $refused ) {
+			$status      = 'rejected';
+			$code        = $is_switch ? 'release_switch_refused' : 'install_rejected';
+			$log_message = $is_switch ? 'release switch refused' : 'native release update refused';
+		} else {
+			$status      = 'failed';
+			$code        = $is_switch ? 'release_switch_failed' : 'install_failed';
+			$log_message = $is_switch ? 'release switch did not complete' : 'native release update failed';
+		}
+		BoosterLogger::log(
+			$log_message,
+			$this->native_log_context( $type, $identifier, $provider, $operation, 'install_release', $outcome )
+		);
+		$this->record_native_activity( $is_switch ? 'package.switch' : 'package.update', $type, $identifier, $authority, $status, $code );
+	}
+
 	/**
 	 * Best-effort Activity recording for native release updates and Branch-to-Releases switches (#1823, #1871).
 	 *
@@ -2205,6 +2287,8 @@ final class ManagedReleaseTargetRegistrar {
 		?string $status,
 		string $code
 	): void {
+		$key                                  = self::key( $type, $identifier );
+		$this->native_activity_counts[ $key ] = ( $this->native_activity_counts[ $key ] ?? 0 ) + 1;
 		if ( null === $this->activity ) {
 			return;
 		}
@@ -2255,6 +2339,7 @@ final class ManagedReleaseTargetRegistrar {
 			'release_switch.unconfirmed' => __( 'Switch to published releases could not be confirmed.', 'ran-booster' ),
 			'release_update.unconfirmed' => __( 'Published release update could not be confirmed.', 'ran-booster' ),
 			'release_switch_failed' => __( 'Switch to published releases did not complete.', 'ran-booster' ),
+			'install_failed' => __( 'Published release update did not complete.', 'ran-booster' ),
 			'upgrader_failed' => $is_switch
 				? __( 'Switch to published releases failed during WordPress installation.', 'ran-booster' )
 				: __( 'Published release update failed during WordPress installation.', 'ran-booster' ),

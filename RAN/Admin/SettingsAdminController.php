@@ -99,6 +99,7 @@ final readonly class SettingsAdminController {
 				'unavailable_text' => __( 'Automatic secure storage setup is unavailable.', 'ran-booster' ),
 				'log_message'      => 'secrets storage setup failed',
 				'diagnostic_id'    => 'provisioning_failed',
+				'activity_failure' => 'provisioning_failed',
 				'event'            => 'secrets_storage_setup_failed',
 				'operation'        => 'create_secure_storage',
 				'step'             => 'provision',
@@ -113,6 +114,7 @@ final readonly class SettingsAdminController {
 				'unavailable_text' => __( 'Automatic storage recovery is unavailable.', 'ran-booster' ),
 				'log_message'      => 'secrets storage recovery failed',
 				'diagnostic_id'    => 'recovery_failed',
+				'activity_failure' => 'storage_recovery_failed',
 				'event'            => 'secrets_storage_recovery_failed',
 				'operation'        => 'adopt_secure_storage',
 				'step'             => 'adopt',
@@ -127,6 +129,7 @@ final readonly class SettingsAdminController {
 				'unavailable_text' => __( 'Empty credential storage reset is unavailable.', 'ran-booster' ),
 				'log_message'      => 'secrets storage reset failed',
 				'diagnostic_id'    => 'storage_reset_failed',
+				'activity_failure' => 'storage_reset_failed',
 				'event'            => 'secrets_storage_reset_failed',
 				'operation'        => 'reset_empty_storage',
 				'step'             => 'reset',
@@ -210,7 +213,13 @@ final readonly class SettingsAdminController {
 				)
 			);
 		}
-		$this->record_storage_activity( $action, $should_redirect, $outcome_code );
+		$activity_reason = $should_redirect
+			? $config['flash_code']
+			: match ( $outcome_code ) {
+				'storage_reset_refused', 'recovery_write_failed', 'provisioner_unavailable' => $outcome_code,
+				default => $config['activity_failure'],
+			};
+		$this->record_storage_activity( $action, $should_redirect, $activity_reason );
 		if ( $should_redirect ) {
 			FeedbackFlash::enqueue( $config['flash_code'] );
 			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );

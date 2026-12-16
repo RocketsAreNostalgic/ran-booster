@@ -23,4 +23,8 @@ final class WP_Error {
 	public function get_error_data(): mixed {
 		return $this->data;
 	}
+
+	public function has_errors(): bool {
+		return '' !== $this->code;
+	}
 }

@@ -54,7 +54,6 @@ final class ExtensionUpdates {
 			$plugin = $extension['plugin'];
 			$slug   = PackageDirectory::installed_slug( 'plugin', $plugin );
 			if ( ! $this->eligible( $extension ) ) {
-				$this->log_outcome( 'Extension update target suppressed.', 'register_extension_updates', $slug, 'ineligible' );
 				$this->suppress( $plugin, true );
 				continue;
 			}
@@ -74,8 +73,8 @@ final class ExtensionUpdates {
 				}
 				$target     = $admitted->plugin( 'github', WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
 				$registered = is_callable( array( $target, 'register' ) ) && true === $target->register();
-				$this->log_outcome( 'Extension update target registration finished.', 'register_extension_updates', $slug, $registered ? 'registered' : 'not_registered' );
 				if ( ! $registered ) {
+					$this->log_outcome( 'Extension update target registration did not complete.', 'register_extension_updates', $slug, 'not_registered' );
 					$this->suppress( $plugin );
 				}
 			} catch ( Throwable $failure ) {

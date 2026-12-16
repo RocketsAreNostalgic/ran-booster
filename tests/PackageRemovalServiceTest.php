@@ -980,6 +980,29 @@ final class PackageRemovalServiceTest extends TestCase {
 				self::assertIsArray( $recovery_update );
 				self::assertSame( 'succeeded', $recovery_update['args'][0] );
 				self::assertSame( 'package_recovery_unlinked', $recovery_update['args'][1] );
+
+				// Thrown ordinary unlink vs failed recovery emit distinct closed Activity reasons.
+				$failing_fixture                          = $this->fixture();
+				$failing_fixture->plugins->unlink_failure = true;
+				$failing_service                          = new PackageRemovalService( $failing_fixture->plugins, $failing_fixture->themes, $failing_fixture->gateway, $this->attempts(), new RemovalUpdaterLock(), activity: $activity );
+				try {
+					$failing_service->execute( PackageOperation::from_input( 'unlink-plugin', $this->input() ) );
+					self::fail( 'Expected unlink failure.' );
+				} catch ( \RuntimeException ) {
+					$unlink_failed = end( $connection->prepared );
+					self::assertIsArray( $unlink_failed );
+					self::assertSame( 'failed', $unlink_failed['args'][0] );
+					self::assertSame( 'package_unlink_failed', $unlink_failed['args'][1] );
+				}
+				try {
+					$failing_service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
+					self::fail( 'Expected recovery failure.' );
+				} catch ( \RuntimeException ) {
+					$recovery_failed = end( $connection->prepared );
+					self::assertIsArray( $recovery_failed );
+					self::assertSame( 'failed', $recovery_failed['args'][0] );
+					self::assertSame( 'package_recovery_failed', $recovery_failed['args'][1] );
+				}
 			}
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );

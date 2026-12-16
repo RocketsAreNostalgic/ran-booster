@@ -177,7 +177,7 @@ final readonly class PackageRemovalService {
 				throw new \RuntimeException( 'Recovery may have completed; updater lock release requires recovery.' );
 			}
 			if ( $failed ) {
-				$this->record_activity( 'package.unlink', $provider, $type, $identifier, 'failed', 'recovery_failed' );
+				$this->record_activity( 'package.unlink', $provider, $type, $identifier, 'failed', 'package_recovery_failed' );
 			}
 		}
 		$this->log_outcome( 'package_recovery', $step, 'package_recovery_unlinked', $slug, $provider );
@@ -317,7 +317,7 @@ final readonly class PackageRemovalService {
 					$operation->package_type,
 					$identifier,
 					$uncertain ? null : 'failed',
-					$uncertain ? 'package_removal.unconfirmed' : 'recovery_failed'
+					$uncertain ? 'package_removal.unconfirmed' : 'package_unlink_failed'
 				);
 			}
 		}
@@ -535,7 +535,8 @@ final readonly class PackageRemovalService {
 			'package_deleted' => __( 'Package deleted and unlinked from Booster.', 'ran-booster' ),
 			'package_removal.unconfirmed' => __( 'Package removal state could not be confirmed.', 'ran-booster' ),
 			'operation_in_progress' => __( 'Another package operation is in progress.', 'ran-booster' ),
-			'recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
+			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
+			'package_unlink_failed' => __( 'Package unlink failed.', 'ran-booster' ),
 			default => 'package.unlink' === $operation
 				? __( 'Package unlink did not complete.', 'ran-booster' )
 				: __( 'Package deletion did not complete.', 'ran-booster' ),

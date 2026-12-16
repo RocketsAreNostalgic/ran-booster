@@ -31,7 +31,9 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 		try {
 			$registered = true === $this->updater->register();
-			$this->log_outcome( 'Core self-update target registration finished.', 'register', $registered ? 'registered' : 'not_registered' );
+			if ( ! $registered ) {
+				$this->log_outcome( 'Core self-update target registration did not complete.', 'register', 'not_registered' );
+			}
 			return $registered;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception(

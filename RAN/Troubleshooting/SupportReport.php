@@ -142,7 +142,8 @@ final class SupportReport {
 		'deletion_failed',
 		'management_state_uncertain',
 		'operation_lock_failed',
-		'recovery_failed',
+		'package_unlink_failed',
+		'package_recovery_failed',
 		'theme_active',
 		'theme_has_children',
 		'theme_parent_in_use',
@@ -156,6 +157,7 @@ final class SupportReport {
 		'recovery_write_failed',
 		'provisioner_unavailable',
 		'provisioning_failed',
+		'storage_recovery_failed',
 	);
 
 	private const PARTIAL = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );

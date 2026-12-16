@@ -583,12 +583,14 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
 	}
 
-	/** @return iterable<string, array{string, array<string, string>, string, bool, string, string}> */
+	/** @return iterable<string, array{string, array<string, string>, string, bool, string, string, string}> */
 	public static function storage_telemetry_cases(): iterable {
-		yield 'create succeeded' => array( 'create-secure-storage', array(), 'pending_verification', true, 'storage.provision', 'storage_configured' );
-		yield 'adopt refusal' => array( 'adopt-secure-storage', array( 'recovery_token' => 'tok' ), 'recovery_write_failed', false, 'storage.adopt', 'recovery_write_failed' );
-		yield 'reset refused' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused' );
-		yield 'reset succeeded' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset', true, 'storage.reset', 'storage_reset' );
+		yield 'create succeeded' => array( 'create-secure-storage', array(), 'pending_verification', true, 'storage.provision', 'storage_configured', 'storage_configured' );
+		yield 'adopt write failed' => array( 'adopt-secure-storage', array( 'recovery_token' => 'tok' ), 'recovery_write_failed', false, 'storage.adopt', 'recovery_write_failed', 'recovery_write_failed' );
+		yield 'adopt uncatalogued refusal' => array( 'adopt-secure-storage', array( 'recovery_token' => 'tok' ), 'recovery_token_invalid', false, 'storage.adopt', 'recovery_token_invalid', 'storage_recovery_failed' );
+		yield 'reset refused' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused', 'storage_reset_refused' );
+		yield 'reset invalid request' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'WRONG' ), 'storage_reset_request_invalid', false, 'storage.reset', 'storage_reset_request_invalid', 'storage_reset_failed' );
+		yield 'reset succeeded' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
 	}
 
 	/** @param array<string, string> $extra_post */
@@ -599,7 +601,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		string $result_kind,
 		bool $expects_redirect,
 		string $expected_operation,
-		string $expected_code
+		string $expected_log_code,
+		string $expected_activity_code
 	): void {
 		$result = match ( $result_kind ) {
 			'pending_verification' => SecretsStorageProvisioningResult::pending_verification( '/private/canary/secrets.json' ),
@@ -643,11 +646,11 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			$update = end( $connection->prepared );
 			self::assertIsArray( $update );
 			self::assertSame( $expects_redirect ? 'succeeded' : 'failed', $update['args'][0] );
-			self::assertSame( $expected_code, $update['args'][1] );
+			self::assertSame( $expected_activity_code, $update['args'][1] );
 
 			$lines = array_column( $capture->snapshot()['entries'], 'line' );
 			self::assertCount( 1, $lines );
-			self::assertStringContainsString( '"outcome_code":"' . $expected_code . '"', $lines[0] );
+			self::assertStringContainsString( '"outcome_code":"' . $expected_log_code . '"', $lines[0] );
 			self::assertStringNotContainsString( '/private/canary', $lines[0] );
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );

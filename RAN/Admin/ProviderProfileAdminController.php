@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
+use RAN\Admin\Interaction\{AdminHttpTransport, CoreAdminInteractionFacade, SignedAdminInteractionRequest};
 use RAN\Dashboard;
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
@@ -456,7 +456,7 @@ class ProviderProfileAdminController {
 	}
 
 	private function require_confirmation( ProviderCode $provider, string $kind, string $validated_id, string $htmx_message ): void {
-		if ( $this->is_htmx_request() ) {
+		if ( AdminHttpTransport::is_htmx_request() ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( $htmx_message );
 		}
@@ -474,8 +474,7 @@ class ProviderProfileAdminController {
 	 * @param (callable(string): never)|null $on_expired      Optional custom HTMX expired-session responder.
 	 */
 	private function authorize( string $nonce, ?string $error_region_id = null, ?callable $on_expired = null ): void {
-		$request_method = $_SERVER['REQUEST_METHOD'] ?? null;
-		if ( ! is_string( $request_method ) || 'POST' !== strtoupper( $request_method ) ) {
+		if ( ! AdminHttpTransport::is_post_request() ) {
 			wp_die( esc_html__( 'Invalid request method.', 'ran-booster' ), '', array( 'response' => 405 ) );
 		}
 		if ( ! CredentialAuthority::held() ) {
@@ -585,9 +584,9 @@ class ProviderProfileAdminController {
 	protected function complete_install_return( string $return_url, string $message ): never {
 		// The response ends the request inside the dispatcher's hold, so held Activity listeners run first.
 		\RAN\Activity\ActivityStore::announce_held();
-		if ( $this->is_htmx_request() ) {
+		if ( AdminHttpTransport::is_htmx_request() ) {
 			$this->emit_htmx_status( 200 );
-			$this->emit_success_header( $message );
+			AdminHttpTransport::emit_success_trigger( $message );
 			$this->emit_htmx_header( 'HX-Redirect', $return_url );
 			$this->terminate_htmx_response();
 		}
@@ -613,7 +612,7 @@ class ProviderProfileAdminController {
 		$lock_holder = WordPressUpdaterLock::take_refusal();
 		$error       = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
 		$this->dashboard->name_refusing_lock_owner( $lock_holder );
-		$htmx_request = $this->is_htmx_request();
+		$htmx_request = AdminHttpTransport::is_htmx_request();
 		$error_field  = $this->failure_field( $exception, $action );
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
@@ -700,12 +699,6 @@ class ProviderProfileAdminController {
 			: 'Booster could not complete the credential request.';
 	}
 
-	private function is_htmx_request(): bool {
-		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-
-		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
-	}
-
 	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error ): string {
 		$error ??= __( 'Booster could not complete the credential request.', 'ran-booster' );
 		$this->dashboard->add_failure_message(
@@ -771,14 +764,18 @@ class ProviderProfileAdminController {
 
 	protected function respond_to_htmx_public_lookup_profile( string $provider, ?string $message, ?string $error, int $status ): never {
 		status_header( $status );
-		$this->emit_success_header( $message );
+		if ( null !== $message ) {
+			AdminHttpTransport::emit_success_trigger( $message );
+		}
 		echo $this->dashboard->render_public_lookup_profile_region( $provider, $error ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core-owned, escaped view fragment.
 		exit;
 	}
 
 	protected function respond_to_htmx_credential_validation( string $credential_id, ?string $message, ?string $error, int $status ): never {
 		status_header( $status );
-		$this->emit_success_header( $message );
+		if ( null !== $message ) {
+			AdminHttpTransport::emit_success_trigger( $message );
+		}
 		$credential_health_id          = $credential_id;
 		$credential_validation_message = $message;
 		$credential_validation_error   = $error;
@@ -852,15 +849,5 @@ class ProviderProfileAdminController {
 
 	protected function terminate_htmx_response(): never {
 		exit;
-	}
-
-	private function emit_success_header( ?string $message ): void {
-		if ( null !== $message ) {
-			header(
-				'HX-Trigger-After-Swap: ' . wp_json_encode(
-					array( 'ran-booster:admin-mutation-success' => array( 'message' => $message ) )
-				)
-			);
-		}
 	}
 }

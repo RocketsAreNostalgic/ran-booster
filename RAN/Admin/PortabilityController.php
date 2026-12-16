@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use InvalidArgumentException;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\Portability\BlueprintArchive;
@@ -541,7 +542,7 @@ final readonly class PortabilityController {
 	public function handle_native_request(): array {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Exact action dispatch only; preview and apply validate purpose-specific nonces before reading uploads or mutating state.
 		$action = $_POST['action'] ?? null;
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || wp_doing_ajax() || $this->is_htmx_request()
+		if ( ! AdminHttpTransport::is_post_request() || wp_doing_ajax() || AdminHttpTransport::is_htmx_request()
 			|| ! is_string( $action ) || ! in_array( $action, array( self::PREVIEW_ACTION, self::APPLY_ACTION ), true ) ) {
 			return array();
 		}
@@ -1126,7 +1127,7 @@ final readonly class PortabilityController {
 
 	/** Either tick of a purpose-specific review nonce, bound to the complete apply intent its action hashes. */
 	private function verify_review_nonce_value( mixed $nonce, string $action ): bool {
-		return is_string( $nonce ) && false !== wp_verify_nonce( wp_unslash( $nonce ), $action );
+		return AdminHttpTransport::verify_nonce( is_string( $nonce ) ? wp_unslash( $nonce ) : $nonce, $action );
 	}
 
 	/** @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
@@ -1220,19 +1221,13 @@ final readonly class PortabilityController {
 	}
 
 	private function preview_success( string $html ): mixed {
-		if ( ! $this->is_htmx_request() ) {
+		if ( ! AdminHttpTransport::is_htmx_request() ) {
 			return wp_send_json_success( array( 'html' => $html ) );
 		}
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The existing review partial escapes its display-safe controller projection.
 		echo $html;
 		wp_die();
-	}
-
-	private function is_htmx_request(): bool {
-		$value = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-
-		return is_string( $value ) && 'true' === strtolower( trim( $value ) );
 	}
 
 	/**

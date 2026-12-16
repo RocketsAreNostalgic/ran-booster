@@ -291,8 +291,8 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			public ?string $expired_region = null;
 			public ?string $expired_error  = null;
 
-			protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null, ?string $error_field = null ): never {
-				unset( $status, $error_field );
+			protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null, ?string $error_field = null, ?string $feedback_key = null ): never {
+				unset( $status, $error_field, $feedback_key );
 				$this->expired_region = $error_region_id;
 				$this->expired_error  = $message;
 				throw new \RuntimeException( 'HTMX_NONCE_REJECTED' );

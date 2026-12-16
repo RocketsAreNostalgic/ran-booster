@@ -174,6 +174,7 @@ if ( ! $is_htmx_fragment ) {
 	}
 }
 $general_save_level_error = true === ( $general_save_level_error ?? false );
+$general_feedback_warning = true === ( $general_feedback_warning ?? false );
 $numeric_baseline         = array();
 foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $numeric_key ) {
 	if ( ! $field( $numeric_key )['locked'] ) {
@@ -182,7 +183,7 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 }
 $general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
@@ -258,17 +259,20 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 				$scope_error_body .= '<p id="' . esc_attr( $presentation[0] ) . '" data-ran-booster-ui-notice-field' . ( array_key_exists( $field_key, $general_errors ) ? ' data-ran-booster-ui-notice-request-field' : '' ) . '>' . esc_html( $presentation[1] . ': ' . $field_error( $field_key ) ) . '</p>';
 			}
 		}
+		$scope_warning = $failed && $general_feedback_warning;
 		\RAN\Admin\Component\AdminNotice::print(
-			'error',
+			$scope_warning ? 'warning' : 'error',
 			$scope_error_body,
 			array(
 				'id'         => 'ran-booster-general-' . $scope . '-error',
 				'attributes' => array(
 					'data-ran-booster-admin-mutation-error' => true,
 					'data-ran-booster-general-failed'     => $failed,
+					'data-ran-booster-general-warning'    => $scope_warning,
 					'data-ran-booster-save-level-error'   => $has_save_level_error,
 					'data-ran-booster-field-summary-only' => $field_summary_only,
-					'role'                                => $has_error && $failed && ! $global_failure ? 'alert' : null,
+					'data-feedback-key'                   => $failed && ! $field_summary_only ? 'general_settings_' . $scope : null,
+					'role'                                => $has_error && $failed && ! $global_failure ? ( $scope_warning ? 'status' : 'alert' ) : null,
 					'tabindex'                            => $has_error && $failed && ! $global_failure ? '-1' : null,
 					'hidden'                              => ! $has_error,
 				),
@@ -287,15 +291,16 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		} elseif ( null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) ) {
 			if ( $general_error_notice ) {
 				\RAN\Admin\Component\AdminNotice::print(
-					'error',
+					$general_feedback_warning ? 'warning' : 'error',
 					'<p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p>',
 					array(
 						'id'          => 'ran-booster-general-error',
-						'notice_type' => 'info',
+						'notice_type' => $general_feedback_warning ? 'warning' : 'info',
 						'attributes'  => array(
 							'data-ran-booster-admin-mutation-error' => true,
-							'role'     => 'alert',
-							'tabindex' => '-1',
+							'data-feedback-key' => 'general_settings_all',
+							'role'              => $general_feedback_warning ? 'status' : 'alert',
+							'tabindex'          => '-1',
 						),
 					)
 				);

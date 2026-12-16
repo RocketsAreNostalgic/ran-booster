@@ -1,3 +1,8 @@
+/**
+ * Unified Snackbar feedback host for confirmed Core results and inline failure/warning pointers.
+ * Owns `window.ranBoosterFeedback`, consumes `.ran-booster-feedback` and `[data-feedback-key]`
+ * notices outside open dialogs, and strips one-shot PRG query arguments on timed results.
+ */
 (function () {
 	'use strict';
 
@@ -526,7 +531,7 @@
 					notice.hidden ||
 					notice.hasAttribute(TAKEN) ||
 					notice.closest?.(
-						'[aria-modal="true"], [role="dialog"], [role="alertdialog"]'
+						'[hidden], [inert], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'
 					)
 				) {
 					return;

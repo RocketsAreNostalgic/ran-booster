@@ -457,4 +457,23 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'Booster refused this package operation.' ) );
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-development-safety' ) );
 	}
+
+	public function test_bulk_skip_notice_renders_short_title_separate_from_live_progress_paragraph(): void {
+		$html = $this->notices(
+			array(
+				array(
+					'type'            => 'warning',
+					'code'            => 'bulk_update_queue',
+					'title'           => '2 plugins skipped.',
+					'message'         => 'Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).',
+					'queued_updates'  => 0,
+					'skipped_updates' => 2,
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'data-feedback-key="bulk_update_queue"', $html );
+		self::assertStringContainsString( 'ran-wp-ui-notice__title">2 plugins skipped.</div>', $html );
+		self::assertStringContainsString( '<p aria-live="polite" data-ran-booster-update-summary-message>Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).</p>', $html );
+	}
 }

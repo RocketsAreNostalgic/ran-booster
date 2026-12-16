@@ -871,14 +871,25 @@ final class PackageAdminController {
 				$message .= ' ' . __( 'The updates remain queued, but WordPress could not schedule the deployment runner. Open Troubleshooting to request it.', 'ran-booster' );
 			}
 
+			$skipped_count = $result->skipped();
+			$bulk_notice   = array(
+				'type'            => $skipped_count > 0 || 'unavailable' === $result->runner_status ? 'warning' : 'success',
+				'message'         => $message,
+				'code'            => 'bulk_update_queue',
+				'queued_updates'  => $result->queued,
+				'skipped_updates' => $skipped_count,
+			);
+			if ( $skipped_count > 0 ) {
+				$skip_title_template = 'plugin' === $type
+					/* translators: %d: number of skipped plugins. */
+					? _n( '%d plugin skipped.', '%d plugins skipped.', $skipped_count, 'ran-booster' )
+					/* translators: %d: number of skipped themes. */
+					: _n( '%d theme skipped.', '%d themes skipped.', $skipped_count, 'ran-booster' );
+				$bulk_notice['title'] = sprintf( $skip_title_template, $skipped_count );
+			}
+
 			$add_context_message(
-				array(
-					'type'            => $result->skipped() > 0 || 'unavailable' === $result->runner_status ? 'warning' : 'success',
-					'message'         => $message,
-					'code'            => 'bulk_update_queue',
-					'queued_updates'  => $result->queued,
-					'skipped_updates' => $result->skipped(),
-				),
+				$bulk_notice,
 				array(
 					'operation' => $result->operation,
 					'step'      => 'bulk_package_action',

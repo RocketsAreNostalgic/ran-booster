@@ -198,8 +198,7 @@ class Dispatcher {
 
 	protected function redirect_to( string $url ): never {
 		ActivityStore::announce_held();
-		$scoped = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
-		AdminHttpTransport::redirect( $url, $scoped ? '#ran-booster-package-edit-region' : '#wpbody-content', 'outerHTML show:none', $scoped ? 'false' : null );
+		AdminHttpTransport::redirect( $url, $this->htmx_location_header( $url ) );
 	}
 
 	protected function htmx_location_header( string $url ): ?string {

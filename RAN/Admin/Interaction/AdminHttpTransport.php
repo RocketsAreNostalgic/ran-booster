@@ -67,29 +67,21 @@ final readonly class AdminHttpTransport {
 	}
 
 	/**
-	 * Emit an `HX-Location` redirect on HTMX requests or a WordPress `wp_safe_redirect()` on native PRG requests.
+	 * Emit a prepared `HX-Location` redirect or fall back to WordPress `wp_safe_redirect()`.
 	 *
 	 * @param (callable(string, string): void)|null $emit_header Optional header emitter callback.
 	 * @param (callable(string): mixed)|null        $redirect    Optional native redirect callback.
-	 * @param (callable(): never)|null              $terminate   Optional request terminator callback.
 	 */
 	public static function redirect(
 		string $url,
-		string $target = '#wpbody-content',
-		string $swap = 'outerHTML show:none',
-		?string $push = null,
+		?string $htmx_location = null,
 		?callable $emit_header = null,
-		?callable $redirect = null,
-		?callable $terminate = null
+		?callable $redirect = null
 	): never {
-		$location = self::htmx_location_header( $url, $target, $swap, $push );
-		if ( is_string( $location ) ) {
-			null !== $emit_header ? $emit_header( 'HX-Location', $location ) : header( 'HX-Location: ' . $location );
+		if ( null !== $htmx_location && '' !== $htmx_location ) {
+			null !== $emit_header ? $emit_header( 'HX-Location', $htmx_location ) : header( 'HX-Location: ' . $htmx_location );
 		} else {
 			null !== $redirect ? $redirect( $url ) : wp_safe_redirect( $url );
-		}
-		if ( null !== $terminate ) {
-			$terminate();
 		}
 		exit;
 	}

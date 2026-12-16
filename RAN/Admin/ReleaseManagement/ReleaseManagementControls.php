@@ -1102,8 +1102,7 @@ final class ReleaseManagementControls {
 		$swap = ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top';
 		AdminHttpTransport::redirect(
 			$url,
-			'#wpbody-content',
-			$swap,
+			AdminHttpTransport::htmx_location_header( $url, swap: $swap ),
 			emit_header: static fn ( string $name, string $value ) => header( $name . ': ' . $value ),
 			redirect: static fn ( string $target ) => wp_safe_redirect( $target )
 		);

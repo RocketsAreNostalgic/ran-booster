@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Interaction\AdminHttpTransport;
+use RAN\Dispatcher;
 use RuntimeException;
 
 final class AdminHttpTransportTest extends TestCase {
@@ -31,6 +32,7 @@ final class AdminHttpTransportTest extends TestCase {
 		$this->previous_post = $_POST;
 		unset(
 			$_SERVER['HTTP_HX_REQUEST'],
+			$_SERVER['HTTP_HX_TARGET'],
 			$_SERVER['REQUEST_METHOD'],
 			$GLOBALS['ran_booster_repository_admin_nonce_result']
 		);
@@ -186,33 +188,34 @@ final class AdminHttpTransportTest extends TestCase {
 		);
 	}
 
-	public function test_redirect_emits_hx_location_on_htmx_and_prg_redirect_on_native_requests(): void {
+	public function test_redirect_emits_hx_location_when_prepared_and_prg_redirect_when_absent(): void {
 		$url               = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview';
 		$captured_headers  = array();
 		$captured_redirect = null;
-		$terminated        = null;
+		$outcome           = null;
 
 		$_SERVER['HTTP_HX_REQUEST'] = ' True ';
+		$prepared_location          = AdminHttpTransport::htmx_location_header( $url, swap: 'outerHTML show:window:top' );
+		self::assertIsString( $prepared_location );
+
 		try {
 			AdminHttpTransport::redirect(
 				$url,
-				'#wpbody-content',
-				'outerHTML show:window:top',
-				emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): void {
+				$prepared_location,
+				emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): never {
 					$captured_headers[ $name ] = $value;
+					throw new RuntimeException( 'emitted-htmx' );
 				},
-				redirect: static function ( string $target ) use ( &$captured_redirect ): void {
+				redirect: static function ( string $target ) use ( &$captured_redirect ): never {
 					$captured_redirect = $target;
-				},
-				terminate: static function (): never {
-					throw new RuntimeException( 'terminated-htmx' );
+					throw new RuntimeException( 'unexpected-native' );
 				}
 			);
 		} catch ( RuntimeException $exception ) {
-			$terminated = $exception->getMessage();
+			$outcome = $exception->getMessage();
 		}
 
-		self::assertSame( 'terminated-htmx', $terminated );
+		self::assertSame( 'emitted-htmx', $outcome );
 		self::assertNull( $captured_redirect );
 		self::assertArrayHasKey( 'HX-Location', $captured_headers );
 		self::assertSame(
@@ -225,30 +228,112 @@ final class AdminHttpTransportTest extends TestCase {
 			json_decode( $captured_headers['HX-Location'], true )
 		);
 
-		unset( $_SERVER['HTTP_HX_REQUEST'] );
-		$captured_headers  = array();
-		$captured_redirect = null;
-		$terminated        = null;
+		foreach ( array( null, '' ) as $absent_location ) {
+			$captured_headers  = array();
+			$captured_redirect = null;
+			$outcome           = null;
+			try {
+				AdminHttpTransport::redirect(
+					$url,
+					$absent_location,
+					emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): never {
+						$captured_headers[ $name ] = $value;
+						throw new RuntimeException( 'unexpected-htmx' );
+					},
+					redirect: static function ( string $target ) use ( &$captured_redirect ): never {
+						$captured_redirect = $target;
+						throw new RuntimeException( 'emitted-native' );
+					}
+				);
+			} catch ( RuntimeException $exception ) {
+				$outcome = $exception->getMessage();
+			}
+
+			self::assertSame( 'emitted-native', $outcome );
+			self::assertSame( array(), $captured_headers );
+			self::assertSame( $url, $captured_redirect );
+		}
+	}
+
+	public function test_dispatcher_redirect_to_delegates_to_htmx_location_header_without_duplicate_path(): void {
+		$dispatcher = new class() extends Dispatcher {
+			public ?string $captured_url      = null;
+			public ?string $captured_location = null;
+
+			public function __construct() {
+				// Skip collaborator wiring for isolated redirect_to() delegation verification.
+			}
+
+			public function invoke_redirect_to( string $url ): never {
+				$this->redirect_to( $url );
+			}
+
+			protected function htmx_location_header( string $url ): ?string {
+				$this->captured_url      = $url;
+				$this->captured_location = parent::htmx_location_header( $url );
+
+				throw new RuntimeException( 'delegated-to-htmx-location-header' );
+			}
+		};
+
+		$url                        = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1';
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
+
+		$delegated = null;
 		try {
-			AdminHttpTransport::redirect(
-				$url,
-				emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): void {
-					$captured_headers[ $name ] = $value;
-				},
-				redirect: static function ( string $target ) use ( &$captured_redirect ): void {
-					$captured_redirect = $target;
-				},
-				terminate: static function (): never {
-					throw new RuntimeException( 'terminated-native' );
-				}
-			);
+			$dispatcher->invoke_redirect_to( $url );
 		} catch ( RuntimeException $exception ) {
-			$terminated = $exception->getMessage();
+			$delegated = $exception->getMessage();
 		}
 
-		self::assertSame( 'terminated-native', $terminated );
-		self::assertSame( array(), $captured_headers );
-		self::assertSame( $url, $captured_redirect );
+		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
+		self::assertSame( $url, $dispatcher->captured_url );
+		self::assertIsString( $dispatcher->captured_location );
+		self::assertSame(
+			array(
+				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1',
+				'target' => '#ran-booster-package-edit-region',
+				'select' => '#ran-booster-package-edit-region',
+				'swap'   => 'outerHTML show:none',
+				'push'   => 'false',
+			),
+			json_decode( $dispatcher->captured_location, true )
+		);
+
+		unset( $_SERVER['HTTP_HX_TARGET'] );
+		$dispatcher->captured_url      = null;
+		$dispatcher->captured_location = null;
+		$delegated                     = null;
+		try {
+			$dispatcher->invoke_redirect_to( $url );
+		} catch ( RuntimeException $exception ) {
+			$delegated = $exception->getMessage();
+		}
+
+		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
+		self::assertIsString( $dispatcher->captured_location );
+		self::assertSame(
+			array(
+				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1',
+				'target' => '#wpbody-content',
+				'select' => '#wpbody-content',
+				'swap'   => 'outerHTML show:none',
+			),
+			json_decode( $dispatcher->captured_location, true )
+		);
+
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		$dispatcher->captured_location = 'sentinel';
+		$delegated                     = null;
+		try {
+			$dispatcher->invoke_redirect_to( $url );
+		} catch ( RuntimeException $exception ) {
+			$delegated = $exception->getMessage();
+		}
+
+		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
+		self::assertNull( $dispatcher->captured_location );
 	}
 
 	public function test_success_trigger_helpers_encode_and_emit_shared_mutation_event(): void {

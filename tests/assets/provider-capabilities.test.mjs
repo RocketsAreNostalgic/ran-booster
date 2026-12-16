@@ -262,8 +262,7 @@ test('inline lookup uses the form Repository access control alone without public
 		source,
 		/activeProvider\.code\s*===\s*['"](?:gh|bb)['"]/
 	);
-	assert.match(source, /data\.partial === true/);
-	assert.match(source, /provider\??\.credentials_url/);
+	assert.match(source, /ranBoosterPickerPartialMessage/);
 });
 
 test('repository filtering preserves the bounded partial-results warning', () => {
@@ -277,7 +276,7 @@ test('repository filtering preserves the bounded partial-results warning', () =>
 	assert.equal(status(3, warning), `3 repositories. ${warning}`);
 	assert.equal(status(1, warning), `1 repository. ${warning}`);
 	assert.equal(status(0, ''), '0 repositories');
-	assert.match(source, /repositoryResultStatus\(\s*filtered\.length,/);
+	assert.match(source, /repositoryResultStatus\(\s*visible,/);
 });
 
 test('repository count and lookup wording use the Core JavaScript catalogue', () => {
@@ -295,21 +294,6 @@ test('repository count and lookup wording use the Core JavaScript catalogue', ()
 	assert.equal(status(3, ''), '3 dépôts');
 	assert.match(source, /__\(\s*'Checking repository…',\s*'ran-booster'\s*\)/);
 	assert.match(source, /__\(\s*'Repository found\.',\s*'ran-booster'\s*\)/);
-	assert.match(
-		source,
-		/__\(\s*'Not found, or private\.',\s*'ran-booster'\s*\)/
-	);
-	assert.match(
-		source,
-		/__\(\s*'%1\$s Check the name, or choose or %2\$s in %3\$s\.',\s*'ran-booster'\s*\)/
-	);
-	assert.match(
-		source,
-		/__\(\s*'%1\$s Choose or %2\$s in %3\$s\.',\s*'ran-booster'\s*\)/
-	);
-	assert.match(source, /__\(\s*'add a credential',\s*'ran-booster'\s*\)/);
-	assert.match(source, /__\(\s*'Repository access',\s*'ran-booster'\s*\)/);
-	assert.match(source, /__\(\s*'Replace it',\s*'ran-booster'\s*\)/);
 });
 
 test('credential editing contains no unreleased legacy-profile branch', () => {

@@ -130,57 +130,16 @@ $credential_described_by = implode( ' ', $credential_described_by_parts );
 			<p id="ran-booster-credential-id-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span>
 			<?php
 			if ( $has_credential_error ) {
-				if ( '' !== $credential_replace_url && in_array( $credential_error_reason, array( 'credential_rejected', 'credential_expired' ), true ) ) {
-					$replace_link = '<a href="' . esc_url( $credential_replace_url ) . '" data-ran-booster-credential-return-link="replace" data-credential-id="' . esc_attr( $credential_error_id ) . '">' . esc_html__( 'Replace it', 'ran-booster' ) . '</a>';
-					if ( 'credential_expired' === $credential_error_reason ) {
-						if ( '' !== $credential_error_expired ) {
-							$expired_lead = '<strong>' . sprintf(
-								/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
-								esc_html__( '%1$s expired %2$s.', 'ran-booster' ),
-								esc_html( $credential_error_label ),
-								esc_html( $credential_error_expired )
-							) . '</strong>';
-							echo wp_kses_post(
-								sprintf(
-									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
-									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
-									$expired_lead,
-									$replace_link
-								)
-							);
-						} else {
-							$expired_lead = '<strong>' . sprintf(
-								/* translators: %s: credential label. */
-								esc_html__( '%s has expired.', 'ran-booster' ),
-								esc_html( $credential_error_label )
-							) . '</strong>';
-							echo wp_kses_post(
-								sprintf(
-									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
-									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
-									$expired_lead,
-									$replace_link
-								)
-							);
-						}
-					} else {
-						$rejected_lead = '<strong>' . sprintf(
-							/* translators: %s: credential label. */
-							esc_html__( '%s was rejected.', 'ran-booster' ),
-							esc_html( $credential_error_label )
-						) . '</strong>';
-						echo wp_kses_post(
-							sprintf(
-								/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
-								esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
-								$rejected_lead,
-								$replace_link
-							)
-						);
-					}
-				} else {
-					echo esc_html( $credential_error_message );
-				}
+				$credential_error_html = \RAN\Admin\RepositoryPickerController::render_credential_error_html(
+					$credential_error_reason,
+					$credential_error_message,
+					$credential_replace_url,
+					$credential_error_id,
+					$credential_error_label,
+					$credential_error_expired
+				);
+				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_credential_error_html() escapes and filters markup via wp_kses_post().
+				echo $credential_error_html;
 			}
 			?>
 			</span></p>

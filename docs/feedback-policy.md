@@ -443,65 +443,42 @@ use today, and the owner is told.
 ## Known deviations
 
 - **Bulk update final result (R9).** The queue summary stays the live update
-  progress notice (`ran-booster-packages.js`). Queue acceptance is covered
-  (#955): the notice carries the key `bulk_update_queue`, so the host shows the
+  progress notice (`ran-booster-packages.js`). Queue acceptance is covered:
+  the notice carries the key `bulk_update_queue`, so the host shows the
   existing "Queued ... Skipped: N." sentence as a success snackbar with a View
   Activity action, or as a warning pointer when anything was skipped (R12). The
   notice stays because it is the progress region, and the poller rewrites its
-  sentence as soon as the page loads. Because the host takes the notice, it
-  strips the bulk result arguments from the address (see Result addresses), so a
-  reload or Back during a run shows no summary notice and no View Activity link,
-  and only the package rows show progress, which the poller keeps updating. The final result of a finished bulk update
-  is still announced through the `ran-booster:admin-mutation-success` event,
-  which reaches the host only for General and provider saves, so a finished bulk
-  update produces no snackbar. That deviates from R9 and awaits an owner decision
-  and #755 P7.
-- **Failure records last until the next load (narrows R3 and R4).** Because the
-  result address is stripped on first render, the inline failure or warning
-  record lasts only until the next reload or navigation, not until the person
-  resolves or dismisses it. The reason is that an old signed result must never
-  read as the current condition. None of the coded failures P3 touches
-  (`bulk_error`, the `bulk_plugin_state` warning, `package_already_managed`,
-  `package_edit_unverified`, the extension result warning) is backed by an
-  Activity row. Only a diagnostic log line persists, and none for extensions.
-  A failure that needs a durable record belongs in Activity, through the
-  current-state work tracked in #951 and #948.
-- **Signed-outcome text does not replay.** The text row is claimed on first
-  view, and the host strips the interaction marker (`ran_booster_interaction_*`
-  and its nonce) from the address with the package result arguments, so a reload
-  or Back shows nothing. Without JavaScript the server cannot strip, so a
-  no-JavaScript reload of the signed address finds the row claimed and shows the
-  neutral fallback instead of the original text. The fallback itself is a notice,
-  not a host item, so it does not strip the address either.
-  - Failures by redirect: a validation or unexpected failure that arrives by
-    redirect (no JavaScript, or a form that is not HTMX-enhanced) renders as an
-    inline notice that carries the key `interaction_<kind>`. With JavaScript the
-    host takes it, shows a pointer and strips the marker. Without JavaScript the
-    marker stays: on reload the row is gone, the neutral fallback replaces the
-    failure text, and it re-shows on each reload while the nonce is valid.
-    Enhanced failures render inline from the response body and never use the
-    row.
-- **Edit saves.** They still reach the host through the enhanced save path
-  (`data-ran-booster-package-saved`) until P7 retires that bridge.
-- **Result addresses (earlier results never replay).** A signed request result
-  authenticates the earlier action, not the present condition. The host
-  therefore strips the result arguments from the address on first render
-  whenever it takes any item (success, failure or warning pointer, or info),
-  using `history.replaceState` so the history state and the other arguments are
-  kept. A reload or Back to that entry shows no earlier result and no
-  snackbar. A failure's inline record stays in the page until the person
-  leaves it (R4) and its pointer is shown once. A pointer that is not shown
-  (no host, no inline target, no room) does not count as taken, so the address
-  is left as it is.
-  - Still replays, unlabelled, because the server cannot strip: no JavaScript,
-    or a host that cannot run or show the item. A bookmarked, pasted or
-    followed signed address is a new load and shows its result. The signed
-    nonce is not single-use.
-  - Check releases can carry signed result arguments alongside its flash. The
-    same cleanup removes those arguments after consumption. Package results
-    delivered by a swap are cleaned by the enhanced mutation handler.
-  - Not done: tracking whether the condition still holds. That needs the
-    current-state projection and is outside P3.
+  sentence as soon as the page loads. When the queue is accepted cleanly
+  (success), the host strips the result query arguments from the address; when
+  anything was skipped (warning), the inline warning keeps its address intact
+  across reload.
+- **Confirmed in-place Core successes and Download Blueprint.** Every confirmed
+  in-place Core success emitted via `ran-booster:admin-mutation-success`
+  (Troubleshooting Run diagnostics, Logging Start/Stop capture, Credentials
+  Validate, General Settings, Public Lookup Profile, Webhook Management, and
+  Transporter fragment row actions) as well as a clean Download Blueprint
+  confirmation displays a 1-line success snackbar through `ranBoosterFeedback`
+  (with R15 static fallback when the host is unavailable). Multi-row
+  Transporter Apply and Migration reports stay inline (R9), and qualified
+  warnings (such as Blueprint requirement-omission warnings) stay durable and
+  inline without a success snackbar (R12). Add-on outcomes delivered through
+  `SignedAdminInteractionFlow::respond()` follow the same rule on Booster
+  screens (`success()` and `accepted()` render as snackbars; validation and
+  unexpected failures stay inline).
+- **Package edit saves.** Package settings saves complete via full WordPress
+  PRG (`HX-Redirect`) and deliver their confirmed result through the normal
+  page-load feedback host.
+- **Result addresses and reload persistence.** Success and `info` snackbars are
+  one-shot: when the host consumes only timed (`success` or `info`) items on a
+  load, it strips the PRG result query arguments (including signed interaction
+  markers) with `history.replaceState` so a reload or Back never replays a
+  completed toast. When a load contains a failure or warning inline notice, the
+  host leaves the result query arguments intact so reloading with JavaScript
+  enabled still shows the inline failure notice, matching no-JavaScript reload
+  behaviour. A pointer that is not shown (no host, no inline target, no room)
+  leaves the address untouched. Signed-outcome text rows are still claimed once
+  on first view; without JavaScript or after a failure reload of a claimed row,
+  the server shows its neutral fallback notice instead of replaying stale text.
 
 ## Open decision
 

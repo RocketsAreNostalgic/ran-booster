@@ -289,17 +289,7 @@ final class AdminHttpTransportTest extends TestCase {
 
 		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
 		self::assertSame( $url, $dispatcher->captured_url );
-		self::assertIsString( $dispatcher->captured_location );
-		self::assertSame(
-			array(
-				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1',
-				'target' => '#ran-booster-package-edit-region',
-				'select' => '#ran-booster-package-edit-region',
-				'swap'   => 'outerHTML show:none',
-				'push'   => 'false',
-			),
-			json_decode( $dispatcher->captured_location, true )
-		);
+		self::assertNull( $dispatcher->captured_location );
 
 		unset( $_SERVER['HTTP_HX_TARGET'] );
 		$dispatcher->captured_url      = null;

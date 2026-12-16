@@ -110,19 +110,20 @@ full page too, so a lost row shows the same neutral notice. A marker that
 does not verify shows nothing. Expired rows are deleted on the user's next
 administration load, and uninstall removes the row.
 
-On first view the feedback host also strips the marker arguments
-(`ran_booster_interaction_*` and its nonce) from the address, so a reload or
-Back shows nothing. Without JavaScript the server cannot strip them, so a
-no-JavaScript reload shows the neutral fallback.
+On first view of a timed success or info result (with no inline failure or
+warning notice on the same load), the feedback host strips the marker and PRG
+result arguments (`ran_booster_interaction_*` and its nonce) from the address
+so a reload or Back never replays a completed confirmation. Without JavaScript
+the server cannot strip them, so a no-JavaScript reload shows the neutral
+fallback.
 
 A validation or unexpected failure that arrives by redirect (no JavaScript, or
 a form that is not HTMX-enhanced) renders as an inline notice that carries the
-key `interaction_<kind>`. With JavaScript the host takes that notice, shows a
-pointer to it and strips the marker, so a reload shows nothing. Without
-JavaScript the marker stays: the row is gone on reload and the neutral fallback
-replaces the failure text, and it shows again on each reload while the nonce is
-valid. Enhanced failures render inline from the response body and never use the
-row.
+key `interaction_<kind>`. With JavaScript the host takes that notice and shows
+a pointer to it while leaving the URL query arguments intact so reloading with
+JavaScript enabled matches no-JavaScript reload behaviour instead of silently
+dropping the failure state. Enhanced failures render inline from the response
+body and never use the row.
 
 One Core-only exception: when the updater lock refuses a Core provider-profile
 action (#1336), the unexpected failure also carries the refusing lock token as
@@ -177,18 +178,30 @@ The enhanced feedback listeners belong to the document lifetime and initialize
 once, even if history navigation evaluates their script again. React subtrees
 have their own mount and unmount lifecycles independent of these listeners.
 
-General, normal plugin/theme settings and the fixed provider profile saves use the official WordPress
-SnackbarList only for a matching confirmed response and live replacement region.
-Package saves require the nonce-validated edit result, matching package identity
-and current request; a click, HTTP success or generic success event is insufficient.
-If the component or its styles cannot render, the confirmed local result remains
-visible. Style readiness is a conservative presentation check, not a WordPress
-API guarantee.
-Provider access, webhook and public-lookup saves require their exact operation,
-target and matching authoritative response header. Other operations do not gain
-Snackbar presentation from their wording or a `save-` prefix.
-The transient subtree is removed before HTMX serializes history, so restored
-pages do not replay a cached confirmation.
+Confirmed in-place Core mutations emit `ran-booster:admin-mutation-success`
+through `HX-Trigger-After-Swap` (or `HX-Trigger`) and display a 1-line success
+Snackbar through `window.ranBoosterFeedback.show(message, { returnControl })`
+(General Settings, Public Lookup Profile, Troubleshooting Run diagnostics,
+Logging Start/Stop capture, Credentials Validate, Webhook Management, and
+Transporter fragment row actions; Download Blueprint calls the same host on a
+clean export without requirement warnings). Heavy or destructive writes
+(package install/connect, package settings save, source switch confirmation,
+unlink/delete, storage reset, and provider credential/webhook saves and
+deletes) complete via WordPress PRG (`HX-Redirect` or native redirect) so the
+next page load delivers the confirmed result through `ranBoosterFeedback`.
+If the Snackbar component or its styles cannot render, the static fallback
+remains visible. The transient subtree is removed before HTMX serializes
+history, so restored pages do not replay a cached confirmation.
+
+Enhanced mutation error handling separates confirmed server rejections
+(`400`, `403`, `409`, `422`, `429`) from unconfirmed outcomes (`5xx`, network
+drop / `htmx:sendError`, timeout / `htmx:timeout`, swap/target errors, or an
+unreadable reply). Confirmed rejections swap or display the local error notice
+with error intent. Unconfirmed outcomes never swap a bare server error page
+over `#wpbody-content` and never advise a blind retry; they show a warning
+notice instructing the administrator to reload the page and check current state
+before retrying, move focus cleanly to the error region (never `document.body`),
+and announce once through `ranBoosterAnnounce()`.
 
 `assets/ran-booster-feedback.js` is the one client host for these results and
 for the server-rendered `.ran-booster-feedback` fallback. Core scripts call
@@ -210,12 +223,11 @@ success static. The host mounts inside the Booster frame
 an HTMX swap replaces the frame, and centres on it through CSS alone.
 Intent colours use the same design tokens as the Notice and Badge.
 
-Other completed operations retain their server results or correlated persistent
-local status text. Transporter and package progress keep their own result and
-announcement paths. The old custom toast has no consumers or fallback path.
-Partial work, saved-before-reinstall results, warnings, errors and recovery
-details stay durable. Existing success events remain available to independent
-consumers; emitting one does not opt an operation into Snackbar presentation.
+Multi-row Transporter Apply and Migration reports, package update progress,
+warnings, errors, and recovery details stay inline and durable. Add-on outcomes
+delivered through `SignedAdminInteractionFlow::respond()` gain Snackbar
+presentation on Booster screens for `success()` and `accepted()` without any
+change to the API 3 contract.
 
 Core's source-checkout guidance is a native informational notice with one
 dismiss control and no other actions. It is shown to authorized administrators

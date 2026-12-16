@@ -163,6 +163,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			array(
 				'type'          => 'success',
 				'message'       => $label . ' was successfully saved and updated.',
+				'feedback'      => 'package_edit_installed',
 				'saved_package' => $identifier,
 				'saved_type'    => $type,
 			),

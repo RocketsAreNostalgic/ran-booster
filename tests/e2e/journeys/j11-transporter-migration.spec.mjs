@@ -1289,8 +1289,13 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			downloadedFiles.push(packageOnlyZipPath);
 
 			await expect(
-				exportSection.getByText(/Blueprint download started\./)
+				page
+					.locator('.components-snackbar')
+					.filter({ hasText: /Blueprint download started\./ })
 			).toBeVisible({ timeout: 15_000 });
+			await expect(
+				exportSection.locator('[data-portability-export-message]')
+			).toBeHidden();
 
 			const packageOnlyInspect = inspectBlueprintZip(
 				runtime,
@@ -1578,11 +1583,17 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 				`- text: ${wrongPassphraseMessage}`
 			);
 			await expect(applyButton).toBeDisabled();
-			// Account strictly for Chromium's single expected console entry from the intentional 400 refusal.
+			// Account strictly for Chromium's and HTMX's expected console entries from the intentional 400 refusal.
 			expect(errors.pageErrors).toEqual([]);
-			expect(errors.consoleErrors).toEqual([
-				'Failed to load resource: the server responded with a status of 400 (Bad Request)',
-			]);
+			expect(
+				errors.consoleErrors.filter(
+					(line) =>
+						line !==
+							'Failed to load resource: the server responded with a status of 400 (Bad Request)' &&
+						!/^Response Status Error Code 400 from /.test(line)
+				)
+			).toEqual([]);
+			expect(errors.consoleErrors.length).toBeGreaterThanOrEqual(1);
 			errors.consoleErrors.length = 0;
 
 			await scanBoosterAccessibility(page, {

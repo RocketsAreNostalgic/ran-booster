@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\PackageConnectionEligibility;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Secrets\CredentialAuthority;
@@ -46,20 +48,28 @@ final class RepositoryPickerController {
 
 	public function handle(): mixed {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			return wp_send_json_error(
+			return $this->send_picker_response(
 				array(
-					'message' => __( 'You are not allowed to browse Git providers.', 'ran-booster' ),
+					'success' => false,
+					'status'  => 403,
+					'data'    => array(
+						'message' => __( 'You are not allowed to browse Git providers.', 'ran-booster' ),
+					),
 				),
-				403
+				'lookup'
 			);
 		}
 
 		if ( ! check_ajax_referer( self::NONCE_ACTION, 'nonce', false ) ) {
-			return wp_send_json_error(
+			return $this->send_picker_response(
 				array(
-					'message' => __( 'The repository picker session expired. Reload this page and try again.', 'ran-booster' ),
+					'success' => false,
+					'status'  => 403,
+					'data'    => array(
+						'message' => __( 'The repository picker session expired. Reload this page and try again.', 'ran-booster' ),
+					),
 				),
-				403
+				'lookup'
 			);
 		}
 
@@ -73,6 +83,14 @@ final class RepositoryPickerController {
 		$repository_input = isset( $_POST['repository'] ) ? wp_unslash( $_POST['repository'] ) : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
 		$credential_input = isset( $_POST['credential_id'] ) ? wp_unslash( $_POST['credential_id'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$return_page = isset( $_POST['return_page'] ) && is_string( $_POST['return_page'] ) ? sanitize_key( wp_unslash( $_POST['return_page'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$return_connect = isset( $_POST['return_connect'] ) && is_string( $_POST['return_connect'] ) ? sanitize_text_field( wp_unslash( $_POST['return_connect'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$return_relink = isset( $_POST['return_relink'] ) && is_string( $_POST['return_relink'] ) ? sanitize_text_field( wp_unslash( $_POST['return_relink'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$update_uri_locked = '1' === (string) ( $_POST['update_uri_locked'] ?? '' );
 
 		$result = $this->dispatch(
 			$provider_input,
@@ -82,9 +100,287 @@ final class RepositoryPickerController {
 			$credential_input
 		);
 
-		return $result['success']
-			? wp_send_json_success( $result['data'], $result['status'] )
-			: wp_send_json_error( $result['data'], $result['status'] );
+		return $this->send_picker_response(
+			$result,
+			is_string( $mode_input ) ? sanitize_key( $mode_input ) : 'lookup',
+			array(
+				'provider'          => is_string( $provider_input ) ? $provider_input : '',
+				'repository'        => is_string( $repository_input ) ? trim( $repository_input ) : '',
+				'return_page'       => $return_page,
+				'return_connect'    => $return_connect,
+				'return_relink'     => $return_relink,
+				'update_uri_locked' => $update_uri_locked,
+			)
+		);
+	}
+
+	/**
+	 * Render the repository "not found or private" field error inner HTML shared by no-JS and HTMX flows.
+	 */
+	public static function render_not_found_error_html( string $add_credential_url, bool $update_uri_locked ): string {
+		$not_found_lead         = '<strong>' . esc_html__( 'Not found, or private.', 'ran-booster' ) . '</strong>';
+		$repository_access_link = '<a href="#ran-booster-credential-id" data-ran-booster-focus-credential>' . esc_html__( 'Repository access', 'ran-booster' ) . '</a>';
+		if ( '' !== $add_credential_url ) {
+			$add_credential_link = '<a href="' . esc_url( $add_credential_url ) . '" data-ran-booster-credential-return-link="add">' . esc_html__( 'add a credential', 'ran-booster' ) . '</a>';
+			$template            = $update_uri_locked
+				/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+				? esc_html__( '%1$s Choose or %2$s in %3$s.', 'ran-booster' )
+				/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+				: esc_html__( '%1$s Check the name, or choose or %2$s in %3$s.', 'ran-booster' );
+
+			return wp_kses_post( sprintf( $template, $not_found_lead, $add_credential_link, $repository_access_link ) );
+		}
+
+		$template = $update_uri_locked
+			/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+			? esc_html__( '%1$s Choose a credential in %2$s.', 'ran-booster' )
+			/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+			: esc_html__( '%1$s Check the name, or choose a credential in %2$s.', 'ran-booster' );
+
+		return wp_kses_post( sprintf( $template, $not_found_lead, $repository_access_link ) );
+	}
+
+	/**
+	 * Render the credential field error inner HTML shared by no-JS and HTMX flows.
+	 */
+	public static function render_credential_error_html(
+		string $reason,
+		string $message,
+		string $replace_credential_url,
+		string $credential_id,
+		string $credential_label,
+		string $expired_on
+	): string {
+		if ( '' === $replace_credential_url || ! in_array( $reason, array( 'credential_rejected', 'credential_expired' ), true ) ) {
+			return esc_html( $message );
+		}
+		$replace_link = '<a href="' . esc_url( $replace_credential_url ) . '" data-ran-booster-credential-return-link="replace" data-credential-id="' . esc_attr( $credential_id ) . '">' . esc_html__( 'Replace it', 'ran-booster' ) . '</a>';
+		if ( 'credential_expired' === $reason ) {
+			$lead = '' !== $expired_on
+				? '<strong>' . sprintf(
+					/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
+					esc_html__( '%1$s expired %2$s.', 'ran-booster' ),
+					esc_html( $credential_label ),
+					esc_html( $expired_on )
+				) . '</strong>'
+				: '<strong>' . sprintf(
+					/* translators: %s: credential label. */
+					esc_html__( '%s has expired.', 'ran-booster' ),
+					esc_html( $credential_label )
+				) . '</strong>';
+		} else {
+			$lead = '<strong>' . sprintf(
+				/* translators: %s: credential label. */
+				esc_html__( '%s was rejected.', 'ran-booster' ),
+				esc_html( $credential_label )
+			) . '</strong>';
+		}
+
+		return wp_kses_post(
+			sprintf(
+				/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+				esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+				$lead,
+				$replace_link
+			)
+		);
+	}
+
+	/**
+	 * Render repository browse list buttons shared by no-JS and HTMX picker flows.
+	 *
+	 * @param array<mixed> $repositories
+	 */
+	public static function render_repository_list_items_html( array $repositories, bool $enhanced_buttons = false ): string {
+		$items = '';
+		foreach ( $repositories as $listed_repository ) {
+			if ( ! is_array( $listed_repository ) || ! is_string( $listed_repository['locator'] ?? null ) ) {
+				continue;
+			}
+			$locator         = $listed_repository['locator'];
+			$is_private      = ! empty( $listed_repository['private'] );
+			$default_branch  = is_string( $listed_repository['default_branch'] ?? null ) ? $listed_repository['default_branch'] : '';
+			$cred_id         = is_string( $listed_repository['credential_id'] ?? null ) ? $listed_repository['credential_id'] : '';
+			$cred_label      = is_string( $listed_repository['credential_label'] ?? null ) ? $listed_repository['credential_label'] : '';
+			$repo_id         = is_string( $listed_repository['provider_repository_id'] ?? null ) ? $listed_repository['provider_repository_id'] : '';
+			$identity_source = is_string( $listed_repository['identity_source'] ?? null ) ? $listed_repository['identity_source'] : '';
+			$details_parts   = array( $is_private ? __( 'Private', 'ran-booster' ) : __( 'Public', 'ran-booster' ) );
+			if ( '' !== $default_branch ) {
+				$details_parts[] = $default_branch;
+			}
+			if ( '' !== $cred_label ) {
+				$details_parts[] = $cred_label;
+			}
+			$package_slug = is_string( $listed_repository['package_slug'] ?? null ) ? $listed_repository['package_slug'] : '';
+			$filter_text  = strtolower(
+				'' !== $package_slug && ! str_contains( strtolower( $locator ), strtolower( $package_slug ) )
+					? $locator . ' ' . $package_slug
+					: $locator
+			);
+			$attrs        = $enhanced_buttons
+				? 'type="button"'
+				: 'type="submit" name="ran_booster[select_repository]" value="' . esc_attr( $locator ) . '" formnovalidate';
+			$items       .= '<button ' . $attrs
+				. ' class="ran-booster-repository-picker__repository"'
+				. ' data-ran-booster-repo-locator="' . esc_attr( $locator ) . '"'
+				. ' data-ran-booster-repo-id="' . esc_attr( $repo_id ) . '"'
+				. ' data-ran-booster-repo-identity-source="' . esc_attr( $identity_source ) . '"'
+				. ' data-ran-booster-repo-default-branch="' . esc_attr( $default_branch ) . '"'
+				. ' data-ran-booster-repo-credential-id="' . esc_attr( $cred_id ) . '"'
+				. ' data-ran-booster-repo-credential-label="' . esc_attr( $cred_label ) . '"'
+				. ' data-ran-booster-repo-private="' . ( $is_private ? '1' : '0' ) . '"'
+				. ' data-ran-booster-repo-filter-text="' . esc_attr( $filter_text ) . '">'
+				. '<span class="ran-booster-repository-picker__repository-name">' . esc_html( $locator ) . '</span>'
+				. '<span class="ran-booster-repository-picker__repository-details">' . esc_html( implode( ' · ', $details_parts ) ) . '</span>'
+				. '</button>';
+		}
+
+		return $items;
+	}
+
+	/**
+	 * Render a single HTMX HTML fragment for repository lookup or browse outcomes.
+	 *
+	 * @internal
+	 * @param array{success: bool, status: int, data: array<string, mixed>} $result
+	 * @param array<string, mixed>                                          $context
+	 */
+	public function render_htmx_response( array $result, string $mode, array $context = array() ): string {
+		$data    = $result['data'];
+		$success = $result['success'];
+		$reason  = is_string( $data['reason'] ?? null ) ? $data['reason'] : '';
+		$message = is_string( $data['message'] ?? null ) ? $data['message'] : '';
+		$attrs   = array(
+			'data-ran-booster-picker-response' => '1',
+			'data-ran-booster-picker-ok'       => $success ? '1' : '0',
+			'data-ran-booster-picker-mode'     => $mode,
+			'data-ran-booster-picker-reason'   => $reason,
+		);
+
+		if ( $success && 'lookup' === $mode ) {
+			$repo                                   = is_array( $data['repository'] ?? null ) ? $data['repository'] : array();
+			$attrs['data-ran-booster-picker-field'] = 'status';
+			$attrs['data-ran-booster-picker-announcement']   = __( 'Repository found.', 'ran-booster' );
+			$attrs['data-ran-booster-repo-locator']          = is_string( $repo['locator'] ?? null ) ? $repo['locator'] : '';
+			$attrs['data-ran-booster-repo-id']               = is_string( $repo['provider_repository_id'] ?? null ) ? $repo['provider_repository_id'] : '';
+			$attrs['data-ran-booster-repo-identity-source']  = is_string( $repo['identity_source'] ?? null ) ? $repo['identity_source'] : '';
+			$attrs['data-ran-booster-repo-default-branch']   = is_string( $repo['default_branch'] ?? null ) ? $repo['default_branch'] : '';
+			$attrs['data-ran-booster-repo-credential-id']    = is_string( $repo['credential_id'] ?? null ) ? $repo['credential_id'] : '';
+			$attrs['data-ran-booster-repo-credential-label'] = is_string( $repo['credential_label'] ?? null ) ? $repo['credential_label'] : '';
+			$attrs['data-ran-booster-repo-private']          = ! empty( $repo['private'] ) ? '1' : '0';
+			$body = '<p class="ran-booster-repository-lookup__found">' . esc_html__( 'Repository found.', 'ran-booster' ) . '</p>';
+		} elseif ( $success ) {
+			$repositories = is_array( $data['repositories'] ?? null ) ? $data['repositories'] : array();
+			$count        = count( $repositories );
+			$partial      = ! empty( $data['partial'] ) && '' !== $message ? $message : '';
+			$count_text   = sprintf(
+				/* translators: %d is the number of repositories. */
+				_n( '%d repository', '%d repositories', $count, 'ran-booster' ),
+				$count
+			);
+			$status_text                                      = '' !== $partial ? $count_text . '. ' . $partial : $count_text;
+			$attrs['data-ran-booster-picker-field']           = 'list';
+			$attrs['data-ran-booster-picker-count']           = (string) $count;
+			$attrs['data-ran-booster-picker-status-text']     = $status_text;
+			$attrs['data-ran-booster-picker-partial-message'] = $partial;
+			$attrs['data-ran-booster-picker-announcement']    = $status_text;
+			$body = 0 === $count
+				? '<p class="ran-booster-repository-picker__empty">' . esc_html__( 'No repositories were found for that filter.', 'ran-booster' ) . '</p>'
+				: self::render_repository_list_items_html( $repositories, true );
+		} else {
+			$field                                  = is_string( $data['field'] ?? null ) ? $data['field'] : '';
+			$attrs['data-ran-booster-picker-field'] = '' !== $field ? $field : 'status';
+			$provider_str                           = is_string( $context['provider'] ?? null ) ? $context['provider'] : '';
+			$update_uri_locked                      = ! empty( $context['update_uri_locked'] );
+			if ( 'repository' === $field && 'repository_not_found_or_no_access' === $reason ) {
+				$add_url = $this->build_credential_return_url( $provider_str, 'add', '', $context );
+				$body    = self::render_not_found_error_html( $add_url, $update_uri_locked );
+				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $body );
+			} elseif ( 'repository' === $field ) {
+				$text = '' !== $message ? $message : __( 'Enter a repository in owner/repo format.', 'ran-booster' );
+				$body = esc_html( $text );
+				$attrs['data-ran-booster-picker-announcement'] = $text;
+			} elseif ( 'credential' === $field ) {
+				$cred_id     = is_string( $data['credential_id'] ?? null ) ? $data['credential_id'] : '';
+				$cred_label  = is_string( $data['credential_label'] ?? null ) ? $data['credential_label'] : '';
+				$expired_on  = is_string( $data['expired_on'] ?? null ) ? $data['expired_on'] : '';
+				$replace_url = ! empty( $data['credential_editable'] ) && '' !== $cred_id
+					? $this->build_credential_return_url( $provider_str, 'replace', $cred_id, $context )
+					: '';
+				$body        = self::render_credential_error_html( $reason, $message, $replace_url, $cred_id, $cred_label, $expired_on );
+				$attrs['data-ran-booster-picker-announcement'] = wp_strip_all_tags( $body );
+			} else {
+				$text = '' !== $message
+					? $message
+					: ( 'lookup' === $mode
+						? __( 'Repository lookup failed. Please try again.', 'ran-booster' )
+						: __( 'Repository browsing failed. Please try again.', 'ran-booster' ) );
+				$body = AdminNotice::markup( 'error', '<p>' . esc_html( $text ) . '</p>' );
+				$attrs['data-ran-booster-picker-announcement'] = $text;
+			}
+		}
+
+		$attr_html = '';
+		foreach ( $attrs as $name => $value ) {
+			$attr_html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
+		}
+
+		return '<div' . $attr_html . '>' . $body . '</div>';
+	}
+
+	/**
+	 * @param array{success: bool, status: int, data: array<string, mixed>} $result
+	 * @param array<string, mixed>                                          $context
+	 */
+	private function send_picker_response( array $result, string $mode, array $context = array() ): mixed {
+		if ( ! AdminHttpTransport::is_htmx_request() ) {
+			return $result['success']
+				? wp_send_json_success( $result['data'], $result['status'] )
+				: wp_send_json_error( $result['data'], $result['status'] );
+		}
+
+		AdminHttpTransport::send_htmx_ajax_html(
+			$result['status'],
+			$this->render_htmx_response( $result, $mode, $context )
+		);
+	}
+
+	/** @param array<string, mixed> $context */
+	private function build_credential_return_url( string $provider_input, string $action, string $credential_id, array $context ): string {
+		if ( ! CredentialAuthority::held() ) {
+			return '';
+		}
+		try {
+			$provider_code = ProviderCode::parse( $provider_input );
+		} catch ( InvalidProviderCode ) {
+			return '';
+		}
+		$admin = ( $this->providers->metadata()[ $provider_code->value ] ?? null )?->admin;
+		if ( null === $admin || array() === $admin->credential_kinds ) {
+			return '';
+		}
+		$base = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+			. '?page=ran-booster&tab=' . rawurlencode( $provider_code->value ) . '&view=credentials';
+		$args = 'replace' === $action
+			? array(
+				'replace_credential' => rawurlencode( $credential_id ),
+				'require_secret'     => '1',
+			)
+			: array( 'add_credential' => '1' );
+		if ( is_string( $context['return_page'] ?? null ) && '' !== $context['return_page'] ) {
+			$args['return_page'] = rawurlencode( $context['return_page'] );
+		}
+		$repo = is_string( $context['repository'] ?? null ) ? trim( $context['repository'] ) : '';
+		if ( '' !== $repo && PackageConnectionEligibility::is_supported_repository( $repo ) ) {
+			$args['return_repository'] = rawurlencode( $repo );
+		}
+		if ( is_string( $context['return_relink'] ?? null ) && '' !== $context['return_relink'] ) {
+			$args['return_relink'] = rawurlencode( $context['return_relink'] );
+		} elseif ( is_string( $context['return_connect'] ?? null ) && '' !== $context['return_connect'] ) {
+			$args['return_connect'] = rawurlencode( $context['return_connect'] );
+		}
+
+		return add_query_arg( $args, $base ) . '#ran-booster-credential-editor';
 	}
 
 	/**

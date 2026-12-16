@@ -292,22 +292,14 @@ test('a successful export downloads the Blueprint without leaving the Portabilit
 		);
 		assert.equal((state.links[0].download.match(/\./g) || []).length, 1);
 		assert.equal(state.links[0].clicks, 1);
-		assert.equal(state.events.length, 1);
-		assert.equal(
-			state.events[0].type,
-			'ran-booster:admin-mutation-success'
-		);
-		assert.deepEqual(state.events[0].detail, {
-			message:
-				'Blueprint download started. Some installed requirement declarations could not be read or normalized and were omitted. Review requirements on the destination; this export does not prove exact reproduction.',
-		});
+		assert.equal(state.events.length, 0);
 		assert.deepEqual(state.intents.at(-1), {
 			host: state.message,
 			intent: 'warning',
 		});
 		assert.equal(
 			state.messageText.textContent,
-			state.events[0].detail.message
+			'Blueprint download started. Some installed requirement declarations could not be read or normalized and were omitted. Review requirements on the destination; this export does not prove exact reproduction.'
 		);
 		assert.deepEqual(state.spoken, [state.messageText.textContent]);
 		assert.deepEqual(state.politeness, ['polite']);
@@ -511,27 +503,39 @@ for (const count of [
 			: '';
 
 		try {
+			const toasts = [];
+			globalThis.window.ranBoosterFeedback = {
+				show(message, options) {
+					toasts.push({ message, options });
+					return true;
+				},
+			};
 			loadFunction('initPortabilityExportDownload')();
 			await state.form.listeners.get('submit')(submitEvent());
 			assert.equal(state.links.length, 1);
 			assert.equal(state.links[0].clicks, 1);
-			assert.equal(state.message.hidden, false);
-			assert.deepEqual(state.intents.at(-1), {
-				host: state.message,
-				intent: expectedWarning ? 'warning' : 'success',
-			});
-			assert.equal(
-				state.events[0].detail.message,
-				'Blueprint download started.' +
-					(expectedWarning ? ' ' + expectedWarning : '')
-			);
-			assert.equal(
-				state.messageText.textContent,
-				state.events[0].detail.message
-			);
-			assert.deepEqual(state.spoken, [state.messageText.textContent]);
+			assert.equal(state.events.length, 0);
+			if (expectedWarning) {
+				assert.equal(toasts.length, 0);
+				assert.equal(state.message.hidden, false);
+				assert.deepEqual(state.intents.at(-1), {
+					host: state.message,
+					intent: 'warning',
+				});
+				assert.equal(
+					state.messageText.textContent,
+					'Blueprint download started. ' + expectedWarning
+				);
+				assert.deepEqual(state.spoken, [state.messageText.textContent]);
+			} else {
+				assert.equal(toasts.length, 1);
+				assert.equal(toasts[0].message, 'Blueprint download started.');
+				assert.equal(toasts[0].options?.intent, 'success');
+				assert.equal(state.message.hidden, true);
+			}
 			assert.equal(state.submit.disabled, false);
 		} finally {
+			delete globalThis.window.ranBoosterFeedback;
 			cleanup();
 		}
 	});

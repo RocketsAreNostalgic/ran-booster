@@ -220,64 +220,10 @@ test('credential secret visibility reveals only entered text and resets to maske
 	assert.equal(classes.has('dashicons-hidden'), false);
 });
 
-test('only verified provider profile success operations restore focus', () => {
-	let focusCount = 0;
-	globalThis.document = {
-		querySelector(selector) {
-			assert.equal(
-				selector,
-				'#ran-booster-provider-profile-region [data-ran-booster-provider-profile-focus]'
-			);
-
-			return {
-				focus(options) {
-					assert.deepEqual(options, { preventScroll: true });
-					focusCount += 1;
-				},
-			};
-		},
-	};
-
-	try {
-		const handleProviderProfileSuccess = loadFunction(
-			'handleProviderProfileSuccess',
-			{ activeManualSetupDialog: null }
-		);
-
-		handleProviderProfileSuccess({
-			detail: {
-				operation: 'repository-webhook-management:manage-webhook',
-			},
-		});
-		handleProviderProfileSuccess({ detail: {} });
-		assert.equal(focusCount, 0);
-
-		for (const operation of [
-			'core:save-access-profile',
-			'core:delete-access-profile',
-			'core:save-webhook-profile',
-		]) {
-			handleProviderProfileSuccess({ detail: { operation } });
-		}
-		handleProviderProfileSuccess({
-			detail: {
-				value: { operation: 'core:delete-webhook-profile' },
-			},
-		});
-		assert.equal(focusCount, 4);
-	} finally {
-		delete globalThis.document;
-	}
-});
-
-test('the lifecycle handlers are registered on the post-swap and safe success events', () => {
+test('the lifecycle handlers are registered on the post-swap event', () => {
 	assert.match(
 		source,
 		/document\.addEventListener\('htmx:afterSwap', handleProviderProfileSwap\)/
-	);
-	assert.match(
-		source,
-		/'ran-booster:admin-mutation-success',\s+handleProviderProfileSuccess/
 	);
 	assert.match(source, /secretInput\.dataset\.saved === 'true'/);
 	assert.match(source, /secretHelp\.dataset\.editMessage/);

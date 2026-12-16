@@ -195,13 +195,20 @@ class Dispatcher {
 
 	protected function redirect_to( string $url ): never {
 		ActivityStore::announce_held();
-		AdminHttpTransport::redirect( $url, $this->htmx_location_header( $url ) );
+		$scoped_edit = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
+		AdminHttpTransport::redirect(
+			$url,
+			$this->htmx_location_header( $url ),
+			htmx_full_redirect: $scoped_edit
+		);
 	}
 
 	protected function htmx_location_header( string $url ): ?string {
-		$scoped = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
+		if ( 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null ) ) {
+			return null;
+		}
 
-		return AdminHttpTransport::htmx_location_header( $url, $scoped ? '#ran-booster-package-edit-region' : '#wpbody-content', 'outerHTML show:none', $scoped ? 'false' : null );
+		return AdminHttpTransport::htmx_location_header( $url );
 	}
 
 	protected function respond_to_htmx_general_settings( bool $saved ): never {

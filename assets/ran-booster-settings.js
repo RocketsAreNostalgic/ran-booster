@@ -170,6 +170,14 @@
 		error.hidden = false;
 		error.setAttribute('tabindex', '-1');
 		reveal(error);
+		const active = error.ownerDocument?.activeElement;
+		if (
+			!active ||
+			active === error.ownerDocument?.body ||
+			state.form.contains?.(active)
+		) {
+			error.focus?.();
+		}
 		window.ranBoosterAnnounce(message, 'assertive', error);
 	};
 	const update = (state) => {
@@ -292,7 +300,10 @@
 		state.failed = true;
 		showError(
 			state,
-			__('Save unconfirmed. Review and retry.', 'ran-booster')
+			__(
+				"Booster didn't get a reply, so this may have finished. Reload the page to check.",
+				'ran-booster'
+			)
 		);
 		update(state);
 	};
@@ -1083,7 +1094,21 @@
 	document.addEventListener('htmx:afterRequest', (event) => {
 		const record = requests.get(event.detail?.xhr);
 		if (record && !record.applied && record.state.form.isConnected) {
-			uncertain(record.state);
+			const status = Number(event.detail?.xhr?.status || 0);
+			if ([400, 403, 409, 422, 429].includes(status)) {
+				record.state.flight = null;
+				record.state.failed = true;
+				showError(
+					record.state,
+					__(
+						'The request was rejected. Review the page and try again.',
+						'ran-booster'
+					)
+				);
+				update(record.state);
+			} else {
+				uncertain(record.state);
+			}
 		}
 		if (!record || record !== activeRequest) {
 			return;

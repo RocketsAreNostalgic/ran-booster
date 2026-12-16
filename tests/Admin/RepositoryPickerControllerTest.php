@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
@@ -1447,6 +1448,175 @@ final class RepositoryPickerControllerTest extends TestCase {
 			new RepositoryPickerSecretsFile( array( $provider_code => $profiles ), $storage_unavailable ),
 			$this->public_lookup_profiles
 		);
+	}
+
+	/** @return array<string, array{0: array{success: bool, status: int, data: array<string, mixed>}, 1: string, 2: string, 3: string}> */
+	public static function htmx_fragment_cases(): array {
+		return array(
+			'lookup_success_escapes_locator' => array(
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'repository' => array(
+							'locator'                => 'acme/<script>alert(1)</script>',
+							'provider_repository_id' => '42',
+							'identity_source'        => 'picker',
+							'default_branch'         => 'main',
+						),
+					),
+				),
+				'lookup',
+				'data-ran-booster-picker-ok="1"',
+				'<script>',
+			),
+			'browse_list_escapes_items'      => array(
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'repositories' => array(
+							array(
+								'locator'        => 'acme/"onerror=alert(1)',
+								'default_branch' => 'main',
+								'private'        => false,
+							),
+						),
+						'partial'      => false,
+						'message'      => null,
+					),
+				),
+				'public',
+				'data-ran-booster-picker-field="list"',
+				'"onerror=',
+			),
+			'credential_error_escapes_label' => array(
+				array(
+					'success' => false,
+					'status'  => 401,
+					'data'    => array(
+						'field'               => 'credential',
+						'reason'              => 'credential_rejected',
+						'credential_id'       => 'cred-1',
+						'credential_label'    => '<b>Prod</b>',
+						'credential_editable' => false,
+						'message'             => '<b>Rejected</b>',
+					),
+				),
+				'lookup',
+				'data-ran-booster-picker-field="credential"',
+				'<b>Rejected</b>',
+			),
+		);
+	}
+
+	/** @param array{success: bool, status: int, data: array<string, mixed>} $result */
+	#[DataProvider( 'htmx_fragment_cases' )]
+	public function test_render_htmx_response_escapes_untrusted_payloads( array $result, string $mode, string $expected_attr, string $forbidden_raw ): void {
+		$provider = $this->browser_provider( ProviderCode::parse( 'gh' ), array() );
+		$html     = $this->controller( $provider )->render_htmx_response( $result, $mode, array( 'provider' => 'gh' ) );
+
+		self::assertStringContainsString( $expected_attr, $html );
+		self::assertStringNotContainsString( $forbidden_raw, $html );
+	}
+
+	public function test_handle_htmx_checks_capability_before_nonce(): void {
+		$_SERVER['HTTP_HX_REQUEST']                          = 'true';
+		$GLOBALS['ran_booster_repository_admin_allowed']     = false;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
+		$controller = $this->controller( $this->browser_provider( ProviderCode::parse( 'gh' ), array() ) );
+
+		ob_start();
+		try {
+			$controller->handle();
+			self::fail( 'Expected wp_die() for HTMX capability refusal.' );
+		} catch ( RuntimeException $e ) {
+			self::assertSame( 'ran_booster_test_wp_die', $e->getMessage() );
+		} finally {
+			$html = (string) ob_get_clean();
+			unset(
+				$_SERVER['HTTP_HX_REQUEST'],
+				$GLOBALS['ran_booster_repository_admin_allowed'],
+				$GLOBALS['ran_booster_repository_admin_nonce_valid']
+			);
+		}
+
+		self::assertStringContainsString( 'You are not allowed to browse Git providers.', $html );
+		self::assertStringNotContainsString( 'session expired', $html );
+	}
+
+	public function test_render_htmx_response_renders_add_and_replace_credential_links_against_real_provider_registry(): void {
+		$provider   = new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'fixture' );
+		$controller = $this->controller( $provider );
+		$context    = array(
+			'provider'          => 'fixture',
+			'repository'        => 'acme/private-plugin',
+			'return_page'       => 'ran-booster-plugins-create',
+			'return_relink'     => 'private-plugin/private-plugin.php',
+			'update_uri_locked' => false,
+		);
+
+		$not_found_html = $controller->render_htmx_response(
+			array(
+				'success' => false,
+				'status'  => 404,
+				'data'    => array(
+					'field'   => 'repository',
+					'reason'  => 'repository_not_found_or_no_access',
+					'message' => 'Not found.',
+				),
+			),
+			'lookup',
+			$context
+		);
+		self::assertStringContainsString( 'data-ran-booster-credential-return-link="add"', $not_found_html );
+		self::assertStringContainsString( '>add a credential</a>', $not_found_html );
+		self::assertStringContainsString( 'add_credential=1', $not_found_html );
+		self::assertStringContainsString( 'tab=fixture', $not_found_html );
+		self::assertStringContainsString( 'view=credentials', $not_found_html );
+		self::assertStringContainsString( 'return_page=ran-booster-plugins-create', $not_found_html );
+		self::assertStringContainsString( 'return_relink=private-plugin%2Fprivate-plugin.php', $not_found_html );
+
+		$replace_html = $controller->render_htmx_response(
+			array(
+				'success' => false,
+				'status'  => 401,
+				'data'    => array(
+					'field'               => 'credential',
+					'reason'              => 'credential_rejected',
+					'credential_id'       => 'cred-prod',
+					'credential_label'    => 'Prod PAT',
+					'credential_editable' => true,
+					'message'             => 'Prod PAT was rejected.',
+				),
+			),
+			'lookup',
+			$context
+		);
+		self::assertStringContainsString( 'data-ran-booster-credential-return-link="replace"', $replace_html );
+		self::assertStringContainsString( '>Replace it</a>', $replace_html );
+		self::assertStringContainsString( 'replace_credential=cred-prod', $replace_html );
+		self::assertStringContainsString( 'require_secret=1', $replace_html );
+		self::assertStringContainsString( 'return_relink=private-plugin%2Fprivate-plugin.php', $replace_html );
+	}
+
+	public function test_repository_list_filter_text_matches_repository_identity_not_branch_or_credential(): void {
+		$html = RepositoryPickerController::render_repository_list_items_html(
+			array(
+				array(
+					'locator'          => 'acme/widget-plugin',
+					'package_slug'     => 'widget-slug',
+					'default_branch'   => 'main',
+					'credential_label' => 'Work Token',
+					'private'          => false,
+				),
+			),
+			true
+		);
+
+		self::assertStringContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin widget-slug"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin main', $html );
+		self::assertStringNotContainsString( 'work token', $html );
 	}
 }
 

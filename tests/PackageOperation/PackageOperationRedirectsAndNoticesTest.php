@@ -229,6 +229,7 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 				array(
 					'type'          => 'success',
 					'message'       => 'plugin' === $type ? 'Plugin was successfully saved.' : 'Theme was successfully saved.',
+					'feedback'      => 'package_edit',
 					'saved_package' => $identifier,
 					'saved_type'    => $type,
 				),

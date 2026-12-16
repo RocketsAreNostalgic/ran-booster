@@ -148,19 +148,6 @@
 	}
 
 	function initPortabilityExportDownload() {
-		function announceSuccess(text) {
-			window.ranBoosterAnnounce(text);
-			if (typeof window.CustomEvent !== 'function') {
-				return;
-			}
-
-			document.dispatchEvent(
-				new window.CustomEvent('ran-booster:admin-mutation-success', {
-					detail: { message: text },
-				})
-			);
-		}
-
 		const root = document.querySelector('.ran-booster-portability');
 		const settings = window.ranBoosterPortability;
 		const form = root
@@ -304,8 +291,20 @@
 				const completion =
 					__('Blueprint download started.', 'ran-booster') +
 					(warning ? ' ' + warning : '');
-				showMessage(completion, warning ? 'warning' : 'success');
-				announceSuccess(completion);
+				if (warning) {
+					showMessage(completion, 'warning');
+					window.ranBoosterAnnounce(completion);
+				} else if (
+					window.ranBoosterFeedback?.show(completion, {
+						intent: 'success',
+						returnControl: submit,
+					})
+				) {
+					showMessage('');
+				} else {
+					showMessage(completion, 'success');
+					window.ranBoosterAnnounce(completion);
+				}
 			} catch (error) {
 				const errorText =
 					error instanceof Error
@@ -403,19 +402,6 @@
 	}
 
 	function initPortabilityPreview() {
-		function announceSuccess(text) {
-			window.ranBoosterAnnounce(text);
-			if (typeof window.CustomEvent !== 'function') {
-				return;
-			}
-
-			document.dispatchEvent(
-				new window.CustomEvent('ran-booster:admin-mutation-success', {
-					detail: { message: text },
-				})
-			);
-		}
-
 		const root = document.querySelector('.ran-booster-portability');
 		const settings = window.ranBoosterPortability;
 		const form = root
@@ -423,9 +409,6 @@
 			: null;
 		const review = root
 			? root.querySelector('[data-portability-review]')
-			: null;
-		const message = root
-			? root.querySelector('[data-portability-preview-message]')
 			: null;
 		const previewSubmit = form
 			? form.querySelector('[data-portability-preview-submit]')
@@ -449,7 +432,13 @@
 			? root.querySelector('[data-portability-review-error]')
 			: null;
 
-		if (!root || !form || !review || !message || !settings?.ajaxUrl) {
+		if (
+			!root ||
+			!form ||
+			!review ||
+			!root.querySelector('[data-portability-preview-message]') ||
+			!settings?.ajaxUrl
+		) {
 			return;
 		}
 
@@ -458,12 +447,17 @@
 		const selections = new Map();
 		const decisions = new Map();
 		const lookups = new Map();
-		let previewGeneration = 0;
-		let credentialRefreshXhr = null;
+		let activeReviewXhr = null;
+		let activeReviewKind = 'preview';
+		let pendingPostApplyResolve = null;
 		let reviewConfirmed = false;
 		const previewIdleLabel = previewLabel?.textContent || '';
 		const applyIdleLabel = applyLabel?.textContent || '';
 		form.noValidate = true;
+
+		function previewMessageEl() {
+			return root.querySelector('[data-portability-preview-message]');
+		}
 
 		function findFieldErrorIndicator(control) {
 			if (!control) {
@@ -479,10 +473,9 @@
 					return byId;
 				}
 			}
-			if (control === file) {
-				return form.querySelector?.('[data-portability-file-error]');
-			}
-			return null;
+			return control === file
+				? form.querySelector?.('[data-portability-file-error]')
+				: null;
 		}
 
 		function setFieldError(control, text) {
@@ -548,12 +541,9 @@
 		}
 
 		function revealSelectAll(scope = review) {
-			const master = scope?.querySelector?.(
-				'[data-portability-select-all]'
-			);
-			const control = master?.closest?.(
-				'.ran-booster-portability__toolbar-select'
-			);
+			const control = scope
+				?.querySelector?.('[data-portability-select-all]')
+				?.closest?.('.ran-booster-portability__toolbar-select');
 			if (control) {
 				control.hidden = false;
 			}
@@ -566,13 +556,12 @@
 					const target = group.querySelector?.(
 						'[data-portability-credential-target]'
 					);
-					if (!target) {
-						return;
+					if (target) {
+						const selected = group.querySelector?.(
+							'[data-portability-credential-action]:checked'
+						)?.value;
+						target.disabled = selected !== 'target';
 					}
-					const selected = group.querySelector?.(
-						'[data-portability-credential-action]:checked'
-					)?.value;
-					target.disabled = selected !== 'target';
 				});
 			scope
 				?.querySelectorAll?.('[data-portability-lookup]')
@@ -580,13 +569,12 @@
 					const target = card.querySelector?.(
 						'[data-portability-lookup-target]'
 					);
-					if (!target) {
-						return;
+					if (target) {
+						const selected = card.querySelector?.(
+							'[data-portability-lookup-action]:checked'
+						)?.value;
+						target.disabled = selected !== 'target';
 					}
-					const selected = card.querySelector?.(
-						'[data-portability-lookup-action]:checked'
-					)?.value;
-					target.disabled = selected !== 'target';
 				});
 		}
 
@@ -596,7 +584,6 @@
 			if (!window.htmx?.process) {
 				return;
 			}
-
 			scope
 				.querySelectorAll('[data-portability-credential-refresh]')
 				.forEach(function (control) {
@@ -648,25 +635,32 @@
 			updateSelectionControls();
 		}
 
+		function requestElementOf(event) {
+			return event.detail?.requestConfig?.elt || event.detail?.elt;
+		}
+
+		function isPreviewFormRequest(event) {
+			return requestElementOf(event) === form;
+		}
+
 		function handlesCredentialRefresh(event) {
-			const requestElement =
-				event.detail?.requestConfig?.elt || event.detail?.elt;
 			return Boolean(
-				requestElement?.matches?.(
+				requestElementOf(event)?.matches?.(
 					'[data-portability-credential-refresh]'
 				)
 			);
 		}
 
-		function isLatestCredentialRefresh(event) {
-			return event.detail?.xhr === credentialRefreshXhr;
+		function isPortabilityReviewRequest(event) {
+			return (
+				isPreviewFormRequest(event) || handlesCredentialRefresh(event)
+			);
 		}
 
 		function setProgressButtonBusy(button, label, idleLabel, busy) {
 			if (!button) {
 				return;
 			}
-
 			button.disabled = busy;
 			button.classList.toggle('ran-booster-update-is-active', busy);
 			if (busy) {
@@ -700,6 +694,10 @@
 		}
 
 		function showMessage(text, type) {
+			const message = previewMessageEl();
+			if (!message) {
+				return;
+			}
 			const notice =
 				message.closest('[data-ran-booster-ui-notice]') || message;
 			message.hidden = !text;
@@ -708,8 +706,7 @@
 			if (text && notice !== message) {
 				window.ranBoosterNotice.setIntent(notice, type);
 			}
-			// Success is announced with its completion event.
-			if (type !== 'success') {
+			if (text) {
 				window.ranBoosterAnnounce(
 					text,
 					type === 'error' ? 'assertive' : 'polite'
@@ -737,11 +734,19 @@
 			swapRegionHtml(results, '');
 		}
 
+		function settlePostApplyRefresh() {
+			if (pendingPostApplyResolve) {
+				const resolve = pendingPostApplyResolve;
+				pendingPostApplyResolve = null;
+				resolve();
+			}
+		}
+
 		function resetReview(clearResults = true) {
-			++previewGeneration;
-			const supersededRefresh = credentialRefreshXhr;
-			credentialRefreshXhr = null;
-			supersededRefresh?.abort();
+			const superseded = activeReviewXhr;
+			activeReviewXhr = null;
+			superseded?.abort();
+			settlePostApplyRefresh();
 			setPreviewBusy(false);
 			reviewConfirmed = false;
 			reviewDisabledControls.clear();
@@ -762,26 +767,31 @@
 			}
 		}
 
-		function appendCredentialDecisions(data) {
+		function appendCredentialDecisions(target) {
+			const appendValue =
+				typeof target.append === 'function'
+					? (key, value) => target.append(key, value)
+					: (key, value) => {
+							target[key] = value;
+						};
 			decisions.forEach(function (decision, ordinal) {
-				data.append(
+				appendValue(
 					'credential_decisions[' + ordinal + '][action]',
 					decision.action
 				);
 				if (decision.action === 'target' && decision.targetId) {
-					data.append(
+					appendValue(
 						'credential_decisions[' + ordinal + '][target_id]',
 						decision.targetId
 					);
 				}
 			});
-
 			root.querySelectorAll(
 				'[data-portability-target-credential]'
 			).forEach(function (select) {
 				const row = select.getAttribute('data-portability-row');
 				if (row !== null && select.value) {
-					data.append(
+					appendValue(
 						'target_credentials[' + row + ']',
 						select.value
 					);
@@ -817,13 +827,9 @@
 
 		function updateSelectionControls() {
 			const choices = actionableRows()
-				.map(function (row) {
-					return row.querySelector('[data-portability-select]');
-				})
+				.map((row) => row.querySelector('[data-portability-select]'))
 				.filter(Boolean);
-			const selected = choices.filter(function (choice) {
-				return choice.checked;
-			}).length;
+			const selected = choices.filter((choice) => choice.checked).length;
 			const master = review.querySelector(
 				'[data-portability-select-all]'
 			);
@@ -855,14 +861,8 @@
 			}
 			if (applySummary) {
 				const selectedRowElements = choices
-					.filter(function (choice) {
-						return choice.checked;
-					})
-					.map(function (choice) {
-						return choice.closest('[data-portability-row]');
-					});
-				// Imports count once per record ordinal and saved credentials once per provider profile, so a
-				// dual-use record or a profile chosen on two cards counts once.
+					.filter((choice) => choice.checked)
+					.map((choice) => choice.closest('[data-portability-row]'));
 				const imports = new Set();
 				const targets = new Set();
 				const savedKey = (element, id) =>
@@ -909,7 +909,6 @@
 						) !== 'true'
 				).length;
 				if (!selected && !lookupChanges) {
-					// Empty state: announced to assistive tech, not shown.
 					applySummary.classList.add('screen-reader-text');
 					applySummary.textContent = __(
 						'No changes selected.',
@@ -987,22 +986,19 @@
 		}
 
 		function selectedRows() {
-			return actionableRows().filter(function (row) {
-				return row.querySelector('[data-portability-select]')?.checked;
-			});
+			return actionableRows().filter(
+				(row) => row.querySelector('[data-portability-select]')?.checked
+			);
 		}
 
-		// Lookup decisions that change the target, applied apart from package rows.
 		function pendingLookups() {
-			return Array.from(lookups).filter(function ([, decision]) {
-				return (
+			return Array.from(lookups).filter(
+				([, decision]) =>
 					decision.action !== 'leave' &&
 					(decision.action !== 'target' || decision.targetId)
-				);
-			});
+			);
 		}
 
-		// A decision survives a new review only while the target's lookup is unchanged.
 		function restoreLookups() {
 			review
 				.querySelectorAll('[data-portability-lookup]')
@@ -1036,7 +1032,6 @@
 						decision.expected !==
 							card.getAttribute('data-portability-lookup-current')
 					) {
-						// The rendered default (Leave unset or Keep current) stands.
 						lookups.delete(ordinal);
 						return;
 					}
@@ -1053,34 +1048,23 @@
 			updateSelectionControls();
 		}
 
-		function renderResult(result, row, rendered = null) {
+		function triggerPostApplyReviewRefresh() {
+			if (!window.htmx?.trigger) {
+				return Promise.resolve();
+			}
+			activeReviewKind = 'post-apply';
+			return new Promise(function (resolve) {
+				pendingPostApplyResolve = resolve;
+				window.htmx.trigger(form, 'submit');
+			});
+		}
+
+		function appendPendingApplySlot(row) {
 			if (!results) {
 				return null;
 			}
-			let resultType = 'success';
-			if (result.status === 'failed') {
-				resultType = 'error';
-			} else if (result.status === 'provider_unavailable') {
-				resultType = 'error';
-			} else if (
-				result.status === 'skipped' ||
-				result.status === 'changed' ||
-				result.status === 'unconfirmed'
-			) {
-				resultType = 'warning';
-			} else if (result.status === 'pending') {
-				resultType = 'info';
-			}
-			const text = rendered?.text || document.createElement('p');
-			const created = rendered
-				? null
-				: window.ranBoosterNotice.create(resultType, {
-						className: 'ran-booster-portability__apply-result',
-					});
-			const item = rendered?.item || created.host;
-			const content = rendered ? text.parentNode : created.content;
-			const credentialText =
-				rendered?.credentialText || document.createElement('p');
+			const slot = document.createElement('div');
+			slot.setAttribute('data-portability-apply-slot', '');
 			const type =
 				row?.getAttribute('data-portability-package-type') ||
 				__('Package', 'ran-booster');
@@ -1088,80 +1072,102 @@
 				row?.getAttribute('data-portability-package-name') ||
 				row?.getAttribute('data-portability-package-identifier') ||
 				__('Unknown', 'ran-booster');
-			const identifier =
-				row?.getAttribute('data-portability-package-identifier') || '';
-			const shortLabel = sprintf(
+			const label = sprintf(
 				/* translators: 1: package type, 2: package name. */
 				__('%1$s “%2$s”', 'ran-booster'),
 				type,
 				name
 			);
-			const label = identifier
-				? shortLabel + ' (' + identifier + ')'
-				: shortLabel;
-			const resultMessage =
-				result.message ||
-				__('Package result unavailable.', 'ran-booster');
-
-			if (rendered) {
-				window.ranBoosterNotice.setIntent(item, resultType);
-			}
-			const credentialMessages = {
-				transferred_available: __(
-					'Transferred credential is available on this site.',
-					'ran-booster'
-				),
-				target_selected: __(
-					'Selected saved credential was verified for this repository.',
-					'ran-booster'
-				),
-				unavailable: __(
-					'Repository credential was not made available on this site.',
-					'ran-booster'
-				),
-			};
-			const previousCredential = rendered
-				? credentialText.textContent
-				: '';
-			credentialText.textContent =
-				credentialMessages[result.credential_state] || '';
-			credentialText.hidden = !credentialText.textContent;
-			text.textContent = label + ' — ' + resultMessage;
-			if (!rendered) {
-				content.appendChild(text);
-				if (credentialText.textContent) {
-					content.appendChild(credentialText);
-				}
-				results.appendChild(item);
-			} else if (
-				credentialText.textContent &&
-				!credentialText.parentNode
-			) {
-				content.appendChild(credentialText);
-			}
-			window.ranBoosterAnnounce(
-				[
-					text.textContent,
-					credentialText.textContent !== previousCredential
-						? credentialText.textContent
-						: '',
-				]
-					.filter(Boolean)
-					.join(' ')
-			);
-
-			return { item, text, credentialText };
+			slot.dataset.portabilityApplyLabel = label;
+			const created = window.ranBoosterNotice.create('info', {
+				className: 'ran-booster-portability__apply-result',
+			});
+			const pending = document.createElement('p');
+			pending.textContent =
+				label + ' — ' + __('Applying…', 'ran-booster');
+			created.content.replaceChildren(pending);
+			slot.appendChild(created.host);
+			results.appendChild(slot);
+			window.ranBoosterAnnounce(pending.textContent, 'polite');
+			return slot;
 		}
 
-		async function preview(
-			clearResults = true,
-			showButtonBusy = true,
-			announceCompletion = false,
-			focus = null
-		) {
-			clearFieldError(file);
-			if (!file?.files?.length) {
-				if (announceCompletion) {
+		async function postApplyFragment(data, slot, lostStatus, lostMessage) {
+			try {
+				const response = await window.fetch(settings.ajaxUrl, {
+					method: 'POST',
+					body: data,
+					credentials: 'same-origin',
+					headers: { 'HX-Request': 'true' },
+				});
+				const html = await response.text();
+				if (slot && html.includes('data-portability-apply-status')) {
+					swapRegionHtml(slot, html);
+					const statusNode = slot.querySelector?.(
+						'[data-portability-apply-status]'
+					);
+					const status =
+						statusNode?.getAttribute?.(
+							'data-portability-apply-status'
+						) || 'failed';
+					const spoken = (slot.textContent || '').trim();
+					if (spoken) {
+						window.ranBoosterAnnounce(
+							spoken,
+							status === 'failed' ? 'assertive' : 'polite'
+						);
+					}
+					return status;
+				}
+			} catch {
+				// Fall through to lost-response inline notice.
+			}
+			if (slot) {
+				const intent =
+					lostStatus === 'unconfirmed' ? 'warning' : 'error';
+				const label = slot.dataset?.portabilityApplyLabel || '';
+				const summary = label
+					? label + ' — ' + lostMessage
+					: lostMessage;
+				const created = window.ranBoosterNotice.create(intent, {
+					className: 'ran-booster-portability__apply-result',
+				});
+				created.host.setAttribute(
+					'data-portability-apply-status',
+					lostStatus
+				);
+				const p = document.createElement('p');
+				p.textContent = summary;
+				created.content.replaceChildren(p);
+				slot.replaceChildren(created.host);
+				window.ranBoosterAnnounce(
+					summary,
+					intent === 'error' ? 'assertive' : 'polite'
+				);
+			}
+			return lostStatus;
+		}
+
+		prepareCredentialRefresh();
+		if (window.htmx?.process) {
+			form.setAttribute('hx-post', settings.ajaxUrl);
+			window.htmx.process(form);
+		}
+
+		root.addEventListener('htmx:configRequest', function (event) {
+			if (isPreviewFormRequest(event) && event.detail?.parameters) {
+				appendCredentialDecisions(event.detail.parameters);
+			}
+		});
+		root.addEventListener('htmx:beforeRequest', function (event) {
+			if (!isPortabilityReviewRequest(event) || !event.detail?.xhr) {
+				return;
+			}
+			const isForm = isPreviewFormRequest(event);
+			if (isForm) {
+				clearFieldError(file);
+				if (!file?.files?.length) {
+					event.preventDefault();
 					const missingFileMessage = __(
 						'Choose a valid Blueprint ZIP.',
 						'ran-booster'
@@ -1169,165 +1175,150 @@
 					showMessage('', 'info');
 					if (!setFieldError(file, missingFileMessage)) {
 						showMessage(missingFileMessage, 'error');
-					}
-				}
-				return;
-			}
-
-			rememberSelections();
-			const data = new FormData(form);
-			appendCredentialDecisions(data);
-			resetReview(clearResults);
-			const generation = previewGeneration;
-			if (showButtonBusy) {
-				setPreviewBusy(true);
-			}
-			showMessage(__('Reviewing blueprint…', 'ran-booster'), 'info');
-
-			try {
-				const response = await window.fetch(settings.ajaxUrl, {
-					method: 'POST',
-					body: data,
-					credentials: 'same-origin',
-				});
-				const payload = await response.json();
-				if (generation !== previewGeneration) {
-					return;
-				}
-				if (
-					!payload?.success ||
-					typeof payload.data?.html !== 'string'
-				) {
-					throw new Error(
-						payload?.data?.message ||
-							__(
-								'Unable to review this blueprint.',
-								'ran-booster'
-							)
-					);
-				}
-				swapRegionHtml(review, payload.data.html);
-				prepareCredentialRefresh();
-				reviewConfirmed = true;
-				restoreSelections();
-				if (
-					focus &&
-					focus.ordinal !== null &&
-					focus.ordinal !== undefined &&
-					focus.ordinal !== ''
-				) {
-					const group = review.querySelector(
-						'[data-portability-credential-ordinal="' +
-							window.CSS.escape(focus.ordinal) +
-							'"]'
-					);
-					let control = null;
-					if (focus.target) {
-						control = group?.querySelector(
-							'[data-portability-credential-target]'
-						);
-					} else if (focus.action) {
-						control = group?.querySelector(
-							'[data-portability-credential-action][value="' +
-								window.CSS.escape(focus.action) +
-								'"]'
+					} else {
+						window.ranBoosterAnnounce(
+							missingFileMessage,
+							'assertive'
 						);
 					}
-					try {
-						control?.focus({ preventScroll: true });
-					} catch {
-						control?.focus();
-					}
-				}
-				showReviewError(false);
-				if (announceCompletion) {
-					const completion = __('Blueprint reviewed.', 'ran-booster');
-					showMessage(completion, 'success');
-					announceSuccess(completion);
-				} else {
-					showMessage('', 'info');
-				}
-			} catch (error) {
-				if (generation !== previewGeneration) {
+					settlePostApplyRefresh();
 					return;
 				}
+				const isPostApply = activeReviewKind === 'post-apply';
+				rememberSelections();
+				activeReviewXhr = event.detail.xhr;
 				reviewConfirmed = false;
-				const errorText =
-					error instanceof Error
-						? error.message
-						: __('Unable to review this blueprint.', 'ran-booster');
-				if (
-					errorText ===
-						__('Choose a valid Blueprint ZIP.', 'ran-booster') &&
-					setFieldError(file, errorText)
-				) {
-					showMessage('', 'info');
-					return;
+				showReviewError(false);
+				if (!isPostApply) {
+					if (
+						results &&
+						apply?.getAttribute('aria-busy') !== 'true'
+					) {
+						clearApplyResults();
+					}
+					setPreviewBusy(true);
+					showMessage(
+						__('Reviewing blueprint…', 'ran-booster'),
+						'info'
+					);
 				}
-				// Archive-read refusals intentionally do not distinguish a bad
-				// ZIP from a wrong password, so keep them in the page notice.
-				showMessage(errorText, 'error');
-			} finally {
-				if (showButtonBusy && generation === previewGeneration) {
-					setPreviewBusy(false);
-				}
-			}
-		}
-
-		prepareCredentialRefresh();
-		root.addEventListener('htmx:beforeRequest', function (event) {
-			if (!handlesCredentialRefresh(event) || !event.detail?.xhr) {
 				return;
 			}
-			credentialRefreshXhr = event.detail.xhr;
-			++previewGeneration;
+			activeReviewKind = 'credential-refresh';
+			activeReviewXhr = event.detail.xhr;
 			setPreviewBusy(false);
 			rememberSelections();
 			showReviewError(false);
 			setReviewBusy(true);
 		});
 		root.addEventListener('htmx:beforeSwap', function (event) {
-			if (
-				handlesCredentialRefresh(event) &&
-				!isLatestCredentialRefresh(event)
-			) {
+			if (!isPortabilityReviewRequest(event)) {
+				return;
+			}
+			if (event.detail?.xhr !== activeReviewXhr) {
 				event.detail.shouldSwap = false;
+				return;
+			}
+			if (
+				event.detail?.xhr?.status >= 400 &&
+				event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
+					'#ran-booster-portability-import-preview-message'
+			) {
+				event.detail.shouldSwap = true;
 			}
 		});
 		root.addEventListener('htmx:afterSwap', function (event) {
 			if (
-				!handlesCredentialRefresh(event) ||
-				!isLatestCredentialRefresh(event)
+				!isPortabilityReviewRequest(event) ||
+				event.detail?.xhr !== activeReviewXhr
 			) {
+				return;
+			}
+			const isErrorNoticeSwap =
+				event.target?.id ===
+					'ran-booster-portability-import-preview-message' ||
+				Boolean(
+					event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
+					'#ran-booster-portability-import-preview-message'
+				);
+			if (isErrorNoticeSwap) {
+				reviewConfirmed = false;
+				setPreviewBusy(false);
+				setReviewBusy(false);
+				const noticeWrap = document.getElementById(
+					'ran-booster-portability-import-preview-message'
+				);
+				const errorText = (
+					previewMessageEl()?.textContent ||
+					__('Unable to review this blueprint.', 'ran-booster')
+				).trim();
+				if (
+					noticeWrap?.getAttribute('data-portability-error-field') ===
+						'blueprint' &&
+					setFieldError(file, errorText)
+				) {
+					showMessage('', 'info');
+					window.ranBoosterAnnounce(errorText, 'assertive');
+				} else {
+					window.ranBoosterAnnounce(errorText, 'assertive');
+				}
+				activeReviewKind = 'preview';
+				settlePostApplyRefresh();
 				return;
 			}
 			prepareCredentialRefresh();
 			reviewConfirmed = true;
-			if (results && apply?.getAttribute('aria-busy') !== 'true') {
+			if (
+				handlesCredentialRefresh(event) &&
+				results &&
+				apply?.getAttribute('aria-busy') !== 'true'
+			) {
 				clearApplyResults();
 			}
 			showReviewError(false);
-			showMessage('', 'info');
 			restoreSelections();
+			setPreviewBusy(false);
 			setReviewBusy(false);
+			if (activeReviewKind === 'preview') {
+				showMessage(
+					__('Blueprint reviewed.', 'ran-booster'),
+					'success'
+				);
+			} else {
+				showMessage('', 'info');
+			}
+			activeReviewKind = 'preview';
+			settlePostApplyRefresh();
 		});
 		root.addEventListener('htmx:afterRequest', function (event) {
 			if (
-				!handlesCredentialRefresh(event) ||
-				!isLatestCredentialRefresh(event) ||
+				!isPortabilityReviewRequest(event) ||
+				event.detail?.xhr !== activeReviewXhr ||
 				event.detail?.successful
 			) {
 				return;
 			}
+			const retargeted =
+				event.detail?.xhr?.getResponseHeader?.('HX-Retarget') ===
+				'#ran-booster-portability-import-preview-message';
+			if (retargeted) {
+				return;
+			}
 			reviewConfirmed = false;
-			showReviewError(true);
+			setPreviewBusy(false);
 			setReviewBusy(false);
+			if (handlesCredentialRefresh(event)) {
+				showReviewError(true);
+			} else {
+				showMessage(
+					__('Unable to review this blueprint.', 'ran-booster'),
+					'error'
+				);
+			}
+			activeReviewKind = 'preview';
+			settlePostApplyRefresh();
 		});
 
-		form.addEventListener('submit', function (event) {
-			event.preventDefault();
-			preview(true, true, true);
-		});
 		form.addEventListener('change', function (event) {
 			if (event.target === file) {
 				clearFieldError(file);
@@ -1426,18 +1417,6 @@
 						event.target.value === 'target' ? target.value : '',
 				});
 				updateSelectionControls();
-				if (
-					window.htmx &&
-					event.target.matches(
-						'[data-portability-credential-refresh]'
-					)
-				) {
-					return;
-				}
-				preview(true, true, false, {
-					ordinal,
-					action: event.target.value,
-				});
 				return;
 			}
 			if (event.target.matches('[data-portability-credential-target]')) {
@@ -1454,31 +1433,13 @@
 						targetId: event.target.value,
 					});
 					updateSelectionControls();
-					if (
-						!window.htmx ||
-						!event.target.matches(
-							'[data-portability-credential-refresh]'
-						)
-					) {
-						preview(true, true, false, {
-							ordinal,
-							target: true,
-						});
-					}
 				}
 				return;
 			}
 			if (event.target.matches('[data-portability-target-credential]')) {
 				reviewConfirmed = false;
 				updateSelectionControls();
-				if (
-					!window.htmx ||
-					!event.target.matches(
-						'[data-portability-credential-refresh]'
-					)
-				) {
-					preview();
-				}
+				return;
 			}
 			if (event.target.matches('[data-portability-select-all]')) {
 				actionableRows().forEach(function (row) {
@@ -1494,26 +1455,6 @@
 				updateApplyButton();
 			}
 		});
-
-		// One Apply request; a refusal uses the server's message, a lost response the given result.
-		async function postApply(data, refusedMessage, lostResult) {
-			try {
-				const response = await window.fetch(settings.ajaxUrl, {
-					method: 'POST',
-					body: data,
-					credentials: 'same-origin',
-				});
-				const payload = await response.json();
-				return payload?.success
-					? payload.data
-					: {
-							status: 'failed',
-							message: payload?.data?.message || refusedMessage,
-						};
-			} catch {
-				return lostResult;
-			}
-		}
 
 		apply?.addEventListener('click', async function () {
 			const rows = selectedRows();
@@ -1540,7 +1481,7 @@
 					],
 				])
 			);
-			const generation = previewGeneration;
+			const startingXhr = activeReviewXhr;
 			setApplyBusy(true);
 			try {
 				let appliedEverySelection = true;
@@ -1549,16 +1490,10 @@
 				}
 
 				for (const row of rows) {
-					if (generation !== previewGeneration) {
+					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
-					const rendered = renderResult(
-						{
-							status: 'pending',
-							message: __('Applying…', 'ran-booster'),
-						},
-						row
-					);
+					const slot = appendPendingApplySlot(row);
 					const data = new FormData(form);
 					selectedIndexes.forEach((index) =>
 						data.append('selected_rows[]', index)
@@ -1589,33 +1524,28 @@
 							: '0'
 					);
 					appendCredentialDecisions(data);
-					const result = await postApply(
+					const status = await postApplyFragment(
 						data,
-						__('Package apply failed.', 'ran-booster'),
-						{
-							status: 'failed',
-							message: __(
-								'Package apply failed. Review the blueprint again.',
-								'ran-booster'
-							),
-						}
+						slot,
+						'unconfirmed',
+						__(
+							'Booster could not confirm whether this package was applied. Review the Blueprint again to see the current state.',
+							'ran-booster'
+						)
 					);
 					if (
-						!result ||
 						![
 							'installed',
 							'adopted',
 							'credential_available',
-						].includes(result.status)
+						].includes(status)
 					) {
 						appliedEverySelection = false;
 					}
-					renderResult(result, row, rendered);
 				}
 
-				// Lookup decisions run after the package rows, or on their own.
 				for (const [ordinal, decision] of lookupChanges) {
-					if (generation !== previewGeneration) {
+					if (activeReviewXhr !== startingXhr) {
 						break;
 					}
 					const card = review.querySelector(
@@ -1623,13 +1553,7 @@
 							window.CSS.escape(ordinal) +
 							'"]'
 					);
-					const rendered = renderResult(
-						{
-							status: 'pending',
-							message: __('Applying…', 'ran-booster'),
-						},
-						card
-					);
+					const slot = appendPendingApplySlot(card);
 					const data = new FormData(form);
 					data.set('action', 'ran_booster_apply_blueprint');
 					data.set('nonce', form.dataset.portabilityApplyNonce || '');
@@ -1645,41 +1569,31 @@
 					if (decision.action === 'target') {
 						data.set('lookup_target_id', decision.targetId);
 					}
-					// A lost or unreadable response does not show the setting was left alone.
-					const result = await postApply(
+					const status = await postApplyFragment(
 						data,
+						slot,
+						'unconfirmed',
 						__(
-							'Public repository lookup was not changed.',
+							'Booster could not confirm whether public repository lookup changed. Review the Blueprint again to see the current setting.',
 							'ran-booster'
-						),
-						{
-							status: 'unconfirmed',
-							message: __(
-								'Booster could not confirm whether public repository lookup changed. Review the Blueprint again to see the current setting.',
-								'ran-booster'
-							),
-						}
+						)
 					);
 					if (
 						![
 							'lookup_set',
 							'lookup_replaced',
 							'unchanged',
-						].includes(result?.status)
+						].includes(status)
 					) {
 						appliedEverySelection = false;
 					}
-					renderResult(result, card, rendered);
 				}
 
-				if (generation !== previewGeneration) {
+				if (activeReviewXhr !== startingXhr) {
 					return;
 				}
-				await preview(false, false);
-				if (
-					appliedEverySelection &&
-					generation + 1 === previewGeneration
-				) {
+				await triggerPostApplyReviewRefresh();
+				if (appliedEverySelection) {
 					const completion = __(
 						'All selected changes were applied.',
 						'ran-booster'
@@ -1689,7 +1603,7 @@
 						item.textContent = completion;
 						results.appendChild(item);
 					}
-					announceSuccess(completion);
+					window.ranBoosterAnnounce(completion);
 				}
 			} finally {
 				setApplyBusy(false);

@@ -213,26 +213,28 @@ final class FeedbackFlash {
 		};
 	}
 
-	/** @return array{0: 'success', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
+	/** @return array{0: 'success'|'info', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
 	private static function definition( string $code ): ?array {
 		$operation = self::release_operation_success( $code );
 		if ( null !== $operation ) {
 			return array( 'success', $operation );
 		}
 		return match ( $code ) {
-			'release_check_current'        => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
-			'release_check_update'         => array( 'success', self::release_checked() ),
-			'core_updates_checked'         => array( 'success', __( 'The Core updates check completed.', 'ran-booster' ) ),
-			'storage_configured'           => array( 'success', __( 'Secure credential storage was configured.', 'ran-booster' ) ),
-			'storage_adopted'              => array( 'success', __( 'Existing credential storage was adopted.', 'ran-booster' ) ),
-			'storage_reset'                => array( 'success', __( 'Credential storage was reset.', 'ran-booster' ) ),
-			'deployment_runner_requested'  => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
-			'deployment_worker_reconciled' => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
-			'deployment_retry_allowed'     => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
-			'debug_capture_started'        => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
-			'debug_capture_stopped'        => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
-			'debug_capture_deleted'        => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
-			default                        => null,
+			'release_check_current'               => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
+			'release_check_update'                => array( 'success', self::release_checked() ),
+			'core_updates_checked'                => array( 'success', __( 'The Core updates check completed.', 'ran-booster' ) ),
+			'storage_configured'                  => array( 'success', __( 'Secure credential storage was configured.', 'ran-booster' ) ),
+			'storage_adopted'                     => array( 'success', __( 'Existing credential storage was adopted.', 'ran-booster' ) ),
+			'storage_reset'                       => array( 'success', __( 'Credential storage was reset.', 'ran-booster' ) ),
+			'deployment_runner_requested'         => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
+			'deployment_runner_already_scheduled' => array( 'info', __( 'The deployment runner is already scheduled.', 'ran-booster' ), true ),
+			'deployment_runner_not_required'      => array( 'info', __( 'No queued deployments need the runner right now.', 'ran-booster' ) ),
+			'deployment_worker_reconciled'        => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
+			'deployment_retry_allowed'            => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
+			'debug_capture_started'               => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
+			'debug_capture_stopped'               => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
+			'debug_capture_deleted'               => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
+			default                               => null,
 		};
 	}
 }

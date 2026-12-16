@@ -101,10 +101,13 @@ final class DeploymentAdminController {
 				wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 			}
 			if ( 'request-deployment-runner' === $action ) {
-				if ( 'unavailable' === $this->coordinator->request_runner() ) {
-					throw new \RuntimeException( 'The deployment runner is unavailable.' );
-				}
-				FeedbackFlash::enqueue( 'deployment_runner_requested' );
+				$flash_code = match ( $this->coordinator->request_runner() ) {
+					'scheduled'         => 'deployment_runner_requested',
+					'already_scheduled' => 'deployment_runner_already_scheduled',
+					'not_required'      => 'deployment_runner_not_required',
+					default             => throw new \RuntimeException( 'The deployment runner is unavailable.' ),
+				};
+				FeedbackFlash::enqueue( $flash_code );
 				return $this->activity_list_redirect_url();
 			}
 			$attempt_id     = $this->canonical_attempt_id( $request['attempt_id'] ?? null );

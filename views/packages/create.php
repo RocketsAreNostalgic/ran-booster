@@ -551,6 +551,7 @@ $managed_package_url        = '' === $managed_package_identifier
 				</div>
 			</section>
 		</form>
+		<div hidden data-ran-booster-connect-release-dialog-host></div>
 	</div>
 
 	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Install summary', 'ran-booster' ); ?>" data-ran-booster-install-summary>

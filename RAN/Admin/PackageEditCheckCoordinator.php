@@ -350,7 +350,7 @@ final readonly class PackageEditCheckCoordinator {
 	 * @param array{update_label: ?string, branch_check_label: ?string, update_uses_credential: bool, branch_check_uses_credential: bool, provider_unavailable: bool} $branch_check_context
 	 * @param array<string, string>                                                                                          $return_context
 	 * @param array<string, mixed>|null                                                                                      $query
-	 * @return array{type: string, code: string, feedback: string, message: string}|null
+	 * @return array{type: string, code: string, feedback: string, message: string, summary_only?: bool, action_url?: string, action_label?: string}|null
 	 */
 	public function branch_check_save_notice( PackagePagePresenter $package_view, Package $package, string $identifier, ?string $outcome, array $package_provider_settings, array $branch_check_context, bool $superseded, array $return_context, ?array $query = null ): ?array {
 		if ( $superseded ) {
@@ -366,8 +366,8 @@ final readonly class PackageEditCheckCoordinator {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified with its nonce by branch_check() above.
-		$query           ??= $_GET;
-		$card_url          = $this->advanced_card_url(
+		$query         ??= $_GET;
+		$card_url        = $this->advanced_card_url(
 			$package_view,
 			$identifier,
 			'branch',
@@ -377,19 +377,25 @@ final readonly class PackageEditCheckCoordinator {
 				'_ran_booster_repository_branch_nonce' => sanitize_key( wp_unslash( is_string( $query['_ran_booster_repository_branch_nonce'] ?? null ) ? $query['_ran_booster_repository_branch_nonce'] : '' ) ),
 			)
 		);
-		$save_check_lead   = (string) array_shift( $save_check_sentences );
-		$save_check_tail   = implode( ' ', $save_check_sentences );
-		$save_check_html   = '<a href="' . esc_url( $card_url . '#ran-booster-branch-readiness' ) . '">' . esc_html( $save_check_lead ) . '</a>';
-		$save_check_follow = $this->branch_check_tail_html( $outcome, $save_check_tail, $package, $package_provider_settings );
-		if ( '' !== $save_check_follow ) {
-			$save_check_html .= ' ' . $save_check_follow;
-		}
+		$save_check_lead = (string) array_shift( $save_check_sentences );
+		$save_check_tail = implode( ' ', $save_check_sentences );
+		$subject         = 'theme' === $package_view->get_type() ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' );
+		$credential_link = $this->branch_check_credential_link( $outcome, $package, $package_provider_settings );
+		$combined_plain  = sprintf(
+			/* translators: 1: Plugin or Theme, 2: post-save check warning or error sentence. */
+			__( '%1$s saved. %2$s', 'ran-booster' ),
+			$subject,
+			'' !== $save_check_tail ? $save_check_lead . ' ' . $save_check_tail : $save_check_lead
+		);
 
 		return array(
-			'type'     => 'warning',
-			'code'     => 'ran_booster_package_branch_check',
-			'feedback' => 'package_branch_check',
-			'message'  => $save_check_html,
+			'type'         => 'warning',
+			'code'         => 'ran_booster_package_branch_check',
+			'feedback'     => 'package_branch_check',
+			'message'      => $combined_plain,
+			'summary_only' => true,
+			'action_url'   => null !== $credential_link ? $credential_link['url'] : $card_url . '#ran-booster-branch-readiness',
+			'action_label' => null !== $credential_link ? $credential_link['label'] : __( 'Branch readiness', 'ran-booster' ),
 		);
 	}
 
@@ -397,7 +403,7 @@ final readonly class PackageEditCheckCoordinator {
 	 * Build the post-save release-check warning notice payload, or null when no warning should be emitted.
 	 *
 	 * @param array<string, string> $return_context
-	 * @return array{type: string, code: string, feedback: string, message: string, title?: string}|null
+	 * @return array{type: string, code: string, feedback: string, message: string, title?: string, summary_only?: bool, action_url?: string, action_label?: string}|null
 	 */
 	public function release_save_check_notice( PackagePagePresenter $package_view, Package $package, string $identifier, string $release_save_check_code, array $return_context ): ?array {
 		$type                 = $package_view->get_type();
@@ -418,8 +424,33 @@ final readonly class PackageEditCheckCoordinator {
 		if ( null === $release_notice_type ) {
 			return null;
 		}
-		$card_url          = $this->advanced_card_url( $package_view, $identifier, 'release_asset', $return_context );
-		$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>';
+		$subject        = 'theme' === $type ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' );
+		$qualified_lead = sprintf(
+			/* translators: 1: Plugin or Theme, 2: post-save check warning or error sentence. */
+			__( '%1$s saved. %2$s', 'ran-booster' ),
+			$subject,
+			$release_notice_lead
+		);
+		$card_url = $this->advanced_card_url( $package_view, $identifier, 'release_asset', $return_context );
+		if ( in_array( $release_notice_type, array( 'warning', 'info' ), true ) ) {
+			$use_activity = 'refresh_rejected' === $release_save_check_code && current_user_can( 'manage_options' );
+			$action_url   = $use_activity
+				? FeedbackFlash::activity_url( (string) ( $package->get_provider_code() ?? '' ), $type, $identifier )
+				: $card_url . '#ran-booster-advanced-source-settings';
+			$action_label = $use_activity
+				? __( 'View Activity', 'ran-booster' )
+				: __( 'Release readiness', 'ran-booster' );
+
+			return array(
+				'type'         => $release_notice_type,
+				'code'         => 'ran_booster_package_release_check',
+				'feedback'     => 'package_release_check',
+				'message'      => '' !== $release_notice_tail ? $qualified_lead . ' ' . $release_notice_tail : $qualified_lead,
+				'summary_only' => true,
+				'action_url'   => $action_url,
+				'action_label' => $action_label,
+			);
+		}
 		$release_tail_html = '' !== $release_notice_tail
 			? FeedbackFlash::check_result_detail_html(
 				$release_save_check_code,
@@ -428,6 +459,7 @@ final readonly class PackageEditCheckCoordinator {
 				$identifier
 			)
 			: '';
+		$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $qualified_lead ) . '</a>';
 		$release_message   = array(
 			'type'     => $release_notice_type,
 			'code'     => 'ran_booster_package_release_check',
@@ -696,15 +728,15 @@ final readonly class PackageEditCheckCoordinator {
 	}
 
 	/**
-	 * Format the follow-up text on a failed post-save branch check, appending a translation-safe
-	 * Credentials link only when the current user holds credential authority.
+	 * Resolve a Credentials settings action link for a credential-related branch-check failure
+	 * when the current user holds credential authority.
 	 *
 	 * @param array{providers: list<array<string, mixed>>} $package_provider_settings
+	 * @return array{url: string, label: string}|null
 	 */
-	private function branch_check_tail_html( ?string $outcome, string $tail, Package $package, array $package_provider_settings ): string {
-		$tail_html = esc_html( $tail );
+	private function branch_check_credential_link( ?string $outcome, Package $package, array $package_provider_settings ): ?array {
 		if ( ! in_array( $outcome, array( 'credential_rejected', 'credential_expired', 'credential_unavailable', 'provider_credential_unavailable', 'access_denied' ), true ) ) {
-			return $tail_html;
+			return null;
 		}
 		$provider_code = (string) ( $package->get_provider_code() ?? '' );
 		$credential_id = trim( $package->get_credential_id() );
@@ -716,13 +748,8 @@ final readonly class PackageEditCheckCoordinator {
 				}
 			}
 		}
-		$credential_link = null === $this->tab_links ? null : ProviderTabLinks::credential_link( $this->tab_links, $provider_code, $credential_id );
-		if ( null === $credential_link ) {
-			return $tail_html;
-		}
-		$link_html = '<a href="' . esc_url( $credential_link['url'] ) . '">' . esc_html( $credential_link['label'] ) . '</a>';
 
-		return '' === $tail_html ? $link_html : $tail_html . ' ' . $link_html;
+		return null === $this->tab_links ? null : ProviderTabLinks::credential_link( $this->tab_links, $provider_code, $credential_id );
 	}
 
 	private function recovery_blocker_message( Throwable $unsafe, bool $include_installed_files ): string {

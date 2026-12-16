@@ -43,6 +43,13 @@ foreach ( $notice_messages as $message ) {
 			$feedback_items .= \RAN\Admin\Feedback\FeedbackFlash::item( $feedback_key, 'success', wp_strip_all_tags( $message['message'] ) );
 			continue;
 		}
+		if ( '' !== $feedback_key && in_array( $message['type'], array( 'warning', 'info' ), true ) && ! empty( $message['summary_only'] ) && ! $notice_has_error ) {
+			echo '<span hidden data-ran-booster-confirmed-package-result></span>';
+			$action_url      = is_string( $message['action_url'] ?? null ) && '' !== $message['action_url'] ? $message['action_url'] : null;
+			$action_label    = is_string( $message['action_label'] ?? null ) && '' !== $message['action_label'] ? $message['action_label'] : null;
+			$feedback_items .= \RAN\Admin\Feedback\FeedbackFlash::item( $feedback_key, $message['type'], wp_strip_all_tags( $message['message'] ), $action_url, $action_label, 'warning' === $message['type'] );
+			continue;
+		}
 		// Any other coded result is its own record: the notice carries the key and role, and the host reads its text from it.
 		$notice_coded     = '' !== $feedback_key && ( 'success' !== $message['type'] || $is_bulk_queue_notice );
 		$notice_intent    = $message['type'];

@@ -26,12 +26,9 @@ test('portability apply results are created as static Notices', () => {
 	);
 });
 
-test('the release candidate warning is created as a static Notice', () => {
+test('release management creates inline error notices via ranBoosterNotice without hand-built notice markup', () => {
 	const source = read('ran-booster-release-management.js');
-	assert.match(
-		source,
-		/window\.ranBoosterNotice\.create\('warning', \{\s*className: 'ran-booster-release-candidate__warning',\s*scope: 'global',\s*\}\)/
-	);
+	assert.match(source, /window\.ranBoosterNotice\.create\('error'/);
 	assert.doesNotMatch(source, handBuilt);
 	assert.doesNotMatch(source, /ui-notice-update/);
 });

@@ -818,22 +818,23 @@ class Dashboard {
 								$repository_branch_check_evidence,
 								$branch_check_context['provider_unavailable']
 							) );
+					$is_save_landing                  = 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier;
 					$branch_save_notice               = null;
-					if ( 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier ) {
+					if ( $is_save_landing ) {
 						$branch_save_notice = $checks->branch_check_save_notice( $package_view, $package, $identifier, $repository_branch_check_outcome, $package_provider_settings, $branch_check_context, $branch_replay_superseded, $return_context );
 						if ( null !== $branch_save_notice ) {
-							$this->add_message( $branch_save_notice );
+							$this->replace_save_success_with_qualified_notice( $branch_save_notice );
 						}
 					}
 					$release_save_check               = $checks->release_save_check( $package, $type, $has_repository_identity_conflict );
 					$this->release_save_check_confirm = $release_save_check['confirm'];
 					$release_save_check_code          = $release_save_check['code'];
 					$release_save_check_warning       = false;
-					if ( 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier && is_string( $release_save_check_code ) ) {
+					if ( $is_save_landing && is_string( $release_save_check_code ) ) {
 						$release_message = $checks->release_save_check_notice( $package_view, $package, $identifier, $release_save_check_code, $return_context );
 						if ( null !== $release_message ) {
 							$release_save_check_warning = true;
-							$this->add_message( $release_message );
+							$this->replace_save_success_with_qualified_notice( $release_message );
 						}
 					}
 					$package_branch_readiness = $this->provider_settings->inventory()->build_package_branch_readiness( $package );
@@ -891,6 +892,7 @@ class Dashboard {
 						? PackageAdminController::repository_branch_check_args( $package, $type )
 						: null;
 					$edit_data['repository_confirm_result']                = $repository_confirm_result;
+					$edit_data['is_save_landing']                          = $is_save_landing;
 					$edit_data['package_readopt']                          = self::requested_package_readopt( $type, $submitted_package );
 					return $this->render( 'packages/edit', $edit_data );
 				} catch ( PackageStorageFailure $failure ) {
@@ -1143,6 +1145,28 @@ class Dashboard {
 	 */
 	public function add_message( $message ) {
 		$this->record_message( $message );
+	}
+
+	/**
+	 * Collapse a plain package-edit success and a post-save warning/error into one result (#1379).
+	 *
+	 * @param array<string, mixed> $qualified_notice
+	 */
+	private function replace_save_success_with_qualified_notice( array $qualified_notice ): void {
+		$this->messages = array_values(
+			array_filter(
+				$this->messages,
+				static fn ( mixed $existing ): bool => ! (
+					is_array( $existing )
+					&& (
+						( 'success' === ( $existing['type'] ?? null )
+							&& ( isset( $existing['saved_package'] ) || 'package_edit' === ( $existing['feedback'] ?? null ) ) )
+						|| 'package_edit_unverified' === ( $existing['feedback'] ?? null )
+					)
+				)
+			)
+		);
+		$this->add_message( $qualified_notice );
 	}
 
 	/**

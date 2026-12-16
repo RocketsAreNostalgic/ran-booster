@@ -1778,22 +1778,24 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   at the start and the secondary `Release setup guide` dialog button at the end
   (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
   when JavaScript is off).
-- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
-  With JavaScript, submitting `Use releases` runs switch preflight
-  (`ran_booster_release_switch_preflight`, passing the chosen `release_id` and
-  `release_tag` when selected) and opens the `"Switch to releases?"` modal in
+- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback):**
+  With JavaScript, submitting `Use releases` posts an HTMX fragment request to
+  `admin-post.php` (`admin_post_ran_booster_release_switch_preflight`, passing
+  the chosen `release_id`, `release_tag`, and `is_latest_eligible` when
+  selected) and opens the PHP-rendered `"Switch to releases?"` fragment inside
   the shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `size: 'medium'`, `.ran-booster-switch-confirmation-dialog`,
-  `disablePointerDismissal: true`, non-closable while submitting). The dialog
-  shows installed-to-release versions (selected release or latest eligible
-  release), `What changes`, any skipped-release fallback or same-version /
-  downgrade notice, a required consent checkbox (`data-ran-booster-switch-consent`)
-  that keeps the primary confirm button disabled until checked (enforcing
-  `confirm_older_release` server-side on downgrades), any optional matching
-  release target with its own consent checkbox and button when switching to
-  latest, and a standard end-aligned dialog footer (`[Cancel] [Confirm]`).
-  Without JavaScript (or if the shared dialog runtime fails to open after
-  selecting a release), submitting `Use releases` falls back to the
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting). The server-rendered dialog shows installed-to-release
+  versions (selected release or latest eligible release), `What changes`, any
+  skipped-release fallback or same-version / downgrade notice, a required
+  consent checkbox (`data-ran-booster-switch-consent`) that keeps the primary
+  confirm button disabled until checked (enforcing `confirm_older_release`
+  server-side on downgrades), any optional matching release target with its own
+  consent checkbox and button when switching to latest, and a standard
+  end-aligned dialog footer (`[Cancel] [Confirm]`). Failed HTMX preflight
+  requests (`400`/`403`/`409`) fail closed with empty responses (`HX-Reswap:
+  none`). Without JavaScript (or if the shared dialog runtime fails to open
+  after selecting a release), submitting `Use releases` falls back to the
   server-rendered inline Step 2 confirmation inside
   `[data-ran-booster-switch-releases-step="confirm"]`, which recomputes the
   latest eligible release (plus any matching-release target) and still requires
@@ -1808,18 +1810,21 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   Branch package is in the changed-repository state, the `Switch to releases`
   disclosure trigger carries `aria-disabled="true"`, cannot open, and points
   `aria-describedby` at the repository-changed notice ID.
-- **Direct branch-to-branch switching (`#1680` / `#1651`):** On Branch-managed
+- **Direct branch-to-branch switching:** On Branch-managed
   package edit screens (`views/packages/fields/branch.php`), changing the
   tracked branch (directly or through the inline **List branches** picker when
   `RepositoryBranchLister` is available) reveals inline `Switch branch` and
-  `Cancel` actions. With JavaScript, submitting `Switch branch` verifies the
-  target branch and opens a `"Switch branch?"` confirmation in the shared
-  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `.ran-booster-switch-confirmation-dialog`, failing closed if the dialog cannot
-  open) gated by the required consent checkbox (`data-ran-booster-switch-consent`).
-  Without JavaScript, submitting `Switch branch` renders an inline confirmation
-  region inside `views/packages/fields/branch.php` with the same summary, native
-  `required` consent checkbox, `Switch branch` submit, and `Cancel`.
+  `Cancel` actions. With JavaScript, submitting `Switch branch` posts an HTMX
+  fragment request (`HX-Request: true` on `ran_booster_branch_switch_preflight`)
+  that verifies the target branch and returns a PHP-rendered `"Switch branch?"`
+  confirmation fragment for the shared `@wordpress/ui` `Dialog`
+  (`window.ranBoosterOpenDialog`, `disablePointerDismissal: true`,
+  non-closable while submitting, failing closed if the dialog cannot open or on
+  `403`/`409`) gated by the required consent checkbox
+  (`data-ran-booster-switch-consent`). Without JavaScript, submitting `Switch
+  branch` renders an inline confirmation region inside
+  `views/packages/fields/branch.php` with the same summary, native `required`
+  consent checkbox, `Switch branch` submit, and `Cancel`.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
 and old standalone Return-to-Branch modal dialog are removed (#894). Step 1
@@ -1832,34 +1837,45 @@ source footer), while the final confirmation opens in the shared
 `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Step 1 (choose):** `Target branch` input (blank resolves the repository's
-  default branch), **Look up** button using the existing branch-verification
-  endpoint with inline status/error feedback, an optional **List branches**
-  button opening the inline filterable branch picker (`.ran-booster-branch-picker`,
-  AJAX with native POST fallback) when the provider implements
-  `RepositoryBranchLister` (`#1680` / `#1651`), and a start-aligned panel footer
-  band with **Use branch** (primary) and **Cancel** (`outline` neutral).
-- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
-  With JavaScript, submitting **Use branch** runs preflight
-  (`ran_booster_branch_return_preflight`) and replaces Step 1 inline with the
-  **Branch readiness** list (`Branch`, `Package build`, and the retained webhook
-  readiness rows injected from `<template data-ran-booster-return-webhook-readiness>` —
-  `Webhook secret`, `Webhook receiver`, `"Pushes are ignored while Releases is
-  active."`, `Manage webhooks`) plus a footer band with **Review switch**
-  (primary), **Change branch**, and **Cancel** (`outline` neutral). Clicking
-  **Review switch** opens the final `"Switch to Branch?"` modal in the shared
-  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`, `size: 'medium'`,
-  `.ran-booster-switch-confirmation-dialog`, `disablePointerDismissal: true`,
-  non-closable while submitting), showing the installed-to-branch version and
-  commit line, `What changes` (including `"New releases are no longer offered as
-  updates on this site."`), the webhook/downgrade notice, the required consent
-  checkbox (`data-ran-booster-switch-consent`, keeping the primary confirm
-  button disabled until checked and enforcing `confirm_older_branch` server-side
-  on downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
+  default branch), **Look up** button posting an HTMX fragment request to
+  `admin_post_ran_booster_branch_return_lookup` with inline status/error
+  feedback, an optional **List branches** button posting to
+  `admin_post_ran_booster_branch_return_list` to render the inline filterable
+  branch picker (`.ran-booster-branch-picker`, with native POST fallback) when
+  the provider implements `RepositoryBranchLister`, and a start-aligned panel
+  footer band with **Use branch** (primary) and **Cancel** (`outline` neutral).
+- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback):**
+  With JavaScript, submitting **Use branch** posts an HTMX fragment request to
+  `admin_post_ran_booster_branch_return_preflight` and replaces Step 1 inline
+  with the PHP-rendered **Branch readiness** list (`Branch`, `Package build`,
+  and the retained webhook readiness rows injected from
+  `<template data-ran-booster-return-webhook-readiness>` — `Webhook secret`,
+  `Webhook receiver`, `"Pushes are ignored while Releases is active."`, `Manage
+  webhooks`) plus a footer band with **Use branch** (primary), **Choose another
+  branch**, and **Cancel** (`outline` neutral). Clicking **Use branch** clones
+  the PHP-rendered `<template data-ran-booster-return-dialog-template>` into the
+  shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting), showing the installed-to-branch version and commit line,
+  `What changes` (including `"New releases are no longer offered as updates on
+  this site."`), the webhook/downgrade notice, the required consent checkbox
+  (`data-ran-booster-switch-consent`, keeping the primary confirm button
+  disabled until checked and enforcing `confirm_older_branch` server-side on
+  downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
   update/reinstall/downgrade to %s]`). Without JavaScript (or if the shared
   dialog runtime is unavailable), Step 2 renders the full confirmation inline
   inside `[data-ran-booster-return-step="confirm"]` beneath the **Branch
   readiness** rows with the same summary, notice, native `required` consent
-  checkbox, primary switch submit button, **Change branch**, and **Cancel**.
+  checkbox, primary switch submit button, **Choose another branch**, and
+  **Cancel**.
+- **Managed release browser & prospective create/connect HTMX fragments:** The
+  Managed Release Browser (`admin_post_ran_booster_managed_release_list`,
+  `admin_post_ran_booster_managed_release_inspect`) and Create/Connect
+  prospective release flows (`admin_post_ran_booster_release_list_candidates`,
+  `admin_post_ran_booster_release_inspect`) serve PHP-rendered HTMX fragments
+  via `AdminHttpTransport::send_htmx_fragment()` with fail-closed `400`/`403`/
+  `409` empty responses (`HX-Reswap: none`) and retire the legacy `wp_ajax_*`
+  JSON builders while preserving 100% no-JS PRG fallbacks.
 - **Open-panel disabling:** while **Switch to branch** is open, the Update
   source footer actions (`Review <version>`, `Update to %s`) and **Release
   readiness** `Check now` stay visible and disabled with a reason tooltip

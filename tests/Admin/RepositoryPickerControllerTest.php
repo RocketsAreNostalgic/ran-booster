@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
@@ -1447,6 +1448,97 @@ final class RepositoryPickerControllerTest extends TestCase {
 			new RepositoryPickerSecretsFile( array( $provider_code => $profiles ), $storage_unavailable ),
 			$this->public_lookup_profiles
 		);
+	}
+
+	/** @return array<string, array{0: array{success: bool, status: int, data: array<string, mixed>}, 1: string, 2: string, 3: string}> */
+	public static function htmx_fragment_cases(): array {
+		return array(
+			'lookup_success_escapes_locator' => array(
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'repository' => array(
+							'locator'                => 'acme/<script>alert(1)</script>',
+							'provider_repository_id' => '42',
+							'identity_source'        => 'picker',
+							'default_branch'         => 'main',
+						),
+					),
+				),
+				'lookup',
+				'data-ran-booster-picker-ok="1"',
+				'<script>',
+			),
+			'browse_list_escapes_items'      => array(
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'repositories' => array(
+							array(
+								'locator'        => 'acme/"onerror=alert(1)',
+								'default_branch' => 'main',
+								'private'        => false,
+							),
+						),
+						'partial'      => false,
+						'message'      => null,
+					),
+				),
+				'public',
+				'data-ran-booster-picker-field="list"',
+				'"onerror=',
+			),
+			'credential_error_escapes_label' => array(
+				array(
+					'success' => false,
+					'status'  => 401,
+					'data'    => array(
+						'field'               => 'credential',
+						'reason'              => 'credential_rejected',
+						'credential_id'       => 'cred-1',
+						'credential_label'    => '<b>Prod</b>',
+						'credential_editable' => false,
+						'message'             => '<b>Rejected</b>',
+					),
+				),
+				'lookup',
+				'data-ran-booster-picker-field="credential"',
+				'<b>Rejected</b>',
+			),
+		);
+	}
+
+	/** @param array{success: bool, status: int, data: array<string, mixed>} $result */
+	#[DataProvider( 'htmx_fragment_cases' )]
+	public function test_render_htmx_response_escapes_untrusted_payloads( array $result, string $mode, string $expected_attr, string $forbidden_raw ): void {
+		$provider = $this->browser_provider( ProviderCode::parse( 'gh' ), array() );
+		$html     = $this->controller( $provider )->render_htmx_response( $result, $mode, array( 'provider' => 'gh' ) );
+
+		self::assertStringContainsString( $expected_attr, $html );
+		self::assertStringNotContainsString( $forbidden_raw, $html );
+	}
+
+	public function test_handle_htmx_checks_capability_before_nonce(): void {
+		$_SERVER['HTTP_HX_REQUEST']                          = 'true';
+		$GLOBALS['ran_booster_repository_admin_allowed']     = false;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
+		$controller = $this->controller( $this->browser_provider( ProviderCode::parse( 'gh' ), array() ) );
+
+		ob_start();
+		try {
+			$controller->handle();
+			self::fail( 'Expected wp_die() for HTMX capability refusal.' );
+		} catch ( RuntimeException $e ) {
+			self::assertSame( 'ran_booster_test_wp_die', $e->getMessage() );
+		} finally {
+			$html = (string) ob_get_clean();
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+
+		self::assertStringContainsString( 'You are not allowed to browse Git providers.', $html );
+		self::assertStringNotContainsString( 'session expired', $html );
 	}
 }
 

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use InvalidArgumentException;
+use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
@@ -656,6 +657,49 @@ final readonly class PortabilityController {
 		}
 	}
 
+	/**
+	 * Render one canonical Blueprint apply result notice shared by no-JS and HTMX apply flows.
+	 */
+	public static function apply_result_notice_markup(
+		string $status,
+		string $label,
+		string $message,
+		string $credential_state = '',
+		bool $include_live_role = true
+	): string {
+		$intent = match ( true ) {
+			in_array( $status, array( 'installed', 'adopted', 'credential_available', 'lookup_set', 'lookup_replaced', 'unchanged', 'succeeded', 'updated' ), true ) => 'success',
+			in_array( $status, array( 'skipped', 'changed', 'unconfirmed' ), true ) => 'warning',
+			'pending' === $status => 'info',
+			default => 'error',
+		};
+		$text            = '' !== $message ? $message : __( 'Package result unavailable.', 'ran-booster' );
+		$summary         = '' !== $label ? $label . ' — ' . $text : $text;
+		$credential_note = match ( $credential_state ) {
+			'transferred_available' => __( 'Transferred credential is available on this site.', 'ran-booster' ),
+			'target_selected'       => __( 'Selected saved credential was verified for this repository.', 'ran-booster' ),
+			'unavailable'           => __( 'Repository credential was not made available on this site.', 'ran-booster' ),
+			default                 => '',
+		};
+		$body       = '<p>' . esc_html( $summary ) . '</p>'
+			. ( '' !== $credential_note ? '<p>' . esc_html( $credential_note ) . '</p>' : '' );
+		$attributes = array(
+			'data-portability-apply-status' => $status,
+		);
+		if ( $include_live_role ) {
+			$attributes['role'] = 'error' === $intent ? 'alert' : 'status';
+		}
+
+		return AdminNotice::markup(
+			$intent,
+			$body,
+			array(
+				'classes'    => array( 'ran-booster-portability__apply-result' ),
+				'attributes' => $attributes,
+			)
+		);
+	}
+
 	private function native_row_label( ?BlueprintPackage $package, int $row ): string {
 		return $package instanceof BlueprintPackage
 			? $package->display_name . ' (' . $package->identifier . ')'
@@ -670,13 +714,14 @@ final readonly class PortabilityController {
 
 	/**
 	 * @param array{error:string,http_status:int}|array{result:array<string, mixed>} $outcome
-	 * @return array{label:string,status:string,message:string}
+	 * @return array{label:string,status:string,message:string,credential_state:string}
 	 */
 	private function native_outcome_entry( string $label, array $outcome ): array {
 		return array(
-			'label'   => $label,
-			'status'  => isset( $outcome['error'] ) ? 'failed' : ( is_string( $outcome['result']['status'] ?? null ) ? $outcome['result']['status'] : 'failed' ),
-			'message' => isset( $outcome['error'] ) ? $outcome['error'] : ( is_string( $outcome['result']['message'] ?? null ) ? $outcome['result']['message'] : '' ),
+			'label'            => $label,
+			'status'           => isset( $outcome['error'] ) ? 'failed' : ( is_string( $outcome['result']['status'] ?? null ) ? $outcome['result']['status'] : 'failed' ),
+			'message'          => isset( $outcome['error'] ) ? $outcome['error'] : ( is_string( $outcome['result']['message'] ?? null ) ? $outcome['result']['message'] : '' ),
+			'credential_state' => ! isset( $outcome['error'] ) && is_string( $outcome['result']['credential_state'] ?? null ) ? $outcome['result']['credential_state'] : '',
 		);
 	}
 
@@ -692,9 +737,39 @@ final readonly class PortabilityController {
 		RuntimeSupport::assert_managed_operations_allowed();
 
 		$preview = $this->evaluate_preview( false );
-		return isset( $preview['error'] )
-			? wp_send_json_error( array( 'message' => $preview['error'] ), $preview['http_status'] )
-			: $this->preview_success( $preview['built']['html'] );
+		if ( isset( $preview['error'] ) ) {
+			if ( AdminHttpTransport::is_htmx_request() ) {
+				return $this->preview_htmx_error( $preview['error'], $preview['http_status'] );
+			}
+			return wp_send_json_error( array( 'message' => $preview['error'] ), $preview['http_status'] );
+		}
+
+		return $this->preview_success( $preview['built']['html'] );
+	}
+
+	private function preview_htmx_error( string $message, int $status ): never {
+		$missing_file = __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ) === $message;
+		$attributes   = array(
+			'data-portability-preview-notice' => true,
+		);
+		if ( $missing_file ) {
+			$attributes['data-portability-error-field'] = 'blueprint';
+		}
+		AdminHttpTransport::send_htmx_ajax_html(
+			$status,
+			AdminNotice::markup(
+				'error',
+				'<p data-portability-preview-message>' . esc_html( $message ) . '</p>',
+				array(
+					'id'         => 'ran-booster-portability-import-preview-message',
+					'attributes' => $attributes,
+				)
+			),
+			array(
+				'HX-Retarget' => '#ran-booster-portability-import-preview-message',
+				'HX-Reswap'   => 'outerHTML',
+			)
+		);
 	}
 
 	/**
@@ -753,11 +828,32 @@ final readonly class PortabilityController {
 		return $respond();
 	}
 
+	/**
+	 * Emit an apply outcome as a PHP-rendered notice fragment for HTMX requests or JSON for legacy AJAX callers.
+	 *
+	 * @param array<string, mixed> $payload
+	 */
+	private function send_apply_outcome( array $payload, int $http_status = 200, string $label = '', bool $is_error = false ): mixed {
+		if ( ! AdminHttpTransport::is_htmx_request() ) {
+			return $is_error
+				? wp_send_json_error( $payload, $http_status )
+				: wp_send_json_success( $payload );
+		}
+		$status           = $is_error ? 'failed' : ( is_string( $payload['status'] ?? null ) ? $payload['status'] : 'failed' );
+		$message          = is_string( $payload['message'] ?? null ) ? $payload['message'] : '';
+		$credential_state = ! $is_error && is_string( $payload['credential_state'] ?? null ) ? $payload['credential_state'] : '';
+
+		AdminHttpTransport::send_htmx_ajax_html(
+			$is_error ? $http_status : 200,
+			self::apply_result_notice_markup( $status, $label, $message, $credential_state, false )
+		);
+	}
+
 	/** @return \Closure(): mixed The response to send once the apply's outcomes are announced. */
 	private function apply_response(): \Closure {
 		$refusal = $this->request_refusal( self::APPLY_NONCE_ACTION );
 		if ( null !== $refusal ) {
-			return fn (): mixed => wp_send_json_error( array( 'message' => $refusal ), 403 );
+			return fn (): mixed => $this->send_apply_outcome( array( 'message' => $refusal ), 403, '', true );
 		}
 
 		$upload = $this->uploaded_blueprint();
@@ -767,22 +863,24 @@ final readonly class PortabilityController {
 		}
 		$row = $this->requested_index( 'row', PackageBlueprint::MAX_PACKAGES );
 		if ( null === $upload || null === $row ) {
-			return fn (): mixed => wp_send_json_error( array( 'message' => __( 'Choose the same Blueprint and package row to apply.', 'ran-booster' ) ), 400 );
+			return fn (): mixed => $this->send_apply_outcome( array( 'message' => __( 'Choose the same Blueprint and package row to apply.', 'ran-booster' ) ), 400, '', true );
 		}
 
+		$row_label = '';
 		try {
 			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
+			$row_label = $this->native_row_label( $blueprint->packages[ $row ] ?? null, $row );
 			try {
 				$decisions          = $this->credential_decisions( $blueprint );
 				$target_credentials = $this->target_credential_ids();
 			} catch ( InvalidArgumentException ) {
-				return fn (): mixed => wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
+				return fn (): mixed => $this->send_apply_outcome( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400, $row_label, true );
 			}
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- apply_response validated APPLY_NONCE_ACTION above.
 			$outcome = $this->apply_package_row( $blueprint, $row, $this->requested_action(), '1' === (string) ( $_POST['adopt'] ?? '' ), $decisions, $target_credentials, $this->selected_rows(), $_POST['release_review'] ?? null, $_POST['release_review_nonce'] ?? null, $_POST['review_nonce'] ?? null );
 			return isset( $outcome['error'] )
-				? fn (): mixed => wp_send_json_error( array( 'message' => $outcome['error'] ), $outcome['http_status'] )
-				: fn (): mixed => wp_send_json_success( $outcome['result'] );
+				? fn (): mixed => $this->send_apply_outcome( array( 'message' => $outcome['error'] ), $outcome['http_status'], $row_label, true )
+				: fn (): mixed => $this->send_apply_outcome( $outcome['result'], 200, $row_label );
 		} catch ( PackageStorageFailure $failure ) {
 			BoosterLogger::log_exception(
 				'portability package apply failed',
@@ -792,18 +890,20 @@ final readonly class PortabilityController {
 					'step'      => 'apply',
 				)
 			);
-			return fn (): mixed => wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
+			return fn (): mixed => $this->send_apply_outcome( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500, $row_label, true );
 		} catch ( Throwable $failure ) {
 			if ( isset( $refusal_code ) ) {
-				return fn (): mixed => wp_send_json_success(
+				return fn (): mixed => $this->send_apply_outcome(
 					array(
 						'status'  => 'failed',
 						'message' => self::archive_refusal_message( $refusal_code ),
-					)
+					),
+					200,
+					$row_label
 				);
 			}
 			$failed = $this->apply_failure( $failure );
-			return fn (): mixed => wp_send_json_success( $failed );
+			return fn (): mixed => $this->send_apply_outcome( $failed, 200, $row_label );
 		}
 	}
 
@@ -875,6 +975,7 @@ final readonly class PortabilityController {
 
 	/** One reviewed lookup decision, apart from any package row: one codes-only log line and no Activity row. */
 	private function lookup_response( string $path, int $ordinal ): \Closure {
+		$lookup_label = __( 'Public repository lookup', 'ran-booster' );
 		try {
 			$blueprint = $this->archive->read_from( $path, $this->password_from_request( 'password' ), $refusal_code );
 		} catch ( Throwable ) {
@@ -883,7 +984,7 @@ final readonly class PortabilityController {
 				'message' => isset( $refusal_code ) ? self::archive_refusal_message( $refusal_code ) : __( 'Public repository lookup was not changed. Review the Blueprint again.', 'ran-booster' ),
 			);
 			$this->log_lookup_result( $result['status'] );
-			return fn (): mixed => wp_send_json_success( $result );
+			return fn (): mixed => $this->send_apply_outcome( $result, 200, $lookup_label );
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
@@ -896,24 +997,30 @@ final readonly class PortabilityController {
 		$review_nonce = $_POST['lookup_review_nonce'] ?? null;
 
 		$credential = $blueprint->credentials[ $ordinal ] ?? null;
+		if ( $credential instanceof BlueprintCredential ) {
+			/* translators: %s: Blueprint credential label. */
+			$lookup_label = sprintf( __( 'Public repository lookup “%s”', 'ran-booster' ), '' !== $credential->label ? $credential->label : $this->provider_label( $credential->provider ) );
+		}
 		if ( ! $credential instanceof BlueprintCredential
 			|| ! $credential->public_lookup
 			|| ! is_string( $expected )
 			|| ! $this->verify_review_nonce_value( $review_nonce, $this->ajax_lookup_review_nonce_action( $blueprint, $ordinal, $credential, $expected ) ) ) {
 			$this->log_lookup_result( 'skipped', null, $credential instanceof BlueprintCredential ? $credential->provider : null );
-			return fn (): mixed => wp_send_json_success(
+			return fn (): mixed => $this->send_apply_outcome(
 				array(
 					'status'           => 'skipped',
 					'message'          => __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ),
 					'credential_state' => 'none',
-				)
+				),
+				200,
+				$lookup_label
 			);
 		}
 
 		$outcome = $this->apply_lookup_decision( $blueprint, $ordinal, $action, $target, $expected );
 		return isset( $outcome['error'] )
-			? fn (): mixed => wp_send_json_error( array( 'message' => $outcome['error'] ), $outcome['http_status'] )
-			: fn (): mixed => wp_send_json_success( $outcome['result'] );
+			? fn (): mixed => $this->send_apply_outcome( array( 'message' => $outcome['error'] ), $outcome['http_status'], $lookup_label, true )
+			: fn (): mixed => $this->send_apply_outcome( $outcome['result'], 200, $lookup_label );
 	}
 
 	/**

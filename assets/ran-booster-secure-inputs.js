@@ -71,10 +71,6 @@
 			downloadSupportReport(event);
 		}
 	});
-	document.addEventListener(
-		'ran-booster:admin-mutation-success',
-		handleProviderProfileSuccess
-	);
 
 	/*
 	 * Submit buttons with data-confirm confirm through the shared AlertDialog
@@ -375,31 +371,6 @@
 		initAccessSecretTools(region);
 		initCredentialSettings();
 		initManualWebhookSetup(region);
-	}
-
-	function handleProviderProfileSuccess(event) {
-		const operation =
-			event.detail?.operation || event.detail?.value?.operation || '';
-		if (
-			![
-				'core:save-access-profile',
-				'core:swap-access-profile',
-				'core:delete-access-profile',
-				'core:save-webhook-profile',
-				'core:delete-webhook-profile',
-			].includes(operation)
-		) {
-			return;
-		}
-
-		if (operation === 'core:save-webhook-profile') {
-			activeManualSetupDialog?.close();
-		}
-
-		const focusTarget = document.querySelector(
-			'#ran-booster-provider-profile-region [data-ran-booster-provider-profile-focus]'
-		);
-		focusTarget?.focus({ preventScroll: true });
 	}
 
 	function generateSecureBase64Url(byteLength) {

@@ -4,6 +4,7 @@
  * View locals supplied by views/troubleshooting.php.
  *
  * @var array<string, mixed> $deployment_activity
+ * @var array{action: string, attempt_id: ?int, feedback: string, message: string}|null $deployment_action_error
  * @var string $troubleshooting_base
  */
 
@@ -72,11 +73,28 @@ $origin_labels = array(
 	}
 	?>
 	<?php if ( $has_queued ) { ?>
-		<form method="post" data-ran-booster-activity-runner>
+		<form method="post" data-ran-booster-activity-runner data-ran-booster-submit-busy>
 			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-request-deployment-runner' ); ?>
 			<input type="hidden" name="ran_booster[action]" value="request-deployment-runner">
-			<button type="submit" name="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Request deployment runner', 'ran-booster' ); ?></button>
+			<button type="submit" name="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Requesting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Requesting the deployment runner. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Request deployment runner', 'ran-booster' ); ?></button>
+			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		</form>
+		<?php
+		if ( is_array( $deployment_action_error ?? null ) && 'request-deployment-runner' === ( $deployment_action_error['action'] ?? null ) ) {
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'error',
+				(string) $deployment_action_error['message'],
+				array(
+					'id'         => 'ran-booster-deployment-runner-error',
+					'attributes' => array(
+						'data-feedback-key' => (string) $deployment_action_error['feedback'],
+						'role'              => 'alert',
+						'tabindex'          => '-1',
+					),
+				)
+			);
+		}
+		?>
 	<?php } ?>
 	<div class="ran-booster-collection">
 	<div class="ran-booster-package-list-controls ran-booster-collection__toolbar">
@@ -216,10 +234,17 @@ $origin_labels = array(
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses_post( $summary ); ?></span>
 						<?php } ?></span></td>
 					</tr>
+					<?php
+					$row_reconcile_error = ! $recorded_check
+						&& 'running' === $state
+						&& is_array( $deployment_action_error ?? null )
+						&& 'reconcile-deployment-worker' === ( $deployment_action_error['action'] ?? null )
+						&& (int) ( $item['id'] ?? 0 ) === ( $deployment_action_error['attempt_id'] ?? null );
+					?>
 					<tr class="ran-booster-attempt-row__details-row">
 						<td colspan="5" class="ran-booster-attempt-row__details-cell">
 							<div class="ran-booster-attempt-row__details" data-ran-booster-ui-disclosure="activity-details" data-ran-booster-ui-disclosure-density="compact">
-							<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
+							<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure"<?php echo $row_reconcile_error ? ' open' : ''; ?>>
 								<summary aria-label="<?php echo esc_attr( $details_label ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></summary>
 								<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
 								<?php if ( $recorded_check ) { ?>
@@ -267,13 +292,30 @@ $origin_labels = array(
 									<?php } ?>
 								</dl>
 									<?php if ( 'running' === $state ) { ?>
-									<form method="post" action="">
+										<?php
+										if ( $row_reconcile_error ) {
+											\RAN\Admin\Component\AdminNotice::print_text(
+												'error',
+												(string) $deployment_action_error['message'],
+												array(
+													'id' => 'ran-booster-reconcile-worker-error-' . (int) $item['id'],
+													'attributes' => array(
+														'data-feedback-key' => (string) $deployment_action_error['feedback'],
+														'role'              => 'alert',
+														'tabindex'          => '-1',
+													),
+												)
+											);
+										}
+										?>
+									<form method="post" action="" data-ran-booster-submit-busy>
 										<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reconcile-deployment-worker' ); ?>
 										<input type="hidden" name="ran_booster[action]" value="reconcile-deployment-worker">
 										<input type="hidden" name="ran_booster[attempt_id]" value="<?php echo esc_attr( (string) $item['id'] ); ?>">
 										<input type="hidden" name="ran_booster[correlation_id]" value="<?php echo esc_attr( (string) ( $item['correlation_id'] ?? '' ) ); ?>">
 										<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that the deployment worker has stopped.', 'ran-booster' ); ?></label></p>
-										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reconcile stopped worker', 'ran-booster' ); ?></button>
+										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconciling…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconciling the stopped deployment worker. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconcile stopped worker', 'ran-booster' ); ?></button>
+										<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 									</form>
 								<?php } ?>
 								<?php } ?>

@@ -11,6 +11,7 @@
  * @var array<string,string> $general_attempted
  * @var array{hidden:bool,eligible:bool,reason:string} $github_visibility
  * @var array<string,mixed> $core_update_status
+ * @var ?string $core_update_check_error Optional Core update check failure message.
  * @var bool $check_available
  * @var ?string $native_update_url
  * @var bool $general_save_succeeded Optional enhanced-save result.
@@ -232,7 +233,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	<?php
 	if ( 'self_update_discovery' === $scope ) {
 		?>
-		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>"><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"></form><?php } ?>
+		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>" data-ran-booster-submit-busy><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"><span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span></form><?php } ?>
 	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( $settings_url ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-general-settings' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
@@ -387,13 +388,29 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					</div></div>
 				</div>
 				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
+				<?php if ( is_string( $core_update_check_error ?? null ) && '' !== $core_update_check_error ) { ?>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print_text(
+						'error',
+						$core_update_check_error,
+						array(
+							'id'         => 'ran-booster-check-core-updates-error',
+							'attributes' => array(
+								'data-feedback-key' => 'core_updates_check_failed',
+								'role'              => 'alert',
+								'tabindex'          => '-1',
+							),
+						)
+					);
+					?>
+				<?php } ?>
 				<div class="ran-booster-settings__update-summary">
 					<dl class="ran-booster-settings__update-facts">
 						<div><dt><?php esc_html_e( 'Installed version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $installed_version ?? __( 'Unknown', 'ran-booster' ) ); ?></code></dd></div>
 						<div><dt><?php esc_html_e( 'Available version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $offered_version ?? __( 'No newer offer', 'ran-booster' ) ); ?></code></dd></div>
 						<div><dt><?php esc_html_e( 'Latest check result', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $core_update_status['last_check_outcome'] ?? __( 'No completed check recorded', 'ran-booster' ) ); ?></code></dd></div>
 					</dl>
-					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
+					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Checking…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Checking for Core updates. This can take a few seconds.', 'ran-booster' ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
 				</div>
 
 				<?php if ( ! $check_available && 'enabled' === $status_mode ) { ?>

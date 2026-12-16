@@ -56,7 +56,8 @@ final readonly class GeneralSettingsAdminService {
 	 *   errors: array<string, string>,
 	 *   attempted: array<string, string>,
 	 *   failed_scope: ?string,
-	 *   save_level_error: bool
+	 *   save_level_error: bool,
+	 *   core_update_check_error?: ?string
 	 * } $state
 	 * @return array<string, mixed>
 	 */
@@ -110,6 +111,7 @@ final readonly class GeneralSettingsAdminService {
 			'general_save_level_error' => $state['save_level_error'],
 			'github_visibility'        => $visibility,
 			'core_update_status'       => $status,
+			'core_update_check_error'  => $state['core_update_check_error'] ?? null,
 			'check_available'          => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
 			'native_update_url'        => $url,
 			'development_site'         => PackageSourceGate::is_development_site(),
@@ -256,16 +258,14 @@ final readonly class GeneralSettingsAdminService {
 		);
 	}
 
-	/** Run a Core self-update check and return the operator-facing status sentence. */
-	public function check_core_updates(): string {
+	/** Run a Core self-update check and report whether it succeeded. */
+	public function check_core_updates(): bool {
 		$result = $this->core_updates?->check() ?? array(
 			'outcome' => 'failed',
 			'code'    => 'unavailable',
 		);
 
-		return 'success' === $result['outcome']
-			? __( 'The Core updates check completed.', 'ran-booster' )
-			: __( 'The Core updates check did not complete successfully. Review the check status below.', 'ran-booster' );
+		return 'success' === $result['outcome'];
 	}
 
 	/** Render the OOB Core self-update development notice slot HTML, or null when fresh policy detection fails. */

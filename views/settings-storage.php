@@ -4,6 +4,7 @@
  * Privileged Settings-only payload from Dashboard::get_settings().
  *
  * @var array<string, mixed>|null $secrets_storage
+ * @var array{key: string, message: string}|null $secrets_storage_error
  * @var string $credential_storage_documentation_url
  */
 if ( ! defined( 'WPINC' ) ) {
@@ -60,8 +61,11 @@ $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secret
 $shows_storage_override       = in_array( $storage_status, array( 'storage_needs_attention', 'manual_required' ), true )
 	&& null === ( $secrets_storage['config_alternatives'] ?? null );
 $has_storage_details          = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
-// The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, opens it.
-$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery;
+// The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route or action failure, opens it.
+$has_storage_action_error             = is_array( $secrets_storage_error ?? null )
+	&& is_string( $secrets_storage_error['key'] ?? null )
+	&& is_string( $secrets_storage_error['message'] ?? null );
+$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery || $has_storage_action_error;
 $storage_self_config_warning          = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
 $storage_automatic_placement_guidance = __( 'Automatic placement supports standard hosting layouts outside DOCUMENT_ROOT, ABSPATH, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR explicitly in wp-config.php.', 'ran-booster' );
 
@@ -71,6 +75,22 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 		$storage_status_label = $storage_status_labels[ $storage_status ] ?? __( 'Status unknown', 'ran-booster' );
 		ob_start();
 		?>
+			<?php if ( $has_storage_action_error ) { ?>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'error',
+					$secrets_storage_error['message'],
+					array(
+						'id'         => 'ran-booster-storage-error',
+						'attributes' => array(
+							'data-feedback-key' => $secrets_storage_error['key'],
+							'role'              => 'alert',
+							'tabindex'          => '-1',
+						),
+					)
+				);
+				?>
+			<?php } ?>
 			<?php if ( '' !== $storage_reason_code && in_array( $storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true ) ) { ?>
 				<p class="description"><strong><?php esc_html_e( 'Diagnostic code:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_reason_code ); ?></code></p>
 			<?php } ?>
@@ -84,11 +104,12 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 			<?php } ?>
 
 			<?php if ( $secrets_storage['can_provision'] ) { ?>
-				<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+				<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" data-ran-booster-submit-busy>
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-create-secure-storage' ); ?>
 					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
-					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
+					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Setting up…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Setting up default secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
 					<?php \RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . esc_html__( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ) . '</p>' ); ?>
+					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				</form>
 				<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 			<?php } elseif ( $storage_setup_unavailable ) { ?>
@@ -116,12 +137,13 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
 							<?php } ?>
 							<?php if ( $storage_recovery['can_adopt'] ) { ?>
-								<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+								<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" data-ran-booster-submit-busy>
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
 									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Adopting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Adopting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
 									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
+									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } else { ?>
 								<p class="ran-booster-onboarding__storage-actions">
@@ -161,7 +183,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									? 'ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help'
 									: 'ran-booster-reset-confirmation-help';
 								?>
-								<form class="ran-booster-onboarding__storage-actions ran-booster-settings-field" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" novalidate data-ran-booster-storage-reset-form>
+								<form class="ran-booster-onboarding__storage-actions ran-booster-settings-field" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" novalidate data-ran-booster-storage-reset-form data-ran-booster-submit-busy>
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reset-empty-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="reset-empty-storage">
 									<label for="ran-booster-reset-confirmation">
@@ -173,7 +195,8 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-ran-booster-reset-confirmation="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-error-target="ran-booster-reset-confirmation-error" data-error-message="<?php echo esc_attr( $storage_reset_error_message ); ?>" aria-describedby="<?php echo esc_attr( $storage_reset_describedby ); ?>"<?php echo $storage_reset_has_error ? ' aria-invalid="true" autofocus' : ''; ?>>
 									<p id="ran-booster-reset-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="reset_confirmation"<?php echo $storage_reset_has_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $storage_reset_has_error ? $storage_reset_error_message : '' ); ?></span></p>
 									<p id="ran-booster-reset-confirmation-help" class="description"><?php esc_html_e( 'Match uppercase letters and spaces exactly.', 'ran-booster' ); ?></p>
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Resetting credential storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } else { ?>
 								<p class="ran-booster-onboarding__storage-actions">
@@ -383,7 +406,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 		$card_id          = 'ran-booster-storage';
 		$card_modifier    = 'ran-booster-settings__card--storage';
 		$card_title       = esc_html__( 'Secure credential storage', 'ran-booster' );
-		$card_description = esc_html( $secrets_storage['message'] );
+		$card_description = $has_storage_action_error
+			? esc_html__( 'Review the message below to finish setting up secure credential storage.', 'ran-booster' )
+			: esc_html( $secrets_storage['message'] );
 		$card_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status_label, (string) ( $storage_status_intents[ $storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) );
 		$card_open        = $storage_card_open;
 		$card_body_class  = '';

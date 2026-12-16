@@ -36,6 +36,12 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_nonce_valid']        = true;
 		$GLOBALS['ran_booster_package_view_multisite']  = false;
 		$GLOBALS['ran_booster_admin_test_translations'] = array();
+		$GLOBALS['ran_booster_feedback_test']           = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -49,7 +55,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_capabilities'],
 			$GLOBALS['ran_booster_test_nonce_valid'],
 			$GLOBALS['ran_booster_package_view_multisite'],
-			$GLOBALS['ran_booster_admin_test_translations']
+			$GLOBALS['ran_booster_admin_test_translations'],
+			$GLOBALS['ran_booster_feedback_test']
 		);
 	}
 
@@ -155,6 +162,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$dashboard->expects( self::once() )->method( 'add_message' )->with(
 			self::callback(
 				static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
+					&& array( 'feedback' => 'storage_route_changed' ) === $error->get_error_data()
 			)
 		);
 		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
@@ -222,6 +230,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$dashboard->expects( self::once() )->method( 'add_message' )->with(
 			self::callback(
 				static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
+					&& array( 'feedback' => 'storage_route_changed' ) === $error->get_error_data()
 			)
 		);
 		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
@@ -257,6 +266,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame(
 			array( 'ran-booster-create-secure-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
+		);
+		self::assertSame(
+			array( 'storage_configured' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
 	}
 
@@ -376,6 +389,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			array( 'ran-booster-adopt-secure-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
 		);
+		self::assertSame(
+			array( 'storage_adopted' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
 	}
 
 	public function test_get_cannot_adopt_storage(): void {
@@ -425,6 +442,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame(
 			array( 'ran-booster-reset-empty-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
+		);
+		self::assertSame(
+			array( 'storage_reset' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
 	}
 

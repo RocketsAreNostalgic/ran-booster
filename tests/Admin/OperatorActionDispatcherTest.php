@@ -54,6 +54,12 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities']         = array();
 		$GLOBALS['ran_booster_test_nonce_valid']          = true;
 		$GLOBALS['ran_booster_package_operation_user_id'] = 7;
+		$GLOBALS['ran_booster_feedback_test']             = array(
+			'user' => 7,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
 		$this->coordinator                                = new OperatorDispatcherCoordinator();
 	}
 
@@ -73,7 +79,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 				rmdir( $directory );
 			}
 		}
-		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_valid'] );
+		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_feedback_test'] );
 	}
 
 	/** @return list<array{array<string,mixed>,array<string,mixed>}> */
@@ -143,14 +149,17 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$start_redirect = $this->dispatch_capture_operation( $capture, 'start' );
 		self::assertSame( 'active', $capture->snapshot()['state'] );
 		self::assertStringContainsString( 'panel=logging', $start_redirect );
+		self::assertSame( array( 'debug_capture_started' ), $GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
 
 		$stop_redirect = $this->dispatch_capture_operation( $capture, 'stop' );
 		self::assertSame( 'retained', $capture->snapshot()['state'] );
 		self::assertSame( $start_redirect, $stop_redirect );
+		self::assertSame( array( 'debug_capture_stopped' ), $GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
 
 		$delete_redirect = $this->dispatch_capture_operation( $capture, 'delete' );
 		self::assertSame( 'inactive', $capture->snapshot()['state'] );
 		self::assertSame( $start_redirect, $delete_redirect );
+		self::assertSame( array( 'debug_capture_deleted' ), $GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
 		self::assertSame(
 			array_fill( 0, 3, 'manage_options' ),
 			$GLOBALS['ran_booster_test_capability_checks']
@@ -218,6 +227,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 					static function ( mixed $message ): bool {
 						return $message instanceof \WP_Error
 							&& 'ran_booster_debug_capture_unavailable' === $message->get_error_code()
+							&& array( 'feedback' => 'debug_capture_failed' ) === $message->get_error_data()
 							&& ! str_contains( $message->get_error_message(), 'private-canary' );
 					}
 				)
@@ -521,13 +531,22 @@ final class OperatorActionDispatcherTest extends TestCase {
 	public function test_administrator_can_request_the_one_shot_runner_with_action_nonce(): void {
 		$_POST['ran_booster'] = array( 'action' => 'request-deployment-runner' );
 		$dashboard            = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'add_message' )->with( 'The deployment runner was requested.' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
 
-		$this->dispatcher( $dashboard )->dispatch_post_requests();
+		try {
+			$this->dispatcher( $dashboard )->dispatch_post_requests();
+			self::fail( 'Successful runner request must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity', $redirect->url );
+		}
 
 		self::assertSame( 1, $this->coordinator->requests );
 		self::assertSame( array( 'manage_options', 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( 'ran-booster-request-deployment-runner' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( 'deployment_runner_requested' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
 	}
 
 	public function test_invalid_nonce_blocks_runner_request(): void {
@@ -606,6 +625,10 @@ final class OperatorActionDispatcherTest extends TestCase {
 			database_lifecycle: $this->createStub( Database::class )
 		);
 		self::assertTrue( DeploymentAttempt::from_database( $database->rows[0] )->requires_operator_resolution() );
+		$_GET                 = array(
+			'page'    => 'ran-booster-plugins',
+			'package' => 'example/example.php',
+		);
 		$_POST['ran_booster'] = array(
 			'action'           => 'resolve-needs-attention',
 			'attempt_id'       => '9',
@@ -614,14 +637,21 @@ final class OperatorActionDispatcherTest extends TestCase {
 			'package_type'     => 'theme',
 		);
 		$dashboard            = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )
-			->method( 'add_message' )
-			->with( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
 
-		$this->dispatcher( $dashboard, attempts: $attempts )->dispatch_post_requests();
+		try {
+			$this->dispatcher( $dashboard, attempts: $attempts )->dispatch_post_requests();
+			self::fail( 'Successful Allow retry must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php', $redirect->url );
+		}
 
 		self::assertSame( array( 'manage_options', 'update_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( 'ran-booster-resolve-needs-attention' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( 'deployment_retry_allowed' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
 		self::assertStringContainsString( "resolved_by = '7'", implode( "\n", $database->queries ) );
 		self::assertSame( '7', $database->rows[0]['resolved_by'] );
 		self::assertNotNull( $database->rows[0]['resolved_at'] );
@@ -646,8 +676,19 @@ final class OperatorActionDispatcherTest extends TestCase {
 			$this->createStub( WordPressUpdaterLock::class )
 		);
 		$dashboard      = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::exactly( 2 ) )->method( 'add_failure_message' );
-		$dashboard->expects( self::once() )->method( 'add_message' )->with( 'The protected deployment action was accepted.' );
+		$dashboard->expects( self::exactly( 2 ) )
+			->method( 'add_failure_message' )
+			->with(
+				self::callback(
+					static fn ( mixed $error ): bool => $error instanceof \WP_Error
+						&& array(
+							'feedback'   => 'deployment_reconcile_failed',
+							'action'     => 'reconcile-deployment-worker',
+							'attempt_id' => 12,
+						) === $error->get_error_data()
+				)
+			);
+		$dashboard->expects( self::never() )->method( 'add_message' );
 		$request = array(
 			'action'         => 'reconcile-deployment-worker',
 			'attempt_id'     => '12',
@@ -663,8 +704,18 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
 		self::assertThat( $attempts->find_exact( 12 )->get_state()->value, self::identicalTo( 'running' ) );
 
+		$_GET['attempt']      = '12';
 		$_POST['ran_booster'] = $request + array( 'confirm_stopped' => '1' );
-		$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
+		try {
+			$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
+			self::fail( 'Successful reconcile must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=12', $redirect->url );
+		}
+		self::assertSame(
+			array( 'deployment_worker_reconciled' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
 
 		$fresh = $attempts->find_exact( 12 );
 		self::assertSame( str_repeat( 'b', 32 ), $fresh->get_correlation_id() );

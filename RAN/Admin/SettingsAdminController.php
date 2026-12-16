@@ -11,6 +11,7 @@ namespace RAN\Admin;
 
 use Closure;
 use RAN\Admin\Component\NonceField;
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
@@ -98,6 +99,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'create_secure_storage',
 				'step'             => 'provision',
 				'failure_text'     => __( 'Automatic secure storage setup could not be completed.', 'ran-booster' ),
+				'flash_code'       => 'storage_configured',
 				'fields'           => array( 'action' ),
 			),
 			'adopt-secure-storage' => array(
@@ -110,6 +112,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'adopt_secure_storage',
 				'step'             => 'adopt',
 				'failure_text'     => __( 'Automatic storage recovery could not be completed.', 'ran-booster' ),
+				'flash_code'       => 'storage_adopted',
 				'fields'           => array( 'action', 'recovery_token' ),
 			),
 			'reset-empty-storage' => array(
@@ -122,6 +125,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'reset_empty_storage',
 				'step'             => 'reset',
 				'failure_text'     => __( 'Empty credential storage could not be reset safely.', 'ran-booster' ),
+				'flash_code'       => 'storage_reset',
 				'fields'           => array( 'action', 'reset_confirmation' ),
 			),
 			default => null,
@@ -179,6 +183,7 @@ final readonly class SettingsAdminController {
 			? 'storage_reset' === $result->code()
 			: $result->requires_next_request_verification();
 		if ( $should_redirect ) {
+			FeedbackFlash::enqueue( $config['flash_code'] );
 			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
 		}
 
@@ -223,7 +228,10 @@ final readonly class SettingsAdminController {
 			wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
 		}
 		if ( ! $is_save ) {
-			$this->dashboard->post_check_core_updates();
+			if ( $this->dashboard->post_check_core_updates() ) {
+				FeedbackFlash::enqueue( 'core_updates_checked' );
+				( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' );
+			}
 			return;
 		}
 		$scope = $request['scope'] ?? 'all';
@@ -250,7 +258,8 @@ final readonly class SettingsAdminController {
 		$this->dashboard->add_message(
 			new WP_Error(
 				'ran_booster_storage_route_changed',
-				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>'
+				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>',
+				array( 'feedback' => 'storage_route_changed' )
 			)
 		);
 		return false;

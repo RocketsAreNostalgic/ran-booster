@@ -160,6 +160,38 @@ final class FeedbackFlashTest extends TestCase {
 		self::assertStringContainsString( '>Release check complete. No newer eligible release was found.</div>', $this->render() );
 	}
 
+	/** @return iterable<string, array{string, string, bool}> */
+	public static function action_flash_code_cases(): iterable {
+		yield 'core updates' => array( 'core_updates_checked', 'The Core updates check completed.', false );
+		yield 'storage configured' => array( 'storage_configured', 'Secure credential storage was configured.', false );
+		yield 'storage adopted' => array( 'storage_adopted', 'Existing credential storage was adopted.', false );
+		yield 'storage reset' => array( 'storage_reset', 'Credential storage was reset.', false );
+		yield 'deployment runner' => array( 'deployment_runner_requested', 'The deployment runner was requested.', true );
+		yield 'deployment reconcile' => array( 'deployment_worker_reconciled', 'The protected deployment action was accepted.', true );
+		yield 'deployment retry' => array( 'deployment_retry_allowed', 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', false );
+		yield 'debug capture started' => array( 'debug_capture_started', 'Temporary logging capture started.', false );
+		yield 'debug capture stopped' => array( 'debug_capture_stopped', 'Temporary logging capture stopped.', false );
+		yield 'debug capture deleted' => array( 'debug_capture_deleted', 'Temporary logging capture deleted.', false );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'action_flash_code_cases' )]
+	public function test_action_flash_codes_render_closed_copy_and_activity_link_only_when_queued_or_accepted(
+		string $code,
+		string $expected_copy,
+		bool $expects_activity_link
+	): void {
+		FeedbackFlash::enqueue( $code );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-feedback-key="' . $code . '" data-intent="success" role="status">', $html );
+		self::assertStringContainsString( $expected_copy, $html );
+		if ( $expects_activity_link ) {
+			self::assertStringContainsString( '<a class="ran-booster-feedback__activity" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a>', $html );
+		} else {
+			self::assertStringNotContainsString( 'ran-booster-feedback__activity', $html );
+		}
+	}
+
 	public function test_enqueue_records_the_current_site_and_keeps_one_of_each_code(): void {
 		$GLOBALS['ran_booster_feedback_test']['blog'] = 7;
 		FeedbackFlash::enqueue( 'release_check_update', 'release_check_update' );

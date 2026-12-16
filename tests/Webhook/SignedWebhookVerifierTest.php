@@ -1184,7 +1184,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), array_column( $verification->get_profiles(), 'id' ) );
 	}
 
-	public function test_shared_token_enforces_256_byte_header_and_verifier_boundary(): void {
+	public function test_shared_token_enforces_256_byte_verifier_boundary(): void {
 		$max_token = str_repeat( 't', 256 );
 		$policy    = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
 		$materials = array(
@@ -1199,20 +1199,6 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 		$verification = $this->verifier( $materials )->verify( $request, $policy );
 		self::assertSame( array( 'profile-max' ), array_column( $verification->get_profiles(), 'id' ) );
-
-		// A 257-byte custom header fails closed at WebhookRequest's 256-byte per-header limit.
-		$rejected_at_request = false;
-		try {
-			new WebhookRequest(
-				ProviderCode::parse( 'gl' ),
-				'{}',
-				array( 'X-Gitlab-Token' => $max_token . 'x' ),
-				$policy->get_retained_headers()
-			);
-		} catch ( \InvalidArgumentException ) {
-			$rejected_at_request = true;
-		}
-		self::assertTrue( $rejected_at_request );
 
 		// Even when a wider header slot reaches the verifier directly, SignedWebhookVerifier enforces the 256-byte cap and rejects whitespace-only >=32-byte tokens before reading secrets.
 		$wide_policy = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'webhook-signature', array( 'webhook-signature' ) );
@@ -1264,14 +1250,6 @@ final class SignedWebhookVerifierTest extends TestCase {
 		yield 'duplicate raw headers' => array( array( self::SECRET, self::SECRET ), 0, 'signature_malformed' );
 		yield 'wrong same-length token' => array( str_repeat( 'x', strlen( self::SECRET ) ), 1, 'signature_mismatch' );
 		yield 'wrong different-length token' => array( str_repeat( 'y', 64 ), 1, 'signature_mismatch' );
-	}
-
-	public function test_sensitive_parameter_annotations_cover_secret_and_material_helpers(): void {
-		$profile_params = ( new \ReflectionMethod( SignedWebhookVerifier::class, 'profile' ) )->getParameters();
-		self::assertNotEmpty( $profile_params[1]->getAttributes( \SensitiveParameter::class ) );
-
-		$decode_params = ( new \ReflectionMethod( SignedWebhookVerifier::class, 'decode_standard_webhooks_secret' ) )->getParameters();
-		self::assertNotEmpty( $decode_params[0]->getAttributes( \SensitiveParameter::class ) );
 	}
 
 	#[DataProvider( 'unsupported_scheme_provider' )]

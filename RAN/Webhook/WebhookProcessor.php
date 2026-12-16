@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use Throwable;
@@ -92,10 +93,6 @@ final readonly class WebhookProcessor {
 			$verified_deliveries = array();
 			foreach ( $envelope->get_events() as $event ) {
 				$managed_locators = $this->managed_repository_locators( $provider_code, $event->provider_repository_id );
-				if ( null === $managed_locators ) {
-					throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
-				}
-
 				if ( array() !== $managed_locators ) {
 					$authorizing_ids = $this->authorize_managed_locators( $verification, $policy, $event->provider_repository_id, $managed_locators );
 					if ( array() === $authorizing_ids ) {
@@ -234,8 +231,12 @@ final readonly class WebhookProcessor {
 			return array();
 		}
 
-		$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
-		if ( null === $managed_locators || array() === $managed_locators ) {
+		try {
+			$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
+		} catch ( DeploymentStorageFailure ) {
+			return array();
+		}
+		if ( array() === $managed_locators ) {
 			return array();
 		}
 		if ( null !== $payload_repository ) {
@@ -281,25 +282,28 @@ final readonly class WebhookProcessor {
 	/**
 	 * Resolve every trusted managed-package repository locator bound to this
 	 * provider and stable repository ID from Core storage, preserving exact
-	 * provider locators verbatim and returning null if storage cannot be read.
+	 * provider locators verbatim.
 	 *
-	 * @return list<string>|null
+	 * @return list<string>
+	 * @throws DeploymentStorageFailure When managed-package storage cannot be read.
 	 */
-	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): ?array {
+	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): array {
 		$packages = array();
-		if ( null !== $this->plugins ) {
-			try {
+		try {
+			if ( null !== $this->plugins ) {
 				$packages = array_merge( $packages, $this->plugins->all_deployment_plugins() );
-			} catch ( Throwable ) {
-				return null;
 			}
-		}
-		if ( null !== $this->themes ) {
-			try {
+			if ( null !== $this->themes ) {
 				$packages = array_merge( $packages, $this->themes->all_deployment_themes() );
-			} catch ( Throwable ) {
-				return null;
 			}
+		} catch ( Throwable $failure ) {
+			if ( ( $failure instanceof PackageStorageFailure || $failure instanceof DeploymentStorageFailure )
+				&& $failure->is_database_unsupported()
+			) {
+				throw DeploymentStorageFailure::unsupported_database();
+			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+			throw DeploymentStorageFailure::unavailable( $failure );
 		}
 
 		$locators = array();

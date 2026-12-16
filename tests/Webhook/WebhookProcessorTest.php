@@ -29,6 +29,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Webhook\WebhookProcessor;
@@ -2728,16 +2729,38 @@ final class WebhookProcessorTest extends TestCase {
 			self::assertSame( 0, ( $mixed_store['writes'] )() );
 			self::assertNull( $mixed_store['store']->find( 'gh', '123' ) );
 
-			// 5. Managed-package storage read failure on push fails closed with 401 scope_mismatch before coordinator admission or passive verification.
+			// 5. Managed-package storage read failures on push fail closed with retryable 500/503 before coordinator admission or passive verification.
 			$failing_plugins = $this->createStub( PluginRepository::class );
 			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
 			$storage_spy   = new WebhookProcessorCoordinatorSpy();
 			$storage_store = $this->state_store();
-			$storage_resp  = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $storage_spy ), $materials, $storage_store['store'], array(), $failing_plugins )
+			$capture->start();
+			$storage_resp = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $storage_spy ), $materials, $storage_store['store'], array(), $failing_plugins )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
-			self::assertSame( 401, $storage_resp->get_status() );
+			self::assertSame( 500, $storage_resp->get_status() );
+			self::assertSame( array( 'message' => 'Webhook processing failed.' ), $storage_resp->get_data() );
 			self::assertSame( 0, $storage_spy->calls );
 			self::assertSame( 0, ( $storage_store['writes'] )() );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"storage_failure"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
+
+			$unsupported_themes = $this->createStub( ThemeRepository::class );
+			$unsupported_themes->method( 'all_deployment_themes' )->willThrowException( PackageStorageFailure::unsupported_database() );
+			$unsupported_spy   = new WebhookProcessorCoordinatorSpy();
+			$unsupported_store = $this->state_store();
+			$capture->start();
+			$unsupported_resp = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $unsupported_spy ), $materials, $unsupported_store['store'], array(), null, $unsupported_themes )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 503, $unsupported_resp->get_status() );
+			self::assertSame( array( 'message' => 'Webhook processing is temporarily unavailable.' ), $unsupported_resp->get_data() );
+			self::assertSame( 0, $unsupported_spy->calls );
+			self::assertSame( 0, ( $unsupported_store['writes'] )() );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"database_unsupported"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );
 			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
@@ -2749,6 +2772,68 @@ final class WebhookProcessorTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
 		}
+	}
+
+	public function test_standard_webhooks_scope_lookup_storage_failure_releases_replay_claim_for_retry(): void {
+		$this->with_replay_database(
+			function ( OptionsLeaseDatabase $database ): void {
+				$now      = 1700000000;
+				$secret   = $this->standard_webhook_secret( 'processor-scope-retry-key-000032' );
+				$body     = '{"ref":"refs/heads/main"}';
+				$policy   = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$secrets  = $this->standard_webhook_secrets( $secret );
+				$verifier = new SignedWebhookVerifier( $secrets, static fn (): int => $now );
+
+				$cases = array(
+					'storage_unavailable'  => array( new RuntimeException( 'database offline' ), 500 ),
+					'unsupported_database' => array( PackageStorageFailure::unsupported_database(), 503 ),
+				);
+
+				foreach ( $cases as $label => [ $failure, $expected_status ] ) {
+					$database->rows  = array();
+					$webhook_id      = 'msg_scope_retry_' . $label;
+					$headers         = array(
+						'webhook-id'        => $webhook_id,
+						'webhook-timestamp' => (string) $now,
+						'webhook-signature' => $this->standard_webhook_signature( $webhook_id, (string) $now, $body, $secret ),
+					);
+					$normalizer_runs = 0;
+					$provider        = $this->standard_webhook_provider( $policy, $normalizer_runs );
+					$failing_plugins = $this->createStub( PluginRepository::class );
+					$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( $failure );
+					$spy   = new WebhookProcessorCoordinatorSpy();
+					$store = $this->state_store();
+
+					$failing = new WebhookProcessor(
+						new ProviderRegistry( array( $provider ) ),
+						new WebhookProcessorCoordinator( null, $spy ),
+						$verifier,
+						$store['store'],
+						$failing_plugins
+					);
+					$failed  = $failing->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( $expected_status, $failed->get_status(), $label );
+					self::assertSame( 0, $spy->calls, $label );
+					self::assertSame( 0, ( $store['writes'] )(), $label );
+					self::assertSame( array(), $database->rows, $label . ' must release its replay claim.' );
+
+					// Once managed-package storage recovers, a retry with the exact same delivery ID succeeds with 202.
+					$healthy_plugins = $this->createStub( PluginRepository::class );
+					$healthy_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+					$recovered = new WebhookProcessor(
+						new ProviderRegistry( array( $provider ) ),
+						new WebhookProcessorCoordinator( null, $spy ),
+						$verifier,
+						$store['store'],
+						$healthy_plugins
+					);
+					$retried   = $recovered->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( 202, $retried->get_status(), $label . ' retry must succeed.' );
+					self::assertSame( 1, $spy->calls, $label );
+					self::assertCount( 1, $database->rows, $label . ' accepted retry must retain its replay claim.' );
+				}
+			}
+		);
 	}
 
 	private function scheme_policy( string $provider, string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {

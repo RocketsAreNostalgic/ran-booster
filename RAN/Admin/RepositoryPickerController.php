@@ -211,11 +211,16 @@ final class RepositoryPickerController {
 			if ( '' !== $cred_label ) {
 				$details_parts[] = $cred_label;
 			}
-			$filter_text = strtolower( implode( ' ', array_filter( array( $locator, $default_branch, $cred_label ), static fn ( string $part ): bool => '' !== $part ) ) );
-			$attrs       = $enhanced_buttons
+			$package_slug = is_string( $listed_repository['package_slug'] ?? null ) ? $listed_repository['package_slug'] : '';
+			$filter_text  = strtolower(
+				'' !== $package_slug && ! str_contains( strtolower( $locator ), strtolower( $package_slug ) )
+					? $locator . ' ' . $package_slug
+					: $locator
+			);
+			$attrs        = $enhanced_buttons
 				? 'type="button"'
 				: 'type="submit" name="ran_booster[select_repository]" value="' . esc_attr( $locator ) . '" formnovalidate';
-			$items      .= '<button ' . $attrs
+			$items       .= '<button ' . $attrs
 				. ' class="ran-booster-repository-picker__repository"'
 				. ' data-ran-booster-repo-locator="' . esc_attr( $locator ) . '"'
 				. ' data-ran-booster-repo-id="' . esc_attr( $repo_id ) . '"'
@@ -350,7 +355,7 @@ final class RepositoryPickerController {
 		} catch ( InvalidProviderCode ) {
 			return '';
 		}
-		$admin = $this->providers->administration_metadata()[ $provider_code->value ]->admin ?? null;
+		$admin = ( $this->providers->metadata()[ $provider_code->value ] ?? null )?->admin;
 		if ( null === $admin || array() === $admin->credential_kinds ) {
 			return '';
 		}
@@ -369,7 +374,7 @@ final class RepositoryPickerController {
 		if ( '' !== $repo && PackageConnectionEligibility::is_supported_repository( $repo ) ) {
 			$args['return_repository'] = rawurlencode( $repo );
 		}
-		if ( 'replace' === $action && is_string( $context['return_relink'] ?? null ) && '' !== $context['return_relink'] ) {
+		if ( is_string( $context['return_relink'] ?? null ) && '' !== $context['return_relink'] ) {
 			$args['return_relink'] = rawurlencode( $context['return_relink'] );
 		} elseif ( is_string( $context['return_connect'] ?? null ) && '' !== $context['return_connect'] ) {
 			$args['return_connect'] = rawurlencode( $context['return_connect'] );

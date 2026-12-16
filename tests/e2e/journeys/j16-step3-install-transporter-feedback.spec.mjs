@@ -42,6 +42,9 @@ const PLUGIN_NAME = 'E2E J16 Step3 Plugin';
 const PLUGIN_FILE = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
 const PLUGIN_REPO = `e2e-fixtures/${PLUGIN_SLUG}`;
 const PLUGIN_REPO_ID = '916101';
+const SECOND_REPO_SLUG = 'e2e-j16-alpha-helper';
+const SECOND_REPO = `e2e-fixtures/${SECOND_REPO_SLUG}`;
+const SECOND_REPO_ID = '916102';
 
 const DISPOSABLE_GUARD_PHP = `
 	$site_root   = realpath( ABSPATH );
@@ -105,6 +108,19 @@ function seedFixture() {
 				branches: {
 					main: { sha: 'a'.repeat(40) },
 					develop: { sha: 'b'.repeat(40) },
+				},
+				releases: [],
+			},
+			[SECOND_REPO]: {
+				id: Number(SECOND_REPO_ID),
+				name: SECOND_REPO_SLUG,
+				full_name: SECOND_REPO,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/${SECOND_REPO}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: {
+					main: { sha: 'c'.repeat(40) },
 				},
 				releases: [],
 			},
@@ -387,13 +403,238 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			await page.evaluate(() => Boolean(window.__j16FormSubmitted))
 		).toBe(false);
 
+		// 2d. Owner browse + filter hides non-matching rows, excludes them from Tab focus, ignores branch metadata ("main"), and announces politely (S1, Minor 1, S2).
+		await repoInput.fill('e2e-fixtures');
+		await repoInput.press('Enter');
+		const pickerPanel = page.locator(
+			'[data-ran-booster-repository-picker-panel]'
+		);
+		const step3Row = pickerPanel.locator(
+			`button.ran-booster-repository-picker__repository[data-ran-booster-repo-locator="${PLUGIN_REPO}"]`
+		);
+		const alphaRow = pickerPanel.locator(
+			`button.ran-booster-repository-picker__repository[data-ran-booster-repo-locator="${SECOND_REPO}"]`
+		);
+		await expect(step3Row).toBeVisible({ timeout: 10_000 });
+		await expect(alphaRow).toBeVisible({ timeout: 10_000 });
+
+		const filterInput = pickerPanel.locator(
+			'.ran-booster-repository-picker__search'
+		);
+		await filterInput.fill('alpha');
+		await expect(alphaRow).toBeVisible();
+		await expect(step3Row).toBeHidden();
+		await expect(page.locator('#a11y-speak-polite')).toContainText(
+			'1 repository'
+		);
+
+		// Hidden filtered-out row MUST NOT take Tab focus; Tab reaches only Close and the visible row.
+		await filterInput.focus();
+		await page.keyboard.press('Tab');
+		await expect(
+			pickerPanel.locator('.ran-booster-repository-picker__close')
+		).toBeFocused();
+		await page.keyboard.press('Tab');
+		await expect(alphaRow).toBeFocused();
+
+		// Filtering by branch name "main" MUST NOT match repos whose identity/slug does not contain "main" (Minor 1).
+		await filterInput.fill('main');
+		await expect(step3Row).toBeHidden();
+		await expect(alphaRow).toBeHidden();
+		await expect(
+			pickerPanel.locator(
+				'button.ran-booster-repository-picker__repository:visible'
+			)
+		).toHaveCount(0);
+		await expect(
+			pickerPanel.locator('.ran-booster-repository-picker__empty')
+		).toBeVisible();
+		await expect(page.locator('#a11y-speak-polite')).toContainText(
+			'No repositories were found for that filter.'
+		);
+		await pickerPanel
+			.locator('.ran-booster-repository-picker__close')
+			.click();
+
+		// 2e. S3: 404 lookup renders "add a credential" link with a real provider credentials URL.
+		await repoInput.fill('e2e-fixtures/does-not-exist-j16');
+		await repoInput.press('Enter');
+		const addCredentialLink = page.locator(
+			'#ran-booster-repository-name-error a[data-ran-booster-credential-return-link="add"]'
+		);
+		await expect(addCredentialLink).toBeVisible({ timeout: 10_000 });
+		await expect(addCredentialLink).toHaveText('add a credential');
+		const addHref = await addCredentialLink.getAttribute('href');
+		expect(addHref || '').toContain('tab=gh');
+		expect(addHref || '').toContain('view=credentials');
+		expect(addHref || '').toContain('add_credential=1');
+
+		// 2f. S5: Close while loading must clear inFlight, and retyping B while A is pending must fire B on Enter.
+		let markSlowBrowseStarted;
+		const slowBrowseStarted = new Promise((resolve) => {
+			markSlowBrowseStarted = resolve;
+		});
+		let releaseSlowBrowse;
+		let slowBrowsePending = false;
+		let markSlowRepoAStarted;
+		const slowRepoAStarted = new Promise((resolve) => {
+			markSlowRepoAStarted = resolve;
+		});
+		let releaseSlowRepoA;
+		let slowRepoAPending = false;
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await page.route('**/wp-admin/admin-ajax.php', async (route) => {
+			const body = route.request().postData() || '';
+			if (
+				body.includes('action=ran_booster_list_repositories') &&
+				body.includes('mode=public') &&
+				!slowBrowsePending
+			) {
+				slowBrowsePending = true;
+				markSlowBrowseStarted();
+				await new Promise((resolve) => {
+					releaseSlowBrowse = resolve;
+				});
+			} else if (
+				body.includes('action=ran_booster_list_repositories') &&
+				body.includes(
+					`repository=${encodeURIComponent(PLUGIN_REPO)}`
+				) &&
+				!slowRepoAPending
+			) {
+				slowRepoAPending = true;
+				markSlowRepoAStarted();
+				await new Promise((resolve) => {
+					releaseSlowRepoA = resolve;
+				});
+			}
+			await route.continue();
+		});
+
+		// (a) Enter on owner -> Close while loading -> type repo -> Enter fires cleanly.
+		await repoInput.fill('e2e-fixtures');
+		await repoInput.press('Enter');
+		await slowBrowseStarted;
+		await expect(pickerPanel).toBeVisible();
+		await pickerPanel
+			.locator('.ran-booster-repository-picker__close')
+			.click();
+		await expect(pickerPanel).toBeHidden();
+		await repoInput.fill(SECOND_REPO);
+		await repoInput.press('Enter');
+		await expect(
+			page.locator('#ran-booster-repository-lookup-status')
+		).toContainText('Repository found.', { timeout: 10_000 });
+		releaseSlowBrowse?.();
+
+		// (b) Enter on A -> retype B while A is pending -> Enter fires B and renders cleanly.
+		await repoInput.fill(PLUGIN_REPO);
+		await repoInput.press('Enter');
+		await slowRepoAStarted;
+		await expect(
+			page.locator('#ran-booster-repository-lookup-status')
+		).toContainText('Checking repository');
+		await repoInput.fill(SECOND_REPO);
+		await repoInput.press('Enter');
+		await expect(
+			page.locator('#ran-booster-repository-lookup-status')
+		).toContainText('Repository found.', { timeout: 10_000 });
+		releaseSlowRepoA?.();
+
 		await scanBoosterAccessibility(page, {
 			journey: 'J16',
 			state: 'install-after-enter-to-lookup',
 			media: 'reduced-motion',
 		});
+
+		// 2g. S4: Non-Booster HTML (503 <meta>, 504 nginx, 500 WP critical error) routes to Booster error notices on both repo and branch lookups.
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
-		errors.assertClean();
+		let nonBoosterMode = '503';
+		await page.route('**/wp-admin/admin-ajax.php', async (route) => {
+			const body = route.request().postData() || '';
+			if (
+				body.includes('action=ran_booster_list_repositories') ||
+				body.includes('action=ran_booster_lookup_branch')
+			) {
+				if (nonBoosterMode === '503') {
+					await route.fulfill({
+						status: 503,
+						contentType: 'text/html',
+						body: '<meta http-equiv="refresh" content="5">',
+					});
+					return;
+				}
+				if (nonBoosterMode === '504') {
+					await route.fulfill({
+						status: 504,
+						contentType: 'text/html',
+						body: '<html><body><h1>504 Gateway Time-out</h1></body></html>',
+					});
+					return;
+				}
+				if (nonBoosterMode === '500') {
+					await route.fulfill({
+						status: 500,
+						contentType: 'text/html',
+						body: '<html><body><p>There has been a critical error on this website.</p></body></html>',
+					});
+					return;
+				}
+			}
+			await route.continue();
+		});
+
+		// Branch lookup non-Booster HTML must also fall back to Booster error copy instead of injecting raw HTML
+		// (tested while SECOND_REPO is found and the Branch source controls are enabled).
+		nonBoosterMode = '500';
+		const branchTab = page.locator('#ran-booster-source-tab-branch');
+		if (await branchTab.isVisible().catch(() => false)) {
+			await branchTab.click();
+		}
+		const branchLookupBtn = page.locator(
+			'[data-ran-booster-branch-lookup]'
+		);
+		if (!(await branchLookupBtn.isVisible().catch(() => false))) {
+			await page
+				.locator(
+					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
+				)
+				.getByRole('button', {
+					name: /Advanced: branch and subfolder/i,
+				})
+				.click();
+		}
+		await expect(branchLookupBtn).toBeVisible({ timeout: 10_000 });
+		await branchLookupBtn.click();
+		const branchStatus = page.locator(
+			'[data-ran-booster-branch-lookup-status]'
+		);
+		await expect(branchStatus).toBeVisible({ timeout: 10_000 });
+		await expect(branchStatus).toContainText(
+			'The branch could not be checked. Try again later.'
+		);
+		await expect(branchStatus).not.toContainText('critical error');
+
+		for (const badStatus of ['503', '504', '500']) {
+			nonBoosterMode = badStatus;
+			await repoInput.fill(PLUGIN_REPO);
+			await repoInput.press('Enter');
+			const lookupErrorNotice = page.locator(
+				'#ran-booster-repository-lookup-status .ran-booster-repository-lookup__error-notice'
+			);
+			await expect(lookupErrorNotice).toBeVisible({ timeout: 10_000 });
+			await expect(lookupErrorNotice).toContainText(
+				'Repository lookup failed. Please try again.'
+			);
+			await expect(lookupErrorNotice).not.toContainText(
+				'504 Gateway Time-out'
+			);
+			await expect(lookupErrorNotice).not.toContainText('critical error');
+		}
+
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		// Expected 404/500/503/504 network console entries occur in 2e/2g; assert zero uncaught JS pageerrors.
+		expect(errors.pageErrors).toEqual([]);
 	});
 
 	test('3. #998: Success PRG strips URL and does not replay on reload; failure PRG survives reload', async ({
@@ -576,7 +817,71 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 				media: 'reduced-motion',
 			});
 			errors.assertClean();
+
+			// 4c. S6 (#954): Transporter Apply on HTTP 500 & dropped network preserves package name and reports 'unconfirmed' warning (never 'Package apply failed').
+			wpEval(`
+				${DISPOSABLE_GUARD_PHP}
+				global $wpdb;
+				$wpdb->delete( ran_booster_table_name(), array( 'package' => '${PLUGIN_FILE}' ) );
+			`);
+			await importSection
+				.getByRole('button', { name: 'Review Blueprint' })
+				.click();
+			const rowCheckbox = importSection
+				.locator('[data-portability-select]')
+				.first();
+			await expect(rowCheckbox).toBeVisible({ timeout: 15_000 });
+
+			let applyFailMode = '500';
+			await page.route('**/wp-admin/admin-ajax.php', async (route) => {
+				const body = route.request().postData() || '';
+				if (body.includes('ran_booster_apply_blueprint')) {
+					if (applyFailMode === '500') {
+						await route.fulfill({
+							status: 500,
+							contentType: 'text/html',
+							body: '<html><body><p>There has been a critical error on this website.</p></body></html>',
+						});
+						return;
+					}
+					if (applyFailMode === 'drop') {
+						await route.abort('failed');
+						return;
+					}
+				}
+				await route.continue();
+			});
+
+			const applyBtn = importSection.locator('[data-portability-apply]');
+			for (const modeName of ['500', 'drop']) {
+				applyFailMode = modeName;
+				await expect(applyBtn).not.toHaveAttribute(
+					'aria-busy',
+					'true',
+					{ timeout: 15_000 }
+				);
+				await expect(rowCheckbox).toBeVisible({ timeout: 15_000 });
+				await rowCheckbox.check();
+				await applyBtn.click();
+				const unconfirmedNotice = importSection.locator(
+					'[data-portability-apply-results] [data-portability-apply-status="unconfirmed"]'
+				);
+				await expect(unconfirmedNotice).toBeVisible({
+					timeout: 15_000,
+				});
+				await expect(unconfirmedNotice).toContainText(PLUGIN_NAME);
+				await expect(unconfirmedNotice).toContainText(
+					'Booster could not confirm whether this package was applied.'
+				);
+				await expect(unconfirmedNotice).not.toContainText(
+					'Package apply failed'
+				);
+			}
+
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			expect(errors.pageErrors).toEqual([]);
 		} finally {
+			seedFixture();
 			restoreHarnessStorage(storageSnapshot);
 		}
 	});

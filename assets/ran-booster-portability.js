@@ -1078,6 +1078,7 @@
 				type,
 				name
 			);
+			slot.dataset.portabilityApplyLabel = label;
 			const created = window.ranBoosterNotice.create('info', {
 				className: 'ran-booster-portability__apply-result',
 			});
@@ -1124,15 +1125,23 @@
 			if (slot) {
 				const intent =
 					lostStatus === 'unconfirmed' ? 'warning' : 'error';
+				const label = slot.dataset?.portabilityApplyLabel || '';
+				const summary = label
+					? label + ' — ' + lostMessage
+					: lostMessage;
 				const created = window.ranBoosterNotice.create(intent, {
 					className: 'ran-booster-portability__apply-result',
 				});
+				created.host.setAttribute(
+					'data-portability-apply-status',
+					lostStatus
+				);
 				const p = document.createElement('p');
-				p.textContent = lostMessage;
+				p.textContent = summary;
 				created.content.replaceChildren(p);
 				slot.replaceChildren(created.host);
 				window.ranBoosterAnnounce(
-					lostMessage,
+					summary,
 					intent === 'error' ? 'assertive' : 'polite'
 				);
 			}
@@ -1518,9 +1527,9 @@
 					const status = await postApplyFragment(
 						data,
 						slot,
-						'failed',
+						'unconfirmed',
 						__(
-							'Package apply failed. Review the blueprint again.',
+							'Booster could not confirm whether this package was applied. Review the Blueprint again to see the current state.',
 							'ran-booster'
 						)
 					);

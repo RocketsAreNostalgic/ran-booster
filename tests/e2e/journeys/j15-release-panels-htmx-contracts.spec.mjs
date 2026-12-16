@@ -467,6 +467,25 @@ async function holdPostAndAssertEscapeLocked(
 		await trigger.click();
 		await expect.poll(() => sawPost, { timeout: 10_000 }).toBe(true);
 		await page.keyboard.press('Escape');
+		const closeButton = dialog.getByRole('button', { name: 'Close' });
+		if (
+			(await closeButton.isVisible()) &&
+			(await closeButton.isEnabled())
+		) {
+			await closeButton.click();
+		}
+		// Wait past animation frames and close transitions so a disabled canClose
+		// lock would finish unmounting the dialog before assertions run.
+		await page.evaluate(
+			() =>
+				new Promise((resolve) =>
+					globalThis.requestAnimationFrame(() =>
+						globalThis.requestAnimationFrame(() =>
+							setTimeout(resolve, 250)
+						)
+					)
+				)
+		);
 		await expect(dialog).toBeVisible();
 		await expect(page.locator('#wpwrap')).toHaveAttribute('inert', '');
 		releasePost();
@@ -737,7 +756,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		errors.assertClean();
 	});
 
-	test('S1 + S2: Switch to releases and Direct branch switch skip hidden inputs, lock Escape mid-submit, and HTTP 500 clears #wpwrap inert', async ({
+	test('S1 + S2: Switch to releases and Direct branch switch skip hidden inputs, lock Escape mid-submit, and HTTP 503 clears #wpwrap inert', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);
@@ -789,7 +808,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			dialog: releasesDialog,
 		});
 
-		// 2. Direct branch switch: locks Escape mid-submit and HTTP 500 closes dialog & clears #wpwrap inert.
+		// 2. Direct branch switch: locks Escape mid-submit and HTTP 503 closes dialog & clears #wpwrap inert.
 		await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
 		const branchDisclosure = page
 			.getByRole('button', { name: /Branch deployment settings/i })
@@ -832,12 +851,12 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			trigger: branchConfirm,
 			dialog: branchDialog,
 			response: {
-				status: 500,
+				status: 503,
 				contentType: 'text/plain',
-				body: 'Internal Server Error',
+				body: 'Service Unavailable',
 			},
 		});
-		// After HTTP 500: dialog must close cleanly and clear #wpwrap inert.
+		// After HTTP 503: dialog must close cleanly and clear #wpwrap inert.
 		await expect(branchDialog).toBeHidden({ timeout: 10_000 });
 		await expect(page.locator('#wpwrap')).not.toHaveAttribute(
 			'inert',
@@ -847,14 +866,14 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		assertZeroBlockedOutbound();
 		expect(
 			errors.pageErrors,
-			'No uncaught page errors during simulated HTTP 500 test'
+			'No uncaught page errors during simulated HTTP 503 test'
 		).toEqual([]);
 		const unexpectedConsoleErrors = errors.consoleErrors.filter(
-			(line) => !/status of 500|Status Error Code 500/i.test(line)
+			(line) => !/status of 503|Status Error Code 503/i.test(line)
 		);
 		expect(
 			unexpectedConsoleErrors,
-			'No unexpected console errors beyond the simulated HTTP 500'
+			'No unexpected console errors beyond the simulated HTTP 503'
 		).toEqual([]);
 	});
 
@@ -971,5 +990,180 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		assertZeroBlockedOutbound();
 		errors.assertClean();
+	});
+
+	test('N1: Failed Connect release POST (HTTP 503 and network abort) tears down dialog, announces uncertain outcome, focuses alert, and retries cleanly', async ({
+		page,
+	}) => {
+		const errors = trackBrowserErrors(page);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page);
+
+		const runtime = readRuntimeState();
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page
+			.locator('[data-ran-booster-connect-select]')
+			.selectOption(`${CONNECT_SLUG}/${CONNECT_SLUG}.php`);
+		await page
+			.locator('[name="ran_booster[repository]"]')
+			.fill(CONNECT_REPO);
+		await page.getByRole('button', { name: /Look up/i }).click();
+
+		const releaseChoice = page.locator(
+			'[data-ran-booster-source-choice="release_asset"]'
+		);
+		await expect(releaseChoice).toBeEnabled({ timeout: 15_000 });
+		await releaseChoice.click();
+
+		const primaryInstallBtn = page.locator(
+			'[data-ran-booster-install-submit="primary"]'
+		);
+		await expect(primaryInstallBtn).toHaveText(
+			/Replace files and connect/i,
+			{ timeout: 15_000 }
+		);
+		await expect(primaryInstallBtn).toBeEnabled({ timeout: 15_000 });
+
+		let installAttempts = 0;
+		const installHandler = async (route) => {
+			const req = route.request();
+			const postData = req.postData() || '';
+			if (
+				req.method() === 'POST' &&
+				postData.includes('action=ran_booster_release_install')
+			) {
+				installAttempts += 1;
+				if (installAttempts === 1) {
+					await route.fulfill({
+						status: 503,
+						contentType: 'text/plain',
+						body: 'Service Unavailable',
+					});
+					return;
+				}
+				if (installAttempts === 2) {
+					await route.abort('failed');
+					return;
+				}
+			}
+			await route.continue();
+		};
+		await page.route('**/wp-admin/admin-post.php**', installHandler);
+
+		const openAndConfirmConnect = async () => {
+			await primaryInstallBtn.click();
+			const dialog = page.getByRole('dialog');
+			await expect(dialog).toBeVisible({ timeout: 15_000 });
+			await dialog
+				.locator('[data-ran-booster-connect-release-consent]')
+				.first()
+				.check();
+			const confirmBtn = dialog.locator(
+				'[data-ran-booster-connect-release-confirm]'
+			);
+			await expect(confirmBtn).toBeEnabled();
+			await confirmBtn.click();
+			return dialog;
+		};
+
+		const assertUncertainFailureState = async (dialog, label) => {
+			await expect(dialog).toBeHidden({ timeout: 10_000 });
+			await expect(page.locator('#wpwrap')).not.toHaveAttribute(
+				'inert',
+				/.*/
+			);
+			const alertNotice = page.locator(
+				'[data-ran-booster-release-install-error][role="alert"]'
+			);
+			await expect(alertNotice).toBeVisible({ timeout: 10_000 });
+			await expect(alertNotice).toContainText(/could not confirm/i);
+			await expect(alertNotice).toContainText(
+				/reload|installed packages/i
+			);
+			await expect(alertNotice).not.toContainText(
+				/no files were changed/i
+			);
+			await expect(
+				page.locator('[data-ran-booster-submit-busy-status]')
+			).toHaveText('');
+			await expect(page.locator('#a11y-speak-assertive')).toContainText(
+				/could not confirm/i
+			);
+			await expect(primaryInstallBtn).toBeEnabled();
+			await expect(primaryInstallBtn).toHaveText(
+				/Replace files and connect/i
+			);
+			const focusState = await page.evaluate(() => {
+				const doc = document.documentElement?.ownerDocument;
+				const alert = doc?.querySelector(
+					'[data-ran-booster-release-install-error][role="alert"]'
+				);
+				const active = doc?.activeElement || null;
+				return {
+					isBody: active === doc?.body,
+					inAlert: Boolean(
+						alert &&
+						active &&
+						(active === alert || alert.contains(active))
+					),
+				};
+			});
+			expect(
+				focusState.isBody,
+				`${label}: focus must not drop to document.body`
+			).toBe(false);
+			expect(
+				focusState.inAlert,
+				`${label}: focus must land on or inside the error alert`
+			).toBe(true);
+		};
+
+		try {
+			// Attempt 1: HTTP 503 Service Unavailable.
+			const dialog503 = await openAndConfirmConnect();
+			await assertUncertainFailureState(dialog503, 'Connect HTTP 503');
+			await scanBoosterAccessibility(page, {
+				journey: 'J15',
+				state: 'connect-release-503-error',
+				media: 'reduced-motion',
+			});
+
+			// Attempt 2: Dropped network connection (htmx:sendError).
+			const dialogAbort = await openAndConfirmConnect();
+			await assertUncertainFailureState(
+				dialogAbort,
+				'Connect network abort'
+			);
+
+			// Attempt 3: Retry succeeds cleanly.
+			await openAndConfirmConnect();
+			await expect(
+				page.getByRole('heading', { name: CONNECT_NAME })
+			).toBeVisible({ timeout: 20_000 });
+			expect(installAttempts).toBe(3);
+		} finally {
+			await page.unroute('**/wp-admin/admin-post.php**', installHandler);
+		}
+
+		assertZeroBlockedOutbound();
+		expect(
+			errors.pageErrors,
+			'No uncaught page errors during simulated Connect failure and retry'
+		).toEqual([]);
+		const unexpectedConsoleErrors = errors.consoleErrors.filter(
+			(line) =>
+				!/status of 503|Status Error Code 503|ERR_FAILED|Failed to load resource|htmx:(afterRequest|sendError),/i.test(
+					line
+				)
+		);
+		expect(
+			unexpectedConsoleErrors,
+			'No unexpected console errors beyond the simulated 503 and network abort'
+		).toEqual([]);
 	});
 });

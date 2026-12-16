@@ -418,20 +418,6 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
-	public function test_the_install_release_check_knows_the_other_type_install_form(): void {
-		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
-		foreach ( array(
-			'plugin' => 'page=ran-booster-themes-create',
-			'theme'  => 'page=ran-booster-plugins-create',
-		) as $type => $page ) {
-			ob_start();
-			$display->render_advanced_source_section( 'create', $type, 'branch', null, null, 'https://example.test/wp-admin/admin.php' );
-			$html = (string) ob_get_clean();
-
-			self::assertMatchesRegularExpression( '/data-ran-booster-release-other-install-url="[^"]*admin\.php\?' . preg_quote( $page, '/' ) . '"/', $html );
-		}
-	}
-
 	public function test_a_refusal_for_other_deployment_work_names_it_not_the_generic_status(): void {
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		ob_start();

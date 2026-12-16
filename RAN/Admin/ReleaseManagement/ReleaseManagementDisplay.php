@@ -3074,7 +3074,6 @@ final class ReleaseManagementDisplay {
 			data-ran-booster-release-ajax-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
 			data-ran-booster-release-admin-post-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
 			data-ran-booster-release-type="<?php echo esc_attr( $type ); ?>"
-			data-ran-booster-release-other-install-url="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-' . ( 'theme' === $type ? 'plugins' : 'themes' ) . '-create' ); ?>"
 			data-ran-booster-release-supported-providers="<?php echo esc_attr( implode( ',', $supported_providers ) ); ?>"
 			data-ran-booster-release-candidates-nonce="<?php echo esc_attr( $candidates_nonce ?? '' ); ?>"
 			data-ran-booster-release-inspect-nonce="<?php echo esc_attr( $inspect_nonce ?? '' ); ?>"

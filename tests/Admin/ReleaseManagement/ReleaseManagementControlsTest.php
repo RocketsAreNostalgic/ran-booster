@@ -700,4 +700,69 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'v2.4.0', $replace_html );
 		self::assertStringNotContainsString( 'the Git provider', $replace_html );
 	}
+
+	public function test_switch_and_return_htmx_preflight_fragments_emit_real_wp_create_nonce_tokens(): void {
+		// Switch to releases HTMX preflight dialog emits a real wp_create_nonce() token for the enable handler.
+		$branch_status                   = ReleaseManagementFixture::status( 'branch', 'plugin' );
+		$switch_tracking                 = new ReleaseTrackingFacadeDouble( $branch_status );
+		$switch_tracking->candidate_list = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+			)
+		);
+		$switch_controls                 = ReleaseManagementFixture::controls( $switch_tracking );
+		$switch_response                 = $switch_controls->process_switch_preflight_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce(
+					$switch_tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' )
+				),
+			)
+		);
+		self::assertSame( 200, $switch_response['status'] );
+		self::assertGreaterThan(
+			0,
+			preg_match_all( '/<input\b[^>]*name="_wpnonce"[^>]*value="([^"]+)"/', $switch_response['html'], $switch_matches ),
+			'Switch-to-releases HTMX dialog fragment must render a hidden _wpnonce field.'
+		);
+		$enable_action = $switch_tracking->nonce_action( 'enable', 'plugin', 'example/example.php', 3 );
+		$enable_nonce  = \RAN\Admin\ReleaseManagement\wp_create_nonce( $enable_action );
+		foreach ( $switch_matches[1] as $rendered_nonce ) {
+			self::assertSame( $enable_nonce, $rendered_nonce );
+			self::assertNotSame( $enable_action, $rendered_nonce );
+			self::assertNotFalse( \RAN\Admin\ReleaseManagement\wp_verify_nonce( $rendered_nonce, $enable_action ) );
+		}
+
+		// Return to branch HTMX preflight fragment emits a real wp_create_nonce() token for the return_to_branch handler.
+		$release_status  = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$return_tracking = new ReleaseTrackingFacadeDouble( $release_status );
+		$return_controls = ReleaseManagementFixture::controls( $return_tracking );
+		$return_response = $return_controls->process_return_preflight_htmx_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'release/2.x',
+				'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce(
+					$return_tracking->nonce_action( 'return_preflight', 'plugin', 'example/example.php', 3 )
+				),
+			)
+		);
+		self::assertSame( 200, $return_response['status'] );
+		self::assertGreaterThan(
+			0,
+			preg_match_all( '/<input\b[^>]*name="_wpnonce"[^>]*value="([^"]+)"/', $return_response['html'], $return_matches ),
+			'Return-to-branch HTMX preflight fragment must render a hidden _wpnonce field.'
+		);
+		$return_action = $return_tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
+		$return_nonce  = \RAN\Admin\ReleaseManagement\wp_create_nonce( $return_action );
+		foreach ( $return_matches[1] as $rendered_nonce ) {
+			self::assertSame( $return_nonce, $rendered_nonce );
+			self::assertNotSame( $return_action, $rendered_nonce );
+			self::assertNotFalse( \RAN\Admin\ReleaseManagement\wp_verify_nonce( $rendered_nonce, $return_action ) );
+		}
+	}
 }

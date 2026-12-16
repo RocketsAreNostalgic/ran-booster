@@ -6044,6 +6044,7 @@ function initializeCreateReleaseWorkflow() {
 	let submittingProspectiveInstall = false;
 	let handoffSubmitPending = false;
 	let activeInstallRestore = null;
+	let activeConnectDialog = null;
 	let lastClickedInstallButton = null;
 	let discoveryTimer = null;
 	let handoffTimer = null;
@@ -6490,9 +6491,14 @@ function initializeCreateReleaseWorkflow() {
 		);
 		content?.replaceChildren();
 		installErrorNotice.hidden = true;
+		installErrorNotice.removeAttribute?.('role');
 	};
 
-	const showInstallErrorNotice = (content, fallbackMessage = '') => {
+	const showInstallErrorNotice = (
+		content,
+		fallbackMessage = '',
+		{ focus = false } = {}
+	) => {
 		if (!installErrorNotice) {
 			return;
 		}
@@ -6504,6 +6510,8 @@ function initializeCreateReleaseWorkflow() {
 			replaceWithFragmentChildren(p, content, fallbackMessage);
 			host.replaceChildren(p);
 		}
+		installErrorNotice.setAttribute?.('role', 'alert');
+		installErrorNotice.setAttribute?.('tabindex', '-1');
 		installErrorNotice.hidden = false;
 		const text = (
 			installErrorNotice.textContent ||
@@ -6512,6 +6520,9 @@ function initializeCreateReleaseWorkflow() {
 		).trim();
 		if (text) {
 			window.ranBoosterAnnounce?.(text, 'assertive');
+		}
+		if (focus) {
+			installErrorNotice.focus?.();
 		}
 	};
 
@@ -7385,7 +7396,12 @@ function initializeCreateReleaseWorkflow() {
 			injectedConfirmReplace?.remove?.();
 			injectedConfirmOlder?.remove?.();
 			oneShotOptions?.onRestore?.();
-			form.removeEventListener?.('htmx:afterRequest', restoreForm);
+			form.removeEventListener?.(
+				'htmx:afterRequest',
+				handleInstallOutcome
+			);
+			form.removeEventListener?.('htmx:sendError', handleInstallOutcome);
+			form.removeEventListener?.('htmx:timeout', handleInstallOutcome);
 			form.removeEventListener?.('htmx:sendAbort', restoreForm);
 			form.removeEventListener?.('htmx:beforeRequest', restoreOnCancel);
 			if (typeof ownerDocument?.removeEventListener === 'function') {
@@ -7398,6 +7414,47 @@ function initializeCreateReleaseWorkflow() {
 				ownerWindow.removeEventListener('pageshow', restoreOnPageShow);
 			}
 		};
+		function handleInstallOutcome(requestEvent) {
+			const target = requestEvent?.detail?.elt || requestEvent?.target;
+			if (target && target !== form) {
+				return;
+			}
+			const responseStatus = requestEvent?.detail?.xhr?.status;
+			// htmx 2.x fires htmx:afterRequest (status 0, successful undefined) right
+			// before htmx:sendError / htmx:timeout / htmx:sendAbort; wait for the
+			// terminal transport event so dropped connections still surface the alert.
+			if (
+				requestEvent?.type === 'htmx:afterRequest' &&
+				requestEvent.detail?.successful === undefined &&
+				!requestEvent.detail?.failed &&
+				responseStatus === 0
+			) {
+				return;
+			}
+			const failed =
+				requestEvent?.type === 'htmx:sendError' ||
+				requestEvent?.type === 'htmx:timeout' ||
+				requestEvent?.detail?.failed === true ||
+				requestEvent?.detail?.successful === false ||
+				(typeof responseStatus === 'number' && responseStatus >= 400);
+			if (failed) {
+				activeConnectDialog?.teardown?.();
+				activeConnectDialog = null;
+			}
+			restoreForm();
+			if (failed) {
+				const errorMessage = connectOptions?.connect
+					? wp.i18n.__(
+							'Could not confirm whether the connection completed. Files may already have been changed. Reload the page or check Installed Packages before trying again.',
+							'ran-booster'
+						)
+					: wp.i18n.__(
+							'Could not confirm whether the installation completed. Files may already have been changed. Reload the page or check Installed Packages before trying again.',
+							'ran-booster'
+						);
+				showInstallErrorNotice(errorMessage, '', { focus: true });
+			}
+		}
 		function restoreOnPageShow(pageShowEvent) {
 			if (!pageShowEvent?.persisted) {
 				return;
@@ -7426,7 +7483,9 @@ function initializeCreateReleaseWorkflow() {
 		form.setAttribute('hx-post', config.adminPostUrl);
 		form.setAttribute('hx-swap', 'none');
 		window.htmx?.process?.(form);
-		form.addEventListener('htmx:afterRequest', restoreForm);
+		form.addEventListener('htmx:afterRequest', handleInstallOutcome);
+		form.addEventListener('htmx:sendError', handleInstallOutcome);
+		form.addEventListener('htmx:timeout', handleInstallOutcome);
 		form.addEventListener('htmx:sendAbort', restoreForm);
 		form.addEventListener('htmx:beforeRequest', restoreOnCancel);
 		if (typeof ownerDocument?.addEventListener === 'function') {
@@ -7572,13 +7631,25 @@ function initializeCreateReleaseWorkflow() {
 				tpl.getAttribute('data-ran-booster-dialog-description') || ''
 			);
 			clone.append(tpl.content.cloneNode(true));
+			let connectHandle = null;
+			let submitted = false;
 			const dialog = openFragmentDialog(submitter || form, host, clone, {
 				className: 'ran-booster-connect-release-confirmation-dialog',
 				onClose() {
-					submitter?.focus?.();
+					if (
+						connectHandle &&
+						activeConnectDialog === connectHandle
+					) {
+						activeConnectDialog = null;
+					}
+					if (!submitted) {
+						submitter?.focus?.();
+					}
 				},
 			});
 			if (dialog) {
+				connectHandle = dialog.handle;
+				activeConnectDialog = connectHandle;
 				const checkboxes = Array.from(
 					dialog.body.querySelectorAll(
 						'[data-ran-booster-connect-release-consent]'
@@ -7602,6 +7673,7 @@ function initializeCreateReleaseWorkflow() {
 					if (confirmBtn.disabled) {
 						return;
 					}
+					submitted = true;
 					dialog.handle.close();
 					const busy = setInstallSubmitBusy(
 						submitter,
@@ -8094,6 +8166,8 @@ function initializeCreateReleaseWorkflow() {
 		if (typeof handoffTimer === 'function') {
 			handoffTimer();
 		}
+		activeConnectDialog?.teardown?.();
+		activeConnectDialog = null;
 		activeInstallRestore?.();
 		setReleaseSelectBusy(false);
 		if (discoveryTimer) {
@@ -8125,6 +8199,8 @@ function initializeCreateReleaseWorkflow() {
 		if (typeof handoffTimer === 'function') {
 			handoffTimer();
 		}
+		activeConnectDialog?.teardown?.();
+		activeConnectDialog = null;
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();

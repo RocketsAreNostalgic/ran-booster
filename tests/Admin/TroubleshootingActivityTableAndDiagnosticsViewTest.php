@@ -509,7 +509,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 
 		// Inline failure renders coded beside the runner control.
 		$deployment_action_error = array(
-			'action'     => 'request-deployment-runner',
+			'target'     => 'runner',
 			'attempt_id' => null,
 			'feedback'   => 'deployment_runner_failed',
 			'message'    => 'Booster could not safely accept this deployment action.',
@@ -1262,5 +1262,59 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		);
 		self::assertSame( 1, substr_count( $fallback_html, 'Reconcile stale.' ) );
 		self::assertStringContainsString( 'data-feedback-key="deployment_reconcile_failed"', $fallback_html );
+
+		// 4. Activity detail resolve failure routes inline beside Allow retry via the same presenter matcher.
+		$detail_attempt = DeploymentAttempt::from_database(
+			array(
+				'id'                      => 9,
+				'correlation_id'          => str_repeat( 'e', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'update',
+				'package_type'            => 'plugin',
+				'package_slug'            => 'example',
+				'package_source'          => 'branch',
+				'package_source_revision' => 1,
+				'release_identity'        => null,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'R_example',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => null,
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'state'                   => 'needs_attention',
+				'mutation_started_at'     => '2026-07-26 09:00:00',
+				'outcome_code'            => \RAN\Deployment\DeploymentOutcome::CODE_INTERRUPTED,
+				'request_json'            => '{"repository":"owner/example","credential_id":null,"private":false,"configured_branch":"main","package_slug":"example","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+				'created_at'              => '2026-07-26 09:00:00',
+				'finished_at'             => '2026-07-26 09:01:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			)
+		);
+		$detail_html    = $render_base(
+			'activity',
+			array(
+				array(
+					'type'     => 'error',
+					'code'     => 'ran_booster_deployment_action_unavailable',
+					'feedback' => 'deployment_retry_failed',
+					'data'     => array(
+						'action'     => 'resolve-needs-attention',
+						'attempt_id' => 9,
+					),
+					'message'  => 'Retry failed.',
+				),
+			),
+			array(
+				'deployment_activity' => array(
+					'mode'        => 'detail',
+					'unavailable' => false,
+					'detail'      => $detail_attempt,
+				),
+			)
+		);
+		self::assertSame( 1, substr_count( $detail_html, 'Retry failed.' ) );
+		self::assertStringContainsString( 'id="ran-booster-resolve-attention-error"', $detail_html );
+		self::assertStringContainsString( 'data-feedback-key="deployment_retry_failed"', $detail_html );
 	}
 }

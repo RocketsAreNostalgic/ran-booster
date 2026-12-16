@@ -255,6 +255,44 @@ test('pageshow from the back/forward cache restores prior state exactly', () => 
 	assert.equal(status.textContent, '');
 });
 
+test('cancelled beforeunload clears aria-busy and allows resubmission while uncancelled keeps busy lock', async () => {
+	const { buttons, form, status, listeners, submit } = setup();
+	submit(buttons[0]);
+	assert.equal(form.getAttribute('aria-busy'), 'true');
+	assert.equal(buttons[0].getAttribute('aria-busy'), 'true');
+
+	// Normal navigation without beforeunload cancellation keeps the busy lock active.
+	const uncancelled = { defaultPrevented: false, returnValue: '' };
+	listeners.window.beforeunload(uncancelled);
+	await Promise.resolve();
+	assert.equal(form.getAttribute('aria-busy'), 'true');
+	assert.equal(submit(buttons[1]).defaultPrevented, true);
+
+	// A beforeunload guard cancelling after this listener runs still clears busy state.
+	const cancelled = {
+		defaultPrevented: false,
+		returnValue: '',
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	listeners.window.beforeunload(cancelled);
+	cancelled.preventDefault();
+	cancelled.returnValue = '';
+	await Promise.resolve();
+
+	assert.equal(form.getAttribute('aria-busy'), null);
+	assert.equal(buttons[0].getAttribute('aria-busy'), null);
+	assert.equal(buttons[0].textContent, 'Set up');
+	assert.equal(buttons[1].disabled, false);
+	assert.equal(status.textContent, '');
+
+	const resubmitted = submit(buttons[0]);
+	assert.equal(resubmitted.defaultPrevented, false);
+	assert.equal(form.getAttribute('aria-busy'), 'true');
+	assert.equal(buttons[0].getAttribute('aria-busy'), 'true');
+});
+
 test('the shared busy styling covers the opt-in form and its busy label', () => {
 	assert.match(mutationCss, /\[data-ran-booster-submit-busy\]/);
 	assert.match(mutationCss, /cursor: progress;\s*pointer-events: none;/);

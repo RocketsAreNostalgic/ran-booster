@@ -4,7 +4,7 @@
  * View locals supplied by views/troubleshooting.php.
  *
  * @var array<string, mixed> $deployment_activity
- * @var array{action: string, attempt_id: ?int, feedback: string, message: string}|null $deployment_action_error
+ * @var array{target: 'runner'|'reconcile'|'resolve', attempt_id: ?int, feedback: string, message: string}|null $deployment_action_error
  * @var string $troubleshooting_base
  */
 
@@ -137,9 +137,7 @@ $package_settings_label = 'theme' === $package_type
 		</dl>
 		<?php if ( $attempt instanceof DeploymentAttempt && $attempt->requires_operator_resolution() ) { ?>
 			<?php
-			if ( is_array( $deployment_action_error ?? null )
-				&& 'resolve-needs-attention' === ( $deployment_action_error['action'] ?? null )
-				&& (int) ( $item['id'] ?? 0 ) === ( $deployment_action_error['attempt_id'] ?? null ) ) {
+			if ( is_array( $deployment_action_error ?? null ) && 'resolve' === ( $deployment_action_error['target'] ?? null ) ) {
 				\RAN\Admin\Component\AdminNotice::print_text(
 					'error',
 					(string) $deployment_action_error['message'],
@@ -176,9 +174,7 @@ $package_settings_label = 'theme' === $package_type
 		<?php } ?>
 		<?php if ( $attempt instanceof DeploymentAttempt && 'running' === $item['state'] ) { ?>
 			<?php
-			if ( is_array( $deployment_action_error ?? null )
-				&& 'reconcile-deployment-worker' === ( $deployment_action_error['action'] ?? null )
-				&& (int) ( $item['id'] ?? 0 ) === ( $deployment_action_error['attempt_id'] ?? null ) ) {
+			if ( is_array( $deployment_action_error ?? null ) && 'reconcile' === ( $deployment_action_error['target'] ?? null ) ) {
 				\RAN\Admin\Component\AdminNotice::print_text(
 					'error',
 					(string) $deployment_action_error['message'],

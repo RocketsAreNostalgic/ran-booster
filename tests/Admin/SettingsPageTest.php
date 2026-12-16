@@ -442,6 +442,20 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1, $storage->status_calls, 'An explicit result override must not invoke status again.' );
 		self::assertSame( 'unsupported', $overridden['data']['secrets_storage']['status'] );
 		self::assertSame( 'test_override', $overridden['data']['secrets_storage']['reason_code'] );
+		self::assertNull( $overridden['data']['secrets_storage_error'] );
+
+		// Explicit failure key preserves action attribution even when result code uses another prefix (e.g. wp_config_unavailable).
+		$dashboard->set_secrets_storage_provisioning_result(
+			SecretsStorageProvisioningResult::manual_required( 'wp_config_unavailable', 'wp-config.php could not be updated.' ),
+			'storage_adopt_failed'
+		);
+		self::assertSame(
+			array(
+				'key'     => 'storage_adopt_failed',
+				'message' => 'wp-config.php could not be updated.',
+			),
+			$dashboard->get_settings()['data']['secrets_storage_error']
+		);
 	}
 
 	public function test_settings_counts_paused_packages_under_the_setting_that_pauses_them(): void {

@@ -549,6 +549,107 @@ final class OperatorActionDispatcherTest extends TestCase {
 		);
 	}
 
+	public function test_unavailable_runner_wakeup_routes_inline_failure_without_flash_or_redirect(): void {
+		$this->coordinator->runner_status = 'unavailable';
+		$_POST['ran_booster']             = array( 'action' => 'request-deployment-runner' );
+		$dashboard                        = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->expects( self::once() )
+			->method( 'add_failure_message' )
+			->with(
+				self::callback(
+					static fn ( mixed $error ): bool => $error instanceof \WP_Error
+						&& array(
+							'feedback'   => 'deployment_runner_failed',
+							'action'     => 'request-deployment-runner',
+							'attempt_id' => null,
+						) === $error->get_error_data()
+				)
+			);
+
+		$this->dispatcher( $dashboard )->dispatch_post_requests();
+
+		self::assertSame( 1, $this->coordinator->requests );
+		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
+	}
+
+	public function test_activity_list_redirects_preserve_validated_filters_and_drop_untrusted_query_params(): void {
+		$cursor               = 'v1|' . str_repeat( 'f', 64 ) . '|2026-07-26 09:00:00|activity|7';
+		$_GET                 = array(
+			'activity_provider' => 'gh',
+			'activity_package'  => '["gh","plugin","example/example.php"]',
+			'before'            => $cursor,
+			'evil'              => '<script>',
+		);
+		$_POST['ran_booster'] = array( 'action' => 'request-deployment-runner' );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ) )->dispatch_post_requests();
+			self::fail( 'Successful runner request must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
+				. '&activity_provider=gh'
+				. '&activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) )
+				. '&before=' . rawurlencode( $cursor ),
+				$redirect->url
+			);
+		}
+
+		// Invalid filter values are dropped rather than echoed into the redirect URL.
+		$_GET = array(
+			'activity_provider' => 'bad provider!',
+			'activity_package'  => 'not-json',
+			'before'            => 'v1|invalid',
+		);
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ) )->dispatch_post_requests();
+			self::fail( 'Successful runner request must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
+				$redirect->url
+			);
+		}
+
+		// Reconcile from the Activity list preserves validated filters too.
+		$database             = new AttemptRepositoryDatabase();
+		$database->rows       = array( $this->running_attempt_row( 15, str_repeat( 'd', 32 ) ) );
+		$attempts             = new DeploymentAttemptRepository(
+			$database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-07-26 09:05:00 UTC' ),
+			database_lifecycle: $this->createStub( Database::class )
+		);
+		$coordinator          = new DeploymentCoordinator(
+			$attempts,
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			new ProviderRegistry(),
+			new WordPressWorkerWakeup( $attempts ),
+			'/tmp/ran-booster-operator-test-maintenance',
+			$this->createStub( WordPressUpdaterLock::class )
+		);
+		$_GET                 = array(
+			'activity_provider' => 'system:core',
+			'activity_package'  => 'non-package',
+		);
+		$_POST['ran_booster'] = array(
+			'action'          => 'reconcile-deployment-worker',
+			'attempt_id'      => '15',
+			'correlation_id'  => str_repeat( 'd', 32 ),
+			'confirm_stopped' => '1',
+		);
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
+			self::fail( 'Successful reconcile must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=system%3Acore&activity_package=non-package',
+				$redirect->url
+			);
+		}
+	}
+
 	public function test_invalid_nonce_blocks_runner_request(): void {
 		$_POST['ran_booster']                    = array( 'action' => 'request-deployment-runner' );
 		$GLOBALS['ran_booster_test_nonce_valid'] = false;
@@ -657,6 +758,72 @@ final class OperatorActionDispatcherTest extends TestCase {
 		self::assertNotNull( $database->rows[0]['resolved_at'] );
 	}
 
+	public function test_allow_retry_without_matching_package_route_redirects_to_resolvable_activity_detail(): void {
+		$database             = new AttemptRepositoryDatabase();
+		$reference            = str_repeat( 'e', 32 );
+		$request              = new DeploymentRequest( 'owner/example', 'profile_123', true, 'main', 'example', null, DeploymentPolicy::MANUAL, null );
+		$database->rows[]     = array(
+			'id'                      => 9,
+			'correlation_id'          => $reference,
+			'source'                  => 'manual',
+			'operation'               => 'update',
+			'package_type'            => 'plugin',
+			'package_slug'            => 'example',
+			'package_source'          => 'branch',
+			'package_source_revision' => 1,
+			'provider'                => 'gh',
+			'provider_repository_id'  => 'R_example',
+			'requested_ref'           => 'main',
+			'resolved_ref'            => null,
+			'delivery_id'             => null,
+			'delivery_digest'         => null,
+			'state'                   => 'needs_attention',
+			'mutation_started_at'     => '2026-07-26 09:00:00',
+			'outcome_code'            => DeploymentOutcome::CODE_INTERRUPTED,
+			'request_json'            => $request->to_json(),
+			'created_at'              => '2026-07-26 09:00:00',
+			'finished_at'             => '2026-07-26 09:01:00',
+			'resolved_at'             => null,
+			'resolved_by'             => null,
+		);
+		$attempts             = new DeploymentAttemptRepository(
+			$database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-07-26 09:02:00 UTC' ),
+			database_lifecycle: $this->createStub( Database::class )
+		);
+		$_GET                 = array(
+			'page'      => 'ran-booster',
+			'tab'       => 'troubleshooting',
+			'panel'     => 'activity',
+			'attempt'   => '9',
+			'reference' => $reference,
+		);
+		$_POST['ran_booster'] = array(
+			'action'           => 'resolve-needs-attention',
+			'attempt_id'       => '9',
+			'correlation_id'   => $reference,
+			'confirm_reviewed' => '1',
+		);
+
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), attempts: $attempts )->dispatch_post_requests();
+			self::fail( 'Successful Allow retry fallback must redirect.' );
+		} catch ( DebugCaptureRedirect $redirect ) {
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=9&reference=' . $reference,
+				$redirect->url
+			);
+			parse_str( explode( '?', $redirect->url, 2 )[1] ?? '', $redirect_query );
+			$_GET   = $redirect_query;
+			$detail = ( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts ) )->activity();
+			self::assertSame( 'detail', $detail['mode'] );
+			self::assertInstanceOf( DeploymentAttempt::class, $detail['detail'] ?? null );
+			self::assertSame( 9, $detail['detail']->get_id() );
+			self::assertSame( $reference, $detail['detail']->get_correlation_id() );
+		}
+	}
+
 	public function test_dispatcher_reconciles_only_the_confirmed_exact_running_attempt_through_the_coordinator(): void {
 		$database       = new AttemptRepositoryDatabase();
 		$database->rows = array( $this->running_attempt_row( 12, str_repeat( 'b', 32 ) ) );
@@ -706,11 +873,16 @@ final class OperatorActionDispatcherTest extends TestCase {
 
 		$_GET['attempt']      = '12';
 		$_POST['ran_booster'] = $request + array( 'confirm_stopped' => '1' );
+		$redirect_url         = '';
 		try {
 			$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
 			self::fail( 'Successful reconcile must redirect.' );
 		} catch ( DebugCaptureRedirect $redirect ) {
-			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=12', $redirect->url );
+			$redirect_url = $redirect->url;
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=12&reference=' . str_repeat( 'b', 32 ),
+				$redirect_url
+			);
 		}
 		self::assertSame(
 			array( 'deployment_worker_reconciled' ),
@@ -726,6 +898,14 @@ final class OperatorActionDispatcherTest extends TestCase {
 		self::assertSame( array_fill( 0, 3, array( 'manage_options', 'update_plugins', 'update_themes' ) ), array_chunk( $GLOBALS['ran_booster_test_capability_checks'], 3 ) );
 		self::assertSame( array_fill( 0, 3, 'ran-booster-reconcile-deployment-worker' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 		self::assertStringContainsString( "WHERE id = 12 AND state = 'running'", implode( "\n", $database->queries ) );
+
+		parse_str( explode( '?', $redirect_url, 2 )[1] ?? '', $redirect_query );
+		$_GET   = $redirect_query;
+		$detail = ( new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts ) )->activity();
+		self::assertSame( 'detail', $detail['mode'] );
+		self::assertInstanceOf( DeploymentAttempt::class, $detail['detail'] ?? null );
+		self::assertSame( 12, $detail['detail']->get_id() );
+		self::assertSame( str_repeat( 'b', 32 ), $detail['detail']->get_correlation_id() );
 	}
 
 	public function test_dispatcher_releases_only_the_confirmed_recorded_updater_lock(): void {
@@ -938,11 +1118,12 @@ final class HtmxDebugCaptureTestDispatcher extends DebugCaptureTestDispatcher {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused redirect and coordinator spies.
 final class OperatorDispatcherCoordinator extends DeploymentCoordinator {
-	public int $requests = 0;
+	public int $requests         = 0;
+	public string $runner_status = 'scheduled';
 	public function __construct() {}
 	public function request_runner(): string {
 		++$this->requests;
 
-		return 'scheduled';
+		return $this->runner_status;
 	}
 }

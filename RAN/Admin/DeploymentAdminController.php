@@ -101,9 +101,11 @@ final class DeploymentAdminController {
 				wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 			}
 			if ( 'request-deployment-runner' === $action ) {
-				$this->coordinator->request_runner();
+				if ( 'unavailable' === $this->coordinator->request_runner() ) {
+					throw new \RuntimeException( 'The deployment runner is unavailable.' );
+				}
 				FeedbackFlash::enqueue( 'deployment_runner_requested' );
-				return FeedbackFlash::activity_url();
+				return $this->activity_list_redirect_url();
 			}
 			$attempt_id     = $this->canonical_attempt_id( $request['attempt_id'] ?? null );
 			$correlation_id = $this->canonical_correlation_id( $request['correlation_id'] ?? null );
@@ -112,7 +114,7 @@ final class DeploymentAdminController {
 			}
 			$this->coordinator->reconcile_confirmed_stopped( $attempt_id, $correlation_id );
 			FeedbackFlash::enqueue( 'deployment_worker_reconciled' );
-			return $this->reconcile_redirect_url( $attempt_id );
+			return $this->reconcile_redirect_url( $attempt_id, $correlation_id );
 		} catch ( \Throwable $exception ) {
 			$operation    = $action;
 			$step         = 'deployment_action_dispatch';
@@ -161,21 +163,31 @@ final class DeploymentAdminController {
 		$this->attempts->resolve_needs_attention( $attempt_id, $correlation_id, $this->current_user_id() );
 		FeedbackFlash::enqueue( 'deployment_retry_allowed' );
 
-		return $this->resolve_redirect_url( $attempt_id, $package_type, (string) $attempt_data['package_slug'] );
+		return $this->resolve_redirect_url( $attempt_id, $correlation_id, $package_type, (string) $attempt_data['package_slug'] );
 	}
 
 	/** Preserve the Activity detail route after reconciling there; otherwise return to the Activity list. */
-	private function reconcile_redirect_url( int $attempt_id ): string {
+	private function reconcile_redirect_url( int $attempt_id, string $correlation_id ): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Purpose nonce verified above; only compares the verified positive integer ID.
 		$requested_attempt = isset( $_GET['attempt'] ) && is_string( $_GET['attempt'] ) ? wp_unslash( $_GET['attempt'] ) : '';
 
 		return (string) $attempt_id === $requested_attempt
-			? FeedbackFlash::activity_url() . '&attempt=' . $attempt_id
-			: FeedbackFlash::activity_url();
+			? FeedbackFlash::activity_url() . '&attempt=' . $attempt_id . '&reference=' . $correlation_id
+			: $this->activity_list_redirect_url();
+	}
+
+	/** Build the Activity list redirect URL while preserving validated browse filters and cursor. */
+	private function activity_list_redirect_url(): string {
+		$url = FeedbackFlash::activity_url();
+		foreach ( DeploymentAdminPresenter::validated_activity_list_query() as $key => $value ) {
+			$url .= '&' . $key . '=' . rawurlencode( $value );
+		}
+
+		return $url;
 	}
 
 	/** Return to the verified matching package settings screen when posted there, otherwise the Activity detail route. */
-	private function resolve_redirect_url( int $attempt_id, string $package_type, string $package_slug ): string {
+	private function resolve_redirect_url( int $attempt_id, string $correlation_id, string $package_type, string $package_slug ): string {
 		$expected_page = 'theme' === $package_type ? 'ran-booster-themes' : 'ran-booster-plugins';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Purpose nonce verified above; route and package slug are checked against the resolved attempt.
 		$requested_page = $_GET['page'] ?? null;
@@ -190,7 +202,7 @@ final class DeploymentAdminController {
 			return $base . '?page=' . $expected_page . '&package=' . rawurlencode( $identifier );
 		}
 
-		return FeedbackFlash::activity_url() . '&attempt=' . $attempt_id;
+		return FeedbackFlash::activity_url() . '&attempt=' . $attempt_id . '&reference=' . $correlation_id;
 	}
 
 	private function canonical_attempt_id( mixed $value ): int {

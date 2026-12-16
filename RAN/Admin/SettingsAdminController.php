@@ -99,6 +99,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'create_secure_storage',
 				'step'             => 'provision',
 				'failure_text'     => __( 'Automatic secure storage setup could not be completed.', 'ran-booster' ),
+				'failure_key'      => 'storage_setup_failed',
 				'flash_code'       => 'storage_configured',
 				'fields'           => array( 'action' ),
 			),
@@ -112,6 +113,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'adopt_secure_storage',
 				'step'             => 'adopt',
 				'failure_text'     => __( 'Automatic storage recovery could not be completed.', 'ran-booster' ),
+				'failure_key'      => 'storage_adopt_failed',
 				'flash_code'       => 'storage_adopted',
 				'fields'           => array( 'action', 'recovery_token' ),
 			),
@@ -125,6 +127,7 @@ final readonly class SettingsAdminController {
 				'operation'        => 'reset_empty_storage',
 				'step'             => 'reset',
 				'failure_text'     => __( 'Empty credential storage could not be reset safely.', 'ran-booster' ),
+				'failure_key'      => 'storage_reset_failed',
 				'flash_code'       => 'storage_reset',
 				'fields'           => array( 'action', 'reset_confirmation' ),
 			),
@@ -189,7 +192,7 @@ final readonly class SettingsAdminController {
 
 		// Keep a failed attempt local to this protected POST response. Paths and
 		// failure details never enter redirects, logs, transients or global notices.
-		$this->dashboard->set_secrets_storage_provisioning_result( $result );
+		$this->dashboard->set_secrets_storage_provisioning_result( $result, $config['failure_key'] );
 	}
 
 	/** @param array<string, mixed> $request */

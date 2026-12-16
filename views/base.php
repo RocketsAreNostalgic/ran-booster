@@ -185,50 +185,7 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 					}
 				}
 			} elseif ( 'activity' === ( $troubleshooting_panel ?? null ) && isset( $deployment_activity ) && is_array( $deployment_activity ) ) {
-				$activity_mode      = 'detail' === ( $deployment_activity['mode'] ?? 'list' ) ? 'detail' : 'list';
-				$activity_items     = is_array( $deployment_activity['items'] ?? null ) ? $deployment_activity['items'] : array();
-				$detail_attempt     = ( $deployment_activity['detail'] ?? null ) instanceof \RAN\Deployment\DeploymentAttempt ? $deployment_activity['detail'] : null;
-				$has_activity_match = static function ( string $action, ?int $attempt_id ) use ( $activity_mode, $activity_items, $detail_attempt ): bool {
-					if ( 'list' === $activity_mode ) {
-						foreach ( $activity_items as $item ) {
-							if ( 'request-deployment-runner' === $action && 'queued' === ( $item['state'] ?? null ) ) {
-								return true;
-							}
-							if ( 'reconcile-deployment-worker' === $action && null !== $attempt_id && 'activity' !== ( $item['record_source'] ?? '' )
-								&& 'running' === ( $item['state'] ?? null ) && (int) ( $item['id'] ?? 0 ) === $attempt_id ) {
-								return true;
-							}
-						}
-						return false;
-					}
-					if ( null === $detail_attempt || null === $attempt_id ) {
-						return false;
-					}
-					$detail_data = $detail_attempt->safe_data();
-					if ( (int) $detail_data['id'] !== $attempt_id ) {
-						return false;
-					}
-					return ( 'resolve-needs-attention' === $action && $detail_attempt->requires_operator_resolution() )
-						|| ( 'reconcile-deployment-worker' === $action && 'running' === \RAN\Deployment\DeploymentOutcome::display_state( $detail_data['state'], $detail_data['outcome_code'] ) );
-				};
-				foreach ( $messages as $notice_index => $notice ) {
-					if ( 'ran_booster_deployment_action_unavailable' !== ( $notice['code'] ?? null ) || 'error' !== ( $notice['type'] ?? null ) || ! is_string( $notice['message'] ?? null ) ) {
-						continue;
-					}
-					$notice_data    = is_array( $notice['data'] ?? null ) ? $notice['data'] : array();
-					$notice_action  = is_string( $notice_data['action'] ?? null ) ? $notice_data['action'] : '';
-					$notice_attempt = is_int( $notice_data['attempt_id'] ?? null ) ? $notice_data['attempt_id'] : null;
-					if ( $has_activity_match( $notice_action, $notice_attempt ) ) {
-						$deployment_action_error              = array(
-							'action'     => $notice_action,
-							'attempt_id' => $notice_attempt,
-							'feedback'   => is_string( $notice['feedback'] ?? null ) ? $notice['feedback'] : 'deployment_action_failed',
-							'message'    => $notice['message'],
-						);
-						$messages[ $notice_index ]['message'] = null;
-						break;
-					}
-				}
+				$deployment_action_error = \RAN\Admin\DeploymentAdminPresenter::extract_action_error( $deployment_activity, $messages );
 			}
 		}
 		?>

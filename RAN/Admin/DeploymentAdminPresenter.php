@@ -267,7 +267,7 @@ final class DeploymentAdminPresenter {
 		$base['package_display_names'] = $inventory['names'];
 		$base['package_labels']        = $inventory['labels'];
 		$attempt                       = $this->query_value( 'attempt' );
-		$attempt_id                    = null === $attempt ? null : $this->positive_integer( $attempt );
+		$attempt_id                    = null === $attempt ? null : self::positive_integer( $attempt );
 		$reference                     = $this->query_value( 'reference' );
 		$reference                     = null !== $reference && 1 === preg_match( '/^[a-f0-9]{32}$/D', $reference ) ? $reference : null;
 		if ( $has_attempt || $has_ref ) {
@@ -430,20 +430,17 @@ final class DeploymentAdminPresenter {
 			$base['activity_filter_key'] = $filter_key;
 			$cursor                      = null;
 			if ( $base['has_cursor'] ) {
-				$raw = $this->query_value( 'before' );
-				if ( null === $raw || 1 !== preg_match( '/\Av1\|([a-f0-9]{64})\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\|(activity|deployment)\|([1-9][0-9]*)\z/', $raw, $parts ) || null === $this->positive_integer( $parts[4] ) ) {
+				$raw    = $this->query_value( 'before' );
+				$parsed = null === $raw ? null : self::parse_activity_cursor( $raw );
+				if ( null === $parsed ) {
 					throw new \InvalidArgumentException( 'Invalid activity cursor.' );
 				}
-				$date = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $parts[2], new \DateTimeZone( 'UTC' ) );
-				if ( false === $date || $date->format( 'Y-m-d H:i:s' ) !== $parts[2] ) {
-					throw new \InvalidArgumentException( 'Invalid activity cursor date.' );
-				}
 				$cursor = array(
-					'time'   => $parts[2],
-					'source' => $parts[3],
-					'id'     => (int) $parts[4],
+					'time'   => $parsed['time'],
+					'source' => $parsed['source'],
+					'id'     => $parsed['id'],
 				);
-				if ( ! hash_equals( $filter_key, $parts[1] ) ) {
+				if ( ! hash_equals( $filter_key, $parsed['filter_key'] ) ) {
 					$cursor             = null;
 					$base['has_cursor'] = false;
 				}
@@ -662,13 +659,152 @@ final class DeploymentAdminPresenter {
 	}
 
 	/**
-	 * Keep a valid package subject filter pinned when that package has no retained rows, so Activity shows an empty state instead of another package's rows.
+	 * Match and consume one deployment-action failure message against the rendered Activity view model.
 	 *
-	 * @param array<string, string> $provider_labels
-	 * @param array<string, string> $package_labels
-	 * @return array{value:string,provider:string,subject_type:string,subject_identity:string,label:string,managed:bool}|null
+	 * @param array<string, mixed>    $activity
+	 * @param array<array-key, mixed> $messages
+	 * @return array{target: 'runner'|'reconcile'|'resolve', attempt_id: ?int, feedback: string, message: string}|null
 	 */
-	private function requested_empty_package_option( mixed $decoded, array $provider_labels, array $package_labels ): ?array {
+	public static function extract_action_error( array $activity, array &$messages ): ?array {
+		$mode           = 'detail' === ( $activity['mode'] ?? 'list' ) ? 'detail' : 'list';
+		$items          = is_array( $activity['items'] ?? null ) ? $activity['items'] : array();
+		$detail_attempt = ( $activity['detail'] ?? null ) instanceof DeploymentAttempt ? $activity['detail'] : null;
+
+		foreach ( $messages as $index => $notice ) {
+			if ( ! is_array( $notice )
+				|| 'ran_booster_deployment_action_unavailable' !== ( $notice['code'] ?? null )
+				|| 'error' !== ( $notice['type'] ?? null )
+				|| ! is_string( $notice['message'] ?? null ) ) {
+				continue;
+			}
+			$data       = is_array( $notice['data'] ?? null ) ? $notice['data'] : array();
+			$action     = is_string( $data['action'] ?? null ) ? $data['action'] : '';
+			$attempt_id = is_int( $data['attempt_id'] ?? null ) ? $data['attempt_id'] : null;
+			$target     = self::match_action_error_target( $mode, $items, $detail_attempt, $action, $attempt_id );
+			if ( null === $target ) {
+				continue;
+			}
+			$messages[ $index ]['message'] = null;
+
+			return array(
+				'target'     => $target,
+				'attempt_id' => 'runner' === $target ? null : $attempt_id,
+				'feedback'   => is_string( $notice['feedback'] ?? null ) ? $notice['feedback'] : 'deployment_action_failed',
+				'message'    => $notice['message'],
+			);
+		}
+
+		return null;
+	}
+
+	/**
+	 * Extract validated Activity list browse query parameters from the current request for safe PRG redirects.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function validated_activity_list_query(): array {
+		$query = array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callers verify action nonces before redirecting; every value is strictly validated below.
+		$provider = isset( $_GET['activity_provider'] ) && is_string( $_GET['activity_provider'] ) ? wp_unslash( $_GET['activity_provider'] ) : '';
+		if ( self::CORE_SYSTEM_PROVIDER_FILTER === $provider ) {
+			$query['activity_provider'] = self::CORE_SYSTEM_PROVIDER_FILTER;
+		} elseif ( '' !== $provider ) {
+			try {
+				$query['activity_provider'] = ProviderCode::parse( $provider )->value;
+			} catch ( InvalidProviderCode ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Invalid filters are dropped rather than echoed into redirects.
+			}
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callers verify action nonces before redirecting; every value is strictly validated below.
+		$package = isset( $_GET['activity_package'] ) && is_string( $_GET['activity_package'] ) ? wp_unslash( $_GET['activity_package'] ) : '';
+		if ( 'non-package' === $package ) {
+			$query['activity_package'] = 'non-package';
+		} elseif ( '' !== $package && strlen( $package ) <= 1024 && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $package ) ) {
+			$tuple = self::parse_activity_package_tuple( json_decode( $package, true ), true );
+			if ( null !== $tuple ) {
+				$encoded = wp_json_encode( $tuple );
+				if ( is_string( $encoded ) ) {
+					$query['activity_package'] = $encoded;
+				}
+			}
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callers verify action nonces before redirecting; every value is strictly validated below.
+		$before = isset( $_GET['before'] ) && is_string( $_GET['before'] ) ? wp_unslash( $_GET['before'] ) : '';
+		$cursor = '' === $before ? null : self::parse_activity_cursor( $before );
+		if ( null !== $cursor ) {
+			$query['before'] = $cursor['canonical'];
+		}
+
+		return $query;
+	}
+
+	/**
+	 * @param array<array-key, mixed> $items
+	 * @return 'runner'|'reconcile'|'resolve'|null
+	 */
+	private static function match_action_error_target( string $mode, array $items, ?DeploymentAttempt $detail_attempt, string $action, ?int $attempt_id ): ?string {
+		if ( 'list' === $mode ) {
+			foreach ( $items as $item ) {
+				if ( ! is_array( $item ) ) {
+					continue;
+				}
+				if ( 'request-deployment-runner' === $action && 'queued' === ( $item['state'] ?? null ) ) {
+					return 'runner';
+				}
+				if ( 'reconcile-deployment-worker' === $action && null !== $attempt_id
+					&& 'activity' !== ( $item['record_source'] ?? '' )
+					&& 'running' === ( $item['state'] ?? null )
+					&& (int) ( $item['id'] ?? 0 ) === $attempt_id ) {
+					return 'reconcile';
+				}
+			}
+
+			return null;
+		}
+		if ( null === $detail_attempt || null === $attempt_id ) {
+			return null;
+		}
+		$detail_data = $detail_attempt->safe_data();
+		if ( (int) $detail_data['id'] !== $attempt_id ) {
+			return null;
+		}
+		if ( 'resolve-needs-attention' === $action && $detail_attempt->requires_operator_resolution() ) {
+			return 'resolve';
+		}
+		if ( 'reconcile-deployment-worker' === $action
+			&& 'running' === DeploymentOutcome::display_state( $detail_data['state'], $detail_data['outcome_code'] ) ) {
+			return 'reconcile';
+		}
+
+		return null;
+	}
+
+	/** @return array{filter_key: string, time: string, source: 'activity'|'deployment', id: int, canonical: string}|null */
+	private static function parse_activity_cursor( string $raw ): ?array {
+		if ( 1 !== preg_match( '/\Av1\|([a-f0-9]{64})\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\|(activity|deployment)\|([1-9][0-9]*)\z/', $raw, $parts ) ) {
+			return null;
+		}
+		$id = self::positive_integer( $parts[4] );
+		if ( null === $id ) {
+			return null;
+		}
+		$date = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $parts[2], new \DateTimeZone( 'UTC' ) );
+		if ( false === $date || $date->format( 'Y-m-d H:i:s' ) !== $parts[2] ) {
+			return null;
+		}
+
+		return array(
+			'filter_key' => $parts[1],
+			'time'       => $parts[2],
+			'source'     => $parts[3],
+			'id'         => $id,
+			'canonical'  => 'v1|' . $parts[1] . '|' . $parts[2] . '|' . $parts[3] . '|' . $id,
+		);
+	}
+
+	/** @return array{0: string, 1: 'plugin'|'theme', 2: string}|null */
+	private static function parse_activity_package_tuple( mixed $decoded, bool $allow_plugin_slug = false ): ?array {
 		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) || 3 !== count( $decoded ) ) {
 			return null;
 		}
@@ -685,16 +821,31 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		$max_identity_bytes = 'plugin' === $subject_type ? 255 : 191;
+		$is_slug            = static fn ( string $value ): bool => 1 === preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\z/D', $value );
 		$valid_identity     = is_string( $subject_identity )
 			&& '' !== $subject_identity
 			&& strlen( $subject_identity ) <= $max_identity_bytes
 			&& ( 'plugin' === $subject_type
-				? PluginFileIdentifier::is_valid( $subject_identity )
-				: 1 === preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\z/D', $subject_identity ) );
-		if ( ! $valid_identity ) {
+				? ( PluginFileIdentifier::is_valid( $subject_identity ) || ( $allow_plugin_slug && $is_slug( $subject_identity ) ) )
+				: $is_slug( $subject_identity ) );
+
+		return $valid_identity ? array( $subject_provider, $subject_type, $subject_identity ) : null;
+	}
+
+	/**
+	 * Keep a valid package subject filter pinned when that package has no retained rows, so Activity shows an empty state instead of another package's rows.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @param array<string, string> $package_labels
+	 * @return array{value:string,provider:string,subject_type:string,subject_identity:string,label:string,managed:bool}|null
+	 */
+	private function requested_empty_package_option( mixed $decoded, array $provider_labels, array $package_labels ): ?array {
+		$tuple = self::parse_activity_package_tuple( $decoded );
+		if ( null === $tuple ) {
 			return null;
 		}
-		$value = wp_json_encode( array( $subject_provider, $subject_type, $subject_identity ) );
+		[$subject_provider, $subject_type, $subject_identity] = $tuple;
+		$value = wp_json_encode( $tuple );
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
@@ -1010,7 +1161,7 @@ final class DeploymentAdminPresenter {
 		return isset( $_GET[ $key ] ) && is_scalar( $_GET[ $key ] ) ? (string) wp_unslash( $_GET[ $key ] ) : null;
 	}
 
-	private function positive_integer( string $value ): ?int {
+	private static function positive_integer( string $value ): ?int {
 		if ( 1 !== preg_match( '/^[1-9][0-9]*$/D', $value ) || strlen( $value ) > strlen( (string) PHP_INT_MAX ) ) {
 			return null;
 		}

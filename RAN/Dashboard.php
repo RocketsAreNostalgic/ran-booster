@@ -486,10 +486,10 @@ class Dashboard {
 	}
 
 	/** Record a failed storage-provisioning result for this protected POST response without exposing private paths. */
-	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result ): void {
+	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result, ?string $failure_key = null ): void {
 		$this->secrets_storage_result = $result;
 		$this->storage_payload        = null;
-		$this->secrets_storage_error  = in_array(
+		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && in_array(
 			$result->status(),
 			array(
 				SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
@@ -499,11 +499,7 @@ class Dashboard {
 			true
 		)
 			? array(
-				'key'     => match ( true ) {
-					str_starts_with( $result->code(), 'storage_reset' ) => 'storage_reset_failed',
-					str_starts_with( $result->code(), 'recovery_' ) || str_contains( $result->code(), 'adopt' ) => 'storage_adopt_failed',
-					default => 'storage_setup_failed',
-				},
+				'key'     => $failure_key,
 				'message' => $result->message(),
 			)
 			: null;

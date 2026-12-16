@@ -4,7 +4,7 @@
  * View locals supplied by views/troubleshooting.php.
  *
  * @var array<string, mixed> $deployment_activity
- * @var array{action: string, attempt_id: ?int, feedback: string, message: string}|null $deployment_action_error
+ * @var array{target: 'runner'|'reconcile'|'resolve', attempt_id: ?int, feedback: string, message: string}|null $deployment_action_error
  * @var string $troubleshooting_base
  */
 
@@ -80,7 +80,7 @@ $origin_labels = array(
 			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		</form>
 		<?php
-		if ( is_array( $deployment_action_error ?? null ) && 'request-deployment-runner' === ( $deployment_action_error['action'] ?? null ) ) {
+		if ( is_array( $deployment_action_error ?? null ) && 'runner' === ( $deployment_action_error['target'] ?? null ) ) {
 			\RAN\Admin\Component\AdminNotice::print_text(
 				'error',
 				(string) $deployment_action_error['message'],
@@ -236,9 +236,8 @@ $origin_labels = array(
 					</tr>
 					<?php
 					$row_reconcile_error = ! $recorded_check
-						&& 'running' === $state
 						&& is_array( $deployment_action_error ?? null )
-						&& 'reconcile-deployment-worker' === ( $deployment_action_error['action'] ?? null )
+						&& 'reconcile' === ( $deployment_action_error['target'] ?? null )
 						&& (int) ( $item['id'] ?? 0 ) === ( $deployment_action_error['attempt_id'] ?? null );
 					?>
 					<tr class="ran-booster-attempt-row__details-row">
@@ -293,7 +292,7 @@ $origin_labels = array(
 								</dl>
 									<?php if ( 'running' === $state ) { ?>
 										<?php
-										if ( $row_reconcile_error ) {
+										if ( $row_reconcile_error && is_array( $deployment_action_error ?? null ) ) {
 											\RAN\Admin\Component\AdminNotice::print_text(
 												'error',
 												(string) $deployment_action_error['message'],

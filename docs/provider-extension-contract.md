@@ -998,22 +998,46 @@ selecting an existing target credential uses that saved record unchanged.
 Webhook support remains optional. A webhook-capable provider implements
 `WebhookNormalizer`, whose `get_webhook_policy()` returns its
 `ProviderWebhookPolicy`. That policy declares the small allowlist of request
-headers Booster may retain, normalizes provider-owned webhook scope records and
-declares any supported deployment constants. Signature ambiguity and semantic
-header validation remain inside the provider normalizer. Booster retains no
-authorization or unplanned request headers, and it passes only the selected
-provider's declared headers to that normalizer.
+headers Booster may retain (`get_retained_headers()`), normalizes provider-owned
+webhook scope records and declares any supported deployment constants. Booster
+automatically retains the canonicalized header declared by
+`ProviderWebhookPolicy::get_signature_header()` in addition to
+`get_retained_headers()` (without duplicating an already-listed header), while
+still enforcing `WebhookRequest`'s sensitive-header rejection (`authorization`,
+`proxy-authorization`, `cookie`, `set-cookie`), canonical header-name rules and
+header count/size budgets. Signature ambiguity and semantic header validation
+remain inside the provider normalizer. Booster retains no authorization or
+unplanned request headers, and it passes only the selected provider's retained
+headers to that normalizer.
 
 Webhook signature verification is Core-owned; providers supply no verification
 code. A `ProviderWebhookPolicy` may optionally implement
 `WebhookVerificationSchemePolicy` to select its verification scheme from Core's
-closed set (`WebhookVerificationSchemePolicy::SCHEMES`). Policies that do not
+closed set (`WebhookVerificationSchemePolicy::SCHEMES`: `hub-hmac-sha256`,
+`raw-hmac-sha256`, `shared-token` and `standard-webhooks`). Policies that do not
 implement `WebhookVerificationSchemePolicy` default to `hub-hmac-sha256`
-(matching `sha256=<64 lowercase hex>` on the header named by
+(matching `sha256=<64 lowercase hex>` over the raw body on the header named by
 `get_signature_header()`), so existing GitHub and Bitbucket providers require no
-changes on Provider API 15. Declaring an unknown or unsupported scheme fails
-closed with an indistinguishable 401 response and internal
-`verification_scheme_unsupported` diagnostic.
+changes. Declaring an unknown or unsupported scheme fails closed with an
+indistinguishable 401 response and internal `verification_scheme_unsupported`
+diagnostic.
+
+- `raw-hmac-sha256`: verifies a raw HMAC-SHA256 digest over the raw request body
+  on the header named by `get_signature_header()`, requiring **exactly 64
+  lowercase hex characters** (no `sha256=` or other prefix; uppercase hex fails
+  closed).
+- `shared-token`: compares the header named by `get_signature_header()` in
+  constant time (via per-call keyed SHA-256 digests before exact `hash_equals()`
+  matching so stored secret lengths cannot leak via timing) against stored
+  provider secrets. Accepted tokens and matching secrets must be **32–256
+  bytes**, non-blank and free of ASCII control characters (aligned to
+  `WebhookRequest`'s 256-byte per-header limit; empty, whitespace-only,
+  over-256-byte or conflicting duplicate values on non-Standard-Webhooks headers
+  fail closed at `WebhookRequest` with 400 `invalid_request`, while missing,
+  malformed, out-of-bounds or non-matching tokens reaching verification fail
+  closed with the uniform 401 response). **Security caveat:** `shared-token`
+  provides **no payload body integrity and no replay protection**—it
+  authenticates only possession of the shared header token.
 
 When a policy declares `standard-webhooks`, it must retain the three Standard
 Webhooks v1 headers (`webhook-id`, `webhook-timestamp` and `webhook-signature`)

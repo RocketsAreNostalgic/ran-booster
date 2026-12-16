@@ -89,21 +89,28 @@ final readonly class WebhookProcessor {
 				return $this->response( 202, 'Webhook event ignored.' );
 			}
 
+			$verified_deliveries = array();
 			foreach ( $envelope->get_events() as $event ) {
+				$managed_locators = $this->managed_repository_locators( $provider_code, $event->provider_repository_id );
+				if ( null === $managed_locators ) {
+					throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
+				}
 
-				$authorized = $policy->authorize_webhook( $verification, $event->provider_repository_id, $event->repository );
-				if ( ! $authorized ) {
+				if ( array() !== $managed_locators ) {
+					$authorizing_ids = $this->authorize_managed_locators( $verification, $policy, $event->provider_repository_id, $managed_locators );
+					if ( array() === $authorizing_ids ) {
+						throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
+					}
+					$verified_deliveries[] = array( $event->provider_repository_id, $authorizing_ids );
+					continue;
+				}
+
+				if ( ! $policy->authorize_webhook( $verification, $event->provider_repository_id, $event->repository ) ) {
 					throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
 				}
 			}
-			foreach ( $envelope->get_events() as $event ) {
-				if ( ! empty( $this->managed_repository_locators( $provider_code, $event->provider_repository_id ) ) ) {
-					$this->mark_delivery_verified(
-						$verification,
-						$event->provider_repository_id,
-						$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
-					);
-				}
+			foreach ( $verified_deliveries as list( $repository_id, $authorizing_ids ) ) {
+				$this->mark_delivery_verified( $verification, $repository_id, $authorizing_ids );
 			}
 			$entered_admission = true;
 			$result            = $this->coordinator->accept_webhook(
@@ -244,7 +251,24 @@ final readonly class WebhookProcessor {
 			}
 		}
 
-		// Always authorize probes against Core's trusted managed locator(s), never an unverified payload locator.
+		return $this->authorize_managed_locators( $verification, $policy, $repository_id, $managed_locators );
+	}
+
+	/**
+	 * Authorize a verified delivery against every trusted managed repository
+	 * locator and return every matched secret ID that individually authorizes all
+	 * of them, or an empty list when authorization fails.
+	 *
+	 * @param non-empty-list<string> $managed_locators
+	 * @return list<string>
+	 */
+	private function authorize_managed_locators(
+		SignedWebhookVerification $verification,
+		ProviderWebhookPolicy $policy,
+		string $repository_id,
+		array $managed_locators
+	): array {
+		// Always authorize managed deliveries against Core's trusted managed locator(s), never an unverified payload locator.
 		foreach ( $managed_locators as $locator ) {
 			if ( ! $policy->authorize_webhook( $verification, $repository_id, $locator ) ) {
 				return array();

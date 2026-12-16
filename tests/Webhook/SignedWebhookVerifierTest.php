@@ -1184,6 +1184,56 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), array_column( $verification->get_profiles(), 'id' ) );
 	}
 
+	public function test_shared_token_enforces_256_byte_header_and_verifier_boundary(): void {
+		$max_token = str_repeat( 't', 256 );
+		$policy    = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
+		$materials = array(
+			'profile-max' => $this->profile( 'repository', 'group/repo', '100', $max_token ),
+		);
+		$request   = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{"object_kind":"push"}',
+			array( 'X-Gitlab-Token' => $max_token ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier( $materials )->verify( $request, $policy );
+		self::assertSame( array( 'profile-max' ), array_column( $verification->get_profiles(), 'id' ) );
+
+		// A 257-byte custom header fails closed at WebhookRequest's 256-byte per-header limit.
+		$rejected_at_request = false;
+		try {
+			new WebhookRequest(
+				ProviderCode::parse( 'gl' ),
+				'{}',
+				array( 'X-Gitlab-Token' => $max_token . 'x' ),
+				$policy->get_retained_headers()
+			);
+		} catch ( \InvalidArgumentException ) {
+			$rejected_at_request = true;
+		}
+		self::assertTrue( $rejected_at_request );
+
+		// Even when a wider header slot reaches the verifier directly, SignedWebhookVerifier enforces the 256-byte cap and rejects whitespace-only >=32-byte tokens before reading secrets.
+		$wide_policy = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'webhook-signature', array( 'webhook-signature' ) );
+		foreach ( array(
+			'over 256 bytes'         => $max_token . 'x',
+			'32 ASCII spaces only'   => str_repeat( ' ', 32 ),
+			'spaces and tabs >=32 B' => str_repeat( " \t", 20 ),
+		) as $label => $bad_token ) {
+			$calls   = 0;
+			$secrets = $this->counting_secrets( $materials, $calls );
+			$wide    = new WebhookRequest(
+				ProviderCode::parse( 'gl' ),
+				'{}',
+				array( 'webhook-signature' => $bad_token ),
+				$wide_policy->get_retained_headers()
+			);
+			$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $wide, $wide_policy ), 'signature_malformed' );
+			self::assertSame( 0, $calls, $label );
+		}
+	}
+
 	/** @param string|list<string>|null $token */
 	#[DataProvider( 'invalid_shared_token_provider' )]
 	public function test_shared_token_rejects_missing_malformed_and_wrong_tokens_uniformly(

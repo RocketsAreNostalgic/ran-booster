@@ -32,6 +32,7 @@ final readonly class SignedWebhookVerifier {
 
 	private const MIN_SECRET_BYTES                     = 32;
 	private const MAX_SECRET_BYTES                     = 512;
+	private const MAX_SHARED_TOKEN_BYTES               = 256;
 	private const STANDARD_WEBHOOKS_KEY_PREFIX         = 'whsec_';
 	private const MIN_STANDARD_WEBHOOKS_KEY_BYTES      = 24;
 	private const MAX_STANDARD_WEBHOOKS_ID_BYTES       = 191;
@@ -255,7 +256,7 @@ final readonly class SignedWebhookVerifier {
 		$value = $this->single_raw_header( $request, $policy->get_signature_header() );
 		if ( '' === trim( $value )
 			|| strlen( $value ) < self::MIN_SECRET_BYTES
-			|| strlen( $value ) > self::MAX_SECRET_BYTES
+			|| strlen( $value ) > self::MAX_SHARED_TOKEN_BYTES
 			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $value )
 		) {
 			throw $this->authentication_failed( 'signature_malformed' );

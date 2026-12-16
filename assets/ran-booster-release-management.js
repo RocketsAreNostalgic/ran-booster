@@ -6832,6 +6832,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const channelInput = checkForm.querySelector?.(
 			'[data-ran-booster-switch-check-channel]'
 		);
+		const checkedChannel =
+			panel.getAttribute?.('data-ran-booster-switch-checked-channel') ||
+			channelInput?.value ||
+			channel;
 		if (channelInput) {
 			channelInput.value = channel;
 		}
@@ -6839,6 +6843,25 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const nonceInput = checkForm.querySelector?.('input[name="_wpnonce"]');
 		if (nonceInput && typeof nonces[channel] === 'string') {
 			nonceInput.value = nonces[channel];
+		}
+		let selectedInput = checkForm.querySelector?.(
+			'input[name="selected_release_id"]'
+		);
+		if (!selectedInput && typeof document.createElement === 'function') {
+			selectedInput = document.createElement('input');
+			selectedInput.type = 'hidden';
+			selectedInput.name = 'selected_release_id';
+			selectedInput.setAttribute(
+				'data-ran-booster-switch-check-selected-release',
+				''
+			);
+			checkForm.appendChild(selectedInput);
+		}
+		if (selectedInput) {
+			selectedInput.value =
+				channel === checkedChannel
+					? selectedSwitchRelease(panel)?.release_id || ''
+					: '';
 		}
 	}
 
@@ -6880,6 +6903,123 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	let pendingSwitchCheckFocus = null;
+	let pendingSwitchCheckFocusInPanel = false;
+
+	function switchCheckErrorMessage(status) {
+		const __ =
+			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+		if (status === 400) {
+			return __(
+				'The published release request was invalid. No package was installed or adopted. Reload and try again.',
+				'ran-booster'
+			);
+		}
+		if (status === 403) {
+			return __(
+				'You are not authorized to perform this published release operation. No package was installed or adopted.',
+				'ran-booster'
+			);
+		}
+		if (status === 409) {
+			return __(
+				'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
+				'ran-booster'
+			);
+		}
+		return __(
+			'Published releases could not be checked. No package was installed and no package settings were changed.',
+			'ran-booster'
+		);
+	}
+
+	function clearSwitchCheckError(panel) {
+		panel
+			?.querySelector?.('[data-ran-booster-switch-check-error]')
+			?.remove?.();
+	}
+
+	function showSwitchCheckError(panel, message) {
+		let notice = null;
+		const checkStep = panel?.querySelector?.(
+			'[data-ran-booster-switch-releases-step="check"]'
+		);
+		if (checkStep && typeof document.createElement === 'function') {
+			clearSwitchCheckError(panel);
+			let target;
+			if (typeof window.ranBoosterNotice?.create === 'function') {
+				const created = window.ranBoosterNotice.create('error');
+				notice = created.host;
+				target = created.content;
+			} else {
+				notice = document.createElement('div');
+				target = notice;
+			}
+			notice.setAttribute('role', 'alert');
+			notice.setAttribute('data-ran-booster-switch-check-error', '');
+			const paragraph = document.createElement('p');
+			paragraph.textContent = message;
+			target.appendChild(paragraph);
+			const checkRow = checkStep.querySelector?.(
+				'.ran-booster-switch-releases__check-row'
+			);
+			if (checkRow && typeof checkRow.before === 'function') {
+				checkRow.before(notice);
+			} else {
+				checkStep.prepend(notice);
+			}
+		}
+		window.ranBoosterAnnounce?.(message, 'assertive', notice);
+	}
+
+	function hasExpectedSwitchFragment(html, selector, marker) {
+		if (!html || !html.includes(marker)) {
+			return false;
+		}
+		if (typeof document.createElement === 'function') {
+			const tpl = document.createElement('template');
+			if ('innerHTML' in tpl && tpl.content?.querySelector) {
+				tpl.innerHTML = html;
+				return Boolean(tpl.content.querySelector(selector));
+			}
+		}
+		return true;
+	}
+
+	function markSwitchReadinessStale(panel) {
+		if (!panel) {
+			return;
+		}
+		panel
+			.querySelector?.('[data-ran-booster-use-releases]')
+			?.setAttribute?.('data-ran-booster-use-releases-ready', 'false');
+		panel.setAttribute?.('data-ran-booster-switch-releases-has-kept', '0');
+		panel.setAttribute?.('data-ran-booster-switch-readiness-stale', '1');
+		const summary = document.getElementById?.(
+			'ran-booster-switch-to-releases-status'
+		);
+		if (summary) {
+			summary.textContent = '';
+			summary.hidden = true;
+		}
+		[
+			'[data-ran-booster-switch-checked-release]',
+			'[data-ran-booster-switch-checked-time]',
+			'[data-ran-booster-switch-release-field]',
+		].forEach((sel) => {
+			const el = panel.querySelector?.(sel);
+			if (el) {
+				el.hidden = true;
+			}
+		});
+		const select = panel.querySelector?.(
+			'[data-ran-booster-switch-release-select]'
+		);
+		if (select) {
+			select.disabled = true;
+			select.value = '';
+		}
+		syncUseReleasesState();
+	}
 
 	function setSwitchCheckBusy(panel, busy) {
 		if (!panel) {
@@ -6957,43 +7097,35 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	function restoreSwitchCheckFocus(panel, focusKind) {
+	function restoreSwitchCheckFocus(panel, focusKind, wasInPanel = false) {
 		if (!panel) {
-			return;
-		}
-		if (focusKind === 'channel') {
-			focusSwitchChannelControl(panel);
 			return;
 		}
 		const doc = panel.ownerDocument || document;
 		const active = doc?.activeElement;
 		const focusLost =
 			!active || active === doc?.body || active === doc?.documentElement;
-		if (focusKind === 'recheck' || focusLost) {
-			panel
-				.querySelector?.('[data-ran-booster-switch-recheck]')
-				?.focus?.({ preventScroll: true });
+		if (
+			!focusLost &&
+			!wasInPanel &&
+			!(active && panel.contains?.(active))
+		) {
+			return;
 		}
+		if (focusKind === 'channel') {
+			focusSwitchChannelControl(panel);
+			return;
+		}
+		panel
+			.querySelector?.('[data-ran-booster-switch-recheck]')
+			?.focus?.({ preventScroll: true });
 	}
 
 	function resolveSettledSwitchPanel(event) {
 		const elt = event.detail?.elt || event.target;
-		if (elt?.matches?.('[data-ran-booster-switch-to-releases-panel]')) {
-			return elt;
-		}
-		if (!elt?.matches?.('[data-ran-booster-switch-check-form]')) {
-			return null;
-		}
-		const target = event.detail?.target;
-		if (
-			target?.isConnected !== false &&
-			target?.matches?.('[data-ran-booster-switch-to-releases-panel]')
-		) {
-			return target;
-		}
-		return document.querySelector?.(
-			'#ran-booster-switch-to-releases-panel, [data-ran-booster-switch-to-releases-panel]'
-		);
+		return elt?.matches?.('[data-ran-booster-switch-to-releases-panel]')
+			? elt
+			: null;
 	}
 
 	function initializeSwitchToReleasesPanel(scope = document) {
@@ -7086,6 +7218,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						: event.target.value === 'prerelease'
 				);
 				resetSwitchReleasesStepToCheck(panel, { animate: true });
+				markSwitchReadinessStale(panel);
 				triggerSwitchCheck(panel, 'channel');
 			});
 			document.addEventListener('htmx:beforeRequest', (event) => {
@@ -7096,8 +7229,75 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const panel = form.closest?.(
 					'[data-ran-booster-switch-to-releases-panel]'
 				);
+				clearSwitchCheckError(panel);
 				syncSwitchCheckFormInputs(panel);
 				setSwitchCheckBusy(panel, true);
+			});
+			document.addEventListener('htmx:beforeSwap', (event) => {
+				const target =
+					event.detail?.target || event.detail?.elt || event.target;
+				const isPanelTarget = Boolean(
+					target?.matches?.(
+						'[data-ran-booster-switch-to-releases-panel]'
+					)
+				);
+				const isPickerTarget = Boolean(
+					target?.matches?.(
+						'[data-ran-booster-switch-release-picker-slot]'
+					)
+				);
+				if (!isPanelTarget && !isPickerTarget) {
+					return;
+				}
+				const xhr = event.detail?.xhr;
+				const status = Number(xhr?.status || 0);
+				if (
+					event.detail?.shouldSwap === false ||
+					status < 200 ||
+					status >= 300
+				) {
+					return;
+				}
+				const reswapNone =
+					event.detail?.swapOverride === 'none' ||
+					xhr?.getResponseHeader?.('HX-Reswap') === 'none';
+				if (isPickerTarget && reswapNone) {
+					return;
+				}
+				const body = String(event.detail?.serverResponse || '');
+				const valid = isPanelTarget
+					? hasExpectedSwitchFragment(
+							body,
+							'#ran-booster-switch-to-releases-panel[data-ran-booster-switch-to-releases-panel]',
+							'ran-booster-switch-to-releases-panel'
+						)
+					: hasExpectedSwitchFragment(
+							body,
+							'[data-ran-booster-switch-release-field]',
+							'data-ran-booster-switch-release-field'
+						);
+				const panel = isPanelTarget
+					? target
+					: target.closest?.(
+							'[data-ran-booster-switch-to-releases-panel]'
+						);
+				if (!valid) {
+					event.detail.shouldSwap = false;
+					if (isPanelTarget) {
+						pendingSwitchCheckFocus = null;
+						pendingSwitchCheckFocusInPanel = false;
+						setSwitchCheckBusy(panel, false);
+					}
+					showSwitchCheckError(panel, switchCheckErrorMessage(0));
+					return;
+				}
+				if (isPanelTarget) {
+					const doc = panel?.ownerDocument || document;
+					const active = doc?.activeElement;
+					pendingSwitchCheckFocusInPanel = Boolean(
+						panel && active && panel.contains?.(active)
+					);
+				}
 			});
 			document.addEventListener('htmx:afterSettle', (event) => {
 				const panel = resolveSettledSwitchPanel(event);
@@ -7105,11 +7305,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					return;
 				}
 				const focusKind = pendingSwitchCheckFocus;
+				const wasInPanel = pendingSwitchCheckFocusInPanel;
 				pendingSwitchCheckFocus = null;
+				pendingSwitchCheckFocusInPanel = false;
 				syncSwitchCheckFormInputs(panel);
 				syncUseReleasesState();
 				syncSwitchToReleasesOpenLocks(document);
-				restoreSwitchCheckFocus(panel, focusKind);
+				restoreSwitchCheckFocus(panel, focusKind, wasInPanel);
 				const summary =
 					panel.getAttribute?.('data-ran-booster-switch-announce') ||
 					'';
@@ -7121,32 +7323,64 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'htmx:responseError',
 				'htmx:sendError',
 				'htmx:timeout',
+				'htmx:swapError',
 				'htmx:sendAbort',
 			].forEach((eventName) => {
 				document.addEventListener(eventName, (event) => {
-					const form = event.detail?.elt;
-					if (
-						!form?.matches?.('[data-ran-booster-switch-check-form]')
-					) {
+					const elt = event.detail?.elt || event.target;
+					const target = event.detail?.target;
+					const isCheck =
+						Boolean(
+							elt?.matches?.(
+								'[data-ran-booster-switch-check-form]'
+							)
+						) ||
+						Boolean(
+							target?.matches?.(
+								'[data-ran-booster-switch-to-releases-panel]'
+							)
+						);
+					const isPicker =
+						Boolean(
+							elt?.matches?.(
+								'[data-ran-booster-switch-release-picker-slot]'
+							)
+						) ||
+						Boolean(
+							target?.matches?.(
+								'[data-ran-booster-switch-release-picker-slot]'
+							)
+						);
+					if (!isCheck && !isPicker) {
 						return;
 					}
-					const panel = form.closest?.(
-						'[data-ran-booster-switch-to-releases-panel]'
-					);
-					setSwitchCheckBusy(panel, false);
+					const panel =
+						(target?.matches?.(
+							'[data-ran-booster-switch-to-releases-panel]'
+						)
+							? target
+							: null) ||
+						elt?.closest?.(
+							'[data-ran-booster-switch-to-releases-panel]'
+						) ||
+						target?.closest?.(
+							'[data-ran-booster-switch-to-releases-panel]'
+						);
+					if (isCheck) {
+						setSwitchCheckBusy(panel, false);
+					}
 					if (eventName === 'htmx:sendAbort') {
 						return;
 					}
-					pendingSwitchCheckFocus = null;
-					const __ =
-						(typeof wp !== 'undefined' && wp?.i18n?.__) ||
-						((text) => text);
-					window.ranBoosterAnnounce?.(
-						__(
-							'Published releases could not be checked. No package was installed and no package settings were changed.',
-							'ran-booster'
-						),
-						'assertive'
+					if (isCheck) {
+						pendingSwitchCheckFocus = null;
+						pendingSwitchCheckFocusInPanel = false;
+					}
+					showSwitchCheckError(
+						panel,
+						switchCheckErrorMessage(
+							Number(event.detail?.xhr?.status || 0)
+						)
 					);
 				});
 			});
@@ -7248,16 +7482,35 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const currentPanel = host.querySelector?.(
 					'[data-ran-booster-switch-to-releases-panel]'
 				);
+				if (!currentPanel) {
+					return;
+				}
 				if (
-					!currentPanel ||
-					currentPanel.dataset.ranBoosterSwitchReleasesHasKept ===
-						'1' ||
-					host.dataset.ranBoosterSwitchAutoChecked === '1'
+					currentPanel.dataset.ranBoosterSwitchReleasesHasKept === '1'
 				) {
+					const pickerSlot = currentPanel.querySelector?.(
+						'[data-ran-booster-switch-release-picker-slot]'
+					);
+					if (
+						pickerSlot &&
+						pickerSlot.getAttribute?.('hx-post') &&
+						host.dataset.ranBoosterSwitchPickerLoaded !== '1' &&
+						typeof window.htmx?.trigger === 'function'
+					) {
+						host.dataset.ranBoosterSwitchPickerLoaded = '1';
+						syncSwitchCheckFormInputs(currentPanel);
+						window.htmx.trigger(
+							pickerSlot,
+							'ran-booster:load-picker'
+						);
+					}
+					return;
+				}
+				if (host.dataset.ranBoosterSwitchAutoChecked === '1') {
 					return;
 				}
 				host.dataset.ranBoosterSwitchAutoChecked = '1';
-				triggerSwitchCheck(currentPanel, null);
+				triggerSwitchCheck(currentPanel, 'auto');
 			};
 
 			let wasOpen = isSwitchToReleasesPanelOpen(document);

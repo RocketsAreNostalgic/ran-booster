@@ -655,6 +655,7 @@ final class ReleaseManagementDisplay {
 			class="ran-booster-switch-to-releases"
 			data-ran-booster-switch-to-releases-panel
 			data-ran-booster-switch-releases-has-kept="<?php echo $has_kept ? '1' : '0'; ?>"
+			data-ran-booster-switch-checked-channel="<?php echo esc_attr( $effective_channel ); ?>"
 			data-ran-booster-switch-base-blocked="<?php echo $switch_blocked ? '1' : '0'; ?>"
 			data-ran-booster-switch-type="<?php echo esc_attr( $package->type() ); ?>"
 			data-ran-booster-switch-identifier="<?php echo esc_attr( $package->identifier() ); ?>"
@@ -697,7 +698,13 @@ final class ReleaseManagementDisplay {
 				<?php $this->render_release_track_settings( 'branch', $toggle_disabled, $effective_channel, $package, $track_nonce_action, $track_form_id, $preflight_action, $preflight_nonces, $status, array() ); ?>
 				<?php
 				if ( ! $switch_blocked && null !== $preflight_action ) {
-					$this->render_switch_release_picker( $effective_channel, $release_candidates, $release_picker_message, $selected_release_id );
+					if ( ! $is_htmx_fragment && $has_kept ) {
+						?>
+						<div id="ran-booster-switch-release-picker" class="hide-if-no-js" data-ran-booster-switch-release-picker-slot<?php echo $recheck_enabled ? ' hx-post="' . esc_url( wp_make_link_relative( admin_url( 'admin-post.php' ) ) ) . '" hx-trigger="ran-booster:load-picker" hx-target="this" hx-swap="outerHTML show:none" hx-include="#ran-booster-switch-to-releases-panel .ran-booster-switch-check-form" hx-vals=\'{"kept_only":"1"}\'' : ''; ?>></div>
+						<?php
+					} else {
+						$this->render_switch_release_picker( $effective_channel, $release_candidates, $release_picker_message, $selected_release_id );
+					}
 				}
 				?>
 				<?php if ( '' !== $fail_line ) { ?>
@@ -708,6 +715,7 @@ final class ReleaseManagementDisplay {
 						<?php if ( $recheck_enabled ) { ?>
 							<?php $this->admin_post_fields( 'switch_check', $package, $recheck_nonce ); ?>
 							<input type="hidden" name="release_channel" value="<?php echo esc_attr( $effective_channel ); ?>" data-ran-booster-switch-check-channel>
+							<input type="hidden" name="selected_release_id" value="<?php echo esc_attr( $selected_release_id ); ?>" data-ran-booster-switch-check-selected-release>
 						<?php } ?>
 						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-switch-recheck data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking published releases and readiness. This can take a few seconds.', 'ran-booster' ) ); ?>"<?php disabled( ! $recheck_enabled ); ?> aria-disabled="<?php echo $recheck_enabled ? 'false' : 'true'; ?>"><?php echo $has_kept ? esc_html__( 'Recheck', 'ran-booster' ) : esc_html__( 'Check', 'ran-booster' ); ?></button>
 					</form>
@@ -751,7 +759,7 @@ final class ReleaseManagementDisplay {
 	 *
 	 * @param list<Candidate> $candidates
 	 */
-	private function render_switch_release_picker( string $channel, array $candidates, string $picker_message, string $selected_release_id = '' ): void {
+	public function render_switch_release_picker( string $channel, array $candidates, string $picker_message, string $selected_release_id = '' ): void {
 		$options = array();
 		foreach ( $candidates as $candidate ) {
 			if ( ( 'stable' === $channel && true === $candidate['prerelease'] ) || '' === $candidate['release_id'] || '' === $candidate['tag'] || '' === $candidate['version']
@@ -796,7 +804,7 @@ final class ReleaseManagementDisplay {
 			}
 		}
 		?>
-		<div class="ran-booster-release-picker-field ran-booster-switch-release-field hide-if-no-js" data-ran-booster-switch-release-field>
+		<div id="ran-booster-switch-release-picker" class="ran-booster-release-picker-field ran-booster-switch-release-field hide-if-no-js" data-ran-booster-switch-release-field>
 			<label for="ran-booster-switch-release-select"><?php esc_html_e( 'Release', 'ran-booster' ); ?></label>
 			<div class="ran-booster-release-picker-field__row">
 				<select id="ran-booster-switch-release-select"<?php echo '' !== $picker_message ? ' aria-describedby="ran-booster-switch-release-message"' : ''; ?> data-ran-booster-switch-release-select<?php disabled( array() === $options ); ?>>

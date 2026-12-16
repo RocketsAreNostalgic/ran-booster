@@ -2077,11 +2077,34 @@ test('opening Switch to releases without a kept result triggers HTMX check once 
 	env.openDisclosure();
 	assert.equal(htmxCalls.length, 1);
 
-	// Toggling Include preview releases syncs channel + nonce and triggers HTMX submit with channel focus intent.
+	// Auto-check never steals focus from an outside control.
+	const outsideInput = env.doc.createElement('input');
+	env.doc.body.appendChild(outsideInput);
+	env.doc.activeElement = outsideInput;
+	env.doc.dispatchDocumentEvent('htmx:beforeSwap', {
+		target: env.panel,
+		xhr: { status: 200, getResponseHeader: () => null },
+		serverResponse:
+			'<div id="ran-booster-switch-to-releases-panel" data-ran-booster-switch-to-releases-panel></div>',
+		shouldSwap: true,
+	});
+	env.doc.dispatchDocumentEvent('htmx:afterSettle', {
+		elt: env.panel,
+		target: env.panel,
+	});
+	assert.equal(env.recheckButton.focused, false);
+
+	// Toggling Include preview releases locks Use releases, marks stale, syncs channel+nonce, and triggers HTMX submit.
+	env.doc.activeElement = env.doc.body;
 	env.channelToggle.checked = true;
 	env.channelToggle.dispatchChange();
 	assert.equal(env.checkChannelInput.value, 'prerelease');
 	assert.equal(env.checkNonceInput.value, 'chk-preview');
+	assert.equal(
+		env.submitButton.getAttribute('data-ran-booster-use-releases-ready'),
+		'false'
+	);
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
 	assert.equal(htmxCalls.length, 2);
 
 	env.panel.setAttribute(
@@ -2089,7 +2112,7 @@ test('opening Switch to releases without a kept result triggers HTMX check once 
 		'8 of 8 ready · checked Dec 7, 2026'
 	);
 	env.doc.dispatchDocumentEvent('htmx:afterSettle', {
-		elt: env.checkForm,
+		elt: env.panel,
 		target: env.panel,
 	});
 	assert.equal(env.channelToggle.focused, true);
@@ -2100,29 +2123,58 @@ test('opening Switch to releases without a kept result triggers HTMX check once 
 		},
 	]);
 
-	// Recheck submission restores focus to Recheck button after swap.
+	// Recheck submission restores focus to Recheck button when focus was lost/inside panel.
+	env.doc.activeElement = env.doc.body;
 	env.triggerFormSubmit(env.checkForm, env.recheckButton);
 	env.doc.dispatchDocumentEvent('htmx:beforeRequest', { elt: env.checkForm });
 	assert.equal(env.panel.getAttribute('aria-busy'), 'true');
 	assert.equal(env.recheckButton.textContent, 'Checking…');
 
 	env.doc.dispatchDocumentEvent('htmx:afterSettle', {
-		elt: env.checkForm,
+		elt: env.panel,
 		target: env.panel,
 	});
 	assert.equal(env.recheckButton.focused, true);
 
-	// Abort clears busy silently; responseError clears busy and announces once assertively.
+	// Abort clears busy silently; error events & unexpected 200 clear busy and render visible role="alert" error.
 	env.doc.dispatchDocumentEvent('htmx:beforeRequest', { elt: env.checkForm });
 	env.doc.dispatchDocumentEvent('htmx:sendAbort', { elt: env.checkForm });
 	assert.equal(env.panel.getAttribute('aria-busy'), null);
 	assert.equal(announcements.length, 2);
 
-	env.doc.dispatchDocumentEvent('htmx:beforeRequest', { elt: env.checkForm });
-	env.doc.dispatchDocumentEvent('htmx:responseError', { elt: env.checkForm });
-	assert.equal(env.panel.getAttribute('aria-busy'), null);
-	assert.equal(announcements.length, 3);
-	assert.equal(announcements[2].politeness, 'assertive');
+	for (const [evName, status, match] of [
+		['htmx:responseError', 400, /invalid/i],
+		['htmx:responseError', 403, /not authorized/i],
+		['htmx:responseError', 409, /changed/i],
+		['htmx:swapError', 0, /could not be checked/i],
+	]) {
+		env.doc.dispatchDocumentEvent('htmx:beforeRequest', {
+			elt: env.checkForm,
+		});
+		env.doc.dispatchDocumentEvent(evName, {
+			elt: env.checkForm,
+			xhr: { status },
+		});
+		assert.equal(env.panel.getAttribute('aria-busy'), null);
+		const alert = env.panel.querySelector(
+			'[data-ran-booster-switch-check-error][role="alert"]'
+		);
+		assert.ok(alert, `${evName} (${status}) renders visible role="alert"`);
+		assert.match(alert.textContent, match);
+	}
+	const badSwap = {
+		target: env.panel,
+		xhr: { status: 200, getResponseHeader: () => null },
+		serverResponse: '<html><body>Login</body></html>',
+		shouldSwap: true,
+	};
+	env.doc.dispatchDocumentEvent('htmx:beforeSwap', badSwap);
+	assert.equal(badSwap.shouldSwap, false);
+	assert.ok(
+		env.panel.querySelector(
+			'[data-ran-booster-switch-check-error][role="alert"]'
+		)
+	);
 });
 
 test('opening Switch to releases with a valid kept result makes ZERO provider requests', () => {

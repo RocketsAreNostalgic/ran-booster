@@ -312,6 +312,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$tracking->candidate_list      = new RepositoryReleaseCandidateList(
 			array(
 				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-12-01T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-0.9.0', 'v0.9.0', '0.9.0', false, '2026-11-01T00:00:00Z', array( 'example-0.9.0.zip' ), 'asset-0.9.0', str_repeat( 'b', 64 ) ),
 			)
 		);
 		$controls                      = ReleaseManagementFixture::controls( $tracking );
@@ -365,6 +366,30 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-switch-check-status', $response['html'] );
 		self::assertStringNotContainsString( '<details', $response['html'], 'HTMX fragment swaps only the inner panel and leaves the outer CollapsibleCard intact.' );
 		self::assertSame( array( 'check_switch_readiness', 'save_switch_check', 'list_candidates' ), array_column( $tracking->calls, 0 ) );
+
+		// Selected release survives Recheck and kept_only loads the picker without re-running readiness.
+		$recheck_selected = $controls->process_switch_check_htmx_request( $valid_request + array( 'selected_release_id' => 'rel-0.9.0' ) );
+		self::assertSame( 200, $recheck_selected['status'] );
+		self::assertStringContainsString( '<option value="rel-0.9.0" data-ran-booster-release-tag="v0.9.0" selected="selected">', $recheck_selected['html'] );
+		self::assertStringContainsString( 'name="selected_release_id" value="rel-0.9.0"', $recheck_selected['html'] );
+
+		$tracking->kept_switch_check = $record;
+		$calls_before_kept           = count( $tracking->calls );
+		$kept_picker                 = $controls->process_switch_check_htmx_request( $valid_request + array( 'kept_only' => '1' ) );
+		self::assertSame( 200, $kept_picker['status'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-release-picker"', $kept_picker['html'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-release-select"', $kept_picker['html'] );
+		self::assertStringNotContainsString( 'ran-booster-switch-to-releases-panel', $kept_picker['html'] );
+		self::assertSame( array( 'list_candidates' ), array_column( array_slice( $tracking->calls, $calls_before_kept ), 0 ) );
+
+		$tracking->kept_switch_check = null;
+		self::assertSame(
+			array(
+				'status' => 409,
+				'html'   => '',
+			),
+			$controls->process_switch_check_htmx_request( $valid_request + array( 'kept_only' => '1' ) )
+		);
 
 		// Cooldown response replays the kept check + OOB summary when the stored channel matches.
 		$tracking->kept_switch_check   = $record;

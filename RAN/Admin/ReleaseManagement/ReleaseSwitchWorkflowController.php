@@ -338,6 +338,31 @@ final class ReleaseSwitchWorkflowController {
 
 			return $error;
 		}
+		if ( '1' === self::string_field( $request, 'kept_only' ) ) {
+			$kept = $this->releases->read_switch_readiness_check( $type, $identifier );
+			if ( null !== $kept && $kept['channel'] === $channel ) {
+				return array(
+					'successful' => true,
+					'code'       => 'kept_only',
+					'data'       => array(
+						'authorized' => true,
+						'status'     => $status,
+						'channel'    => $channel,
+						'record'     => $kept,
+					),
+				);
+			}
+
+			return array(
+				'successful' => false,
+				'code'       => 'kept_missing',
+				'data'       => array(
+					'authorized' => true,
+					'status'     => $status,
+					'channel'    => $channel,
+				),
+			);
+		}
 
 		$check         = self::request_boundary(
 			fn (): array => $this->releases->check_switch_readiness( $type, $identifier, $revision, $channel ),

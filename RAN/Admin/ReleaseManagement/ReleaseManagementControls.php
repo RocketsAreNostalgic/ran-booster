@@ -1301,7 +1301,7 @@ final class ReleaseManagementControls {
 			);
 		}
 		$status = $data['status'] ?? null;
-		if ( ! $status instanceof ReleaseTrackingStatus || PackageSource::BRANCH->value !== $status->source() ) {
+		if ( ! $status instanceof ReleaseTrackingStatus || PackageSource::BRANCH->value !== $status->source() || 'kept_missing' === $result['code'] ) {
 			return array(
 				'status' => 409,
 				'html'   => '',
@@ -1341,6 +1341,17 @@ final class ReleaseManagementControls {
 			}
 		}
 
+		$selected_release_id = is_string( $request['selected_release_id'] ?? null ) ? sanitize_text_field( wp_unslash( $request['selected_release_id'] ) ) : '';
+		if ( 'kept_only' === $result['code'] ) {
+			ob_start();
+			$this->display->render_switch_release_picker( $channel, $candidates, $picker_message, $selected_release_id );
+
+			return array(
+				'status' => 200,
+				'html'   => (string) ob_get_clean(),
+			);
+		}
+
 		ob_start();
 		$this->display->render_switch_to_releases_panel(
 			$package,
@@ -1356,7 +1367,7 @@ final class ReleaseManagementControls {
 				'check_notice'           => $check_notice,
 				'release_candidates'     => $candidates,
 				'release_picker_message' => $picker_message,
-				'selected_release_id'    => is_string( $request['selected_release_id'] ?? null ) ? sanitize_text_field( wp_unslash( $request['selected_release_id'] ) ) : '',
+				'selected_release_id'    => $selected_release_id,
 			)
 		);
 
@@ -1377,7 +1388,7 @@ final class ReleaseManagementControls {
 
 	/**
 	 * Run the read-only Switch to releases 8-gate readiness check, persist the kept result,
-	 * and return the display payload for AJAX or no-JS callers (#1476).
+	 * and return the structured outcome for HTMX fragment or no-JS PRG callers (#1476, #1604).
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{successful:bool,code:string,data:array<string, mixed>}

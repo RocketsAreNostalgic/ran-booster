@@ -17,6 +17,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
@@ -188,7 +189,6 @@ final class ReleaseManagementControls {
 		add_action( 'admin_post_ran_booster_release_install_chosen', fn () => $this->handle_admin_post( 'install_chosen' ) );
 		add_action( 'wp_ajax_ran_booster_release_list_candidates', array( $this, 'handle_prospective_list_candidates' ) );
 		add_action( 'wp_ajax_ran_booster_release_inspect', array( $this, 'handle_prospective_inspect' ) );
-		add_action( 'wp_ajax_ran_booster_release_switch_check', array( $this, 'handle_switch_check' ) );
 		add_action( 'wp_ajax_ran_booster_release_switch_preflight', array( $this, 'handle_switch_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_preflight', array( $this, 'handle_return_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_lookup', array( $this, 'handle_return_branch_lookup' ) );
@@ -1261,15 +1261,119 @@ final class ReleaseManagementControls {
 		wp_send_json( $this->process_switch_preflight_request( $this->post_request() ) );
 	}
 
-	public function handle_switch_check(): void {
-		wp_send_json( $this->process_switch_check_request( $this->post_request() ) );
-	}
-
 	public function handle_switch_check_post(): never {
+		if ( AdminHttpTransport::is_htmx_request() ) {
+			$response = \RAN\Activity\ActivityStore::announce_after(
+				fn (): array => $this->process_switch_check_htmx_request( $this->post_request() )
+			);
+			status_header( $response['status'] );
+			if ( '' === $response['html'] ) {
+				header( 'HX-Reswap: none' );
+			} else {
+				$charset = get_option( 'blog_charset', 'UTF-8' );
+				header( 'Content-Type: text/html; charset=' . ( is_string( $charset ) && '' !== $charset ? $charset : 'UTF-8' ) );
+				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered by ReleaseManagementDisplay with escaped output.
+				echo $response['html'];
+			}
+			exit;
+		}
+
 		$this->redirect_to(
 			\RAN\Activity\ActivityStore::announce_after(
 				fn (): string => $this->process_switch_check_post_request( $this->post_request() )
 			)
+		);
+	}
+
+	/**
+	 * Process an HTMX Switch to releases check/recheck POST and return the panel + OOB summary fragment (#1604).
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{status:int,html:string}
+	 */
+	public function process_switch_check_htmx_request( array $request ): array {
+		$result = $this->process_switch_check_request( $request );
+		$data   = $result['data'];
+		if ( true !== ( $data['authorized'] ?? false ) ) {
+			return array(
+				'status' => 'forbidden' === $result['code'] ? 403 : 400,
+				'html'   => '',
+			);
+		}
+		$status = $data['status'] ?? null;
+		if ( ! $status instanceof ReleaseTrackingStatus || PackageSource::BRANCH->value !== $status->source() || 'kept_missing' === $result['code'] ) {
+			return array(
+				'status' => 409,
+				'html'   => '',
+			);
+		}
+
+		$type            = $status->type();
+		$identifier      = $status->identifier();
+		$revision        = $status->source_revision();
+		$channel         = 'prerelease' === ( $data['channel'] ?? '' ) ? 'prerelease' : 'stable';
+		$provider_code   = is_string( $data['provider_code'] ?? null ) ? $data['provider_code'] : '';
+		$settings_url    = ReleaseSwitchWorkflowController::return_url( $type, $identifier, true );
+		$package         = new AdminPackageProjection( $type, $identifier, $identifier, $provider_code, $status->source(), $revision, $status->deployment_policy(), $settings_url, is_string( $data['subdirectory'] ?? null ) ? $data['subdirectory'] : '', is_string( $data['branch'] ?? null ) ? $data['branch'] : '' );
+		$nonces          = $this->package_nonce_actions( $package, $status );
+		$updates_off     = $this->switch_workflow->updates_forced_off_for_display();
+		$credentials_url = '' !== $provider_code && current_user_can( 'manage_options' ) ? ProviderTabLinks::link( $this->links, ReleaseSwitchWorkflowController::admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' ) : null;
+		/** @var StoredSwitchCheckRecord|null $kept */
+		$kept           = is_array( $data['record'] ?? null ) ? $data['record'] : null;
+		$rate_limit     = is_array( $data['rate_limit'] ?? null ) ? $data['rate_limit'] : null;
+		$message_suffix = is_string( $data['message_suffix'] ?? null ) ? $data['message_suffix'] : '';
+		$result_message = is_string( $data['message'] ?? null ) ? $data['message'] : '';
+		$check_notice   = match ( true ) {
+			true === ( $data['cooldown_active'] ?? false ) && '' !== $result_message => $result_message,
+			null !== $rate_limit => trim( ProviderFailure::rate_limit_message( $rate_limit ) . ( '' !== $message_suffix ? ' ' . $message_suffix : '' ) ),
+			! $result['successful'] => '' !== $result_message ? $result_message : __( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' ),
+			default => '',
+		};
+		$candidates     = array();
+		$picker_message = '';
+		if ( $result['successful'] && ! $updates_off && 'disabled' !== $status->deployment_policy() && $status->eligibility()->eligible() && '' === ReleaseTrackingOperations::repository_blocker( $status ) && '' !== ( $nonces['enable'] ?? '' ) ) {
+			$listing = ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, true ), null );
+			if ( null !== $listing && $listing['successful'] && is_array( $listing['data']['candidates'] ?? null ) ) {
+				$candidates = $listing['data']['candidates'];
+			} else {
+				$list_rate_limit = is_array( $listing['data']['rate_limit'] ?? null ) ? $listing['data']['rate_limit'] : null;
+				$picker_message  = null !== $list_rate_limit ? ProviderFailure::rate_limit_message( $list_rate_limit ) : __( "Releases couldn't be loaded.", 'ran-booster' );
+			}
+		}
+
+		$selected_release_id = is_string( $request['selected_release_id'] ?? null ) ? sanitize_text_field( wp_unslash( $request['selected_release_id'] ) ) : '';
+		if ( 'kept_only' === $result['code'] ) {
+			ob_start();
+			$this->display->render_switch_release_picker( $channel, $candidates, $picker_message, $selected_release_id );
+
+			return array(
+				'status' => 200,
+				'html'   => (string) ob_get_clean(),
+			);
+		}
+
+		ob_start();
+		$this->display->render_switch_to_releases_panel(
+			$package,
+			$status,
+			$settings_url,
+			$channel,
+			$nonces,
+			repository_conflict: $this->repository_conflict_packages( $package, $status ),
+			updates_forced_off: $updates_off,
+			manage_credentials_url: $credentials_url,
+			kept_switch_check: $kept,
+			htmx_fragment: array(
+				'check_notice'           => $check_notice,
+				'release_candidates'     => $candidates,
+				'release_picker_message' => $picker_message,
+				'selected_release_id'    => $selected_release_id,
+			)
+		);
+
+		return array(
+			'status' => 200,
+			'html'   => (string) ob_get_clean(),
 		);
 	}
 
@@ -1284,7 +1388,7 @@ final class ReleaseManagementControls {
 
 	/**
 	 * Run the read-only Switch to releases 8-gate readiness check, persist the kept result,
-	 * and return the display payload for AJAX or no-JS callers (#1476).
+	 * and return the structured outcome for HTMX fragment or no-JS PRG callers (#1476, #1604).
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{successful:bool,code:string,data:array<string, mixed>}

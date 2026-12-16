@@ -1749,27 +1749,35 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   for example `7 of 8 ready · checked Dec 2, 2026`.
 - **Opening the panel & Step 1 (check and release selection):** Opening with no
   valid kept result runs the switch-to-releases readiness check automatically
-  via AJAX (`ran_booster_release_switch_check`, or via plain `Check` form submit
-  without JavaScript). Opening with a valid kept result renders it immediately
-  with zero readiness-check requests alongside a `Recheck` button respecting the
-  per-package cooldown. Step 1 includes the `"Include preview releases"` toggle
-  with its inline `On`/`Off` `StatusBadge` pill aligned below the heading
-  (`#1638` / `#1637`, `#1699`). With JavaScript (`hide-if-no-js`), Step 1 also
-  renders a native **Release** `<select>` (`#ran-booster-switch-release-select`,
-  `#1663` / `#1658`) populated live via
-  `ran_booster_managed_release_list_candidates` (`view_source=branch`) when the
-  panel first opens, whenever `"Include preview releases"` toggles (which also
-  resets and reruns the readiness check live), and on `Recheck`. The select
-  filters to single-ZIP candidates with a valid SHA-256 on the selected track
-  and preselects the release matching the installed version
-  (`version_relationship === 'same'`) when present (`#1670` / `#1661`), falling
-  back to the latest eligible release (`latest_eligible === true`) or first
-  listed release while keeping an existing same-channel choice across refreshes;
-  without JavaScript, the `<select>` is hidden and `Use releases` evaluates the
-  latest eligible release. The panel footer band places `Use releases` (primary)
-  and `Cancel` (`outline` neutral) at the start and the secondary `Release setup
-  guide` dialog button at the end (`.ran-booster-switch-panel__footer-end`,
-  with a native `<details>` fallback when JavaScript is off).
+  via HTMX (`admin_post_ran_booster_release_switch_check`, swapping
+  `#ran-booster-switch-to-releases-panel` plus the OOB
+  `#ran-booster-switch-to-releases-status` meta, or via plain `Check` form
+  submit without JavaScript). Opening with a valid kept result renders the kept
+  readiness gates immediately with zero readiness-check requests alongside a
+  `Recheck` button respecting the per-package cooldown. Step 1 includes the
+  `"Include preview releases"` toggle with its inline `On`/`Off` `StatusBadge`
+  pill aligned below the heading (`#1638` / `#1637`, `#1699`). With JavaScript
+  (`hide-if-no-js`), Step 1 also renders a native **Release** `<select>`
+  (`#ran-booster-switch-release-select`, `#1663` / `#1658`) directly in the PHP
+  HTMX fragment — populated on first open of a kept check via a lightweight
+  `kept_only=1` request on `admin_post_ran_booster_release_switch_check`
+  (without re-running the readiness probe), whenever `"Include preview
+  releases"` toggles (which locks `Use releases`, marks readiness stale, clears
+  any prior release choice, and reruns the HTMX check), and on `Recheck` (which
+  forwards same-track `selected_release_id`). Failed HTMX requests (`400`/`403`/
+  `409`/`500`, network/timeout/swap errors, or unexpected `200` payloads) leave
+  the panel intact (`HX-Reswap: none` / cancelled swap) and display a visible
+  localized inline `role="alert"` error. The select filters to single-ZIP
+  candidates with a valid SHA-256 on the selected track and preselects the
+  release matching the installed version (`version_relationship === 'same'`)
+  when present (`#1670` / `#1661`), falling back to the latest eligible release
+  (`latest_eligible === true`) or first listed release while keeping an existing
+  same-channel choice across refreshes; without JavaScript, the `<select>` is
+  hidden and `Use releases` evaluates the latest eligible release. The panel
+  footer band places `Use releases` (primary) and `Cancel` (`outline` neutral)
+  at the start and the secondary `Release setup guide` dialog button at the end
+  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
+  when JavaScript is off).
 - **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
   With JavaScript, submitting `Use releases` runs switch preflight
   (`ran_booster_release_switch_preflight`, passing the chosen `release_id` and

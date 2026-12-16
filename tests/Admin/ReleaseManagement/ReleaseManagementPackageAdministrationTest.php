@@ -812,7 +812,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$html = (string) ob_get_clean();
 			self::assertCount( 0, $tracking->calls, 'Rendering Switch to releases never calls provider on page load.' );
 			self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
-			self::assertStringContainsString( 'data-ran-booster-switch-check-action="ran_booster_release_switch_check"', $html );
+			self::assertStringContainsString( 'hx-post="/wp-admin/admin-post.php" hx-target="#ran-booster-switch-to-releases-panel" hx-swap="outerHTML show:none" hx-sync="this:replace"', $html );
+			self::assertStringContainsString( 'name="action" value="ran_booster_release_switch_check"', $html );
+			self::assertStringNotContainsString( 'data-ran-booster-switch-check-url', $html );
 			self::assertStringContainsString( 'preflight-plugin-example\/example.php-3-' . $channel, $html );
 		}
 	}
@@ -982,7 +984,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			$label = 'branch' === $source ? 'Check' : 'Check now';
-			if ( 1 !== preg_match( '/<button[^>]*>' . preg_quote( $label, '/' ) . '<\/button>\s*(?:<span id="ran-booster-release-(?:recheck|readiness-check)-reason"[^>]*>[^<]*<\/span>\s*<\/span>\s*)?<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status><\/span>\s*<\/form>/', $html, $match ) ) {
+			if ( 'branch' === $source ) {
+				if ( 1 !== preg_match( '/<form[^>]*data-ran-booster-switch-check-form[^>]*>.*?<button[^>]*>' . preg_quote( $label, '/' ) . '<\/button>\s*<\/form>/s', $html, $match ) ) {
+					self::fail( 'Expected Check button inside HTMX check form without duplicate aria-live status for branch.' );
+				}
+				self::assertStringNotContainsString( 'data-ran-booster-switch-check-status', $html );
+			} elseif ( 1 !== preg_match( '/<button[^>]*>' . preg_quote( $label, '/' ) . '<\/button>\s*(?:<span id="ran-booster-release-(?:recheck|readiness-check)-reason"[^>]*>[^<]*<\/span>\s*<\/span>\s*)?<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status><\/span>\s*<\/form>/', $html, $match ) ) {
 				self::fail( 'Expected ' . $label . ' to be the last control before its form status for ' . $source . '.' );
 			}
 			self::assertStringContainsString( 'data-ran-booster-busy-label="Checking…"', $match[0] );

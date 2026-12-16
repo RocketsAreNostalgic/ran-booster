@@ -172,7 +172,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	public function test_status_pills_are_badges_and_the_legacy_tile_utilities_are_gone(): void {
 		$debug      = $this->view( 'debug-capture.php' );
 		$packages   = $this->view( 'packages/index.php' );
-		$provider   = $this->view( 'provider.php' );
+		$provider   = $this->view( 'provider/credentials.php' );
 		$projection = $this->source( 'RAN/Admin/ProviderProfileListPresenter.php' );
 		$component  = $this->asset( 'ran-booster/40-tables-and-pills.css' );
 		$activity   = $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' );
@@ -497,8 +497,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(
-			'provider.php'      => 1,
-			'packages/edit.php' => 1,
+			'provider/overview.php' => 1,
+			'packages/edit.php'     => 1,
 		) as $view => $expected ) {
 			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );
 		}
@@ -622,7 +622,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	public function test_admin_primitives_own_shared_headings_and_credential_dialog_chrome(): void {
 		$primitives      = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		$onboarding      = $this->view( 'onboarding.php' );
-		$provider        = $this->view( 'provider.php' );
+		$provider        = $this->view( 'provider.php' ) . $this->view( 'provider/overview.php' );
 		$portability     = $this->view( 'portability.php' );
 		$documentation   = $this->view( 'documentation.php' );
 		$troubleshooting = $this->view( 'troubleshooting.php' );

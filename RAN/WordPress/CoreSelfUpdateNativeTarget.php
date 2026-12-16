@@ -25,11 +25,14 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 	public function register(): bool {
 		if ( ! is_callable( array( $this->updater, 'register' ) ) ) {
+			$this->log_outcome( 'Core self-update target registration unavailable.', 'register', 'unavailable' );
 			return false;
 		}
 
 		try {
-			return true === $this->updater->register();
+			$registered = true === $this->updater->register();
+			$this->log_outcome( 'Core self-update target registration finished.', 'register', $registered ? 'registered' : 'not_registered' );
+			return $registered;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception(
 				'Core self-update target registration failed.',
@@ -45,6 +48,7 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 	public function status(): RepositoryReleaseNativeTargetStatus {
 		if ( ! is_callable( array( $this->updater, 'status' ) ) ) {
+			$this->log_outcome( 'Core self-update target status unavailable.', 'status', 'github_updater_status_unavailable' );
 			return new RepositoryReleaseNativeTargetStatus( false, failure_code: 'github_updater_status_unavailable' );
 		}
 
@@ -65,11 +69,14 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 	public function refresh(): bool {
 		if ( ! is_callable( array( $this->updater, 'refresh' ) ) ) {
+			$this->log_outcome( 'Core self-update target refresh unavailable.', 'refresh', 'unavailable' );
 			return false;
 		}
 
 		try {
-			return true === $this->updater->refresh();
+			$refreshed = true === $this->updater->refresh();
+			$this->log_outcome( 'Core self-update target refresh finished.', 'refresh', $refreshed ? 'refreshed' : 'not_refreshed' );
+			return $refreshed;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception(
 				'Core self-update target refresh failed.',
@@ -81,5 +88,16 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 			);
 			return false;
 		}
+	}
+
+	private function log_outcome( string $message, string $operation, string $outcome_code ): void {
+		BoosterLogger::log(
+			$message,
+			array(
+				'operation'    => $operation,
+				'step'         => 'core_self_update_target',
+				'outcome_code' => $outcome_code,
+			)
+		);
 	}
 }

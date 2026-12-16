@@ -838,4 +838,73 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		self::assertArrayNotHasKey( 'rejections', $one_arg_last );
 		unset( $package );
 	}
+
+	public function test_native_release_updates_and_switches_record_activity_and_secret_free_boundary_logs(): void {
+		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
+		$directory                                   = sys_get_temp_dir() . '/ran-native-release-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$hook_extra = self::NATIVE_EXTRA + array(
+				'temp_backup' => array( 'slug' => 'example' ),
+			);
+			$upgrader   = (object) array(
+				'bulk'   => false,
+				'skin'   => (object) array( 'result' => null ),
+				'result' => null,
+			);
+
+			// 1. Authorized download -> fenced mutation -> verified GitHub provider completion records package.update succeeded.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+
+			// 2. Uncertain GitHub completion keeps package.update incomplete with release_update.unconfirmed.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
+
+			// 3. WP_Error upgrader failure with temp_backup schedules deferred restore and never logs raw error text.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$failed_upgrader = (object) array(
+				'bulk'   => false,
+				'skin'   => (object) array( 'result' => new \WP_Error( 'copy_failed', 'ghp_secret_upgrader_canary_1234567890' ) ),
+				'result' => null,
+			);
+			$registrar->complete_native_mutation( $failed_upgrader, $hook_extra );
+
+			self::assertCount( 3, $connection->inserted );
+			self::assertSame( array( 'package.update', 'package.update', 'package.update' ), array_column( $connection->inserted, 'operation' ) );
+			$lines  = array_column( $capture->snapshot()['entries'], 'line' );
+			$joined = implode( "\n", $lines );
+			self::assertStringContainsString( 'native release download authorized', $joined );
+			self::assertStringContainsString( 'native release mutation handoff', $joined );
+			self::assertStringContainsString( '"outcome_code":"update_completed"', $joined );
+			self::assertStringContainsString( '"outcome_code":"outcome_uncertain"', $joined );
+			self::assertStringContainsString( '"outcome_code":"shutdown_restore_deferred"', $joined );
+			self::assertStringContainsString( '"package_slug":"example"', $joined );
+			self::assertStringContainsString( '"provider":"gh"', $joined );
+			self::assertStringNotContainsString( 'ghp_secret_upgrader_canary', $joined );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
 }

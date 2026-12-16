@@ -27,7 +27,7 @@ final class SupportReport {
 	public const MAX_BYTES = 1048576;
 
 	/** Closed Core-owned Activity operation codes exported verbatim; all others project as 'Unknown'. */
-	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'package.update', 'package.switch', 'package.unlink', 'package.delete', 'diagnostics.run', 'credential.validate', 'credential.delete', 'storage.provision', 'storage.adopt', 'storage.reset', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
 
 	/** Closed Core-owned Activity stage codes exported verbatim; all others project as 'Unknown'. */
 	private const array STAGES = array(
@@ -39,6 +39,9 @@ final class SupportReport {
 		'deployment.operator_reviewed',
 		'adoption.unconfirmed',
 		'release_install.unconfirmed',
+		'release_update.unconfirmed',
+		'release_switch.unconfirmed',
+		'package_removal.unconfirmed',
 		'blueprint.verification_unconfirmed',
 	);
 
@@ -120,6 +123,39 @@ final class SupportReport {
 		'candidate_inspection_failed',
 		'candidate_descriptor_mismatch',
 		'candidate_validation_failed',
+		'release_updated',
+		'release_enabled',
+		'release_switch_refused',
+		'release_switch_failed',
+		'authority_changed',
+		'unsupported_context',
+		'upgrader_failed',
+		'package_unlinked',
+		'package_recovery_unlinked',
+		'package_deleted',
+		'stale',
+		'unsafe_path',
+		'shared_plugin_directory',
+		'active_dependents',
+		'deactivation_failed',
+		'files_still_present',
+		'deletion_failed',
+		'management_state_uncertain',
+		'operation_lock_failed',
+		'recovery_failed',
+		'theme_active',
+		'theme_has_children',
+		'theme_parent_in_use',
+		'credential.deleted',
+		'credential.delete_failed',
+		'storage_configured',
+		'storage_adopted',
+		'storage_reset',
+		'storage_reset_refused',
+		'storage_reset_failed',
+		'recovery_write_failed',
+		'provisioner_unavailable',
+		'provisioning_failed',
 	);
 
 	private const PARTIAL = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );

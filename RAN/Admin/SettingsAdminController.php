@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use Closure;
+use RAN\Activity\ActivityRequest;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Dashboard;
@@ -17,6 +19,7 @@ use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\UpdaterSupport\V1\FailureText;
 use Throwable;
 use WP_Error;
 
@@ -46,7 +49,8 @@ final readonly class SettingsAdminController {
 		private ?SecretsStorageProvisioner $secrets_storage,
 		private Closure $redirect,
 		private Closure $assert_htmx_nonce,
-		private Closure $respond_general_settings
+		private Closure $respond_general_settings,
+		private ?ActivityStore $activity = null
 	) {}
 
 	/**
@@ -153,6 +157,7 @@ final readonly class SettingsAdminController {
 		}
 		$unslashed = wp_unslash( $request );
 
+		$threw = false;
 		try {
 			if ( null === $this->secrets_storage ) {
 				$result = SecretsStorageProvisioningResult::manual_required( 'provisioner_unavailable', $config['unavailable_text'] );
@@ -166,6 +171,7 @@ final readonly class SettingsAdminController {
 				$result       = $this->secrets_storage->reset_orphaned_storage( $confirmation );
 			}
 		} catch ( Throwable $failure ) {
+			$threw = true;
 			BoosterLogger::log_exception(
 				$config['log_message'],
 				$failure,
@@ -185,6 +191,26 @@ final readonly class SettingsAdminController {
 		$should_redirect = 'reset-empty-storage' === $action
 			? 'storage_reset' === $result->code()
 			: $result->requires_next_request_verification();
+		$outcome_code    = $should_redirect
+			? $config['flash_code']
+			: ( FailureText::identifier( $result->code() ) ?? $config['diagnostic_id'] );
+		if ( ! $threw ) {
+			BoosterLogger::log(
+				$should_redirect
+					? 'secrets storage ' . $config['step'] . ' completed'
+					: 'secrets storage ' . $config['step'] . ' refused',
+				array(
+					'diagnostic_id' => $outcome_code,
+					'event'         => $should_redirect ? 'secrets_storage_' . $config['step'] . '_completed' : $config['event'],
+					'operation'     => $config['operation'],
+					'outcome_code'  => $outcome_code,
+					'source'        => 'admin',
+					'state'         => $should_redirect ? 'succeeded' : 'failed',
+					'step'          => $config['step'],
+				)
+			);
+		}
+		$this->record_storage_activity( $action, $should_redirect, $outcome_code );
 		if ( $should_redirect ) {
 			FeedbackFlash::enqueue( $config['flash_code'] );
 			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
@@ -266,6 +292,59 @@ final readonly class SettingsAdminController {
 			)
 		);
 		return false;
+	}
+
+	private function record_storage_activity( string $action, bool $succeeded, string $reason ): void {
+		$operation = match ( $action ) {
+			'create-secure-storage' => 'storage.provision',
+			'adopt-secure-storage'  => 'storage.adopt',
+			'reset-empty-storage'   => 'storage.reset',
+			default                 => null,
+		};
+		if ( null === $operation ) {
+			return;
+		}
+		try {
+			$store = $this->activity ?? new ActivityStore();
+			if ( ! $store->available() ) {
+				return;
+			}
+			$actor   = function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
+			$message = match ( $action ) {
+				'create-secure-storage' => $succeeded
+					? __( 'Encrypted credential storage created.', 'ran-booster' )
+					: __( 'Encrypted credential storage setup did not complete.', 'ran-booster' ),
+				'adopt-secure-storage'  => $succeeded
+					? __( 'Encrypted credential storage recovered.', 'ran-booster' )
+					: __( 'Encrypted credential storage recovery did not complete.', 'ran-booster' ),
+				default                 => $succeeded
+					? __( 'Empty credential storage reset.', 'ran-booster' )
+					: __( 'Empty credential storage reset did not complete.', 'ran-booster' ),
+			};
+			$id = $store->begin(
+				'',
+				new ActivityRequest( $operation ),
+				array(
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'adoption_token'   => null,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => $actor,
+				)
+			);
+			$store->complete( $id, $succeeded ? 'succeeded' : 'failed', $reason, $message );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Secure storage Activity not recorded.',
+				$failure,
+				array(
+					'operation' => $operation,
+					'step'      => 'activity',
+				)
+			);
+		}
 	}
 
 	private function admin_base_url(): string {

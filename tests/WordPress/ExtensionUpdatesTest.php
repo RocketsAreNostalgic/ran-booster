@@ -250,14 +250,17 @@ final class ExtensionUpdatesTest extends TestCase {
 			$suppress_updates->register();
 			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => (object) array( 'new_version' => '1.2.4' ) ) ) );
 
-			$lines = array_column( $capture->snapshot()['entries'], 'line' );
-			self::assertCount( 3, $lines );
-			self::assertStringContainsString( '"operation":"register_extension_updates"', $lines[0] );
-			self::assertStringContainsString( '"operation":"admit_extension_update"', $lines[1] );
-			self::assertStringContainsString( '"operation":"check_extension_ownership"', $lines[2] );
+			$lines           = array_column( $capture->snapshot()['entries'], 'line' );
+			$exception_lines = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, '"exception_class":"RuntimeException"' ) ) );
+			self::assertCount( 5, $lines );
+			self::assertCount( 3, $exception_lines );
+			self::assertStringContainsString( '"operation":"register_extension_updates"', $exception_lines[0] );
+			self::assertStringContainsString( '"operation":"admit_extension_update"', $exception_lines[1] );
+			self::assertStringContainsString( '"operation":"check_extension_ownership"', $exception_lines[2] );
+			self::assertStringContainsString( '"outcome_code":"registered"', $lines[1] );
+			self::assertStringContainsString( '"outcome_code":"ineligible"', $lines[3] );
 			foreach ( $lines as $line ) {
 				self::assertStringContainsString( '"step":"extension_updates"', $line );
-				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
 				self::assertStringNotContainsString( 'ghp_secret_', $line );
 			}
 		} finally {

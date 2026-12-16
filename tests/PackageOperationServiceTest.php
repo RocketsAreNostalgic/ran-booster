@@ -861,4 +861,63 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		self::assertSame( 'ran_booster_manual_action_failed', $dashboard->messages[0]['code'] );
 		self::assertStringNotContainsString( 'secret-canary-token', $dashboard->messages[0]['message'] );
 	}
+
+	public function test_connect_and_adopt_release_emit_secret_free_boundary_logs_on_refusal_and_failure(): void {
+		$directory = sys_get_temp_dir() . '/ran-op-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$plugin                     = $this->plugin();
+			$plugins                    = new OperationPluginRepository( $plugin );
+			$plugins->management_record = true;
+			$themes                     = new OperationThemeRepository( new OperationTheme( 'example' ) );
+			$lock                       = new OperationUpdaterLock();
+			$lock->available            = false;
+			$service                    = $this->service( $plugins, $themes, new OperationCoordinator(), $lock );
+			$operation                  = PackageOperation::for_package_install(
+				'plugin',
+				'gh',
+				'owner/example',
+				'main',
+				'R_example',
+				'provider_lookup',
+				null,
+				false,
+				DeploymentPolicy::DISABLED,
+				'example',
+				null,
+				adopt: true,
+				identifier: 'example/example.php'
+			);
+
+			$connected = $service->connect( $operation, 'example/example.php', static fn (): bool => true );
+			self::assertSame( 'already-managed', $connected['status'] );
+
+			$refused = false;
+			try {
+				$service->adopt_release( $operation, new \RAN\WordPress\ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			} catch ( \RuntimeException ) {
+				$refused = true;
+			}
+			self::assertTrue( $refused );
+
+			$lines = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertStringContainsString( '"operation":"package_connect"', $lines );
+			self::assertStringContainsString( '"outcome_code":"package_already_managed"', $lines );
+			self::assertStringContainsString( '"operation":"release_adoption"', $lines );
+			self::assertStringContainsString( '"outcome_code":"lock_unavailable"', $lines );
+			self::assertStringNotContainsString( 'Fixture lock unavailable', $lines );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
 }

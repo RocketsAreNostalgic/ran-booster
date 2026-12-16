@@ -895,6 +895,104 @@ final class PackageRemovalServiceTest extends TestCase {
 		return new \RAN\Deployment\DeploymentAttemptRepository( $database ?? new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
 	}
 
+	/** @return iterable<string, array{string, string, ?string, string}> */
+	public static function removal_activity_and_logging_cases(): iterable {
+		yield 'unlink succeeded' => array( 'unlink', 'unlinked', 'succeeded', 'package_unlinked' );
+		yield 'delete succeeded' => array( 'unlink-and-delete', 'deleted', 'succeeded', 'package_deleted' );
+		yield 'stale refusal' => array( 'unlink-and-delete', 'stale', 'failed', 'stale' );
+		yield 'deactivation failed' => array( 'unlink-and-delete', 'deactivation_failed', 'failed', 'deactivation_failed' );
+		yield 'files still present' => array( 'unlink-and-delete', 'files_still_present', 'failed', 'files_still_present' );
+		yield 'deletion failed' => array( 'unlink-and-delete', 'deletion_failed', 'failed', 'deletion_failed' );
+		yield 'lock release failed' => array( 'unlink-and-delete', 'operation_lock_failed', null, 'package_removal.unconfirmed' );
+	}
+
+	#[DataProvider( 'removal_activity_and_logging_cases' )]
+	public function test_package_removal_records_activity_and_secret_free_logs(
+		string $mode,
+		string $scenario,
+		?string $expected_status,
+		string $expected_code
+	): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$activity                                = new \RAN\Activity\ActivityStore( $connection );
+		$directory                               = sys_get_temp_dir() . '/ran-removal-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$fixture = $this->fixture();
+			$lock    = new RemovalUpdaterLock();
+			$service = new PackageRemovalService( $fixture->plugins, $fixture->themes, $fixture->gateway, $this->attempts(), $lock, activity: $activity );
+			$input   = $this->input();
+			if ( 'stale' === $scenario ) {
+				$input['expected_source_revision'] = '999';
+			} elseif ( 'deactivation_failed' === $scenario ) {
+				$fixture->gateway->plugin_active             = true;
+				$fixture->gateway->deactivation_stays_active = true;
+			} elseif ( 'files_still_present' === $scenario ) {
+				$fixture->gateway->physical_presence = static fn (): bool => true;
+				$fixture->gateway->plugin_delete     = static fn (): bool => true;
+			} elseif ( 'deletion_failed' === $scenario ) {
+				$fixture->gateway->physical_presence = static fn (): bool => true;
+				$fixture->gateway->plugin_delete     = static fn (): bool => false;
+			} elseif ( 'operation_lock_failed' === $scenario ) {
+				$fixture->gateway->physical_presence = static fn (): bool => false;
+				$fixture->gateway->plugin_delete     = static fn (): bool => true;
+				$lock->releasable                    = false;
+			} else {
+				$fixture->gateway->physical_presence = static fn (): bool => false;
+				$fixture->gateway->plugin_delete     = static fn (): bool => true;
+			}
+
+			$action = 'unlink' === $mode ? 'unlink-plugin' : 'unlink-delete-plugin';
+			$service->execute( PackageOperation::from_input( $action, $input ) );
+
+			self::assertCount( 1, $connection->inserted );
+			self::assertSame( 'unlink' === $mode ? 'package.unlink' : 'package.delete', $connection->inserted[0]['operation'] );
+			$update = end( $connection->prepared );
+			self::assertIsArray( $update );
+			if ( null === $expected_status ) {
+				self::assertSame( $expected_code, $update['args'][0] );
+			} else {
+				self::assertSame( $expected_status, $update['args'][0] );
+				self::assertSame( $expected_code, $update['args'][1] );
+			}
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertNotEmpty( $lines );
+			$last = end( $lines );
+			self::assertIsString( $last );
+			self::assertStringContainsString( '"package_slug":"example"', $last );
+			self::assertStringContainsString( '"provider":"gh"', $last );
+			self::assertStringContainsString( '"operation":"' . ( 'unlink' === $mode ? 'package_unlink' : 'package_delete' ) . '"', $last );
+
+			if ( 'unlink' === $mode ) {
+				$recovery_fixture = $this->fixture();
+				$recovery_service = new PackageRemovalService( $recovery_fixture->plugins, $recovery_fixture->themes, $recovery_fixture->gateway, $this->attempts(), new RemovalUpdaterLock(), activity: $activity );
+				$confirmation     = $recovery_service->recovery_confirmation( 'plugin', 'example/example.php' );
+				$recovery_service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
+				self::assertCount( 2, $connection->inserted );
+				self::assertSame( 'package.unlink', $connection->inserted[1]['operation'] );
+				$recovery_update = end( $connection->prepared );
+				self::assertIsArray( $recovery_update );
+				self::assertSame( 'succeeded', $recovery_update['args'][0] );
+				self::assertSame( 'package_recovery_unlinked', $recovery_update['args'][1] );
+			}
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
+
 	private function fixture(): RemovalFixture {
 		$plugin = RemovalPlugin::make( 'example/example.php' );
 		$theme  = new RemovalTheme( 'example' );

@@ -287,6 +287,14 @@ final class CoreSelfUpdateNativeTargetTest extends TestCase {
 				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
 				self::assertStringNotContainsString( 'ghp_secret_', $line );
 			}
+
+			// Non-throwing unavailable handle also emits closed lifecycle boundary lines (#1872).
+			$unavailable = new CoreSelfUpdateNativeTarget( new \stdClass() );
+			self::assertFalse( $unavailable->register() );
+			self::assertFalse( $unavailable->refresh() );
+			$all_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertStringContainsString( '"outcome_code":"unavailable"', $all_lines[3] );
+			self::assertStringContainsString( '"outcome_code":"unavailable"', $all_lines[4] );
 		} finally {
 			BoosterLogger::configure_capture( null );
 			foreach ( (array) glob( $directory . '/*' ) as $file ) {

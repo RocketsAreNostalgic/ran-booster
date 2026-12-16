@@ -6844,19 +6844,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (nonceInput && typeof nonces[channel] === 'string') {
 			nonceInput.value = nonces[channel];
 		}
-		let selectedInput = checkForm.querySelector?.(
+		const selectedInput = checkForm.querySelector?.(
 			'input[name="selected_release_id"]'
 		);
-		if (!selectedInput && typeof document.createElement === 'function') {
-			selectedInput = document.createElement('input');
-			selectedInput.type = 'hidden';
-			selectedInput.name = 'selected_release_id';
-			selectedInput.setAttribute(
-				'data-ran-booster-switch-check-selected-release',
-				''
-			);
-			checkForm.appendChild(selectedInput);
-		}
 		if (selectedInput) {
 			selectedInput.value =
 				channel === checkedChannel
@@ -6993,7 +6983,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			.querySelector?.('[data-ran-booster-use-releases]')
 			?.setAttribute?.('data-ran-booster-use-releases-ready', 'false');
 		panel.setAttribute?.('data-ran-booster-switch-releases-has-kept', '0');
-		panel.setAttribute?.('data-ran-booster-switch-readiness-stale', '1');
 		const summary = document.getElementById?.(
 			'ran-booster-switch-to-releases-status'
 		);
@@ -7106,9 +7095,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const focusLost =
 			!active || active === doc?.body || active === doc?.documentElement;
 		if (
-			!focusLost &&
-			!wasInPanel &&
-			!(active && panel.contains?.(active))
+			focusKind === 'auto'
+				? !wasInPanel || !focusLost
+				: !focusLost &&
+					!wasInPanel &&
+					!(active && panel.contains?.(active))
 		) {
 			return;
 		}
@@ -7121,12 +7112,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			?.focus?.({ preventScroll: true });
 	}
 
-	function resolveSettledSwitchPanel(event) {
-		const elt = event.detail?.elt || event.target;
-		return elt?.matches?.('[data-ran-booster-switch-to-releases-panel]')
-			? elt
-			: null;
-	}
+	const isStaleSwitchPicker = (panel) =>
+		panel?.isConnected === false ||
+		panel?.dataset?.ranBoosterSwitchReleasesHasKept !== '1' ||
+		panel?.getAttribute?.('aria-busy') === 'true';
 
 	function initializeSwitchToReleasesPanel(scope = document) {
 		if (!scope) {
@@ -7219,6 +7208,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				resetSwitchReleasesStepToCheck(panel, { animate: true });
 				markSwitchReadinessStale(panel);
+				const pickerSlot = panel.querySelector?.(
+					'[data-ran-booster-switch-release-picker-slot]'
+				);
+				if (pickerSlot) {
+					window.htmx?.trigger?.(pickerSlot, 'htmx:abort');
+				}
 				triggerSwitchCheck(panel, 'channel');
 			});
 			document.addEventListener('htmx:beforeRequest', (event) => {
@@ -7236,15 +7231,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			document.addEventListener('htmx:beforeSwap', (event) => {
 				const target =
 					event.detail?.target || event.detail?.elt || event.target;
-				const isPanelTarget = Boolean(
-					target?.matches?.(
-						'[data-ran-booster-switch-to-releases-panel]'
-					)
+				const isPanelTarget = target?.matches?.(
+					'[data-ran-booster-switch-to-releases-panel]'
 				);
-				const isPickerTarget = Boolean(
-					target?.matches?.(
-						'[data-ran-booster-switch-release-picker-slot]'
-					)
+				const isPickerTarget = target?.matches?.(
+					'[data-ran-booster-switch-release-picker-slot]'
 				);
 				if (!isPanelTarget && !isPickerTarget) {
 					return;
@@ -7264,6 +7255,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				if (isPickerTarget && reswapNone) {
 					return;
 				}
+				const panel = isPanelTarget
+					? target
+					: target.closest?.(
+							'[data-ran-booster-switch-to-releases-panel]'
+						);
+				if (isPickerTarget && isStaleSwitchPicker(panel)) {
+					event.detail.shouldSwap = false;
+					return;
+				}
 				const body = String(event.detail?.serverResponse || '');
 				const valid = isPanelTarget
 					? hasExpectedSwitchFragment(
@@ -7275,11 +7275,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							body,
 							'[data-ran-booster-switch-release-field]',
 							'data-ran-booster-switch-release-field'
-						);
-				const panel = isPanelTarget
-					? target
-					: target.closest?.(
-							'[data-ran-booster-switch-to-releases-panel]'
 						);
 				if (!valid) {
 					event.detail.shouldSwap = false;
@@ -7300,7 +7295,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				}
 			});
 			document.addEventListener('htmx:afterSettle', (event) => {
-				const panel = resolveSettledSwitchPanel(event);
+				const elt = event.detail?.elt || event.target;
+				const panel = elt?.matches?.(
+					'[data-ran-booster-switch-to-releases-panel]'
+				)
+					? elt
+					: null;
 				if (!panel) {
 					return;
 				}
@@ -7330,26 +7330,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					const elt = event.detail?.elt || event.target;
 					const target = event.detail?.target;
 					const isCheck =
-						Boolean(
-							elt?.matches?.(
-								'[data-ran-booster-switch-check-form]'
-							)
+						elt?.matches?.(
+							'[data-ran-booster-switch-check-form]'
 						) ||
-						Boolean(
-							target?.matches?.(
-								'[data-ran-booster-switch-to-releases-panel]'
-							)
+						target?.matches?.(
+							'[data-ran-booster-switch-to-releases-panel]'
 						);
 					const isPicker =
-						Boolean(
-							elt?.matches?.(
-								'[data-ran-booster-switch-release-picker-slot]'
-							)
+						elt?.matches?.(
+							'[data-ran-booster-switch-release-picker-slot]'
 						) ||
-						Boolean(
-							target?.matches?.(
-								'[data-ran-booster-switch-release-picker-slot]'
-							)
+						target?.matches?.(
+							'[data-ran-booster-switch-release-picker-slot]'
 						);
 					if (!isCheck && !isPicker) {
 						return;
@@ -7369,7 +7361,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					if (isCheck) {
 						setSwitchCheckBusy(panel, false);
 					}
-					if (eventName === 'htmx:sendAbort') {
+					if (
+						eventName === 'htmx:sendAbort' ||
+						(isPicker && isStaleSwitchPicker(panel))
+					) {
 						return;
 					}
 					if (isCheck) {

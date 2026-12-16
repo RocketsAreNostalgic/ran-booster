@@ -2077,22 +2077,37 @@ test('opening Switch to releases without a kept result triggers HTMX check once 
 	env.openDisclosure();
 	assert.equal(htmxCalls.length, 1);
 
-	// Auto-check never steals focus from an outside control.
+	// Auto-check never steals focus from an outside control, body, or un-lost panel focus;
+	// it restores focus only when focus was inside the panel and then lost on swap.
 	const outsideInput = env.doc.createElement('input');
 	env.doc.body.appendChild(outsideInput);
-	env.doc.activeElement = outsideInput;
-	env.doc.dispatchDocumentEvent('htmx:beforeSwap', {
-		target: env.panel,
-		xhr: { status: 200, getResponseHeader: () => null },
-		serverResponse:
-			'<div id="ran-booster-switch-to-releases-panel" data-ran-booster-switch-to-releases-panel></div>',
-		shouldSwap: true,
-	});
-	env.doc.dispatchDocumentEvent('htmx:afterSettle', {
-		elt: env.panel,
-		target: env.panel,
-	});
-	assert.equal(env.recheckButton.focused, false);
+	for (const [beforeActive, afterActive, expectedFocused] of [
+		[outsideInput, outsideInput, false],
+		[env.doc.body, env.doc.body, false],
+		[env.channelToggle, env.channelToggle, false],
+		[env.channelToggle, env.doc.body, true],
+	]) {
+		env.recheckButton.focused = false;
+		env.disclosureHost.dataset.ranBoosterSwitchAutoChecked = '0';
+		env.closeDisclosure();
+		env.openDisclosure();
+		env.doc.activeElement = beforeActive;
+		env.doc.dispatchDocumentEvent('htmx:beforeSwap', {
+			target: env.panel,
+			xhr: { status: 200, getResponseHeader: () => null },
+			serverResponse:
+				'<div id="ran-booster-switch-to-releases-panel" data-ran-booster-switch-to-releases-panel></div>',
+			shouldSwap: true,
+		});
+		env.doc.activeElement = afterActive;
+		env.doc.dispatchDocumentEvent('htmx:afterSettle', {
+			elt: env.panel,
+			target: env.panel,
+		});
+		assert.equal(env.recheckButton.focused, expectedFocused);
+	}
+	env.recheckButton.focused = false;
+	const callsBeforeChannel = htmxCalls.length;
 
 	// Toggling Include preview releases locks Use releases, marks stale, syncs channel+nonce, and triggers HTMX submit.
 	env.doc.activeElement = env.doc.body;
@@ -2105,7 +2120,7 @@ test('opening Switch to releases without a kept result triggers HTMX check once 
 		'false'
 	);
 	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
-	assert.equal(htmxCalls.length, 2);
+	assert.equal(htmxCalls.length, callsBeforeChannel + 1);
 
 	env.panel.setAttribute(
 		'data-ran-booster-switch-announce',
@@ -2196,6 +2211,42 @@ test('opening Switch to releases with a valid kept result makes ZERO provider re
 	env.openDisclosure();
 	assert.equal(htmxCalls.length, 0);
 	assert.equal(env.recheckButton.textContent, 'Recheck');
+
+	// Track toggle while kept_only=1 picker is in flight aborts it and skips any stale swap/error.
+	const pickerSlot = env.doc.createElement('div');
+	pickerSlot.setAttribute('data-ran-booster-switch-release-picker-slot', '');
+	pickerSlot.setAttribute('hx-post', '/wp-admin/admin-post.php');
+	env.checkStep.appendChild(pickerSlot);
+	env.closeDisclosure();
+	env.openDisclosure();
+	assert.deepEqual(htmxCalls.at(-1), {
+		elt: pickerSlot,
+		eventName: 'ran-booster:load-picker',
+	});
+	env.channelToggle.checked = true;
+	env.channelToggle.dispatchChange();
+	assert.ok(
+		htmxCalls.some(
+			(c) => c.elt === pickerSlot && c.eventName === 'htmx:abort'
+		)
+	);
+	const staleSwap = {
+		target: pickerSlot,
+		xhr: { status: 200, getResponseHeader: () => null },
+		serverResponse: '<div data-ran-booster-switch-release-field></div>',
+		shouldSwap: true,
+	};
+	env.doc.dispatchDocumentEvent('htmx:beforeSwap', staleSwap);
+	assert.equal(staleSwap.shouldSwap, false);
+	env.doc.dispatchDocumentEvent('htmx:responseError', {
+		elt: pickerSlot,
+		target: pickerSlot,
+		xhr: { status: 500 },
+	});
+	assert.equal(
+		env.panel.querySelector('[data-ran-booster-switch-check-error]'),
+		null
+	);
 });
 
 test('open Switch to releases locks Branch Reinstall and Check now, preserves pre-disabled controls, and unlocks on close/HTMX history', () => {

@@ -231,6 +231,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$branch_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', $branch_html );
 		self::assertMatchesRegularExpression( '/id="ran-booster-switch-to-releases-status"[^>]*hidden[^>]*><\/small>/', $branch_html );
 		self::assertStringContainsString( '>Check</button>', $branch_html );
 		self::assertStringContainsString( 'ran-booster-switch-panel__footer-end', $branch_html );
@@ -421,7 +422,19 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'Checked just now. Try again in a minute.', $mismatched_cooldown['html'] );
 		self::assertStringNotContainsString( 'v2.1.0-beta.1', $mismatched_cooldown['html'] );
 		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $mismatched_cooldown['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $mismatched_cooldown['html'] );
 		self::assertStringContainsString( 'hx-swap-oob="outerHTML" hidden></small>', $mismatched_cooldown['html'] );
+
+		// Failed HTMX check (successful: false, has-kept="0") also keeps Use releases locked.
+		$tracking->kept_switch_check   = null;
+		$tracking->switch_check_result = array(
+			'successful' => false,
+			'code'       => 'unable_to_check',
+		);
+		$failed_check                  = $controls->process_switch_check_htmx_request( $valid_request );
+		self::assertSame( 200, $failed_check['status'] );
+		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $failed_check['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $failed_check['html'] );
 	}
 
 	public function test_switch_check_controller_fails_closed_when_facade_returns_non_ready_without_failure_facts(): void {

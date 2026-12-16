@@ -610,7 +610,7 @@ final class ReleaseManagementDisplay {
 
 		$showing_confirm     = null !== $switch_confirmation && null !== $track_nonce_action && ! $switch_blocked;
 		$panel_open          = ! $repository_changed_blocked && ( $switch_releases_open || $showing_confirm || '' !== $operation_notice_html );
-		$use_releases_locked = $switch_blocked || ( $has_kept && ! $is_ready );
+		$use_releases_locked = $switch_blocked || ( $has_kept ? ! $is_ready : $is_htmx_fragment );
 		$use_releases_reason = match ( true ) {
 			$repository_changed_blocked => __( 'The repository changed identity.', 'ran-booster' ),
 			$updates_forced_off         => __( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to releases.', 'ran-booster' ),

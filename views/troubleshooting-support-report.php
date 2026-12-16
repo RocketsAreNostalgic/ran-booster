@@ -10,7 +10,7 @@ $report_generated = ! empty( $troubleshooting['report_generated'] );
 ?>
 <h3 class="ran-booster-section__title"><?php esc_html_e( 'Diagnostic report', 'ran-booster' ); ?></h3>
 <p><?php esc_html_e( 'Generate a local, sanitized report. The report is not transmitted or logged; suitably authorised administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories.', 'ran-booster' ); ?></p>
-<form method="post" action="<?php echo esc_url( $troubleshooting_base . '&panel=support-report' ); ?>" data-copy-value-tools>
+<form method="post" action="<?php echo esc_url( $troubleshooting_base . '&panel=support-report' ); ?>" data-copy-value-tools data-ran-booster-submit-busy>
 	<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-generate-support-report' ); ?>
 	<input type="hidden" name="ran_booster[action]" value="generate-support-report">
 	<p><label for="ran-booster-troubleshooting-report"><strong><?php esc_html_e( 'Sanitized JSON preview', 'ran-booster' ); ?></strong></label></p>
@@ -33,7 +33,8 @@ $report_generated = ! empty( $troubleshooting['report_generated'] );
 	</div>
 </details></div>
 	<div class="ran-booster-card-footer">
-		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Generate diagnostic report', 'ran-booster' ); ?></button>
+		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Generating…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Generating the diagnostic report. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Generate diagnostic report', 'ran-booster' ); ?></button>
 		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-support-report-download data-support-report-filename="<?php echo esc_attr( $report_generated ? ( $troubleshooting['report_filename'] ?? '' ) : '' ); ?>"<?php disabled( ! $report_generated ); ?>><?php esc_html_e( 'Download JSON report', 'ran-booster' ); ?></button>
+		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 	</div>
 </form>

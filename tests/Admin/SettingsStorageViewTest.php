@@ -486,8 +486,46 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Reset credential storage', $html );
 	}
 
-	/** @param array<string, mixed> $secrets_storage */
-	private function render_storage( array $secrets_storage ): string { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Included view reads $secrets_storage as a local binding.
+	public function test_storage_action_failure_renders_coded_inline_notice_inside_card_and_buttons_opt_into_busy_state(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$root = (string) realpath( dirname( __DIR__, 2 ) );
+
+		$setup_html = $this->render_storage(
+			( new SecretsStorageSetupPresenter() )->build(
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+				self::ACTION_URL,
+				$root
+			),
+			array(
+				'key'     => 'storage_setup_failed',
+				'message' => 'Automatic secure storage setup could not be completed.',
+			)
+		);
+		$xpath      = $this->xpath( $setup_html );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open]/div[@data-ran-booster-ui-disclosure-content]//*[@id="ran-booster-storage-error" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="storage_setup_failed" and @role="alert"])' )
+		);
+		self::assertStringNotContainsString(
+			'Automatic secure storage setup could not be completed.',
+			(string) $xpath->evaluate( 'string(//span[@class="ran-booster-troubleshooting__entry-description"])' ),
+			'Action failure must render as a coded inline notice rather than replacing the card description.'
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//form[@data-ran-booster-submit-busy][input[@name="ran_booster[action]" and @value="create-secure-storage"]][button[@data-ran-booster-busy-label and @data-ran-booster-busy-message]][span[@data-ran-booster-submit-busy-status and @role="status"]])' )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed>                     $secrets_storage
+	 * @param array{key: string, message: string}|null $secrets_storage_error
+	 */
+	private function render_storage( array $secrets_storage, ?array $secrets_storage_error = null ): string {
+		// Included view reads $secrets_storage and $secrets_storage_error from the local scope.
+		$secrets_storage                      = array_merge( array(), $secrets_storage );
+		$secrets_storage_error                = null === $secrets_storage_error ? null : $secrets_storage_error;
 		$credential_storage_documentation_url = self::DOCUMENTATION_URL;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';

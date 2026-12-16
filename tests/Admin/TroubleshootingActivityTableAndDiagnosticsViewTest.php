@@ -500,11 +500,26 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<form method="post" data-ran-booster-activity-runner>', $html );
+		self::assertStringContainsString( '<form method="post" data-ran-booster-activity-runner data-ran-booster-submit-busy>', $html );
 		self::assertStringContainsString( 'name="_wpnonce"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="request-deployment-runner"', $html );
-		self::assertStringContainsString( '<button type="submit" name="submit" class="' . \RAN\Admin\Component\ButtonClasses::secondary() . '">Request deployment runner</button>', $html );
+		self::assertStringContainsString( '<button type="submit" name="submit" class="' . \RAN\Admin\Component\ButtonClasses::secondary() . '" data-ran-booster-busy-label="Requesting…" data-ran-booster-busy-message="Requesting the deployment runner. This can take a few seconds.">Request deployment runner</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-submit-busy-status', $html );
 		self::assertDoesNotMatchRegularExpression( '/class="(?:[^"]*\s)?button(?:\s[^"]*)?"/', $html );
+
+		// Inline failure renders coded beside the runner control.
+		$deployment_action_error = array(
+			'target'     => 'runner',
+			'attempt_id' => null,
+			'feedback'   => 'deployment_runner_failed',
+			'message'    => 'Booster could not safely accept this deployment action.',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$error_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'id="ran-booster-deployment-runner-error"', $error_html );
+		self::assertStringContainsString( 'data-feedback-key="deployment_runner_failed"', $error_html );
+		self::assertStringContainsString( 'role="alert"', $error_html );
 	}
 
 	public function test_deployment_activity_renders_known_package_version_failure_in_index_and_detail(): void {
@@ -623,7 +638,9 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $html );
 		self::assertStringContainsString( 'I have checked the package&#039;s current state and want to allow another deployment.', $html );
 		self::assertStringContainsString( 'Allow retry and return to theme settings', $html );
-		self::assertStringContainsString( '<form method="post" action="https://example.test/wp-admin/admin.php?page=ran-booster-themes&amp;package=example-theme">', $html );
+		self::assertStringContainsString( '<form method="post" action="https://example.test/wp-admin/admin.php?page=ran-booster-themes&amp;package=example-theme" data-ran-booster-submit-busy>', $html );
+		self::assertStringContainsString( 'data-ran-booster-busy-label="Allowing retry…"', $html );
+		self::assertStringContainsString( 'data-ran-booster-submit-busy-status', $html );
 		self::assertStringNotContainsString( 'Blocked retry requests', $html );
 		self::assertStringContainsString( 'Back to Activity</a>', $html );
 		self::assertStringNotContainsString( 'class="button" href="' . $troubleshooting_base . '&amp;panel=activity"', $html );
@@ -1073,10 +1090,11 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		$cls     = static fn( string $name ): string => 'contains(concat(" ", normalize-space(@class), " "), " ' . $name . ' ")';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-card="troubleshooting"])' ) );
 		$content = '//*[@data-ran-booster-card="troubleshooting"]/div/div[' . $cls( 'ran-booster-card__content--footed' ) . ']';
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $content . '/form[@data-copy-value-tools])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $content . '/form[@data-copy-value-tools and @data-ran-booster-submit-busy])' ) );
 		$tools = $content . '/form[@data-copy-value-tools]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()][' . $cls( 'ran-booster-card-footer' ) . '])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button[1][@type="submit"][normalize-space(.)="Generate diagnostic report"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button[1][@type="submit" and @data-ran-booster-busy-label and @data-ran-booster-busy-message][normalize-space(.)="Generate diagnostic report"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/span[@data-ran-booster-submit-busy-status and @role="status"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button[2][@data-support-report-download][not(@disabled)])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/p/label[@for="ran-booster-troubleshooting-report"]/strong[normalize-space(.)="Sanitized JSON preview"])' ) );
@@ -1139,5 +1157,164 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringNotContainsString( '<img', $html );
 		self::assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $html );
 		self::assertStringContainsString( 'gh&quot; onclick=&quot;alert(1)', $html );
+	}
+
+	public function test_base_routes_logging_and_activity_failures_inline_beside_matching_controls(): void {
+		$render_base = static function ( string $panel, array $messages, array $extra ): string {
+			$view                  = 'index';
+			$tab_view              = 'troubleshooting.php';
+			$troubleshooting_panel = $panel;
+			$troubleshooting       = array();
+			$tabs                  = array();
+			$plugin_headers        = array(
+				'author'     => 'RAN',
+				'author_uri' => '',
+				'version'    => '1.0.0',
+			);
+			// Included view reads $messages from this local scope.
+			$messages = array_values( $messages );
+			foreach ( $extra as $name => $value ) {
+				${$name} = $value;
+			}
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/base.php';
+			return (string) ob_get_clean();
+		};
+
+		// 1. Logging failure moves from top notices into #ran-booster-debug-capture-error.
+		$logging_html = $render_base(
+			'logging',
+			array(
+				array(
+					'type'     => 'error',
+					'code'     => 'ran_booster_debug_capture_unavailable',
+					'feedback' => 'debug_capture_failed',
+					'message'  => 'Capture delete failed.',
+				),
+			),
+			array( 'debug_capture' => array( 'state' => 'retained' ) )
+		);
+		self::assertSame( 1, substr_count( $logging_html, 'Capture delete failed.' ) );
+		self::assertStringContainsString( 'id="ran-booster-debug-capture-error"', $logging_html );
+		self::assertStringContainsString( 'data-feedback-key="debug_capture_failed"', $logging_html );
+
+		// 2. Activity reconcile failure opens the matching running row's disclosure and renders inline.
+		$activity_html = $render_base(
+			'activity',
+			array(
+				array(
+					'type'     => 'error',
+					'code'     => 'ran_booster_deployment_action_unavailable',
+					'feedback' => 'deployment_reconcile_failed',
+					'data'     => array(
+						'action'     => 'reconcile-deployment-worker',
+						'attempt_id' => 12,
+					),
+					'message'  => 'Reconcile failed.',
+				),
+			),
+			array(
+				'deployment_activity' => array(
+					'mode'        => 'list',
+					'unavailable' => false,
+					'items'       => array(
+						array(
+							'id'             => 12,
+							'state'          => 'running',
+							'correlation_id' => str_repeat( 'b', 32 ),
+							'package_type'   => 'plugin',
+							'package_slug'   => 'example',
+							'source'         => 'manual',
+							'requested_ref'  => 'main',
+							'created_at'     => '2026-07-26 09:00:00',
+						),
+					),
+				),
+			)
+		);
+		self::assertSame( 1, substr_count( $activity_html, 'Reconcile failed.' ) );
+		self::assertStringContainsString( '<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure" open>', $activity_html );
+		self::assertStringContainsString( 'id="ran-booster-reconcile-worker-error-12"', $activity_html );
+		self::assertStringContainsString( 'data-feedback-key="deployment_reconcile_failed"', $activity_html );
+
+		// 3. When the matching control is absent (e.g. attempt no longer running), fallback renders a coded error notice.
+		$fallback_html = $render_base(
+			'activity',
+			array(
+				array(
+					'type'     => 'error',
+					'code'     => 'ran_booster_deployment_action_unavailable',
+					'feedback' => 'deployment_reconcile_failed',
+					'data'     => array(
+						'action'     => 'reconcile-deployment-worker',
+						'attempt_id' => 99,
+					),
+					'message'  => 'Reconcile stale.',
+				),
+			),
+			array(
+				'deployment_activity' => array(
+					'mode'        => 'list',
+					'unavailable' => false,
+					'items'       => array(),
+				),
+			)
+		);
+		self::assertSame( 1, substr_count( $fallback_html, 'Reconcile stale.' ) );
+		self::assertStringContainsString( 'data-feedback-key="deployment_reconcile_failed"', $fallback_html );
+
+		// 4. Activity detail resolve failure routes inline beside Allow retry via the same presenter matcher.
+		$detail_attempt = DeploymentAttempt::from_database(
+			array(
+				'id'                      => 9,
+				'correlation_id'          => str_repeat( 'e', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'update',
+				'package_type'            => 'plugin',
+				'package_slug'            => 'example',
+				'package_source'          => 'branch',
+				'package_source_revision' => 1,
+				'release_identity'        => null,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'R_example',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => null,
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'state'                   => 'needs_attention',
+				'mutation_started_at'     => '2026-07-26 09:00:00',
+				'outcome_code'            => \RAN\Deployment\DeploymentOutcome::CODE_INTERRUPTED,
+				'request_json'            => '{"repository":"owner/example","credential_id":null,"private":false,"configured_branch":"main","package_slug":"example","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+				'created_at'              => '2026-07-26 09:00:00',
+				'finished_at'             => '2026-07-26 09:01:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			)
+		);
+		$detail_html    = $render_base(
+			'activity',
+			array(
+				array(
+					'type'     => 'error',
+					'code'     => 'ran_booster_deployment_action_unavailable',
+					'feedback' => 'deployment_retry_failed',
+					'data'     => array(
+						'action'     => 'resolve-needs-attention',
+						'attempt_id' => 9,
+					),
+					'message'  => 'Retry failed.',
+				),
+			),
+			array(
+				'deployment_activity' => array(
+					'mode'        => 'detail',
+					'unavailable' => false,
+					'detail'      => $detail_attempt,
+				),
+			)
+		);
+		self::assertSame( 1, substr_count( $detail_html, 'Retry failed.' ) );
+		self::assertStringContainsString( 'id="ran-booster-resolve-attention-error"', $detail_html );
+		self::assertStringContainsString( 'data-feedback-key="deployment_retry_failed"', $detail_html );
 	}
 }

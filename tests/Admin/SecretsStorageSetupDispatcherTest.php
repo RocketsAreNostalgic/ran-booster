@@ -36,6 +36,12 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_nonce_valid']        = true;
 		$GLOBALS['ran_booster_package_view_multisite']  = false;
 		$GLOBALS['ran_booster_admin_test_translations'] = array();
+		$GLOBALS['ran_booster_feedback_test']           = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -49,7 +55,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_capabilities'],
 			$GLOBALS['ran_booster_test_nonce_valid'],
 			$GLOBALS['ran_booster_package_view_multisite'],
-			$GLOBALS['ran_booster_admin_test_translations']
+			$GLOBALS['ran_booster_admin_test_translations'],
+			$GLOBALS['ran_booster_feedback_test']
 		);
 	}
 
@@ -58,7 +65,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		string $action,
 		string $code,
 		string $source_message,
-		string $translated_message
+		string $translated_message,
+		string $failure_key
 	): void {
 		$_POST['ran_booster']['action'] = $action;
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'][ $source_message ] = $translated_message;
@@ -70,31 +78,35 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 					static fn ( SecretsStorageProvisioningResult $result ): bool => $code === $result->code()
 						&& $translated_message === $result->message()
 						&& null === $result->candidate_path()
-				)
+				),
+				$failure_key
 			);
 
 		$this->dispatcher( $dashboard, null )->dispatch_post_requests();
 	}
 
-	/** @return iterable<string, array{string, string, string, string}> */
+	/** @return iterable<string, array{string, string, string, string, string}> */
 	public static function unavailable_action_cases(): iterable {
 		yield 'create' => array(
 			'create-secure-storage',
 			'provisioner_unavailable',
 			'Automatic secure storage setup is unavailable.',
 			'Configuration automatique indisponible.',
+			'storage_setup_failed',
 		);
 		yield 'recover' => array(
 			'adopt-secure-storage',
 			'provisioner_unavailable',
 			'Automatic storage recovery is unavailable.',
 			'Récupération automatique indisponible.',
+			'storage_adopt_failed',
 		);
 		yield 'reset' => array(
 			'reset-empty-storage',
 			'provisioner_unavailable',
 			'Empty credential storage reset is unavailable.',
 			'Réinitialisation du stockage indisponible.',
+			'storage_reset_failed',
 		);
 	}
 
@@ -103,7 +115,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		string $action,
 		string $code,
 		string $source_message,
-		string $translated_message
+		string $translated_message,
+		string $failure_key
 	): void {
 		$_POST['ran_booster']['action'] = $action;
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'][ $source_message ] = $translated_message;
@@ -120,31 +133,35 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 						&& $translated_message === $result->message()
 						&& null === $result->candidate_path()
 						&& ! str_contains( $result->message(), 'canary' )
-				)
+				),
+				$failure_key
 			);
 
 		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
 	}
 
-	/** @return iterable<string, array{string, string, string, string}> */
+	/** @return iterable<string, array{string, string, string, string, string}> */
 	public static function unexpected_failure_action_cases(): iterable {
 		yield 'create' => array(
 			'create-secure-storage',
 			'provisioning_failed',
 			'Automatic secure storage setup could not be completed.',
 			'Configuration automatique interrompue.',
+			'storage_setup_failed',
 		);
 		yield 'recover' => array(
 			'adopt-secure-storage',
 			'recovery_failed',
 			'Automatic storage recovery could not be completed.',
 			'Récupération automatique interrompue.',
+			'storage_adopt_failed',
 		);
 		yield 'reset' => array(
 			'reset-empty-storage',
 			'storage_reset_failed',
 			'Empty credential storage could not be reset safely.',
 			'Réinitialisation sécurisée interrompue.',
+			'storage_reset_failed',
 		);
 	}
 
@@ -155,6 +172,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$dashboard->expects( self::once() )->method( 'add_message' )->with(
 			self::callback(
 				static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
+					&& array( 'feedback' => 'storage_route_changed' ) === $error->get_error_data()
 			)
 		);
 		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
@@ -222,6 +240,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$dashboard->expects( self::once() )->method( 'add_message' )->with(
 			self::callback(
 				static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
+					&& array( 'feedback' => 'storage_route_changed' ) === $error->get_error_data()
 			)
 		);
 		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
@@ -257,6 +276,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame(
 			array( 'ran-booster-create-secure-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
+		);
+		self::assertSame(
+			array( 'storage_configured' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
 	}
 
@@ -320,7 +343,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$dashboard   = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'set_secrets_storage_provisioning_result' )
-			->with( $result );
+			->with( $result, 'storage_setup_failed' );
 		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 
@@ -342,7 +365,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 					static fn ( SecretsStorageProvisioningResult $result ): bool => 'provisioning_failed' === $result->code()
 						&& null === $result->candidate_path()
 						&& ! str_contains( $result->message(), 'canary' )
-				)
+				),
+				'storage_setup_failed'
 			);
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 
@@ -375,6 +399,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame(
 			array( 'ran-booster-adopt-secure-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
+		);
+		self::assertSame(
+			array( 'storage_adopted' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
 	}
 
@@ -425,6 +453,10 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame(
 			array( 'ran-booster-reset-empty-storage' ),
 			$GLOBALS['ran_booster_test_nonce_checks']
+		);
+		self::assertSame(
+			array( 'storage_reset' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
 	}
 
@@ -543,7 +575,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 					static fn ( SecretsStorageProvisioningResult $result ): bool => 'storage_reset_failed' === $result->code()
 						&& null === $result->candidate_path()
 						&& ! str_contains( $result->message(), 'canary' )
-				)
+				),
+				'storage_reset_failed'
 			);
 
 		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();

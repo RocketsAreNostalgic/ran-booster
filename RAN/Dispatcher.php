@@ -182,11 +182,8 @@ class Dispatcher {
 			};
 			return;
 		}
-		if ( in_array( $action, self::DEPLOYMENT_ACTIONS, true ) ) {
-			$this->deployment_admin->manage_deployment_attempt( $action, $request, $is_post );
-			return;
-		}
 		$redirect = match ( true ) {
+			in_array( $action, self::DEPLOYMENT_ACTIONS, true )             => $this->deployment_admin->manage_deployment_attempt( $action, $request, $is_post ),
 			in_array( $action, array( 'bulk-plugin', 'bulk-theme' ), true ) => $this->package_admin->manage_bulk( $this->dashboard, $action, $request, $is_post ),
 			in_array( $action, self::PACKAGE_ACTIONS, true )               => $this->package_admin->manage( $this->dashboard, $action, $request, $is_post ),
 			default                                                        => null,

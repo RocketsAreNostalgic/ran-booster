@@ -123,16 +123,19 @@ class Dashboard {
 	private ?ActivityStore $overview_activity = null;
 	private PackagePagePresenter $plugin_pages;
 	private PackagePagePresenter $theme_pages;
-	/** @var array{feedback: ?string, errors: array<string, string>, attempted: array<string, string>, failed_scope: ?string, save_level_error: bool} */
+	/** @var array{feedback: ?string, errors: array<string, string>, attempted: array<string, string>, failed_scope: ?string, save_level_error: bool, core_update_check_error: ?string} */
 	private array $general_state                                      = array(
-		'feedback'         => null,
-		'errors'           => array(),
-		'attempted'        => array(),
-		'failed_scope'     => null,
-		'save_level_error' => false,
+		'feedback'                => null,
+		'errors'                  => array(),
+		'attempted'               => array(),
+		'failed_scope'            => null,
+		'save_level_error'        => false,
+		'core_update_check_error' => null,
 	);
 	private bool $package_edit_saved                                  = false;
 	private ?SecretsStorageProvisioningResult $secrets_storage_result = null;
+	/** @var array{key: string, message: string}|null */
+	private ?array $secrets_storage_error = null;
 	/** @var array<string,mixed>|null */
 	private ?array $storage_payload = null;
 	/** @var array<string,mixed>|null */
@@ -482,9 +485,24 @@ class Dashboard {
 		return (string) ob_get_clean();
 	}
 
-	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result ): void {
+	/** Record a failed storage-provisioning result for this protected POST response without exposing private paths. */
+	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result, ?string $failure_key = null ): void {
 		$this->secrets_storage_result = $result;
 		$this->storage_payload        = null;
+		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && in_array(
+			$result->status(),
+			array(
+				SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
+				SecretsStorageProvisioningResult::MANUAL_REQUIRED,
+				SecretsStorageProvisioningResult::UNSUPPORTED,
+			),
+			true
+		)
+			? array(
+				'key'     => $failure_key,
+				'message' => $result->message(),
+			)
+			: null;
 	}
 
 	/** @return array{rows:list<array{name:string,identifier:string,type:string}>,credentials:array<string,array<string,list<array{index:int,name:string,type:string}>>>} */
@@ -613,6 +631,7 @@ class Dashboard {
 				array(
 					'general_saved'                        => self::has_canonical_query_flag( 'general_saved', '1' ),
 					'secrets_storage'                      => $storage,
+					'secrets_storage_error'                => $this->secrets_storage_error,
 					'credential_storage_documentation_url' => $this->admin_page_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
 			)
@@ -657,18 +676,25 @@ class Dashboard {
 	public function post_save_general_settings( array $request ): bool {
 		$outcome             = $this->general_settings_service()->save( $request, dirname( __DIR__ ) . '/ran-booster.php', $this->plugin_version() );
 		$this->general_state = array(
-			'feedback'         => $outcome['feedback'] ?? $this->general_state['feedback'],
-			'errors'           => $outcome['errors'],
-			'attempted'        => $outcome['attempted'],
-			'failed_scope'     => $outcome['failed_scope'],
-			'save_level_error' => $outcome['save_level_error'],
+			'feedback'                => $outcome['feedback'] ?? $this->general_state['feedback'],
+			'errors'                  => $outcome['errors'],
+			'attempted'               => $outcome['attempted'],
+			'failed_scope'            => $outcome['failed_scope'],
+			'save_level_error'        => $outcome['save_level_error'],
+			'core_update_check_error' => null,
 		);
 
 		return $outcome['saved'];
 	}
 
-	public function post_check_core_updates(): void {
-		$this->general_state['feedback'] = $this->general_settings_service()->check_core_updates();
+	/** Run a Core self-update check and record an inline failure message when it does not succeed. */
+	public function post_check_core_updates(): bool {
+		$succeeded                                      = $this->general_settings_service()->check_core_updates();
+		$this->general_state['core_update_check_error'] = $succeeded
+			? null
+			: __( 'The Core updates check did not complete successfully. Review the check status below.', 'ran-booster' );
+
+		return $succeeded;
 	}
 
 	private function storage_status( bool $log_diagnostics = true ): ?SecretsStorageProvisioningResult {

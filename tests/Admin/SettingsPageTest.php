@@ -292,16 +292,59 @@ final class SettingsPageTest extends TestCase {
 		self::assertStringContainsString( '"step":"clear_update_offers"', $entries[0] );
 	}
 
-	public function test_check_now_uses_its_own_nonce_and_never_calls_general_save(): void {
-		$_POST['ran_booster'] = array( 'action' => 'check-core-updates' );
-		$dashboard            = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'post_check_core_updates' );
-		$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
+	public function test_check_now_uses_its_own_nonce_redirects_with_flash_on_success_and_renders_inline_error_on_failure(): void {
+		$GLOBALS['ran_booster_feedback_test'] = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
+		try {
+			$_POST['ran_booster'] = array( 'action' => 'check-core-updates' );
+			$dashboard            = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::once() )->method( 'post_check_core_updates' )->willReturn( true );
+			$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
 
-		$this->dispatcher( $dashboard )->dispatch_post_requests();
+			try {
+				$this->dispatcher( $dashboard, true )->dispatch_post_requests();
+				self::fail( 'Successful Core updates check must redirect.' );
+			} catch ( SettingsRedirectResponse $redirect ) {
+				self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-self_update_discovery', $redirect->url );
+			}
+			self::assertSame( array( 'ran-booster-check-core-updates' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+			self::assertSame( array( 'manage_options', 'update_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
+			self::assertSame(
+				array( 'core_updates_checked' ),
+				$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+			);
 
-		self::assertSame( array( 'ran-booster-check-core-updates' ), $GLOBALS['ran_booster_test_nonce_checks'] );
-		self::assertSame( array( 'manage_options', 'update_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
+			// Failure stays in the POST response without flash and renders a coded inline error inside Core updates.
+			$GLOBALS['ran_booster_feedback_test']['meta'] = array();
+			$real_dashboard                               = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+			$this->dispatcher( $real_dashboard, true )->dispatch_post_requests();
+			self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
+
+			$view = $this->general_view( $real_dashboard->get_settings()['data'] );
+			self::assertSame(
+				1.0,
+				$view->evaluate( 'count(//fieldset[legend="Core updates"]//*[@id="ran-booster-check-core-updates-error" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="core_updates_check_failed" and @role="alert"])' )
+			);
+			self::assertSame(
+				0.0,
+				$view->evaluate( 'count(//*[@id="ran-booster-general-error"])' ),
+				'Core update check failure must not render as a top info notice.'
+			);
+			self::assertSame(
+				1.0,
+				$view->evaluate( 'count(//form[@id="ran-booster-check-core-updates" and @data-ran-booster-submit-busy]//*[@data-ran-booster-submit-busy-status and @role="status"])' )
+			);
+			self::assertSame(
+				1.0,
+				$view->evaluate( 'count(//button[@form="ran-booster-check-core-updates" and @data-ran-booster-busy-label and @data-ran-booster-busy-message])' )
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_feedback_test'] );
+		}
 	}
 
 	public function test_general_save_requires_the_exact_three_field_route_shape_before_calling_dashboard(): void {
@@ -399,6 +442,20 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1, $storage->status_calls, 'An explicit result override must not invoke status again.' );
 		self::assertSame( 'unsupported', $overridden['data']['secrets_storage']['status'] );
 		self::assertSame( 'test_override', $overridden['data']['secrets_storage']['reason_code'] );
+		self::assertNull( $overridden['data']['secrets_storage_error'] );
+
+		// Explicit failure key preserves action attribution even when result code uses another prefix (e.g. wp_config_unavailable).
+		$dashboard->set_secrets_storage_provisioning_result(
+			SecretsStorageProvisioningResult::manual_required( 'wp_config_unavailable', 'wp-config.php could not be updated.' ),
+			'storage_adopt_failed'
+		);
+		self::assertSame(
+			array(
+				'key'     => 'storage_adopt_failed',
+				'message' => 'wp-config.php could not be updated.',
+			),
+			$dashboard->get_settings()['data']['secrets_storage_error']
+		);
 	}
 
 	public function test_settings_counts_paused_packages_under_the_setting_that_pauses_them(): void {

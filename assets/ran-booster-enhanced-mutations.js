@@ -207,6 +207,7 @@
 
 		const formSelector = 'form[data-ran-booster-submit-busy]';
 		const states = new WeakMap();
+		const busyForms = new Set();
 		const nativeSubmitters = new WeakMap();
 
 		function dispatchIdle(form) {
@@ -231,6 +232,7 @@
 				return;
 			}
 			states.delete(form);
+			busyForms.delete(form);
 			state.others.forEach(function (other) {
 				other.control.disabled = other.disabled;
 				if (other.ariaDisabled === null) {
@@ -289,6 +291,7 @@
 				others,
 				saved: showBusyLabel(form, submitter),
 			});
+			busyForms.add(form);
 			form.setAttribute('aria-busy', 'true');
 			form.classList.add('ran-booster-enhanced-mutation-is-busy');
 			others.forEach(function (other) {
@@ -355,18 +358,27 @@
 				}
 			}
 		);
+		function resetAllSubmitBusy() {
+			Array.from(busyForms).forEach(resetSubmitBusy);
+		}
+
+		// Clear the busy lock when a cancelled navigation aborts (for example,
+		// choosing Stay in a beforeunload prompt) on browsers with the
+		// Navigation API; other browsers keep the duplicate-submit lock intact.
+		if (
+			window.navigation &&
+			typeof window.navigation.addEventListener === 'function'
+		) {
+			window.navigation.addEventListener('navigateerror', function () {
+				resetAllSubmitBusy();
+			});
+		}
 		// Back/forward cache restores the page exactly as it was left.
 		window.addEventListener('pageshow', function (event) {
 			if (!event.persisted) {
 				return;
 			}
-			document.querySelectorAll(formSelector).forEach(resetSubmitBusy);
-			const editForm = document.getElementById?.(
-				'ran-booster-package-edit-form'
-			);
-			if (editForm) {
-				resetSubmitBusy(editForm);
-			}
+			resetAllSubmitBusy();
 		});
 	}
 

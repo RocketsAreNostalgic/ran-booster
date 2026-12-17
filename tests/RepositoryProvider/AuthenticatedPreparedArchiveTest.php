@@ -449,6 +449,76 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		}
 	}
 
+	public function test_redirect_strips_all_provider_injected_auth_headers_and_cookies_across_hops(): void {
+		$url     = 'https://git.example.test/api/v4/projects/1/repository/archive.zip';
+		$archive = new AuthenticatedPreparedArchive(
+			$url,
+			self::REF,
+			static function ( array $arguments ): array {
+				$arguments['headers']['Authorization'] = 'Bearer primary-canary';
+				$arguments['headers']['PRIVATE-TOKEN'] = 'glpat-custom-canary';
+				$arguments['headers']['X-Api-Key']     = 'api-key-canary';
+				$arguments['headers']['X-Custom-Auth'] = 'modified-canary';
+				return $arguments;
+			},
+			operation_guard: static fn (): bool => true
+		);
+
+		$initial = array(
+			'headers' => array(
+				'Accept'        => 'application/zip',
+				'X-Custom-Auth' => 'placeholder',
+			),
+		);
+		$filters = $this->filters();
+		usort( $filters, static fn ( array $left, array $right ): int => $left['priority'] <=> $right['priority'] );
+		$authenticated = $initial;
+		foreach ( $filters as $filter ) {
+			$authenticated = $filter['callback']( $authenticated, $url );
+		}
+		self::assertSame( 'glpat-custom-canary', $authenticated['headers']['PRIVATE-TOKEN'] );
+
+		$hooks    = new \stdClass();
+		$location = 'https://cdn.example.test/archive.zip';
+		$headers  = array(
+			'Accept'        => 'application/zip',
+			'Authorization' => 'Bearer primary-canary',
+			'private-token' => 'glpat-custom-canary',
+			'X-API-KEY'     => 'api-key-canary',
+			'X-Custom-Auth' => 'modified-canary',
+			'Cookie'        => 'session=cookie-canary',
+		);
+		$callback = $this->actions()[0]['callback'];
+		$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
+		self::assertSame( array( 'Accept' => 'application/zip' ), $headers );
+
+		// Subsequent redirect hop in the same chain also strips any reattached auth or cookie headers.
+		$hop_headers = array(
+			'Accept'        => 'application/zip',
+			'PRIVATE-TOKEN' => 'glpat-custom-canary',
+			'cookie'        => 'session=hop-canary',
+		);
+		$callback( $location, $hop_headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $location ) );
+		self::assertSame( array( 'Accept' => 'application/zip' ), $hop_headers );
+
+		// Foreign requests remain untouched.
+		$foreign_headers = array(
+			'PRIVATE-TOKEN' => 'foreign-canary',
+			'Cookie'        => 'foreign=1',
+		);
+		$callback( $location, $foreign_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => 'https://other.example.test/archive.zip' ) );
+		self::assertSame(
+			array(
+				'PRIVATE-TOKEN' => 'foreign-canary',
+				'Cookie'        => 'foreign=1',
+			),
+			$foreign_headers
+		);
+
+		$archive->cleanup();
+		$this->assert_no_hooks();
+	}
+
 	public function test_a_refused_hook_carries_no_header_in_its_stack_frames(): void {
 		$sentinel = 'Bearer sntl-cred-7c1d';
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Turns argument capture on for this trace assertion and restores the previous value below.

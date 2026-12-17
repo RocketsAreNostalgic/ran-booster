@@ -13,6 +13,7 @@ use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\WordPress\ManagedReleaseStore;
+use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
@@ -27,27 +28,45 @@ final readonly class BlueprintReviewer {
 	public function __construct(
 		private PluginRepository $plugins,
 		private ThemeRepository $themes,
-		private ManagedReleaseStore $releases = new ManagedReleaseStore()
+		private ManagedReleaseStore $releases = new ManagedReleaseStore(),
+		private ?WordPressUpdaterLock $updater_lock = null
 	) {
 	}
 
 	/**
+	 * Reports whether the shared WordPress updater lock is occupied without mutating or reclaiming it.
+	 */
+	public function updater_lock_occupied(): bool {
+		try {
+			return ( $this->updater_lock ?? new WordPressUpdaterLock() )->is_occupied( include_expired: false );
+		} catch ( \Throwable ) {
+			return false;
+		}
+	}
+
+	/**
 	 * Classifies every Blueprint package before remote verification, blocking actionable
-	 * Branch rows when Branch sources are turned off on this site while keeping already-managed
-	 * credential recovery and published Releases unaffected.
+	 * Branch rows when Branch sources are turned off on this site and actionable mutations
+	 * when the WordPress updater lock is occupied, while keeping already-managed credential
+	 * recovery unaffected.
 	 *
 	 * @return list<BlueprintPlanItem>
 	 */
 	public function review( PackageBlueprint $blueprint ): array {
 		$branch_paused = PackageSourceGate::pauses( PackageSource::BRANCH );
+		$lock_occupied = $this->updater_lock_occupied();
 
 		return array_map(
-			function ( BlueprintPackage $package ) use ( $branch_paused ): BlueprintPlanItem {
+			function ( BlueprintPackage $package ) use ( $branch_paused, $lock_occupied ): BlueprintPlanItem {
 				$item = $this->review_package( $package );
-				if ( $branch_paused
-					&& null === $package->release_configuration
-					&& in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
+				if ( ! in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
+					return $item;
+				}
+				if ( $branch_paused && null === $package->release_configuration ) {
 					return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
+				}
+				if ( $lock_occupied ) {
+					return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::LOCK_UNAVAILABLE );
 				}
 
 				return $item;

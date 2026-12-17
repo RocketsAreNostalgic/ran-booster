@@ -341,8 +341,12 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public static function server_support_provider(): array {
 		return array(
 			array( '8.0.0', true ),
+			array( '8.0.36-28', true ),
+			array( '8.0.36-28-Percona', true ),
+			array( '8.4.4-4', true ),
 			array( '8.4.6', true ),
 			array( '5.7.44', false ),
+			array( '5.7.44-48-Percona', false ),
 			array( '10.11.0-MariaDB', true ),
 			array( '5.5.5-10.11.13-MariaDB-0ubuntu0.24.04.1', true ),
 			array( '10.10.8-MariaDB', false ),
@@ -394,6 +398,18 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 				'5.5.5-10.11.13-MariaDB-0ubuntu0.24.04.1',
 				'10.11.13-MariaDB-0ubuntu0.24.04.1',
 				'mariadb.org binary distribution',
+				false,
+			),
+			'Percona Server 8.0 drop-in'             => array(
+				'8.0.36-28',
+				'8.0.36-28',
+				'Percona Server (GPL), Release 28',
+				false,
+			),
+			'Percona Server 8.4 drop-in'             => array(
+				'8.4.4-4',
+				'8.4.4-4',
+				'Percona Server (GPL), Release 4',
 				false,
 			),
 		);
@@ -484,7 +500,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			'Spoofed server_info hiding MariaDB'       => array( '8.4.6', false, false, '10.11.13-MariaDB', 'mariadb.org binary distribution', 'YES', null, 'database_drop_in' ),
 			'Reverse spoof MariaDB hiding MySQL'       => array( '10.11.13-MariaDB', false, false, '8.4.6', 'MySQL Community Server - GPL', 'YES', null, 'database_drop_in' ),
 			'Spoofed server_info hiding old MySQL'     => array( '8.4.6', false, false, '5.7.44', 'MySQL Community Server - GPL', 'YES', null, 'unsupported_version' ),
-			'Percona server comment behind drop-in'    => array( '8.4.6', false, false, '8.0.36-28', 'Percona Server (GPL), Release 28', 'YES', null, 'database_drop_in' ),
+			'Percona Server 5.7 below floor drop-in'   => array( '8.4.6', false, false, '5.7.44-48', 'Percona Server (GPL), Release 48', 'YES', null, 'unsupported_version' ),
 			'TiDB server comment behind drop-in'       => array( '8.4.6', false, false, '8.0.11', 'TiDB Server (Apache License 2.0)', 'YES', null, 'database_drop_in' ),
 			'PostgreSQL comment behind drop-in'        => array( '8.4.6', false, false, '8.4.6', 'PostgreSQL translation layer', 'YES', null, 'database_drop_in' ),
 			'Null @@version_comment behind drop-in'    => array( '8.4.6', false, false, '8.4.6', null, 'YES', null, 'database_drop_in' ),

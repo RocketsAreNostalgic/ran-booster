@@ -183,16 +183,9 @@ if ( count( $package_field_errors ) > 1 ) {
 
 <?php if ( $provider_unavailable ) { ?>
 	<?php
-	$provider_unavailable_lead = isset( $selected_provider_option['unavailable_message'] )
-		? esc_html( $selected_provider_option['unavailable_message'] )
-		: wp_kses_post(
-			sprintf(
-				/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
-				esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
-				current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '',
-				current_user_can( 'manage_options' ) ? '</a>' : ''
-			)
-		);
+	$provider_unavailable_lead = is_string( $edit_projection['provider_unavailable_lead_html'] ?? null )
+		? wp_kses_post( $edit_projection['provider_unavailable_lead_html'] )
+		: '';
 	$provider_unavailable_body = '<p>' . $provider_unavailable_lead . '</p>'
 		. '<p>' . esc_html__( 'Git provider:', 'ran-booster' ) . ' <code>' . esc_html( $stored_provider_code ) . '</code><br>'
 		. esc_html__( 'Repository:', 'ran-booster' ) . ' <code>' . esc_html( (string) $package->repository ) . '</code><br>'

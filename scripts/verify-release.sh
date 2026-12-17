@@ -109,6 +109,17 @@ load_release_manifest() {
 		[[ "${tree_entry%% *}" != '120000' ]] \
 			|| fail 'release files must not contain symbolic links.'
 	done <<< "$tree"
+
+	local generated_entry committed_generated
+	for generated_entry in "${generated_entries[@]}"; do
+		committed_generated=$(git ls-tree -r "$commit" -- "$generated_entry")
+		if [[ -n "$committed_generated" ]]; then
+			if [[ "$generated_entry" == 'languages' ]]; then
+				fail 'release ref contains committed files under languages/; committed translations are not packaged by the release build.'
+			fi
+			fail "generated release path must not be committed in release ref: $generated_entry"
+		fi
+	done
 }
 
 load_release_metadata() {
@@ -404,7 +415,8 @@ done < "$core_files"
 pot_source="$tmp_dir/pot-source"
 mkdir -p "$pot_source"
 git -c core.autocrlf=false -c core.eol=lf archive --format=tar "$commit" -- "${committed_entries[@]}" \
-	| tar -xf - -C "$pot_source"
+	> "$tmp_dir/pot-source.tar"
+tar -xf "$tmp_dir/pot-source.tar" -C "$pot_source"
 bash "$script_dir/make-pot.sh" --source "$pot_source" --output "$tmp_dir/expected.pot"
 cmp -s "$tmp_dir/expected.pot" "$extract_dir/ran-booster/languages/ran-booster.pot" \
 	|| fail 'archived translation template does not match one regenerated from the release ref.'

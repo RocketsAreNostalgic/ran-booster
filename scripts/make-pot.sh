@@ -73,7 +73,7 @@ if ! output=$("${php_runner[@]}" -d memory_limit=512M -d 'error_reporting=E_ALL 
 	--skip-theme-json \
 	--package-name='RAN Booster' \
 	--file-comment=$'Copyright (C) 2026 Rockets Are Nostalgic\nThis file is distributed under the GPL-2.0-only.' \
-	--headers='{"Project-Id-Version":"RAN Booster","POT-Creation-Date":"2026-09-01T00:00:00+00:00","Report-Msgid-Bugs-To":"https://wordpress.org/support/plugin/ran-booster/"}' 2>&1); then
+	--headers='{"Project-Id-Version":"RAN Booster","POT-Creation-Date":"2026-09-01T00:00:00+00:00","Report-Msgid-Bugs-To":"https://github.com/RocketsAreNostalgic/ran-booster/issues"}' 2>&1); then
 	printf '%s\n' "$output" >&2
 	fail 'WP-CLI could not generate the catalogue.'
 fi
@@ -91,7 +91,7 @@ if ! all_domains_output=$("${php_runner[@]}" -d memory_limit=512M -d 'error_repo
 	--skip-theme-json \
 	--package-name='RAN Booster' \
 	--file-comment=$'Copyright (C) 2026 Rockets Are Nostalgic\nThis file is distributed under the GPL-2.0-only.' \
-	--headers='{"Project-Id-Version":"RAN Booster","POT-Creation-Date":"2026-09-01T00:00:00+00:00","Report-Msgid-Bugs-To":"https://wordpress.org/support/plugin/ran-booster/"}' 2>&1); then
+	--headers='{"Project-Id-Version":"RAN Booster","POT-Creation-Date":"2026-09-01T00:00:00+00:00","Report-Msgid-Bugs-To":"https://github.com/RocketsAreNostalgic/ran-booster/issues"}' 2>&1); then
 	printf '%s\n' "$all_domains_output" >&2
 	fail 'WP-CLI could not generate the all-domain catalogue.'
 fi

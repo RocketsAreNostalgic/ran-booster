@@ -67,10 +67,12 @@ unrelated work.
   rejected smaller alternatives, and projected production-LoC, concrete-type, public-seam, and
   persistent-state delta. Never add a service, DTO, registry, or facade for a hypothetical consumer.
 - **Secrets & disposable-site safety:** Never commit or print PATs, Bitbucket tokens, webhook
-  secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`. Before any
-  disposable-site force install, uninstall, or delete proof, verify the marker, `ABSPATH`,
-  `WP_CONTENT_DIR`, site URL, and exact target path from the intended site root; never mutate a
-  symlinked or shared dev checkout.
+  secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`. Any change touching an
+  auth header, token prefix, or secret-bearing field must satisfy the 4-layer Credential &
+  Auth-Header Non-Leakage checklist in
+  `.agents/skills/code-review/references/booster-code-smells.md`. Before any disposable-site force
+  install, uninstall, or delete proof, verify the marker, `ABSPATH`, `WP_CONTENT_DIR`, site URL, and
+  exact target path from the intended site root; never mutate a symlinked or shared dev checkout.
 - **Provider & extension boundaries:** Keep GitHub and Bitbucket behind provider contracts
   (`docs/provider-extension-contract.md`). Extend admin surfaces only through documented
   WordPress-native actions/filters or the bounded public add-on tab registry (no generic
@@ -131,9 +133,10 @@ unrelated work.
   tooling, and dev deps use `style`, `refactor`, `test`, `build`, or `chore` (e.g.
   `build(deps): ...`). Amend unpushed mistakes; never rewrite pushed history.
 - **PRs & review:** Title is a Conventional Commit <=64 chars (` (#NNNN)` appended on squash). Body
-  follows `.github/pull_request_template.md`, states the intended merge method, and puts
-  `Closes #NNN` in the PR body for squash merges. Every PR requires independent agent review after
-  opening against exact base/head SHAs; resolve or disposition every finding before merge.
+  follows `.github/pull_request_template.md`, opens with a plain-English `## Why` section, states
+  the intended merge method, and puts `Closes #NNN` in the PR body for squash merges. Every PR
+  requires independent agent review after opening against exact base/head SHAs; resolve or
+  disposition every finding before merge.
 - **Merging (owner-only):** Agents never merge without explicit owner authorization for that
   specific PR (including Release Please PRs). Present the PR, base/head SHAs, merge method, checks,
   and risks. Prefer **Squash and merge** for ordinary PRs; use a regular merge commit for

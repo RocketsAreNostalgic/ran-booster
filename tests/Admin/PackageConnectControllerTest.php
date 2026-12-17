@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
@@ -54,6 +55,8 @@ final class PackageConnectControllerTest extends TestCase {
 			'capabilities' => array(
 				'install_plugins' => true,
 				'install_themes'  => true,
+				'update_plugins'  => true,
+				'update_themes'   => true,
 				'manage_options'  => true,
 			),
 			'plugins'      => array(),
@@ -70,6 +73,125 @@ final class PackageConnectControllerTest extends TestCase {
 			$GLOBALS['ran_booster_theme_repository_test_installed'],
 			$GLOBALS['wpdb']
 		);
+	}
+
+	/** @return array<string, array{0: 'install-plugin'|'install-theme', 1: string, 2: string, 3: bool, 4: bool}> */
+	public static function branch_connect_capability_provider(): array {
+		return array(
+			'plugin connect without update_plugins'       => array( 'install-plugin', 'example/example.php', 'update_plugins', true, false ),
+			'theme connect without update_themes'         => array( 'install-theme', 'example-theme', 'update_themes', true, false ),
+			'plugin fresh install without update_plugins' => array( 'install-plugin', '', 'update_plugins', false, false ),
+			'theme fresh install without update_themes'   => array( 'install-theme', '', 'update_themes', false, false ),
+			'plugin raw dry-run without update_plugins'   => array( 'install-plugin', '', 'update_plugins', false, true ),
+			'theme raw dry-run without update_themes'     => array( 'install-theme', '', 'update_themes', false, true ),
+		);
+	}
+
+	#[DataProvider( 'branch_connect_capability_provider' )]
+	public function test_manage_requires_update_capability_for_connect_but_not_fresh_install( string $action, string $connect, string $missing_capability, bool $should_refuse, bool $forged_dry_run ): void {
+		$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
+		$request = array(
+			'provider'          => 'gh',
+			'repository'        => 'owner/example',
+			'branch'            => 'main',
+			'deployment_policy' => 'manual',
+		);
+		if ( '' !== $connect ) {
+			$request['connect']         = $connect;
+			$request['confirm_replace'] = '1';
+		}
+		if ( $forged_dry_run ) {
+			$request['dry-run']          = '1';
+			$request['exact_identifier'] = '1';
+			$request[ 'install-plugin' === $action ? 'file' : 'stylesheet' ] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
+		}
+		$captured  = null;
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( $should_refuse ? self::never() : self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				$action,
+				self::callback(
+					static function ( array $resolved ) use ( &$captured ): bool {
+						$captured = $resolved;
+						return true;
+					}
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
+		if ( $should_refuse ) {
+			$this->expectException( \RuntimeException::class );
+			$this->expectExceptionMessage( 'wp_die:You do not have sufficient permissions to access this page.' );
+		}
+		self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ) );
+		if ( ! $should_refuse ) {
+			self::assertIsArray( $captured );
+			self::assertArrayNotHasKey( 'dry-run', $captured );
+			self::assertArrayNotHasKey( 'exact_identifier', $captured );
+			$operation = PackageOperation::from_input( $action, $captured );
+			self::assertFalse( $operation->link_only );
+			self::assertNull( $operation->identifier );
+		}
+	}
+
+	public function test_admit_connect_still_sets_link_only_for_working_copy_with_update_capability(): void {
+		$identifier = 'wc-example/wc-example.php';
+		$plugin_dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/wc-example';
+		$git_dir    = $plugin_dir . '/.git';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temp test directory outside WordPress.
+		mkdir( $git_dir, 0777, true );
+		try {
+			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
+				$identifier => array(
+					'Name'      => 'Working Copy',
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://example.test/owner/example',
+				),
+			);
+			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
+				$identifier => '1.0.0',
+			);
+			$captured  = null;
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'add_message' );
+			$dashboard->expects( self::once() )
+				->method( 'post_package_operation' )
+				->with(
+					'install-plugin',
+					self::callback(
+						static function ( array $resolved ) use ( &$captured ): bool {
+							$captured = $resolved;
+							return true;
+						}
+					)
+				)
+				->willReturn( 'https://example.test/redirect' );
+
+			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'connect'           => $identifier,
+					'provider'          => 'gh',
+					'repository'        => 'owner/example',
+					'branch'            => 'main',
+					'deployment_policy' => 'disabled',
+				),
+				true
+			);
+			self::assertSame( 'https://example.test/redirect', $result );
+			self::assertIsArray( $captured );
+			$operation = PackageOperation::from_input( 'install-plugin', $captured );
+			self::assertTrue( $operation->link_only );
+			self::assertSame( $identifier, $operation->identifier );
+		} finally {
+			foreach ( array( $git_dir, $plugin_dir, WP_PLUGIN_DIR ) as $cleanup_dir ) {
+				if ( is_dir( $cleanup_dir ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated temp test cleanup.
+					rmdir( $cleanup_dir );
+				}
+			}
+		}
 	}
 
 	public function test_admit_connect_accepts_mixed_case_valid_punctuation_and_over_191_byte_plugin_identifiers(): void {
@@ -492,31 +614,36 @@ final class PackageConnectControllerTest extends TestCase {
 			$mismatch_captured->get_error_message()
 		);
 
-		// 5. Missing install capability omits the Connect link.
-		$GLOBALS['ran_booster_connect_controller']['capabilities']['install_plugins'] = false;
-		$no_cap_captured = null;
-		$folder_controller->perform(
-			$dashboard,
-			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$no_cap_captured ): void {
-				$no_cap_captured = $message;
-			}
-		);
-		self::assertInstanceOf( WP_Error::class, $no_cap_captured );
-		self::assertSame(
-			'That plugin or theme is already installed or managed. No package was overwritten.',
-			$no_cap_captured->get_error_message()
-		);
+		// 5. Missing install or update capability omits the Connect link.
+		foreach ( array( 'install_plugins', 'update_plugins' ) as $missing_capability ) {
+			$GLOBALS['ran_booster_connect_controller']['capabilities']['install_plugins']     = true;
+			$GLOBALS['ran_booster_connect_controller']['capabilities']['update_plugins']      = true;
+			$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
+			$no_cap_captured = null;
+			$folder_controller->perform(
+				$dashboard,
+				'install-plugin',
+				array(
+					'provider'                            => 'gh',
+					'repository'                          => 'owner/example',
+					'branch'                              => 'main',
+					'package_slug'                        => 'example',
+					'provider_repository_id'              => 'R_example',
+					'provider_repository_identity_source' => 'resolved',
+					'deployment_policy'                   => 'manual',
+				),
+				array(),
+				static function ( mixed $message ) use ( &$no_cap_captured ): void {
+					$no_cap_captured = $message;
+				}
+			);
+			self::assertInstanceOf( WP_Error::class, $no_cap_captured, $missing_capability );
+			self::assertSame(
+				'That plugin or theme is already installed or managed. No package was overwritten.',
+				$no_cap_captured->get_error_message(),
+				$missing_capability
+			);
+		}
 	}
 
 	public function test_direct_install_refusal_omits_connect_link_when_managed_folder_has_renamed_main_file_or_theme_dirs_collide(): void {

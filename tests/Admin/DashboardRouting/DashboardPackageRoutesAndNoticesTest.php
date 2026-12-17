@@ -50,6 +50,14 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'  => true,
 			'install_plugins' => true,
+			'update_plugins'  => false,
+		);
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Preselection requires update_plugins.' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+			'update_plugins'  => true,
 		);
 		$this->set_multisite( true );
 		self::assertSame( array(), $read->invoke( $dashboard ), 'Multisite suppresses Connect preselection even for a super admin.' );
@@ -131,6 +139,8 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 			'manage_options'  => true,
 			'install_plugins' => true,
 			'install_themes'  => true,
+			'update_plugins'  => true,
+			'update_themes'   => true,
 		);
 
 		$_GET = array(
@@ -269,6 +279,7 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'  => true,
 			'install_plugins' => true,
+			'update_plugins'  => true,
 		);
 		$dashboard                                = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
 

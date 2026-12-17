@@ -2910,6 +2910,54 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 	}
 
+	/** @return array<string, array{0: 'plugin'|'theme', 1: string, 2: string}> */
+	public static function missing_update_capability_create_view_provider(): array {
+		return array(
+			'plugin without update_plugins' => array( 'plugin', 'my-plugin/my-plugin.php', 'update_plugins' ),
+			'theme without update_themes'   => array( 'theme', 'my-theme', 'update_themes' ),
+		);
+	}
+
+	#[DataProvider( 'missing_update_capability_create_view_provider' )]
+	public function test_create_view_gates_connect_selector_and_prefill_without_update_capability( string $type, string $identifier, string $missing_update_cap ): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'         => true,
+			'install_' . $type . 's' => true,
+			$missing_update_cap      => false,
+		);
+		$package_view                             = 'theme' === $type ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
+		$package_provider_settings                = $this->provider_settings( true );
+		$explicit_provider                        = true;
+		$open_repository_picker                   = false;
+		$connect_identifier                       = $identifier;
+		$connect_repository                       = 'Owner/example';
+		$connect_provider                         = 'bb';
+		$connect_subdirectory                     = 'packages/example';
+		$connect_choices                          = array(
+			'choices' => array(
+				array(
+					'identifier'         => $identifier,
+					'name'               => 'Example',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => 'gh',
+					'repository'         => 'Owner/example',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$form = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+		self::assertStringNotContainsString( 'id="ran-booster-connect"', $form );
+		self::assertStringNotContainsString( 'Owner/example', $form );
+		self::assertStringNotContainsString( 'packages/example', $form );
+		self::assertStringContainsString( '>Install ' . $type . '</button>', $form );
+	}
+
 	public function test_edit_summary_aside_shows_installed_version_without_commit_for_branch_and_releases(): void {
 		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
 			$package_provider_settings = $this->provider_settings( true );

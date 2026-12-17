@@ -122,9 +122,12 @@ final class PackageAdminController {
 		if ( in_array( $action, array( 'recover-plugin', 'recover-theme' ), true ) ) {
 			return $this->recover( $dashboard, $action, $request );
 		}
+		$is_connect   = in_array( $action, array( 'install-plugin', 'install-theme' ), true )
+			&& is_string( $request['connect'] ?? null )
+			&& '' !== $request['connect'];
 		$capabilities = match ( $action ) {
-			'install-plugin' => array( 'install_plugins' ),
-			'install-theme' => array( 'install_themes' ),
+			'install-plugin' => $is_connect ? array( 'install_plugins', 'update_plugins' ) : array( 'install_plugins' ),
+			'install-theme' => $is_connect ? array( 'install_themes', 'update_themes' ) : array( 'install_themes' ),
 			'edit-plugin', 'update-plugin', 'unlink-plugin' => array( 'update_plugins' ),
 			'edit-theme', 'update-theme', 'unlink-theme' => array( 'update_themes' ),
 			'unlink-delete-plugin' => array( 'update_plugins', 'delete_plugins', 'activate_plugins' ),
@@ -181,8 +184,8 @@ final class PackageAdminController {
 				return false;
 			}
 		}
-		// Only a skipped provider re-check or verified confirmation set below may carry these markers; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'] );
+		// Only a skipped provider re-check, admitted Connect working copy, or verified confirmation set below may carry these markers; never the browser.
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'], $request['dry-run'], $request['exact_identifier'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
@@ -212,8 +215,7 @@ final class PackageAdminController {
 			}
 		}
 		$connect = null;
-		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true )
-			&& is_string( $request['connect'] ?? null ) && '' !== $request['connect'] ) {
+		if ( $is_connect ) {
 			$connect = $this->admit_connect( $dashboard, $action, $request );
 			if ( null === $connect ) {
 				return false;
@@ -3640,6 +3642,7 @@ final class PackageAdminController {
 		$type = $operation->package_type;
 		if ( ! current_user_can( 'manage_options' )
 			|| ! current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' )
+			|| ! current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' )
 			|| PackageMutationGuard::is_booster_folder( $type, $slug ) ) {
 			return null;
 		}

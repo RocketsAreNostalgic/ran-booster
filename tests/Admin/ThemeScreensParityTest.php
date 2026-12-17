@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -53,6 +54,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_capabilities']        = array(
 			'manage_options' => true,
 			'install_themes' => true,
+			'update_themes'  => true,
 		);
 		$GLOBALS['ran_booster_plugin_row_multisite']           = false;
 		$GLOBALS['ran_booster_plugin_row_admin_url_inputs']    = array();
@@ -224,11 +226,17 @@ final class ThemeScreensParityTest extends TestCase {
 		}
 	}
 
-	public function test_users_without_install_themes_get_manage_but_no_connect_or_header_reads(): void {
-		$GLOBALS['ran_booster_plugin_row_capabilities'] = array(
-			'manage_options' => true,
-			'install_themes' => false,
+	/** @return array<string, array{0: string}> */
+	public static function missing_theme_connect_capability_provider(): array {
+		return array(
+			'missing install_themes' => array( 'install_themes' ),
+			'missing update_themes'  => array( 'update_themes' ),
 		);
+	}
+
+	#[DataProvider( 'missing_theme_connect_capability_provider' )]
+	public function test_users_without_theme_connect_capability_get_manage_but_no_connect_or_header_reads( string $missing_capability ): void {
+		$GLOBALS['ran_booster_plugin_row_capabilities'][ $missing_capability ] = false;
 		$this->register_installed_theme( 'github-theme', '1.0.0', 'https://github.com/Owner/github-theme' );
 
 		$this->booster( 'ready' )->prepare_theme_action_links();
@@ -323,6 +331,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_capabilities'] = array(
 			'manage_options' => true,
 			'install_themes' => true,
+			'update_themes'  => true,
 		);
 		$result = $dashboard->get_themes_create();
 		self::assertIsArray( $result );
@@ -330,14 +339,26 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertSame( 'my-theme', $result['data']['connect_identifier'] ?? null );
 		self::assertSame( 'Owner/my-theme', $result['data']['connect_repository'] ?? null );
 
-		// Without install_themes, Connect prefill is refused.
-		$GLOBALS['ran_booster_plugin_row_capabilities']['install_themes'] = false;
-		$denied = $dashboard->get_themes_create();
-		self::assertIsArray( $denied );
-		self::assertArrayNotHasKey( 'connect_identifier', $denied['data'] );
+		// Without install_themes or update_themes, Connect prefill and choices are refused.
+		foreach ( array( 'install_themes', 'update_themes' ) as $missing_capability ) {
+			$GLOBALS['ran_booster_plugin_row_capabilities'] = array(
+				'manage_options' => true,
+				'install_themes' => 'install_themes' !== $missing_capability,
+				'update_themes'  => 'update_themes' !== $missing_capability,
+			);
+			$denied = $dashboard->get_themes_create();
+			self::assertIsArray( $denied );
+			self::assertArrayNotHasKey( 'connect_identifier', $denied['data'], $missing_capability );
+			self::assertNull( $denied['data']['connect_choices'], $missing_capability );
+		}
 
 		// Unsupported nested stylesheet is ignored.
-		$GLOBALS['ran_booster_plugin_row_capabilities']['install_themes'] = true;
+		$GLOBALS['ran_booster_plugin_row_capabilities'] = array(
+			'manage_options' => true,
+			'install_themes' => true,
+			'update_themes'  => true,
+		);
+
 		$_GET['connect'] = 'nested/subtheme';
 		$invalid         = $dashboard->get_themes_create();
 		self::assertIsArray( $invalid );

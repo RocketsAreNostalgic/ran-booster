@@ -2490,7 +2490,7 @@ final class ReleaseManagementControls {
 			|| ! in_array( $channel, array( 'stable', 'prerelease' ), true )
 			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $release_id )
 			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,100}\z/D', $tag )
-			|| ( 'install' === $operation && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint ) )
+			|| ( 'install' === $operation && ! NativeProspectiveReleaseFacade::is_valid_fingerprint( $fingerprint ) )
 			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
 			|| ( 'install_one_shot' !== $operation && ( '' !== $expected_artifact_identity || '' !== $expected_artifact_sha256 || '' !== $listing_proof ) )
 			|| ( '' !== $expected_artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $expected_artifact_identity ) )

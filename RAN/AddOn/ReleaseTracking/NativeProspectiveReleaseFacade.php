@@ -434,7 +434,8 @@ class NativeProspectiveReleaseFacade {
 			);
 
 			if ( $release_id !== $inspection->provider_release_id
-				|| ! hash_equals( $tag, $inspection->tag ) ) {
+				|| ! hash_equals( $tag, $inspection->tag )
+				|| ! self::is_valid_fingerprint( $inspection->fingerprint ) ) {
 				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			if ( ! $this->valid_package_identity( $type, $inspection->package_root, $inspection->main_file ) ) {
@@ -1057,7 +1058,7 @@ class NativeProspectiveReleaseFacade {
 						$outcome = $this->refused( $type, 'release_invalid', 'release_identity_mismatch', array( 'rejection_reason' => 'release_identity_mismatch' ) );
 						break;
 					}
-					if ( ! $this->valid_fingerprint( $one_shot_inspection->fingerprint ) ) {
+					if ( ! self::is_valid_fingerprint( $one_shot_inspection->fingerprint ) ) {
 						$outcome = $this->refused( $type, 'release_invalid', 'invalid_fingerprint' );
 						break;
 					}
@@ -1499,7 +1500,7 @@ class NativeProspectiveReleaseFacade {
 			|| ! $allowed_user
 			|| ( $uses_credential && ! CredentialAuthority::held() )
 			|| ( null !== $release_id && ( null === $tag || ! $this->valid_exact_release( $release_id, $tag ) ) )
-			|| ( null !== $expected_fingerprint && ! $this->valid_fingerprint( $expected_fingerprint ) ) ) {
+			|| ( null !== $expected_fingerprint && ! self::is_valid_fingerprint( $expected_fingerprint ) ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
 		try {
@@ -1913,7 +1914,12 @@ class NativeProspectiveReleaseFacade {
 			&& 1 === preg_match( '/\A[^\x00-\x1F\x7F]{1,100}\z/D', $tag );
 	}
 
-	private function valid_fingerprint( string $fingerprint ): bool {
+	/**
+	 * Validate the canonical release inspection and installation fingerprint (`v2:<64 lowercase hex>`).
+	 *
+	 * @internal
+	 */
+	public static function is_valid_fingerprint( string $fingerprint ): bool {
 		return 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint );
 	}
 

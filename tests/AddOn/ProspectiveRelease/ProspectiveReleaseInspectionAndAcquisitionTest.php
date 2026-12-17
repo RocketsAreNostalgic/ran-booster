@@ -9,8 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn\ProspectiveRelease;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\ReleaseArtifactCleanupFailure;
 use RAN\PackageSource;
@@ -748,5 +750,56 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 		self::assertSame( 'installed', $install->code() );
 		self::assertSame( 1, $executor->install_calls );
 		self::assertSame( 1, $plugins->adoption_calls );
+	}
+
+	/** @return iterable<string, array{string, bool, string}> */
+	public static function fingerprint_parity_cases(): iterable {
+		yield 'valid v2 lowercase hex' => array( self::FINGERPRINT, true, 'release_ready' );
+		yield 'wrong prefix' => array( 'v1:' . str_repeat( 'a', 64 ), false, 'release_invalid' );
+		yield 'uppercase hex' => array( 'v2:' . str_repeat( 'A', 64 ), false, 'release_invalid' );
+		yield 'too short' => array( 'v2:' . str_repeat( 'a', 63 ), false, 'release_invalid' );
+		yield 'too long' => array( 'v2:' . str_repeat( 'a', 65 ), false, 'release_invalid' );
+		yield 'trailing newline' => array( self::FINGERPRINT . "\n", false, 'unable_to_check' );
+		yield 'empty' => array( '', false, 'unable_to_check' );
+	}
+
+	#[DataProvider( 'fingerprint_parity_cases' )]
+	public function test_inspect_and_install_enforce_identical_fingerprint_contract( string $fingerprint, bool $valid, string $expected_inspect_code ): void {
+		self::assertSame( $valid, NativeProspectiveReleaseFacade::is_valid_fingerprint( $fingerprint ) );
+
+		$plugins                                        = new ProspectivePluginRepository();
+		$executor                                       = new ProspectiveExecutor();
+		$request                                        = array(
+			'provider'   => 'gl',
+			'repository' => 'owner/example',
+		);
+		ProspectiveRepositoryProvider::$inspect_by_type = static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint );
+		$facade = $this->facade( $plugins, $executor, provider: new ProspectiveRepositoryProvider( code: 'gl' ) );
+		$this->set_ready_release();
+
+		foreach ( array(
+			$facade->inspect( 'plugin', $request, '42', 'v1.2.3', 'stable' ),
+			$facade->inspect_for_repository( 'plugin', 'gl', 'owner/example', '42', 'v1.2.3', 'stable' ),
+		) as $inspected ) {
+			self::assertSame( $valid, $inspected->successful() );
+			self::assertSame( $expected_inspect_code, $inspected->code() );
+			self::assertSame( $valid ? $fingerprint : null, $inspected->data()['fingerprint'] ?? null );
+			if ( ! $valid ) {
+				self::assertSame( array(), $inspected->data() );
+			}
+		}
+		self::assertSame( $valid ? 2 : 0, ProspectiveRepositoryProvider::$metadata_calls );
+
+		$install = $facade->install( 'plugin', $request, '42', 'v1.2.3', $fingerprint, 'stable' );
+		self::assertSame( $valid, $install->successful() );
+		self::assertSame( $valid ? 'installed' : 'forbidden', $install->code() );
+		self::assertSame( $valid ? 1 : 0, ProspectiveRepositoryProvider::$acquisition_calls );
+		self::assertSame( $valid ? 1 : 0, $executor->install_calls );
+		if ( ! $valid ) {
+			$internal_install = $facade->install_for_repository( 'plugin', 'gl', 'owner/example', '42', 'v1.2.3', $fingerprint, 'stable' );
+			self::assertFalse( $internal_install->successful() );
+			self::assertSame( 'forbidden', $internal_install->code() );
+			self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
+		}
 	}
 }

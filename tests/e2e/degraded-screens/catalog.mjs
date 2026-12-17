@@ -46,7 +46,6 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		remaining: Object.freeze([
 			'Public lookup error state',
 			'Credential replacement dialog with active dependents',
-			'Zero-overflow mobile (390x844) capture on GitHub -> Credentials table with saved credentials (blocked by pre-existing +10px horizontal overflow: 400px > 390px)',
 			'Inline Validate failure snackbar Axe capture (blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
 		]),
 	}),

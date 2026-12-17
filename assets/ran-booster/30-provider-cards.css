@@ -850,6 +850,19 @@
 }
 
 /*
+ * Visually hidden pagination submit buttons carry .ran-wp-ui-button alongside
+ * .screen-reader-text; clear the Button min-size floor while unfocused so
+ * WordPress Core's 1px box does not overhang narrow viewports.
+ */
+
+.ran-booster-admin
+	.ran-booster-provider-table-navigation
+	.ran-wp-ui-button.screen-reader-text:not(:focus) {
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+/*
  * Shared "dense info screen" visual language.
  * Used by diagnostics, deployment activity and package status text so
  * overview, troubleshooting and diagnostic screens read consistently.

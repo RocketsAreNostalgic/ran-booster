@@ -11,6 +11,7 @@
  */
 
 import { expect } from '@playwright/test';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
@@ -267,18 +268,18 @@ export function removeWpPusherFixtureDir(runtime) {
 
 const RESTRICTED_ROLE_SLUG = 'ran_e2e_restricted_installer';
 const RESTRICTED_USERNAME = 'ran_e2e_restricted';
-const RESTRICTED_PASSWORD = 'RanE2eRestricted#2026!';
 
 /**
  * Seed a custom WordPress role (`manage_options` + `install_plugins` WITHOUT
  * `update_plugins`, `update_themes`, `install_themes`, or `delete_*`) and a
- * disposable user assigned to it.
+ * disposable user assigned to it using a fresh ephemeral password.
  *
  * @param {Object} runtime Pinned runtime descriptor.
  * @return {{ username: string, password: string, role: string, userId: number }} Seeded credentials and identifiers.
  */
 export function seedRestrictedInstallerUser(runtime) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	const ephemeralPassword = crypto.randomBytes(18).toString('base64url');
 	const raw = wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
@@ -320,13 +321,13 @@ export function seedRestrictedInstallerUser(runtime) {
 		},
 		{
 			runtime,
-			input: RESTRICTED_PASSWORD,
+			input: ephemeralPassword,
 		}
 	);
 	const parsed = JSON.parse(raw);
 	return {
 		username: RESTRICTED_USERNAME,
-		password: RESTRICTED_PASSWORD,
+		password: ephemeralPassword,
 		role: RESTRICTED_ROLE_SLUG,
 		userId: parsed.userId,
 	};

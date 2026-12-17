@@ -19,6 +19,19 @@
 	--ran-admin-shell-scroll-margin: var(--ran-booster-sticky-top);
 }
 
+/*
+ * Add an extra 72px (3 * 24px) clearance above the sticky Admin Shell strictly
+ * for focused descendants so keyboard focus scrolling keeps adjacent
+ * interactive links above a focused disclosure clear of the sticky header
+ * without altering :target anchor jump offsets.
+ */
+
+.ran-admin-shell ~ .ran-booster-admin :focus {
+	scroll-margin-block-start: calc(
+		var(--ran-booster-sticky-top) + var(--ran-booster-space-24) * 3
+	);
+}
+
 .ran-booster-admin .ran-booster-card:not([data-ran-booster-card="extensions"]) {
 	color: var(--ran-booster-text);
 	font-family: inherit;

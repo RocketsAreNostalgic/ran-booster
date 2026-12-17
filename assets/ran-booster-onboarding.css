@@ -1289,6 +1289,37 @@ label + .ran-booster-secret-field {
 	display: block;
 }
 
+/*
+ * Apply result notices inherit container-type: inline-size from
+ * .ran-wp-ui-notice, giving them zero intrinsic inline size inside the flex
+ * footer. Reserve a full-width wrapped row while keeping :empty hidden by the
+ * shared card-footer rule, and stack JS slots and server-rendered notices
+ * cleanly without WordPress core .notice margins.
+ */
+
+.ran-booster-admin
+	.ran-booster-card-footer.ran-booster-portability__apply
+	> [data-portability-apply-results]:not(:empty) {
+	display: grid;
+	flex: 1 0 100%;
+	gap: var(--ran-booster-space-8);
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-card-footer.ran-booster-portability__apply
+	> [data-portability-apply-results]
+	> * {
+	min-inline-size: 0;
+}
+
+.ran-booster-admin
+	[data-portability-apply-results]
+	.ran-booster-portability__apply-result {
+	margin: 0;
+}
+
 .ran-booster-admin #ran-booster-portability-review-progress.htmx-indicator {
 	flex: 0 0 auto;
 	margin: 0;

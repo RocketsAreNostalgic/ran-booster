@@ -193,6 +193,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( 'padding-inline: var(--ran-booster-card-inset-inline);', $onboarding );
 		self::assertStringContainsString( '--ran-booster-card-inset-inline: var(--ran-booster-space-18);', $onboarding );
 		self::assertMatchesRegularExpression( '/\.ran-booster-card-footer\.ran-booster-portability__apply,[^{]*\.ran-booster-card-footer\.ran-booster-portability__export-footer \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $onboarding );
+		self::assertMatchesRegularExpression( '/\.ran-booster-card-footer\.ran-booster-portability__apply\s*>\s*\[data-portability-apply-results\]:not\(:empty\)\s*\{\s*display:\s*grid;\s*flex:\s*1 0 100%;\s*gap:\s*var\(--ran-booster-space-8\);\s*inline-size:\s*100%;\s*min-inline-size:\s*0;\s*\}/', $onboarding );
 
 		// Views use the frame, not widefat or the scroll wrapper.
 		foreach ( array( 'views/portability.php', 'views/portability-review.php' ) as $view ) {

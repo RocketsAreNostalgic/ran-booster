@@ -1486,14 +1486,13 @@ every framed surface takes its radius from the `surface-radius` block in
   without JavaScript.
 - A choice tile (`.ran-booster-source-choice`, the repository picker modes and
   the Transporter Export/Import modes) is a control and takes the control radius.
-- `--ran-booster-radius-surface` (3px) is retired for new work. It stays defined
-  only for one legacy rule with no rendered consumer.
+- `--ran-booster-radius-surface` (3px) has been removed; framed surfaces take
+  `--ran-booster-radius-card` or `--ran-booster-radius-inset`.
 - `test_every_framed_surface_takes_its_radius_from_the_shared_block` fails on a
   full border outside the shared block, and
   `test_every_radius_value_comes_from_a_shared_token` fails on a raw length or
-  the surface radius. The exceptions are the admin shell sheet, which keeps its
-  own fallbacks; the notice compatibility sheet, which loads only where the
-  design-system tokens are absent; the status dot; and that legacy rule.
+  retired radius token. The exceptions are the admin shell sheet, which keeps
+  its own fallbacks, and the status dot.
 
 ### Buttons
 

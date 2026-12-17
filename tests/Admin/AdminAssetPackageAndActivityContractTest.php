@@ -226,7 +226,7 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__actions-end \{\s*margin-inline-start: auto;\s*\}/', $css );
 		self::assertDoesNotMatchRegularExpression( '/__actions \{[^}]*radius/', $css );
 		self::assertStringNotContainsString( ':has(', $css );
-		self::assertMatchesRegularExpression( '/max-width: 782px\) \{\s*\.ran-booster-admin \.ran-booster-repository-webhook-management__actions,\s*\.ran-booster-admin\s*\.ran-booster-repository-webhook-management__actions-start \{\s*align-items: stretch;\s*flex-direction: column;/', $css );
+		self::assertMatchesRegularExpression( '/max-width: 782px\) \{\s*\.ran-booster-admin \.ran-booster-repository-webhook-management__actions,\s*\.ran-booster-admin\s*\.ran-booster-repository-webhook-management__actions-start,\s*\.ran-booster-admin\s*\.ran-booster-repository-webhook-management__select-action \{\s*align-items: stretch;\s*flex-direction: column;/', $css );
 	}
 
 	public function test_install_package_operation_card_uses_the_footer_band_and_one_updates_field_rhythm(): void {
@@ -254,9 +254,8 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 		self::assertStringNotContainsString( '--navigation\n\t+ .ran-booster-package-source-pane', $css );
 		self::assertMatchesRegularExpression( '/--navigation\s*~ \.ran-booster-package-source-pane \{\s*margin-block-start: 0;/', $css );
 		self::assertMatchesRegularExpression( '/--navigation\s*~ \.ran-booster-release-pane \{\s*padding-block-start: 0;/', $css );
-		self::assertMatchesRegularExpression( '/--navigation\s*~ \.ran-booster-release-pane\s*> \.ran-booster-package-source-pane__description \{\s*margin-block-start: var\(--ran-booster-space-16\);/', $css );
-		// The Branch description owns the standard gap above the fields; no Webhook setup disclosure margin remains.
-		self::assertMatchesRegularExpression( '/\[data-ran-booster-source-pane="branch"\]\s*> \.ran-booster-package-source-pane__description \{\s*margin-block-end: var\(--ran-booster-space-16\);/', $css );
+		// The retired tab strapline and Webhook setup disclosure margin stay absent.
+		self::assertStringNotContainsString( 'ran-booster-package-source-pane__description', $css );
 		self::assertStringNotContainsString( 'package-webhook-setup', $css );
 	}
 
@@ -608,7 +607,7 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 		self::assertStringContainsString( 'DeploymentOutcomeMessage::for_code', $detail );
 		self::assertStringContainsString( "<summary aria-label=\"<?php echo esc_attr( \$details_label ); ?>\"><?php esc_html_e( 'View details', 'ran-booster' ); ?></summary>", $view );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-attempt-row__details', $css );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-attempt-list > tbody:nth-of-type(odd) > tr > *', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)\s*> tbody:nth-of-type\(odd\)\s*> tr\s*> \*/', $css );
 		self::assertStringContainsString( '--ran-booster-table-cell-padding:', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-data-table-wrap', $css );
 		self::assertStringContainsString( '.ran-booster-repository-record__summary', $css );
@@ -628,7 +627,8 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 
 		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-collection \{[^}]*border: 1px solid var\(--ran-booster-border\);[^}]*border-radius: var\(--ran-booster-radius-inset\);[^}]*overflow: clip;/', $css );
 		self::assertMatchesRegularExpression( '/\.ran-booster-collection > \.ran-booster-collection__toolbar \{[^}]*padding: var\(--ran-booster-space-12\) var\(--ran-booster-space-16\);[^}]*border-block-end: 1px solid var\(--ran-booster-border\);[^}]*background: var\(--ran-booster-surface-subtle\);/', $css );
-		self::assertMatchesRegularExpression( '/\.ran-booster-admin\.ran-booster-admin \.ran-booster-collection > :is\(\.ran-booster-data-table-wrap, \.ran-booster-repository-list\) \{ border: 0; border-radius: 0; \}/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-collection > :is\(\.ran-booster-data-table-wrap, \.ran-booster-repository-list\) \{ border: 0; border-radius: 0; \}/', $css );
+		self::assertStringNotContainsString( '.ran-booster-admin.ran-booster-admin', $css );
 		self::assertStringNotContainsString( 'overflow: hidden', (string) preg_replace( '/.*\.ran-booster-collection \{([^}]*)\}.*/', '$1', $css ) );
 		// The clipping frame keeps a focusable table region's ring inside its edge.
 		self::assertMatchesRegularExpression( '/\.ran-booster-collection > \.ran-booster-data-table-wrap:focus \{ outline-offset: -2px; \}/', $css );

@@ -113,10 +113,11 @@ fingerprint differs. Every provider, including GitHub, is reviewed and applied
 the same way.
 
 `nonce_action()` scopes a nonce; it neither creates a nonce nor grants authority.
-Core independently checks `manage_options`, the applicable plugin or theme
-installation capability for Apply, the nonce, installed identity, provider
-resolution, credential selection, privacy, current review action, and managed
-state.
+Core independently checks `manage_options`, both the applicable plugin or theme
+installation and update capabilities (`install_plugins` and `update_plugins`, or
+`install_themes` and `update_themes`) for Apply, the nonce, installed identity,
+provider resolution, credential selection, privacy, current review action, and
+managed state.
 
 Review returns one of:
 

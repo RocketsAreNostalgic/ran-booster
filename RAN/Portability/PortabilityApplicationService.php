@@ -397,7 +397,8 @@ final readonly class PortabilityApplicationService {
 		bool $adopt,
 		bool $can_install,
 		?array $selected_rows,
-		?array $release_review = null
+		?array $release_review = null,
+		?bool $can_adopt = null
 	): array {
 		$package = $blueprint->packages[ $row ] ?? null;
 		if ( ! $package instanceof BlueprintPackage ) {
@@ -418,10 +419,12 @@ final readonly class PortabilityApplicationService {
 		if ( array() !== $this->reviewer->repository_conflicts( new PackageBlueprint( array_values( $selected ) ) ) ) {
 			return $this->result( 'skipped', __( 'The selected packages conflict: a repository can supply multiple branch packages or one release package, but not both. Select a compatible subset and review again.', 'ran-booster' ) );
 		}
+		$can_adopt_package = $can_install && ( $can_adopt ?? $can_install );
 		try {
 			$item = $this->reviewer->review_package( $package );
 		} catch ( Throwable $failure ) {
-			if ( $can_install || $this->can_attempt_credential_only_import( $blueprint, $package, $expected_action, $credential_decisions ) ) {
+			$can_apply_expected = TargetPackageAction::ADOPT->value === $expected_action ? $can_adopt_package : $can_install;
+			if ( $can_apply_expected || $this->can_attempt_credential_only_import( $blueprint, $package, $expected_action, $credential_decisions ) ) {
 				$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not read local package state for this package.', 'ran-booster' ) );
 			}
 			throw $failure;
@@ -454,7 +457,8 @@ final readonly class PortabilityApplicationService {
 		$credential_only = TargetPackageAction::MANAGED === $item->action
 			&& null !== $credential
 			&& BlueprintCredentialAction::IMPORT === $credential_action;
-		if ( ! $credential_only && ! $can_install ) {
+		$can_apply       = TargetPackageAction::ADOPT === $item->action ? $can_adopt_package : $can_install;
+		if ( ! $credential_only && ! $can_apply ) {
 			return $this->result( 'failed', __( 'You do not have permission to apply this package type.', 'ran-booster' ) );
 		}
 		if ( TargetPackageAction::ADOPT === $item->action && ! $adopt ) {

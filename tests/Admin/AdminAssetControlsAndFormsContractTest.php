@@ -509,13 +509,14 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		$troubleshooting = $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' );
 		$view            = $this->view( 'debug-capture.php' );
 
-		// The old local footer padding, border and inline-inset rules are gone; only the band spacing remains.
-		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-debug-capture__footer \{[^}]*(padding|border-(block|inline|top|bottom))/', $onboarding );
+		// The old local footer padding, border and inline-inset rules are gone; Debug Capture lives in Troubleshooting, not Onboarding.
+		self::assertStringNotContainsString( '.ran-booster-debug-capture', $onboarding );
+		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-debug-capture__footer \{[^}]*(padding|border-(block|inline|top|bottom))/', $troubleshooting );
 		self::assertStringNotContainsString( '.ran-booster-debug-capture__footer) {', $troubleshooting );
-		self::assertMatchesRegularExpression( '/\.ran-booster-card-footer\.ran-booster-debug-capture__footer \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__body \{\s*padding: 0;/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__events textarea \{\s*display: block;/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__primary-actions \{[^}]*gap: var\(--ran-booster-space-12\);/', $onboarding );
+		self::assertMatchesRegularExpression( '/\.ran-booster-card-footer\.ran-booster-debug-capture__footer \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $troubleshooting );
+		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__body \{\s*padding: 0;/', $troubleshooting );
+		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__events textarea \{\s*display: block;/', $troubleshooting );
+		self::assertMatchesRegularExpression( '/\.ran-booster-debug-capture__primary-actions \{[^}]*gap: var\(--ran-booster-space-12\);/', $troubleshooting );
 		// The footed Card content overrides the Card padding for the Logging panel as it does for Diagnostics.
 		self::assertMatchesRegularExpression( '/\[data-ran-booster-card="troubleshooting"\]\.ran-booster-card\s*\.ran-booster-card__content\.ran-booster-card__content--footed \{\s*padding-block-end: 0;/', $troubleshooting );
 		self::assertStringContainsString( 'class="ran-booster-card-footer ran-booster-debug-capture__footer"', $view );

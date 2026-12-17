@@ -154,6 +154,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 
 	public function test_transporter_tables_are_shared_collection_frames_with_one_pixel_dividers(): void {
 		$onboarding = $this->asset( 'ran-booster-onboarding.css' );
+		$tables     = $this->asset( 'ran-booster/40-tables-and-pills.css' );
 		$responsive = $this->asset( 'ran-booster/80-responsive.css' );
 
 		// The old scroll frame, wide minimum width, alternate stripe and details tweaks are gone.
@@ -162,13 +163,13 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		}
 		self::assertStringNotContainsString( 'table-scroll', $this->asset( 'ran-booster/25-admin-primitives.css' ) );
 
-		// Groups use the 1px divider, scoped to the Transporter tables, never the shared 2px strong divider.
-		self::assertMatchesRegularExpression( '/\.ran-booster-data-table\.ran-booster-portability__table\s*> tbody \{\s*border-block-end: 1px solid var\(--ran-booster-divider\);/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__table\s*> tbody\s*\+ tbody\s*> tr:first-child\s*> \* \{\s*border-block-start: 0;/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__table\s*> tbody:nth-of-type\(odd\)\s*> tr\s*> \* \{\s*background: var\(--ran-booster-surface-subtle\);/', $onboarding );
+		// Groups use the shared 1px divider primitive in 40-tables-and-pills.css, never the generic 2px strong divider.
+		self::assertMatchesRegularExpression( '/\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)\s*> tbody \{\s*border-block-end: 1px solid var\(--ran-booster-divider\);/', $tables );
+		self::assertMatchesRegularExpression( '/\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)\s*> tbody\s*\+ tbody\s*> tr:first-child\s*> \* \{\s*border-block-start: 0;/', $tables );
+		self::assertMatchesRegularExpression( '/\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)\s*> tbody:nth-of-type\(odd\)\s*> tr\s*> \* \{\s*background: var\(--ran-booster-surface-subtle\);/', $tables );
 		self::assertStringNotContainsString( 'strong-divider', $onboarding );
-		// Stacked rows keep one divider per group too, so the shared 2px rule at <= 782px is overridden for them.
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__table\s*> tbody\s*\+ tbody \{\s*border-block-start: 0;/', $onboarding );
+		// Stacked rows keep one divider per group too, so the shared 2px rule at <= 782px is overridden for grouped tables in 80-responsive.css.
+		self::assertMatchesRegularExpression( '/\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)\s*> tbody\s*\+ tbody \{\s*border-block-start: 0;/', $responsive );
 		self::assertMatchesRegularExpression( '/\.ran-booster-data-table > tbody \+ tbody \{\s*border-block-start: 2px solid var\(--ran-booster-strong-divider\);/', $responsive );
 
 		// Toolbar: count at the start, select-all at the end, stacked at <= 782px.
@@ -535,15 +536,16 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 			'/\\.ran-booster-admin \\.ran-booster-data-table th,\\s+\\.ran-booster-admin \\.ran-booster-data-table td \\{[^}]+vertical-align: top;/',
 			$css
 		);
-		// Provider records are row groups: the group owns the stripe and the
-		// divider, and a hidden result row stays hidden in the stacked layout.
+		// Provider records are row groups: the shared grouped-table primitive owns
+		// the stripe and divider, and a hidden result row stays hidden in the stacked layout.
+		$grouped_table = '\.ran-booster-data-table:is\(\s*\.ran-booster-provider-management-table,\s*\.ran-booster-attempt-list,\s*\.ran-booster-portability__table\s*\)';
 		foreach (
 			array(
-				'/provider-management-table\\s+> tbody \\{\\s+border-block-end: 1px solid var\\(--ran-booster-divider\\);\\s+\\}/',
-				'/provider-management-table\\s+> tbody:last-child \\{\\s+border-block-end: 0;\\s+\\}/',
-				'/provider-management-table\\s+> tbody\\s+\\+ tbody\\s+> tr:first-child\\s+> \\* \\{\\s+border-block-start: 0;\\s+\\}/',
-				'/provider-management-table\\s+> tbody:nth-of-type\\(odd\\)\\s+> tr\\s+> \\* \\{\\s+background: var\\(--ran-booster-surface-subtle\\);\\s+\\}/',
-				'/provider-management-table\\s+> tbody:nth-of-type\\(even\\)\\s+> tr\\s+> \\* \\{\\s+background: transparent;\\s+\\}/',
+				'/' . $grouped_table . '\s+> tbody \{\s+border-block-end: 1px solid var\(--ran-booster-divider\);\s+\}/',
+				'/' . $grouped_table . '\s+> tbody:last-child \{\s+border-block-end: 0;\s+\}/',
+				'/' . $grouped_table . '\s+> tbody\s+\+ tbody\s+> tr:first-child\s+> \* \{\s+border-block-start: 0;\s+\}/',
+				'/' . $grouped_table . '\s+> tbody:nth-of-type\(odd\)\s+> tr\s+> \* \{\s+background: var\(--ran-booster-surface-subtle\);\s+\}/',
+				'/' . $grouped_table . '\s+> tbody:nth-of-type\(even\)\s+> tr\s+> \* \{\s+background: transparent;\s+\}/',
 				'/\\.ran-booster-admin \\.ran-booster-provider-management-table__result\\[hidden\\] \\{\\s+display: none;\\s+\\}/',
 				'/> \\.ran-booster-provider-management-table__result-cell \\{\\s+padding-block: 0 var\\(--ran-booster-space-12\\);\\s+\\}/',
 			) as $record_rule
@@ -600,8 +602,8 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		}
 		foreach (
 			array(
-				'/provider-management-table\\s+> tbody\\s+\\+ tbody \\{\\s+border-block-start: 0;\\s+\\}/',
-				'/provider-management-table\\s+> tbody\\s+> tr \\{\\s+border-block-end: 0;\\s+\\}/',
+				'/' . $grouped_table . '\s+> tbody\s+\+ tbody \{\s+border-block-start: 0;\s+\}/',
+				'/' . $grouped_table . '\s+> tbody\s+> tr \{\s+border-block-end: 0;\s+\}/',
 				'/\\.ran-booster-data-table\\s+\\.ran-booster-provider-management-table__result-cell \\{\\s+display: flow-root;\\s+\\}/',
 			) as $stacked_rule
 		) {

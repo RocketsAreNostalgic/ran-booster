@@ -31,7 +31,8 @@ final class TemporaryDebugCapture {
 	private const MAX_ENTRIES       = 400;
 	private const MAX_ENTRY_BYTES   = 4096;
 	private const MAX_FILE_BYTES    = 262144;
-	private const MAX_LOCK_RETRIES  = 8;
+	private const MAX_LOCK_RETRIES  = 16;
+	private const EMPTY_RETRIES     = 5;
 
 	private readonly ?string $path;
 	private readonly Closure $clock;
@@ -56,34 +57,44 @@ final class TemporaryDebugCapture {
 	 * @return array<string, mixed>
 	 */
 	public function start(): array {
-		$this->assert_writable_location();
-
-		return $this->with_locked_file(
-			'c+b',
-			LOCK_EX,
-			function ( $handle ): array {
-				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
-
-				$now      = $this->now();
-				$document = array(
-					'owner'        => self::OWNER,
-					'format'       => self::FORMAT_VERSION,
-					'active_until' => $this->timestamp( $now + self::ACTIVE_SECONDS ),
-					'expires_at'   => $this->timestamp( $now + self::ACTIVE_SECONDS + self::RETENTION_SECONDS ),
-					'entries'      => array(),
-				);
-
-				$this->write_handle( $handle, $document );
-				if ( is_string( $this->path ) ) {
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions without rejecting ACL/setgid/Windows hosts.
-					@chmod( $this->path, 0600 );
-				}
-
-				return $this->snapshot_from_document( $document, 'active' );
-			},
-			null,
-			self::MAX_LOCK_RETRIES
+		$path          = $this->assert_writable_location();
+		$now           = $this->now();
+		$document      = array(
+			'owner'        => self::OWNER,
+			'format'       => self::FORMAT_VERSION,
+			'active_until' => $this->timestamp( $now + self::ACTIVE_SECONDS ),
+			'expires_at'   => $this->timestamp( $now + self::ACTIVE_SECONDS + self::RETENTION_SECONDS ),
+			'entries'      => array(),
 		);
+		$write_started = function ( $handle ) use ( $document, $path ): array {
+			$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
+			$this->write_handle( $handle, $document );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions without rejecting ACL/setgid/Windows hosts.
+			@chmod( $path, 0600 );
+
+			return $this->snapshot_from_document( $document, 'active' );
+		};
+
+		for ( $attempt = 0; $attempt <= self::MAX_LOCK_RETRIES; ++$attempt ) {
+			if ( $this->capture_exists() ) {
+				$updated = $this->with_locked_file( 'r+b', LOCK_EX, $write_started, static fn(): ?array => null );
+				if ( null !== $updated ) {
+					return $updated;
+				}
+			}
+
+			if ( ! $this->capture_exists() ) {
+				$created = $this->create_capture_atomically( $path, $document );
+				if ( true === $created ) {
+					return $this->snapshot_from_document( $document, 'active' );
+				}
+				if ( null === $created ) {
+					return $this->with_locked_file( 'c+b', LOCK_EX, $write_started, null, self::MAX_LOCK_RETRIES );
+				}
+			}
+		}
+
+		throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 	}
 
 	/**
@@ -104,7 +115,7 @@ final class TemporaryDebugCapture {
 				LOCK_EX,
 				function ( $handle ) use ( $attempt ): ?array {
 					$bytes = $this->read_handle_bytes( $handle );
-					if ( '' === $bytes && $attempt < 2 ) {
+					if ( '' === $bytes && $attempt < self::EMPTY_RETRIES ) {
 						return null;
 					}
 
@@ -129,7 +140,7 @@ final class TemporaryDebugCapture {
 			if ( null !== $result ) {
 				return $result;
 			}
-			usleep( 1000 );
+			usleep( 4000 * ( $attempt + 1 ) );
 		}
 	}
 
@@ -237,7 +248,7 @@ final class TemporaryDebugCapture {
 
 		try {
 			$bytes = null;
-			for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+			for ( $attempt = 0; $attempt <= self::EMPTY_RETRIES; ++$attempt ) {
 				$bytes = $this->with_locked_file(
 					'rb',
 					LOCK_SH,
@@ -252,8 +263,8 @@ final class TemporaryDebugCapture {
 				} elseif ( '' !== $bytes ) {
 					break;
 				}
-				if ( $attempt < 2 ) {
-					usleep( 1000 );
+				if ( $attempt < self::EMPTY_RETRIES ) {
+					usleep( 4000 * ( $attempt + 1 ) );
 				}
 			}
 			if ( null === $bytes ) {
@@ -453,18 +464,85 @@ final class TemporaryDebugCapture {
 	}
 
 	/**
-	 * @return resource|false
+	 * Publish a fully written capture via hard link so $path is never visible at 0 bytes.
+	 *
+	 * @param array<string, mixed> $document
 	 */
+	private function create_capture_atomically( string $path, array $document ): ?bool {
+		if ( ! function_exists( 'link' ) ) {
+			return null;
+		}
+
+		$temporary = dirname( $path ) . DIRECTORY_SEPARATOR . '.ran-booster-debug-' . bin2hex( random_bytes( 12 ) );
+		$warning   = null;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Create a same-directory staging file exclusively before atomic hard-link publication.
+		$handle = $this->capture_warning( static fn() => fopen( $temporary, 'x+b' ), $warning );
+		if ( false === $handle ) {
+			throw new RuntimeException( 'Could not open the Booster debug capture.' );
+		}
+
+		$locked = false;
+		try {
+			if ( ! flock( $handle, LOCK_EX ) ) {
+				throw new RuntimeException( 'Could not lock the Booster debug capture.' );
+			}
+			$locked = true;
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions before linking without rejecting ACL/setgid/Windows hosts.
+			@chmod( $temporary, 0600 );
+			$this->write_handle( $handle, $document, $temporary );
+
+			$warning = null;
+			if ( $this->capture_warning( static fn(): bool => link( $temporary, $path ), $warning ) ) {
+				clearstatcache( true, $path );
+
+				return true;
+			}
+
+			return $this->capture_exists()
+				|| ( is_string( $warning ) && ( str_contains( $warning, 'File exists' ) || str_contains( $warning, 'already exists' ) ) )
+				? false
+				: null;
+		} finally {
+			// Unlink while holding LOCK_EX on POSIX so no concurrent opener observes nlink > 1; retry after close on Windows.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove staging hard link without leaking paths in warnings.
+			$unlinked = @unlink( $temporary );
+			if ( $locked ) {
+				flock( $handle, LOCK_UN );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the staging handle.
+			fclose( $handle );
+			if ( ! $unlinked ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove staging name after close on hosts that lock open files.
+				@unlink( $temporary );
+			}
+			clearstatcache( true, $temporary );
+		}
+	}
+
+	/** @return resource|false */
 	private function fopen_detecting_enoent( string $path, string $mode, bool &$enoent ) {
-		$enoent   = false;
+		$warning = null;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
+		$handle = $this->capture_warning( static fn() => fopen( $path, $mode ), $warning );
+		$enoent = is_string( $warning )
+			&& ( str_contains( $warning, 'No such file or directory' ) || str_contains( $warning, 'cannot find the file' ) );
+
+		return $handle;
+	}
+
+	/**
+	 * @template TResult
+	 * @param callable(): TResult $operation
+	 * @return TResult
+	 */
+	private function capture_warning( callable $operation, ?string &$warning ): mixed {
+		$warning  = null;
 		$previous = null;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Detect ENOENT races and suppress path-bearing fopen warnings before callers handle failure without leaking filesystem paths.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture filesystem race warnings without leaking filesystem paths.
 		$previous = set_error_handler(
-			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( &$enoent, &$previous ): bool {
+			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( &$warning, &$previous ): bool {
 				if ( E_WARNING === $severity ) {
-					if ( str_contains( $message, 'No such file or directory' ) || str_contains( $message, 'cannot find the file' ) ) {
-						$enoent = true;
-					}
+					$warning = $message;
 
 					return true;
 				}
@@ -476,8 +554,7 @@ final class TemporaryDebugCapture {
 			}
 		);
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
-			return fopen( $path, $mode );
+			return $operation();
 		} finally {
 			restore_error_handler();
 		}
@@ -517,10 +594,12 @@ final class TemporaryDebugCapture {
 		return true;
 	}
 
-	private function assert_writable_location(): void {
-		if ( ! $this->location_available() ) {
+	private function assert_writable_location(): string {
+		if ( null === $this->path || ! $this->location_available() ) {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
 		}
+
+		return $this->path;
 	}
 
 	private function location_available(): bool {
@@ -674,8 +753,8 @@ final class TemporaryDebugCapture {
 	 * @param resource             $handle
 	 * @param array<string, mixed> $document
 	 */
-	private function write_handle( $handle, array $document ): void {
-		$path = $this->path;
+	private function write_handle( $handle, array $document, ?string $target_path = null ): void {
+		$path = $target_path ?? $this->path;
 		if ( null === $path || ! $this->location_available() ) {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
 		}

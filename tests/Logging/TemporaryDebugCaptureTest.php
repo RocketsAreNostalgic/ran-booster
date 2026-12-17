@@ -362,10 +362,10 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertSame( '', $stderr );
 		self::assertSame( 'active', $state_line );
 
-		// 4. Symlink replacement while waiting on unlinked inode X is still refused by both delete() and start().
+		// 4. Symlink replacement while waiting on unlinked inode X is still refused by delete(), start(), and stop().
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed symlink target outside capture path.
 		file_put_contents( $this->directory . '/link-target', 'foreign' );
-		foreach ( array( 'delete', 'start' ) as $method ) {
+		foreach ( array( 'delete', 'start', 'stop' ) as $method ) {
 			if ( is_link( $this->capture_path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset fixture before next symlink race case.
 				unlink( $this->capture_path );
@@ -447,6 +447,84 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		}
 		self::assertContains( $capture->snapshot()['state'], array( 'active', 'retained', 'inactive' ) );
 		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+		self::assertSame( array(), glob( $this->directory . '/.ran-booster-debug-*' ) );
+	}
+
+	public function test_stop_handles_delayed_initialization_race_and_start_never_publishes_zero_byte_file(): void {
+		$autoload = dirname( __DIR__, 2 ) . '/vendor/autoload.php';
+		$capture  = $this->capture();
+
+		// 1. Deterministic repro of the >2ms empty-file initialization race in stop():
+		// seed an empty capture file, start stop() in a child worker, wait 4ms before
+		// initializing it via start(), and verify stop() transitions cleanly to retained.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a 0-byte file to reproduce a writer preempted between creation and initialization.
+		file_put_contents( $this->capture_path, '' );
+		$stop_worker = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->stop(); fwrite(STDOUT, $s["state"] . "\n");';
+		$pipes       = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker reproduces the stop() race against a delayed file initialization.
+		$waiter = proc_open(
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $stop_worker, $autoload, $this->secrets_path, (string) $this->now ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $waiter );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		usleep( 4000 );
+		$capture->start();
+		$state_line = trim( (string) stream_get_contents( $pipes[1] ) );
+		$stderr     = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $waiter ), (string) $stderr );
+		self::assertSame( '', $stderr );
+		self::assertSame( 'retained', $state_line );
+		self::assertSame( 'retained', $capture->snapshot()['state'] );
+
+		// 2. A genuinely persisted empty 0-byte capture still fails closed in stop().
+		self::assertTrue( $capture->delete() );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a persisted empty capture with no concurrent writer.
+		file_put_contents( $this->capture_path, '' );
+		try {
+			$capture->stop();
+			self::fail( 'Expected stop() to reject a persisted empty capture file.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The Booster debug capture guard is invalid.', $exception->getMessage() );
+		}
+		self::assertTrue( $capture->delete() );
+
+		// 3. Repeated concurrent delete()+start() cycles never expose a 0-byte file to locked readers or stop()/snapshot().
+		$observer_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $path = $argv[2]; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[3], static fn(): int => (int) $argv[4]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $deadline = microtime(true) + 0.4; while (microtime(true) < $deadline) { $h = @fopen($path, "rb"); if (is_resource($h)) { if (flock($h, LOCK_SH)) { $st = fstat($h); if (is_array($st) && $st["nlink"] > 0 && 0 === $st["size"]) { flock($h, LOCK_UN); fclose($h); fwrite(STDERR, "observed-zero-byte-capture\n"); exit(4); } flock($h, LOCK_UN); } fclose($h); } $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } $capture->stop(); } exit(0);';
+		$pipes         = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent observer verifies start() never exposes a 0-byte file at the capture path.
+		$observer = proc_open(
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $observer_code, $autoload, $this->capture_path, $this->secrets_path, (string) $this->now ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $observer );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		for ( $cycle = 0; $cycle < 80; ++$cycle ) {
+			$capture->delete();
+			$capture->start();
+		}
+		$observer_stdout = stream_get_contents( $pipes[1] );
+		$observer_stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close observer pipes before proc_close.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close observer pipes before proc_close.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $observer ), (string) $observer_stderr );
+		self::assertSame( '', $observer_stdout );
+		self::assertSame( '', $observer_stderr );
+		self::assertSame( array(), glob( $this->directory . '/.ran-booster-debug-*' ) );
 	}
 
 	public function test_read_only_0400_capture_can_be_verified_and_deleted(): void {

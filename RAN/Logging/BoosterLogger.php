@@ -67,6 +67,7 @@ final class BoosterLogger {
 		'policy_forced_off',
 		'invalid_field_format',
 		'missing_identifier',
+		'repository_renamed',
 	);
 
 	/** @var array<string, true> */

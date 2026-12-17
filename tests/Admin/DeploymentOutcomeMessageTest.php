@@ -90,7 +90,8 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
 		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
 		self::assertSame( DeploymentOutcome::message_for_code( 'provider_redirected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
-		self::assertStringContainsString( 'update the repository name in Booster', DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
+		self::assertStringContainsString( 'stop managing the package (unlink without deleting), and adopt it again under the new repository name', DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
+		self::assertStringContainsString( 'update the branch in package settings', DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
 		self::assertSame(
 			'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.',
 			DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' )
@@ -110,7 +111,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		}
 		self::assertCount( count( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS ), array_unique( $sentences ) );
 		self::assertSame(
-			'Push received; the repository appears to have been renamed or moved. Confirm and update the repository name in Booster package settings.' . $note,
+			'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package (unlink without deleting) and adopt it again under the new repository name.' . $note,
 			DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.unmatched.repository_renamed' )
 		);
 		self::assertStringNotContainsString( $note, DeploymentOutcomeMessage::for_activity( 'skipped', 'policy_disabled' ) );
@@ -220,7 +221,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'provider_repository_missing'       => 'Check that it exists',
 			'provider_reference_unavailable'    => 'Review the configured branch or reference',
 			'provider_repository_changed'       => 'Review the package source',
-			'provider_redirected'               => 'update the repository name in Booster package settings',
+			'provider_redirected'               => 'stop managing the package (unlink without deleting), and adopt it again under the new repository name',
 			'provider_rate_limited'             => 'Wait for its quota to reset',
 			'provider_selection_changed'        => 'submit a new deployment',
 			'provider_unavailable'              => 'Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules',

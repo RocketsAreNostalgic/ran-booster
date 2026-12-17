@@ -31,7 +31,7 @@ final class DeploymentOutcomeMessage {
 			'webhook.unmatched.policy_not_automatic' => __( 'Push received; the package\'s updates are not set to Automatic.', 'ran-booster' ),
 			'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
 			'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
-			'webhook.unmatched.repository_renamed' => __( 'Push received; the repository appears to have been renamed or moved. Confirm and update the repository name in Booster package settings.', 'ran-booster' ),
+			'webhook.unmatched.repository_renamed' => __( 'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package (unlink without deleting) and adopt it again under the new repository name.', 'ran-booster' ),
 			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
 			'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
 			'webhook.unmatched.file_mods_disabled' => __( 'Push received; WordPress file modifications are disabled for this site.', 'ran-booster' ),

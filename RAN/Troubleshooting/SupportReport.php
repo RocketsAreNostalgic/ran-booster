@@ -275,6 +275,7 @@ final class SupportReport {
 		'attempt operator resolution recorded',
 		'queued attempt drained (needs_attention)',
 		'webhook target skipped (unresolved needs_attention)',
+		'webhook target skipped (repository_renamed)',
 		'mutation guard blocked deployment',
 		'branch archive preparation failed',
 		'branch provider archive request failed',

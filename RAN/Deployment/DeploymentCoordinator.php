@@ -264,13 +264,14 @@ class DeploymentCoordinator {
 		$delivery_id = $first->delivery_id;
 		$targets     = array();
 		$unmatched   = array();
+		$renamed     = array();
 
 		foreach ( $events as $event ) {
 			if ( ! $event instanceof PushEvent || $event->provider->value !== $provider || $event->delivery_id !== $delivery_id ) {
 				throw new RuntimeException( 'One webhook request must identify one provider delivery.' );
 			}
 			try {
-				list( $matches, $reason ) = $this->matching_packages( $event );
+				list( $matches, $reason, $has_renamed ) = $this->matching_packages( $event );
 			} catch ( PackageStorageFailure $failure ) {
 				if ( $failure->is_database_unsupported() ) {
 					throw DeploymentStorageFailure::unsupported_database();
@@ -279,6 +280,9 @@ class DeploymentCoordinator {
 			}
 			if ( array() === $matches ) {
 				$unmatched[] = array( $event, $reason );
+			}
+			if ( $has_renamed ) {
+				$renamed[ $event->provider_repository_id . "\0" . $event->repository ] = $event;
 			}
 			foreach ( $matches as $match ) {
 				$key = $match['type'] . "\0" . $match['package']->get_slug();
@@ -304,8 +308,13 @@ class DeploymentCoordinator {
 				$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
 			}
 			foreach ( $unmatched as list( $event, $reason ) ) {
-				BoosterLogger::capture_webhook( $reason );
-				$this->attempts->activity_journal()->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
+				if ( 'repository_renamed' === $reason ) {
+					unset( $renamed[ $event->provider_repository_id . "\0" . $event->repository ] );
+				}
+				$this->record_unmatched_observation( $provider, $event, $reason );
+			}
+			foreach ( $renamed as $event ) {
+				$this->record_unmatched_observation( $provider, $event, 'repository_renamed' );
 			}
 			return $this->admission( 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
@@ -313,6 +322,19 @@ class DeploymentCoordinator {
 			$attempts = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
 		} finally {
 			$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
+		}
+		if ( ! $this->attempts->last_webhook_admission_replayed() ) {
+			foreach ( $renamed as $event ) {
+				BoosterLogger::log(
+					'webhook target skipped (repository_renamed)',
+					array(
+						'provider' => $provider,
+						'reason'   => 'repository_renamed',
+						'source'   => 'webhook',
+					)
+				);
+				$this->attempts->activity_journal()->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, 'repository_renamed' );
+			}
 		}
 		if ( array() === $attempts ) {
 			return $this->admission( $this->attempts->last_webhook_admission_replayed() ? 'duplicate' : 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
@@ -577,13 +599,20 @@ class DeploymentCoordinator {
 		);
 	}
 
+	private function record_unmatched_observation( string $provider, PushEvent $event, string $reason ): void {
+		BoosterLogger::capture_webhook( $reason );
+		$this->attempts->activity_journal()->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
+	}
+
 	/**
-	 * @return array{0: list<array{type: string, package: Package}>, 1: string} The matches, and when there are none
-	 *         the reason the closest candidate (same provider and immutable repository ID or locator) was rejected.
+	 * @return array{0: list<array{type: string, package: Package}>, 1: string, 2: bool} The matches, the reason the
+	 *         closest candidate (same provider and immutable repository ID or locator) was rejected, and whether any
+	 *         candidate failed specifically on repository_renamed.
 	 */
 	private function matching_packages( PushEvent $event ): array {
 		$matches           = array();
 		$closest           = 0;
+		$has_renamed       = false;
 		$normalizer        = $this->providers->require_capability( $event->provider, WebhookNormalizer::class );
 		$policy            = $normalizer->get_webhook_policy();
 		$allowed           = PackageSourceGate::allows( 'branch_sources' );
@@ -626,10 +655,13 @@ class DeploymentCoordinator {
 					);
 					continue;
 				}
+				if ( 5 === $failed ) {
+					$has_renamed = true;
+				}
 				$closest = max( $closest, (int) $failed );
 			}
 		}
-		return array( $matches, self::UNMATCHED_REASONS[ $closest ] );
+		return array( $matches, self::UNMATCHED_REASONS[ $closest ], $has_renamed );
 	}
 
 	private function resolve_artifact_limit(): int {

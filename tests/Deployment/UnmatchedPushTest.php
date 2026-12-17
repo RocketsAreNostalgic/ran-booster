@@ -200,6 +200,97 @@ final class UnmatchedPushTest extends TestCase {
 		}
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_mixed_delivery_queues_current_locator_package_and_records_rename_guidance_for_stale_package(): void {
+		require_once __DIR__ . '/AttemptRepositoryDatabase.php';
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		require_once __DIR__ . '/../Activity/ActivityConnection.php';
+		require_once __DIR__ . '/../Support/WordPressTestStubs.php';
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$capture_dir                             = sys_get_temp_dir() . '/ran-booster-mixed-rename-capture-' . bin2hex( random_bytes( 8 ) );
+		$capture                                 = new TemporaryDebugCapture( $capture_dir );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+
+		try {
+			$current_token = 'gh:R_immutable_42:11111111-1111-4111-8111-111111111111';
+			$stale_token   = 'gh:R_immutable_42:22222222-2222-4222-8222-222222222222';
+			$current       = $this->package( 'current/current.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/renamed-repo', 'R_immutable_42', 'main' ) );
+			$current->set_adoption_token( $current_token );
+			$stale = $this->package( 'stale/stale.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ) );
+			$stale->set_adoption_token( $stale_token );
+
+			$database                                    = new AttemptRepositoryDatabase();
+			$database->management['current/current.php'] = $current_token;
+			$database->management_rows['current/current.php'] = array(
+				'provider'               => 'gh',
+				'provider_repository_id' => 'R_immutable_42',
+				'repository'             => 'owner/renamed-repo',
+				'branch'                 => 'main',
+				'private'                => 0,
+				'credential_id'          => null,
+				'subdirectory'           => null,
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'source'                 => 'branch',
+				'source_revision'        => 1,
+			);
+			$activity = new ActivityConnection();
+			$attempts = new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ), activity: new ActivityStore( $activity, 'wp_ran_booster_activity' ) );
+			$plugins  = $this->createMock( PluginRepository::class );
+			$plugins->method( 'all_deployment_plugins' )->willReturn( array( $current, $stale ) );
+			$plugins->expects( self::never() )->method( 'edit_plugin' );
+			$themes = $this->createStub( ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$normalizer = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+			$provider   = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
+			self::assertInstanceOf( RepositoryProvider::class, $provider );
+			$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+			$provider->method( 'get_webhook_policy' )->willReturn( $normalizer->get_webhook_policy() );
+			$coordinator = new DeploymentCoordinator(
+				$attempts,
+				$plugins,
+				$themes,
+				new ProviderRegistry( array( $provider ) ),
+				new WordPressWorkerWakeup( $attempts ),
+				sys_get_temp_dir() . '/ran-booster-mixed-rename-maintenance',
+				$this->createStub( WordPressUpdaterLock::class )
+			);
+
+			$event     = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-repo', 'R_immutable_42', 'main', str_repeat( 'c', 40 ), 'delivery-mixed-1' );
+			$digest    = hash( 'sha256', 'signed-mixed-push' );
+			$admission = $coordinator->accept_webhook( array( $event ), $digest );
+			self::assertSame( 'accepted', $admission['status'] );
+			self::assertSame( 1, $admission['accepted_targets'] );
+			self::assertSame( 'owner/original-repo', (string) $stale->get_repository() );
+
+			$operations = array_column( $activity->inserted, 'operation' );
+			self::assertSame( array( 'update', 'webhook.push' ), $operations );
+			$complete = $activity->prepared[ count( $activity->prepared ) - 1 ];
+			self::assertSame( array( 'skipped', 'webhook.unmatched.repository_renamed' ), array_slice( $complete['args'], 0, 2 ) );
+			$skip_lines = array_values( array_filter( array_column( $capture->snapshot()['entries'], 'line' ), static fn ( string $line ): bool => str_contains( $line, 'repository_renamed' ) ) );
+			self::assertSame( array( '[ran-booster] webhook target skipped (repository_renamed) {"provider":"gh","reason":"repository_renamed","source":"webhook"}' ), $skip_lines );
+			self::assertStringNotContainsString( 'original-repo', implode( "\n", $skip_lines ) );
+			self::assertStringNotContainsString( 'renamed-repo', implode( "\n", $skip_lines ) );
+
+			$claimed = $attempts->claim_next();
+			self::assertNotNull( $claimed );
+			self::assertSame( 'current', $claimed->safe_data()['package_slug'] );
+			self::assertSame( 'owner/renamed-repo', $claimed->get_request()->repository );
+
+			// Replaying the same mixed delivery does not record a second rename observation.
+			$inserted_before_replay = count( $activity->inserted );
+			$replay                 = $coordinator->accept_webhook( array( $event ), $digest );
+			self::assertSame( 'duplicate', $replay['status'] );
+			self::assertCount( $inserted_before_replay, $activity->inserted );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			$capture->delete();
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	public function test_a_push_that_would_deploy_on_a_paused_site_is_recorded_as_paused(): void {
 		$event                                        = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-paused' );
 		$matching                                     = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );

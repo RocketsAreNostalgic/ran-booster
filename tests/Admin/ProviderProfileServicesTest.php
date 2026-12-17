@@ -20,6 +20,7 @@ use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadat
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Support\{InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class ProviderProfileServicesTest extends TestCase {
@@ -168,6 +169,103 @@ final class ProviderProfileServicesTest extends TestCase {
 		$this->expectException( CredentialRequestException::class );
 		$this->expectExceptionMessage( 'Choose a saved webhook secret to remove.' );
 		$service->assert_removable( $provider, 'hook_immutable' );
+	}
+
+	/** @return array<string, array{string, string, string, string, bool, bool}> */
+	public static function webhook_verification_invalidation_cases(): array {
+		return array(
+			'label-only edit preserves verification' => array( 'save', 'owner', 'acme', '', false, false ),
+			'value rotation clears verification'     => array( 'save', 'owner', 'acme', str_repeat( 'n', 32 ), true, true ),
+			'scope change clears verification'       => array( 'save', 'repository', 'acme/site', '', false, true ),
+			'target change clears verification'      => array( 'save', 'owner', 'other-org', '', false, true ),
+			'profile deletion clears verification'   => array( 'delete', 'owner', 'acme', '', false, true ),
+		);
+	}
+
+	#[DataProvider( 'webhook_verification_invalidation_cases' )]
+	public function test_webhook_profile_service_clears_verified_state_only_on_value_scope_target_or_delete(
+		string $operation,
+		string $scope,
+		string $target,
+		string $secret,
+		bool $value_changed,
+		bool $expect_cleared
+	): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider ) ) );
+		$profiles = array(
+			'hook_saved' => array(
+				'label'        => 'Owner hook',
+				'scope'        => 'owner',
+				'target'       => 'acme',
+				'authority_id' => '',
+				'origin'       => 'manual',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+			),
+		);
+		$secrets  = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturnCallback(
+			static function () use ( &$profiles ): array {
+				return $profiles;
+			}
+		);
+		if ( 'save' === $operation ) {
+			$secrets->expects( self::once() )->method( 'save_webhook' )->willReturnCallback(
+				static function ( ProviderCode $code, ?string $id, array $profile, string $raw_secret, ?bool &$changed ) use ( &$profiles, $value_changed ): string {
+					unset( $code, $raw_secret );
+					$changed         = $value_changed;
+					$profiles[ $id ] = array_merge( $profiles[ $id ], $profile );
+					return (string) $id;
+				}
+			);
+		} else {
+			$secrets->expects( self::once() )->method( 'delete_webhook' )->with( $provider, 'hook_saved' )->willReturnCallback(
+				static function () use ( &$profiles ): bool {
+					unset( $profiles['hook_saved'] );
+					return true;
+				}
+			);
+		}
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$state   = new WebhookStateStore(
+			static function ( string $o, mixed $e, mixed $replacement ) use ( &$storage ): bool {
+				unset( $o, $e );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+		$state->record_verified( 'fixture', '101', '2026-09-01T00:00:00Z', 'hook_saved' );
+		$state->record_upsert( 'fixture', '202', 'wh_0123456789abcdef01234567', 2 );
+		$state->record_verified( 'fixture', '202', '2026-09-01T00:00:00Z', 'hook_saved' );
+		$state->record_verified( 'fixture', '303', '2026-09-01T00:00:00Z', 'other_hook' );
+		$package = $this->createStub( \RAN\Package::class );
+		$package->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
+		$package->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'fixture', 'acme/site', 'R_site', 'main' ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( 'R_site' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'site/site.php' => $package ) );
+
+		$service = new WebhookProfileService( $registry, $secrets, new ManagedPackageWebhookAuthorityResolver( $plugins, $this->createStub( ThemeRepository::class ) ), null, $state );
+		'save' === $operation ? $service->save( $provider, 'hook_saved', 'Renamed hook', $scope, $target, $secret ) : $service->delete( $provider, 'hook_saved' );
+
+		self::assertSame( 'other_hook', $state->find( 'fixture', '303' )['last_verified_secret_id'] ?? null );
+		$retained = $state->find( 'fixture', '202' );
+		self::assertIsArray( $retained );
+		self::assertSame( $expect_cleared ? null : '2026-09-01T00:00:00Z', $state->find( 'fixture', '101' )['last_verified_at'] ?? null );
+		self::assertSame( $expect_cleared ? null : '2026-09-01T00:00:00Z', $retained['last_verified_at'] );
+		self::assertSame( $expect_cleared ? null : 'hook_saved', $retained['last_verified_secret_id'] );
+		self::assertSame( 'wh_0123456789abcdef01234567', $retained['created_secret_id'] );
+		self::assertSame( 2, $retained['created_secret_revision'] );
 	}
 
 	public function test_credential_profile_service_validates_urls_and_saves_public_lookup_headlessly(): void {
@@ -560,6 +658,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			$credential_kinds,
 			array(
 				new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'acme', 'Owner scope.', false ),
+				new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'acme/site', 'Repository scope.', true ),
 			)
 		);
 		$diagnostics       = $this->createStub( ProviderDiagnostics::class );
@@ -567,6 +666,7 @@ final class ProviderProfileServicesTest extends TestCase {
 		$credential_policy->method( 'get_provider' )->willReturn( $code );
 		$policy = $this->createStub( ProviderWebhookPolicy::class );
 		$policy->method( 'get_provider' )->willReturn( $code );
+		$policy->method( 'repository_target_matches' )->willReturnCallback( static fn ( string $left, string $right ): bool => strtolower( $left ) === strtolower( $right ) );
 
 		return new class( $code, $admin, $diagnostics, $credential_policy, $policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer, RepositoryBrowser {
 			public function __construct(

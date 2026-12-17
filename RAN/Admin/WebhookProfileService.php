@@ -9,11 +9,16 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\{InvalidWebhookInput, ProviderCode, ProviderRegistry, WebhookNormalizer};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
+use RAN\Webhook\WebhookStateStore;
 
 /**
  * Validates, persists, and removes provider webhook signing secrets independent of HTTP transport.
+ *
+ * Clears passive delivery verification in WebhookStateStore when a secret's value, scope, or target
+ * changes or when a secret is removed, leaving label-only edits unchanged.
  *
  * @internal Headless webhook-secret domain service owned by Core.
  */
@@ -22,7 +27,8 @@ final readonly class WebhookProfileService {
 		private ProviderRegistry $providers,
 		private SecretsFile $secrets,
 		private ManagedPackageWebhookAuthorityResolver $webhook_authorities,
-		private ?SecretsStorageProvisioner $secrets_storage = null
+		private ?SecretsStorageProvisioner $secrets_storage = null,
+		private ?WebhookStateStore $webhook_state = null
 	) {}
 
 	/**
@@ -62,7 +68,8 @@ final readonly class WebhookProfileService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( $failure->getMessage(), $failure->getCode(), $failure, $failure->field ?? 'target' );
 		}
-		$value_changed = false;
+		$previous_profile = null !== $id ? ( $this->secrets->webhook_profiles( $provider )[ $id ] ?? null ) : null;
+		$value_changed    = false;
 		try {
 			$saved           = SecretsStorageProvisioner::save_with_auto_provision(
 				$this->secrets,
@@ -110,6 +117,16 @@ final readonly class WebhookProfileService {
 			throw new CredentialRequestException( __( 'Booster could not verify that the webhook secret was saved.', 'ran-booster' ) );
 		}
 
+		$scope_or_target_changed = is_array( $previous_profile )
+			&& (
+				( $previous_profile['scope'] ?? null ) !== $scope
+				|| ( $previous_profile['target'] ?? null ) !== $target
+				|| ( $previous_profile['authority_id'] ?? '' ) !== $authority_id
+			);
+		if ( $value_changed || $scope_or_target_changed ) {
+			$this->clear_verified_state( $provider, $saved_id );
+		}
+
 		return array(
 			'message'         => $storage_created
 				? __( 'Encrypted storage created.', 'ran-booster' ) . ' ' . __( 'Webhook secret saved.', 'ran-booster' )
@@ -148,7 +165,30 @@ final readonly class WebhookProfileService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Booster could not verify that the webhook secret was removed.', 'ran-booster' ) );
 		}
+		$this->clear_verified_state( $provider, $validated_id );
 
 		return __( 'Webhook secret removed.', 'ran-booster' );
+	}
+
+	private function clear_verified_state( ProviderCode $provider, string $secret_id ): void {
+		$store = $this->webhook_state ?? ( function_exists( 'get_option' ) ? new WebhookStateStore() : null );
+		if ( null === $store ) {
+			return;
+		}
+		try {
+			$write = $store->clear_verified_for_secret( $provider->value, $secret_id );
+		} catch ( \Throwable ) {
+			$write = WebhookStateStore::WRITE_FAILED;
+		}
+		if ( WebhookStateStore::WRITE_FAILED === $write ) {
+			BoosterLogger::log(
+				'Webhook delivery verification could not be cleared after secret change.',
+				array(
+					'source'    => 'admin',
+					'operation' => 'webhook_profile',
+					'provider'  => $provider->value,
+				)
+			);
+		}
 	}
 }

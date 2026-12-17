@@ -170,6 +170,44 @@ final class WebhookStateStoreTest extends TestCase {
 		self::assertSame( WebhookStateStore::WRITE_FAILED, $failing->record_verified( 'gh', '606', '2026-09-03T10:00:00Z' ) );
 	}
 
+	public function test_clear_verified_for_secret_prunes_empty_rows_preserves_provenance_and_scopes_by_provider(): void {
+		$row     = static fn ( string $secret_id, ?string $created_id = null, ?int $revision = null ): array => array(
+			'schema_version'          => 6,
+			'last_verified_at'        => '2026-09-01T00:00:00Z',
+			'last_verified_secret_id' => $secret_id,
+			'created_secret_id'       => $created_id,
+			'created_secret_revision' => $revision,
+		);
+		$storage = array(
+			'exists' => true,
+			'value'  => array(
+				'gh:101' => $row( 'owner_hook' ),
+				'gh:202' => $row( 'owner_hook', 'wh_0123456789abcdef01234567', 2 ),
+				'gh:303' => $row( 'other_hook' ),
+				'bb:101' => $row( 'owner_hook' ),
+			),
+		);
+		$store   = $this->store( $storage );
+
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->clear_verified_for_secret( 'gh', 'owner_hook' ) );
+		self::assertNull( $store->find( 'gh', '101' ) );
+		self::assertSame(
+			array(
+				'schema_version'          => 6,
+				'last_verified_at'        => null,
+				'last_verified_secret_id' => null,
+				'created_secret_id'       => 'wh_0123456789abcdef01234567',
+				'created_secret_revision' => 2,
+			),
+			$store->find( 'gh', '202' )
+		);
+		self::assertSame( 'other_hook', $store->find( 'gh', '303' )['last_verified_secret_id'] ?? null );
+		self::assertSame( 'owner_hook', $store->find( 'bb', '101' )['last_verified_secret_id'] ?? null );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->clear_verified_for_secret( 'gh', 'owner_hook' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $store->clear_verified_for_secret( '', 'owner_hook' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $store->clear_verified_for_secret( 'gh', 'bad id' ) );
+	}
+
 	public function test_invalid_keys_are_rejected(): void {
 		$storage = array(
 			'exists' => false,

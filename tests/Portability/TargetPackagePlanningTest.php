@@ -44,6 +44,10 @@ final class TargetPackagePlanningTest extends TestCase {
 				'unsupported_blueprint_operation',
 				'branch_sources_paused',
 				'lock_unavailable',
+				'conflicting_plugin_active',
+				'self_update_blocked',
+				'unsupported_package_layout',
+				'repository_source_conflict',
 			),
 			array_column( TargetPackageReason::cases(), 'value' )
 		);

@@ -14,6 +14,7 @@ use RAN\RepositoryProvider\RepositoryLocator;
 
 /** Validated Blueprint target classification enforcing closed action/reason invariants. */
 final readonly class BlueprintPlanItem {
+
 	/** @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $release_review */
 	public function __construct(
 		public BlueprintPackage $package,
@@ -37,6 +38,10 @@ final readonly class BlueprintPlanItem {
 				TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION,
 				TargetPackageReason::BRANCH_SOURCES_PAUSED,
 				TargetPackageReason::LOCK_UNAVAILABLE,
+				TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE,
+				TargetPackageReason::SELF_UPDATE_BLOCKED,
+				TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT,
+				TargetPackageReason::REPOSITORY_SOURCE_CONFLICT,
 				TargetPackageReason::CREDENTIAL_REQUIRED,
 				TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE,
 				TargetPackageReason::REPOSITORY_ACCESS_FAILED,

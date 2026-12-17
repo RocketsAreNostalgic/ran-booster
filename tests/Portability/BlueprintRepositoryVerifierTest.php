@@ -710,6 +710,34 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertCount( 2, $provider->credential_ids );
 	}
 
+	public function test_preview_budget_stops_cached_repository_release_checks_before_invoking_release_reviewer(): void {
+		[$verifier, $provider] = $this->verifier( 0, 'repository-id' );
+		$preview               = $verifier->for_preview();
+		$release_calls         = 0;
+		$release_reviewer      = static function ( BlueprintPlanItem $item ) use ( &$release_calls ): BlueprintPlanItem {
+			++$release_calls;
+			return $item;
+		};
+		$first                 = new BlueprintPlanItem(
+			new BlueprintPackage( 'plugin', 'first/first.php', 'First', 'gh', 'repository-id', 'owner/repository', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'first', 'first.php' ) ),
+			TargetPackageAction::INSTALL,
+			TargetPackageReason::NONE
+		);
+		$second                = new BlueprintPlanItem(
+			new BlueprintPackage( 'plugin', 'second/second.php', 'Second', 'gh', 'repository-id', 'owner/repository', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'second', 'second.php' ) ),
+			TargetPackageAction::INSTALL,
+			TargetPackageReason::NONE
+		);
+		self::assertSame( TargetPackageAction::INSTALL, $preview->verify( $first, release_reviewer: $release_reviewer )->action );
+		self::assertSame( 1, $release_calls );
+		( new \ReflectionProperty( $preview, 'preview_started' ) )->setValue( $preview, hrtime( true ) / 1e9 - 9.0 );
+		$exhausted = $preview->verify( $second, release_reviewer: $release_reviewer );
+		self::assertSame( TargetPackageAction::BLOCKED, $exhausted->action );
+		self::assertSame( TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED, $exhausted->reason );
+		self::assertSame( 1, $release_calls );
+		self::assertCount( 1, $provider->credential_ids );
+	}
+
 	public function test_preview_rate_limit_never_poisons_another_provider(): void {
 		$catalog   = new ProviderSecretPolicyCatalog();
 		$secrets   = SecretsFileTestFactory::create( $this->path, array(), $catalog );

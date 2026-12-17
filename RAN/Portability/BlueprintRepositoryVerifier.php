@@ -44,6 +44,13 @@ final class BlueprintRepositoryVerifier {
 	) {
 	}
 
+	/** Returns the provider's canonical HTTPS repository base URL when registered. */
+	public function repository_url_base( string $provider ): ?string {
+		$metadata = $this->providers->metadata()[ $provider ] ?? null;
+
+		return null !== $metadata ? $metadata->repository_url_base : null;
+	}
+
 	/**
 	 * Resolve one credential-reference-only public candidate without accepting
 	 * a caller assertion about stable identity or repository privacy.
@@ -232,7 +239,7 @@ final class BlueprintRepositoryVerifier {
 		}
 		$observation = null === $key ? null : ( $this->observations[ $key ] ?? null );
 		if ( null === $observation ) {
-			if ( null !== $this->observations && hrtime( true ) / 1e9 - $this->preview_started >= 8.0 ) {
+			if ( $this->preview_budget_exhausted() ) {
 				return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED );
 			}
 			try {
@@ -265,7 +272,18 @@ final class BlueprintRepositoryVerifier {
 			return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_IDENTITY_MISMATCH );
 		}
 		$verified = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'] );
-		return null === $release_reviewer ? $verified : $release_reviewer( $verified, $credential_id, $repository_private );
+		if ( null === $release_reviewer ) {
+			return $verified;
+		}
+		if ( $this->preview_budget_exhausted() ) {
+			return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED );
+		}
+
+		return $release_reviewer( $verified, $credential_id, $repository_private );
+	}
+
+	private function preview_budget_exhausted(): bool {
+		return null !== $this->observations && hrtime( true ) / 1e9 - $this->preview_started >= 8.0;
 	}
 
 	private function is_rate_limited( Throwable $failure ): bool {

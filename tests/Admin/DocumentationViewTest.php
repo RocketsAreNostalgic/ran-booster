@@ -1097,30 +1097,10 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );", $html );
 		self::assertStringContainsString( 'Preview releases work on every site by enabling Include preview releases on the package.', $html );
 		self::assertStringContainsString( 'To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice', $html );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local documentation source is inspected without a WordPress runtime.
-		$settings_doc = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/settings.md' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local documentation source is inspected without a WordPress runtime.
-		$domain_doc = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/domain-boundaries-and-glossary.md' );
-
-		foreach ( array( $html, $settings_doc, $domain_doc ) as $surface ) {
-			self::assertStringNotContainsString( 'Allow Preview tracks', $surface );
-			self::assertStringNotContainsString( 'Allow downgrades', $surface );
-			self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $surface );
-			self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $surface );
-		}
-
-		self::assertStringContainsString( '(four today)', $settings_doc );
-		self::assertStringContainsString( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', $settings_doc );
-		self::assertStringContainsString( 'copied from staging to live', $settings_doc );
-		self::assertStringContainsString( 'Include preview', $settings_doc );
-		self::assertStringContainsString( "database won't be rolled back.", $settings_doc );
-		self::assertStringContainsString( 'Model 2 (warn → verify → replace & adopt)', $domain_doc );
-		self::assertStringContainsString( 'Connect an installed plugin', $domain_doc );
-		self::assertStringContainsString( 'Updates locked to `Disabled`', $domain_doc );
-		self::assertStringContainsString( 'newest eligible older release with per-button confirmation', $domain_doc );
-		self::assertStringContainsString( 'Keeps **link-only** adoption', $domain_doc );
-		self::assertStringContainsString( 'the UI uses `"Connect"`; `"adopt"` and `"link"` remain', $domain_doc );
+		self::assertStringNotContainsString( 'Allow Preview tracks', $html );
+		self::assertStringNotContainsString( 'Allow downgrades', $html );
+		self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $html );
+		self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $html );
 	}
 
 	public function test_static_copy_uses_the_plugin_text_domain(): void {

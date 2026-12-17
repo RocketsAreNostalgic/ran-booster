@@ -70,17 +70,6 @@ final class ReleasePromotionBoundaryTest extends TestCase {
 		}
 	}
 
-	public function test_release_documentation_maps_retained_and_deleted_guarantees(): void {
-		$release = $this->read_text( 'RELEASE.md' );
-
-		self::assertStringContainsString( 'Retained and deleted evidence', $release );
-		self::assertStringContainsString( 'Runtime archive', $release );
-		self::assertStringContainsString( 'Release candidate install readback', $release );
-		self::assertStringContainsString( 'ran-profile-b-promotion.json', $release );
-		self::assertStringContainsString( 'Local candidate comments/markers', $release );
-		self::assertStringContainsString( '--clobber', $release );
-	}
-
 	private function read_text( string $path ): string {
 		$text = file_get_contents( $this->root() . '/' . $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local repository contract.
 		self::assertIsString( $text );

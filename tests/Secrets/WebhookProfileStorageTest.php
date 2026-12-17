@@ -417,6 +417,80 @@ final class WebhookProfileStorageTest extends TestCase {
 		self::assertSame( 'plain-text-secret-with-dashes-123456', $hub_secrets->webhook_materials( 'gh' )[ $hub_id ]['secret'] ?? null );
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function invalid_shared_token_secrets(): iterable {
+		yield 'below 32-byte minimum' => array( str_repeat( 't', 31 ) );
+		yield '257 bytes above ceiling' => array( str_repeat( 't', 257 ) );
+		yield '512 bytes above ceiling' => array( str_repeat( 't', 512 ) );
+		yield '258 UTF-8 bytes above ceiling' => array( str_repeat( "\xC3\xA9", 129 ) );
+		yield '32 ASCII spaces only' => array( str_repeat( ' ', 32 ) );
+		yield 'newline control character' => array( str_repeat( 't', 32 ) . "\n" );
+		yield 'nul control character' => array( str_repeat( 't', 32 ) . "\0" );
+		yield 'tab control character' => array( str_repeat( 't', 32 ) . "\t" );
+		yield 'del control character' => array( str_repeat( 't', 32 ) . "\x7F" );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_shared_token_secrets' )]
+	public function test_save_webhook_rejects_invalid_shared_token_secrets_before_writing( string $secret ): void {
+		$secrets = SecretsFileTestFactory::create(
+			$this->path,
+			array(),
+			$this->webhook_policy_catalog_for( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN )
+		);
+
+		try {
+			$secrets->save_webhook( 'gl', null, $this->repository( 'Shared token', 'group/repo', '100' ), $secret );
+			self::fail( 'Invalid shared-token secret must be rejected before writing.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			$production_frames = array_values(
+				array_filter(
+					$failure->getTrace(),
+					static fn ( array $frame ): bool => str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\' )
+						&& ! str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\Tests\\' )
+				)
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve native JSON bytes for the isolated trace assertion without loading WordPress.
+			$encoded_trace = (string) json_encode( $production_frames );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Match JSON-escaped control/UTF-8 secret encodings in the trace assertion.
+			$encoded_secret = substr( (string) json_encode( $secret ), 1, -1 );
+			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
+			self::assertStringNotContainsString( $secret, $failure->getMessage() );
+			self::assertNotEmpty( $production_frames );
+			self::assertFalse( str_contains( $encoded_trace, $secret ) );
+			self::assertFalse( str_contains( $encoded_trace, $encoded_secret ) );
+		}
+
+		self::assertFileDoesNotExist( $this->path );
+	}
+
+	/** @return iterable<string, array{string, string, string}> */
+	public static function accepted_scheme_secrets(): iterable {
+		yield 'shared-token 32-byte floor' => array( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, str_repeat( 't', 32 ) );
+		yield 'shared-token 256-byte ceiling' => array( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, str_repeat( 't', 256 ) );
+		yield 'shared-token 256 UTF-8 bytes' => array( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, str_repeat( "\xC3\xA9", 128 ) );
+		yield 'hub-hmac-sha256 257 bytes' => array( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, str_repeat( 'h', 257 ) );
+		yield 'hub-hmac-sha256 512 bytes' => array( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, str_repeat( 'h', 512 ) );
+		yield 'raw-hmac-sha256 512 bytes' => array( 'bb', WebhookVerificationSchemePolicy::RAW_HMAC_SHA256, str_repeat( 'r', 512 ) );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic 302-byte Standard Webhooks test key (> 256 bytes, <= 512 bytes).
+		yield 'standard-webhooks 302-byte key' => array( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS, 'whsec_' . base64_encode( str_repeat( 's', 220 ) ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'accepted_scheme_secrets' )]
+	public function test_save_webhook_accepts_valid_shared_token_and_preserves_other_schemes(
+		string $provider,
+		string $scheme,
+		string $secret
+	): void {
+		$secrets  = SecretsFileTestFactory::create(
+			$this->path,
+			array(),
+			$this->webhook_policy_catalog_for( $provider, $scheme )
+		);
+		$saved_id = $secrets->save_webhook( $provider, null, $this->repository( 'Valid secret', 'group/repo', '100' ), $secret );
+
+		self::assertSame( $secret, $secrets->webhook_materials( $provider )[ $saved_id ]['secret'] ?? null );
+	}
+
 	private function webhook_policy_catalog_for( string $provider, ?string $scheme ): ProviderSecretPolicyCatalog {
 		$catalog = new ProviderSecretPolicyCatalog();
 		$policy  = null === $scheme

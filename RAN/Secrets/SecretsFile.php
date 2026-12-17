@@ -42,6 +42,8 @@ class SecretsFile {
 	public const WEBHOOKS                 = 'webhooks';
 	public const CONSTANT_PROFILE         = 'constant';
 	private const MATERIAL_TAG_LABEL      = 'ran-booster-credential-material-tag-v1';
+	private const MIN_SHARED_TOKEN_BYTES  = 32;
+	private const MAX_SHARED_TOKEN_BYTES  = 256;
 	public const DEFAULT_WEBHOOK_PROFILES = 16;
 	public const MAXIMUM_WEBHOOK_PROFILES = 64;
 
@@ -566,10 +568,10 @@ class SecretsFile {
 	}
 
 	/**
-	 * Persist a provider webhook secret record, rejecting invalid `standard-webhooks` key encodings before writing.
+	 * Persist a provider webhook secret record, enforcing Core verification-scheme secret bounds before writing.
 	 *
 	 * @param array<string, mixed> $metadata
-	 * @throws InvalidWebhookInput When the target, secret encoding, duplicate target, or capacity policy rejects the input.
+	 * @throws InvalidWebhookInput When the target, secret encoding or bounds, duplicate target, or capacity policy rejects the input.
 	 * @throws RuntimeException    When storage is unavailable, immutable metadata changes, or concurrent writes conflict.
 	 */
 	public function save_webhook(
@@ -587,8 +589,11 @@ class SecretsFile {
 		if ( ( null === $secret || '' === $secret ) && is_array( $existing ) ) {
 			$secret = $existing['secret'];
 		}
+		$this->assert_webhook_secret_scheme_encoding( $provider_code, $secret ?? '' );
 		$record = $this->documents->validate_webhook( $provider_code, $metadata, $secret, true );
-		$this->assert_webhook_secret_scheme_encoding( $provider_code, $record['secret'] );
+		if ( ! is_string( $secret ) || ! hash_equals( $secret, $record['secret'] ) ) {
+			$this->assert_webhook_secret_scheme_encoding( $provider_code, $record['secret'] );
+		}
 		if ( is_array( $existing ) ) {
 			foreach ( array( 'scope', 'target', 'authority_id', 'origin' ) as $immutable ) {
 				if ( ! hash_equals( (string) $existing[ $immutable ], (string) $record[ $immutable ] ) ) {
@@ -635,9 +640,16 @@ class SecretsFile {
 			throw new RuntimeException( 'Provider webhook material could not be validated.' );
 		}
 
-		if ( WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $scheme
-			&& null === SignedWebhookVerifier::decode_standard_webhooks_secret( $secret )
-		) {
+		$is_invalid = match ( $scheme ) {
+			WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS => null === SignedWebhookVerifier::decode_standard_webhooks_secret( $secret ),
+			WebhookVerificationSchemePolicy::SHARED_TOKEN      => '' === trim( $secret )
+				|| strlen( $secret ) < self::MIN_SHARED_TOKEN_BYTES
+				|| strlen( $secret ) > self::MAX_SHARED_TOKEN_BYTES
+				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ),
+			default                                            => false,
+		};
+
+		if ( $is_invalid ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
 			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET );
 		}

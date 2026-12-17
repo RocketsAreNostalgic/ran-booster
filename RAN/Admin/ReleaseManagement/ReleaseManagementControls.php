@@ -33,7 +33,6 @@ use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Storage\RepositorySourceGuard;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
 /**
@@ -426,6 +425,9 @@ final class ReleaseManagementControls {
 		);
 	}
 
+	/**
+	 * Render the release-management advanced source section and handle bounded no-JS lookup queries.
+	 */
 	public function render_advanced_source_section(
 		string $mode,
 		string $type,
@@ -574,88 +576,33 @@ final class ReleaseManagementControls {
 		}
 		$browse_candidates = array();
 		$browse_message    = '';
-		$readiness_message = '';
-		$recheck_outcome   = null;
-		$recheck_request   = isset( $_GET['ran_booster_release_recheck'] ) && '1' === $_GET['ran_booster_release_recheck'];
 		$list_request      = $_GET['ran_booster_release_list'] ?? '';
-		$list_requests     = $recheck_request ? array( 'stable', 'prerelease' ) : ( is_string( $list_request ) && '' !== $list_request ? array( $list_request ) : array() );
-		foreach ( $list_requests as $requested_track ) {
-			if ( ! $release_pane || null === $status ) {
-				continue;
-			}
-			if ( $recheck_request && null === $recheck_outcome ) {
-				$recheck_outcome = array(
-					'has_releases'  => false,
-					'rate_limited'  => false,
-					'failed'        => false,
-					'access_reason' => null,
-					'checked_at'    => time(),
-				);
-			}
-			$channel     = sanitize_key( wp_unslash( $requested_track ) );
+		if ( $release_pane && null !== $status && is_string( $list_request ) && '' !== $list_request ) {
+			$channel     = sanitize_key( wp_unslash( $list_request ) );
 			$list_nonces = $_GET['_ran_booster_release_list_nonce'] ?? array();
 			$nonce       = is_array( $list_nonces ) ? ( $list_nonces[ $channel ] ?? null ) : null;
 			$action      = in_array( $channel, array( 'stable', 'prerelease' ), true ) && null !== $projection ? $this->package_nonce_action( 'list_candidates', $projection, $channel ) : null;
 			$label       = 'stable' === $channel ? __( 'Stable', 'ran-booster' ) : __( 'Preview', 'ran-booster' );
-			/* translators: Track name and, where applicable, a version or release tags. */
-			$message = sprintf( __( '%s track: release lookup unavailable. Refresh the page and try again.', 'ran-booster' ), $label );
+			/* translators: Track name. */
+			$browse_message = sprintf( __( '%s track: release lookup unavailable. Refresh the page and try again.', 'ran-booster' ), $label );
 			if ( null !== $action && is_string( $nonce ) && current_user_can( 'manage_options' ) && current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 				&& false !== wp_verify_nonce( sanitize_text_field( wp_unslash( $nonce ) ), $action ) && '' === ReleaseTrackingOperations::repository_blocker( $status ) ) {
 				$listing = ReleaseSwitchWorkflowController::request_boundary( fn () => $this->managed_browser->list_candidates( $type, $status->identifier(), $status->source_revision(), $channel, 'branch' === $status->source() ), null );
-				/* translators: Track name and, where applicable, a version or release tags. */
-				$message = sprintf( __( '%s track: Booster could not list releases. Try again.', 'ran-booster' ), $label );
+				/* translators: Track name. */
+				$browse_message = sprintf( __( '%s track: Booster could not list releases. Try again.', 'ran-booster' ), $label );
 				if ( null !== $listing && $listing['successful'] && is_array( $listing['data']['candidates'] ?? null ) ) {
-					$candidates = $listing['data']['candidates'];
-					if ( $recheck_request ) {
-						if ( array() !== $candidates ) {
-							$recheck_outcome['has_releases'] = true;
-						}
-						$version    = '';
-						$comparable = class_exists( ReleaseVersion::class, false );
-						foreach ( $candidates as $candidate ) {
-							$found = $candidate['version'] ?? '';
-							if ( ! is_string( $found ) || ! $comparable || null === ReleaseVersion::normalize_header( $found ) ) {
-								$comparable = false;
-								break;
-							}
-							if ( '' === $version || 1 === ReleaseVersion::compare( $found, $version ) ) {
-								$version = $found;
-							}
-						}
-						if ( ! $comparable && array() !== $candidates ) {
-							$version = '';
-						}
-
-						/* translators: Track name and, where applicable, a version or release tags. */
-						$message = '' !== $version ? sprintf( __( 'Latest %1$s release found: %2$s.', 'ran-booster' ), $label, $version ) : ( array() === $candidates ? sprintf( __( '%s track: no published version found in this lookup.', 'ran-booster' ), $label ) : sprintf( __( '%s track: the latest version could not be determined.', 'ran-booster' ), $label ) );
-					} else {
-						$browse_candidates = $candidates;
-						/* translators: Track name. */
-						$message = array() === $candidates ? sprintf( __( '%s track: no published releases found in this lookup.', 'ran-booster' ), $label ) : '';
-					}
+					$browse_candidates = $listing['data']['candidates'];
+					/* translators: Track name. */
+					$browse_message = array() === $browse_candidates ? sprintf( __( '%s track: no published releases found in this lookup.', 'ran-booster' ), $label ) : '';
 				} elseif ( 'rate_limited' === ( $listing['data']['rejection_reason'] ?? '' ) || isset( $listing['data']['rate_limited_provider'] ) ) {
 					$rate_limit_text = ProviderFailure::rate_limit_message( is_array( $listing['data']['rate_limit'] ?? null ) ? $listing['data']['rate_limit'] : null );
 					/* translators: 1: Track name. 2: Sentence naming the rate-limited Git provider and when to try again. */
-					$message = sprintf( __( '%1$s track: %2$s', 'ran-booster' ), $label, $rate_limit_text );
-					if ( $recheck_request ) {
-						$recheck_outcome['rate_limited']  = true;
-						$recheck_outcome['access_reason'] = $rate_limit_text;
-					}
-				} elseif ( $recheck_request ) {
-					$recheck_outcome['failed'] = true;
+					$browse_message = sprintf( __( '%1$s track: %2$s', 'ran-booster' ), $label, $rate_limit_text );
 				}
-			} elseif ( $recheck_request ) {
-				$recheck_outcome['failed'] = true;
-			}
-			if ( $recheck_request ) {
-				$readiness_message .= ( '' === $readiness_message ? '' : ' ' ) . $message;
-			} else {
-				$browse_message = $message;
 			}
 		}
 
 		$prospective            = $this->prospective_projection( $type );
-		$browse_channel         = 'prerelease' === $list_request ? 'prerelease' : 'stable';
 		$provider_code          = $package_provider_code;
 		$manage_credentials_url = ( $release_pane || $package_is_branch ) && '' !== $provider_code && current_user_can( 'manage_options' )
 			? ProviderTabLinks::link( $this->links, ReleaseSwitchWorkflowController::admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
@@ -708,7 +655,7 @@ final class ReleaseManagementControls {
 			&& null !== $projection
 			&& PackageMutationGuard::is_working_copy_identifier( $type, $projection->identifier() );
 		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
-		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $projection, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
+		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $projection, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
 		if ( $release_pane ) {
 			?>
 			</div>

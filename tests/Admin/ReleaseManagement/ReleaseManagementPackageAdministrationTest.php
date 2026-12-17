@@ -808,21 +808,6 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
-	public function test_recheck_reads_both_tracks_with_scoped_nonces_and_finds_highest_version(): void {
-		$status   = ReleaseManagementFixture::status( 'branch', 'plugin' );
-		$tracking = new ReleaseTrackingFacadeDouble( $status );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-		$package  = new PackageProjection( 'branch', 'plugin' );
-		// Legacy GET recheck query does not trigger provider requests on Branch edit.
-		$_GET['ran_booster_release_recheck'] = '1';
-		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
-		$html = (string) ob_get_clean();
-		self::assertCount( 0, $tracking->calls );
-		self::assertStringContainsString( 'data-ran-booster-switch-recheck', $html );
-		self::assertStringContainsString( 'name="action" value="ran_booster_release_switch_check"', $html );
-	}
-
 	public function test_browse_preview_is_read_only_and_stays_open_for_managed_source(): void {
 		$status                           = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
 		$tracking                         = new ReleaseTrackingFacadeDouble( $status );
@@ -2404,7 +2389,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$status  = ReleaseManagementFixture::status( 'release_asset', 'plugin', ...$arguments );
 		$package = new PackageProjection( 'release_asset' );
 		ob_start();
-		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url(), '', array(), false, $operation_notice, last_check: $last_check );
+		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url(), '', array(), $operation_notice, last_check: $last_check );
 		return (string) ob_get_clean();
 	}
 
@@ -5752,15 +5737,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$package->settings_url(),
 				'stable',
 				array(),
-				false,
-				'',
-				array(),
-				false,
-				null,
-				'',
-				'',
-				'stable',
-				array(
+				browse_candidates: array(
 					array(
 						'version'              => '0.3.0',
 						'tag'                  => 'v0.3.0',
@@ -5791,15 +5768,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$package->settings_url(),
 				'prerelease',
 				array(),
-				false,
-				'',
-				array(),
-				false,
-				null,
-				'',
-				'',
-				'prerelease',
-				array(
+				browse_candidates: array(
 					array(
 						'version'              => '2.0.0-beta.2',
 						'tag'                  => 'v2.0.0-beta.2',
@@ -5843,15 +5812,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$package->settings_url(),
 				'prerelease',
 				array(),
-				false,
-				'',
-				array(),
-				false,
-				null,
-				'',
-				'',
-				'prerelease',
-				array(
+				browse_candidates: array(
 					array(
 						'version'              => '2.0.0',
 						'tag'                  => 'v2.0.0',
@@ -5887,15 +5848,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$package->settings_url(),
 				'prerelease',
 				array(),
-				false,
-				'',
-				array(),
-				false,
-				null,
-				'',
-				'',
-				'prerelease',
-				array(
+				browse_candidates: array(
 					array(
 						'version'              => '2.0.0-beta.1',
 						'tag'                  => 'v2.0.0-beta.1',
@@ -6481,15 +6434,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$package->settings_url(),
 				'stable',
 				array(),
-				false,
-				'',
-				array(),
-				false,
-				null,
-				'',
-				'',
-				'stable',
-				$candidates
+				browse_candidates: $candidates
 			);
 			$html = (string) ob_get_clean();
 			self::assertStringContainsString( 'Older releases need Updates set to Manual.', $html, $policy );
@@ -6502,15 +6447,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$package->settings_url(),
 			'stable',
 			array(),
-			false,
-			'',
-			array(),
-			false,
-			null,
-			'',
-			'',
-			'stable',
-			$candidates
+			browse_candidates: $candidates
 		);
 		self::assertStringNotContainsString( 'Older releases need Updates set to Manual.', (string) ob_get_clean() );
 	}

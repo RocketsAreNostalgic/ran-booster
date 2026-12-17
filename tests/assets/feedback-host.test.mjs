@@ -1755,7 +1755,7 @@ test('a taken bulk queue notice strips the bulk result arguments, so a reload sh
 });
 
 test('a consumed release check failure preserves its URL arguments so reload keeps the inline failure notice (#998)', () => {
-	const url = `${BASE}&ran_booster_release_result=refresh_check_failed&ran_booster_release_success=0&ran_booster_release_result_nonce=n&ran_booster_release_recheck=1`;
+	const url = `${BASE}&ran_booster_release_result=refresh_check_failed&ran_booster_release_success=0&ran_booster_release_result_nonce=n`;
 	const { env, replaced } = loadEnv(url, [], {
 		notices: [
 			{

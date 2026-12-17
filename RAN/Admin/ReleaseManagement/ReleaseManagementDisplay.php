@@ -66,13 +66,14 @@ final class ReleaseManagementDisplay {
 	}
 
 	/**
+	 * Render release settings or the Switch to releases panel for a validated package display projection.
+	 *
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
-	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
 	 * @param ReturnLookup|null $return_lookup
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
@@ -84,20 +85,16 @@ final class ReleaseManagementDisplay {
 		string $settings_url,
 		string $selected_channel = '',
 		array $nonce_actions = array(),
-		bool $eligibility_recheck = false,
 		string $operation_notice_html = '',
 		array $repository_conflict = array(),
 		bool $updates_forced_off = false,
 		?array $switch_confirmation = null,
 		string $browse_message = '',
-		string $readiness_message = '',
-		string $browse_channel = 'stable',
 		array $browse_candidates = array(),
 		array|false|null $last_check = null,
 		bool $return_provider_available = true,
 		?array $return_confirmation = null,
 		?string $manage_credentials_url = null,
-		?array $recheck_outcome = null,
 		?bool $release_immutable = null,
 		string $return_notice_html = '',
 		?array $return_lookup = null,
@@ -110,7 +107,6 @@ final class ReleaseManagementDisplay {
 		bool $working_copy_blocked = false,
 		string $working_copy_notice_id = ''
 	): void {
-		unset( $eligibility_recheck, $readiness_message, $browse_channel, $recheck_outcome ); // Retain the public named-parameter contract.
 		if ( ! $this->is_projection( $package ) ) {
 			return;
 		}
@@ -2174,6 +2170,8 @@ final class ReleaseManagementDisplay {
 
 
 	/**
+	 * Route package create/edit advanced source rendering to prospective setup or release settings.
+	 *
 	 * @param array<string,string> $nonce_actions
 	 * @param array{providers?:list<string>,list_candidates?:string,inspect?:string,install?:string} $prospective
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
@@ -2181,7 +2179,6 @@ final class ReleaseManagementDisplay {
 	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
-	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
 	 * @param ReturnLookup|null $return_lookup
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
@@ -2197,20 +2194,16 @@ final class ReleaseManagementDisplay {
 		string $selected_channel = '',
 		array $nonce_actions = array(),
 		array $prospective = array(),
-		bool $eligibility_recheck = false,
 		string $operation_notice_html = '',
 		array $repository_conflict = array(),
 		bool $updates_forced_off = false,
 		?array $switch_confirmation = null,
 		string $browse_message = '',
-		string $readiness_message = '',
-		string $browse_channel = 'stable',
 		array $browse_candidates = array(),
 		array|false|null $last_check = null,
 		bool $return_provider_available = true,
 		?array $return_confirmation = null,
 		?string $manage_credentials_url = null,
-		?array $recheck_outcome = null,
 		?bool $release_immutable = null,
 		string $return_notice_html = '',
 		?array $return_lookup = null,
@@ -2243,7 +2236,7 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 		if ( 'branch' === $source || 'release_asset' === $source ) {
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id );
 		}
 	}
 

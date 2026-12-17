@@ -8,6 +8,7 @@ require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionNormalizer
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/ProviderRepositoryRowsNormalizer.php';
 
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -908,6 +909,67 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		( new ProviderRepositoryRowsNormalizer() )->normalize( $base, $presented, 'gh' );
 	}
 
+	/** @return iterable<string, array{mixed, bool, string}> */
+	public static function settings_url_normalization_cases(): iterable {
+		yield 'empty string under DISALLOW_FILE_MODS' => array( '', false, '' );
+		yield 'null settings_url' => array( null, false, '' );
+		yield 'omitted settings_url' => array( null, true, '' );
+		yield 'valid https settings_url' => array(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			false,
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		);
+	}
+
+	#[DataProvider( 'settings_url_normalization_cases' )]
+	public function test_package_summaries_normalizes_empty_and_valid_settings_urls( mixed $settings_url, bool $omit, string $expected ): void {
+		$summary = $this->summary( 'plugin', 'example/example.php', 'Example', 'branch', 'main', '', 'automatic' );
+		if ( $omit ) {
+			unset( $summary['settings_url'] );
+		} else {
+			$summary['settings_url'] = $settings_url;
+		}
+
+		$result = $this->project_single_repository_page( null, true, array( $summary ) );
+		$row    = $result['repository_table_rows'][0];
+
+		self::assertSame( $expected, $row['package_summaries'][0]['settings_url'] );
+		self::assertSame( $expected, $result['automatic_branch_packages'][0]['settings_url'] );
+
+		if ( '' === $expected ) {
+			ob_start();
+			( new \RAN\Admin\Component\RepositoryTableRenderer() )->render( 'heading', array( $row ) );
+			( new \RAN\Admin\Component\RepositoryDetailRenderer() )->render( $row, 'GitHub', 'https://example.test/activity', true, '', null );
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'Example', $html );
+			self::assertStringNotContainsString( 'href=""', $html );
+			self::assertStringNotContainsString( 'ran-booster-plugins&amp;package=', $html );
+		}
+	}
+
+	/** @return iterable<string, array{mixed, string}> */
+	public static function invalid_settings_url_cases(): iterable {
+		yield 'javascript scheme' => array( 'javascript:alert(1)', 'Repository URLs must be safe and absolute.' );
+		yield 'relative url' => array( '/wp-admin/admin.php?page=ran-booster-plugins', 'Repository URLs must be safe and absolute.' );
+		yield 'credentials in url' => array( 'https://user:pass@example.test/wp-admin/admin.php', 'Repository URLs must be safe and absolute.' );
+		yield 'whitespace only' => array( '   ', 'Repository URLs must be safe and absolute.' );
+		yield 'control character' => array( "https://example.test/wp-admin/admin.php\n", 'Repository display values must be bounded strings.' );
+		yield 'overlong url' => array( 'https://example.test/' . str_repeat( 'a', 2048 ), 'Repository display values must be bounded strings.' );
+		yield 'non-string value' => array( 123, 'Repository display values must be bounded strings.' );
+	}
+
+	#[DataProvider( 'invalid_settings_url_cases' )]
+	public function test_package_summaries_rejects_invalid_settings_urls( mixed $settings_url, string $expected_message ): void {
+		$summary                 = $this->summary( 'plugin', 'example/example.php', 'Example', 'branch', 'main', '', 'manual' );
+		$summary['settings_url'] = $settings_url;
+
+		$this->expectException( LogicException::class );
+		$this->expectExceptionMessage( $expected_message );
+
+		$this->project_single_repository_page( null, false, array( $summary ) );
+	}
+
 	/** @return array<string, int|string> */
 	private function summary( string $type, string $identifier, string $display_name, string $source, string $branch, string $subdirectory, string $policy ): array {
 		return array(
@@ -923,8 +985,11 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		);
 	}
 
-	/** @return array<string,mixed> */
-	private function project_single_repository_page( ?RepositoryWebhookManagementControls $webhook_management = null, bool $automatic = false ): array {
+	/**
+	 * @param list<array<string, mixed>> $package_summaries
+	 * @return array<string,mixed>
+	 */
+	private function project_single_repository_page( ?RepositoryWebhookManagementControls $webhook_management = null, bool $automatic = false, array $package_summaries = array() ): array {
 		return ( new ProviderRepositoryRowsNormalizer() )->project_page(
 			array(
 				'provider'                     => array(
@@ -950,6 +1015,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 							),
 							'automatic_count'      => $automatic ? 1 : 0,
 							'has_automatic_branch_consumer' => $automatic,
+							'package_summaries'    => $package_summaries,
 							'repository_url'       => 'https://github.com/example/example',
 							'webhook_settings_url' => null,
 						),

@@ -1048,6 +1048,24 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-wh-filemods';
+		const repo = `e2e-fixtures/${slug}`;
+		const repoId = '921702';
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS Webhook File Mods Plugin',
+				managed: true,
+				source: 'branch',
+				policy: 'automatic',
+				repo,
+				repoId,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-wh-filemods-plugin',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
 		setDegradedConstants(constantsBridge, { DISALLOW_FILE_MODS: true });
 
 		const errors = trackBrowserErrors(page);
@@ -1076,6 +1094,59 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			phpLogOffset,
 			runtime,
 		});
+
+		// Verify GitHub provider tab and repository detail also render cleanly under
+		// DISALLOW_FILE_MODS when a managed package belongs to the provider (#2074).
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const repoRecord = page
+			.locator('[data-ran-booster-provider-repository]')
+			.filter({ hasText: repo })
+			.first();
+		await expect(repoRecord).toBeVisible();
+		await expect(repoRecord).toContainText(
+			'E2E DS Webhook File Mods Plugin'
+		);
+		await expect(
+			repoRecord.locator('.ran-booster-repository-record__packages a')
+		).toHaveCount(0);
+		await expect(page.locator('#wpbody-content a[href=""]')).toHaveCount(0);
+		const providerTabAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat7-webhook-disallow-file-mods-provider-tab',
+			media: 'default',
+		});
+		expect(providerTabAxe.violationCount).toBe(0);
+
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=${encodeURIComponent(repoId)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		await expect(page.getByText(repo).first()).toBeVisible();
+		await expect(
+			page.locator('strong.ran-booster-repository-detail__package-name', {
+				hasText: 'E2E DS Webhook File Mods Plugin',
+			})
+		).toBeVisible();
+		await expect(
+			page.locator('a.ran-booster-repository-detail__package-name')
+		).toHaveCount(0);
+		await expect(
+			page.locator('a.ran-booster-repository-detail__updates-link')
+		).toHaveCount(0);
+		await expect(page.locator('#wpbody-content a[href=""]')).toHaveCount(0);
+		const repoDetailAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat7-webhook-disallow-file-mods-repository-detail',
+			media: 'default',
+		});
+		expect(repoDetailAxe.violationCount).toBe(0);
+
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
+		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
 	});
 

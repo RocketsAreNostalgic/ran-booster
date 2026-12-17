@@ -19,6 +19,7 @@ use RAN\RepositoryProvider\{InvalidCredentialInput, InvalidWebhookInput, Provide
 use RAN\Secrets\{CredentialAuthority, SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
 /**
@@ -124,7 +125,8 @@ class ProviderProfileAdminController {
 		private ?CoreAdminInteractionFacade $interaction = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?\RAN\Activity\ActivityStore $activity = null,
-		?SecretsStorageProvisioner $secrets_storage = null
+		?SecretsStorageProvisioner $secrets_storage = null,
+		?WebhookStateStore $webhook_state = null
 	) {
 		$this->expiry_observations->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
 		$this->credential_profiles = new CredentialProfileService(
@@ -138,7 +140,7 @@ class ProviderProfileAdminController {
 			$secrets_storage,
 			$activity
 		);
-		$this->webhook_profiles    = new WebhookProfileService( $this->providers, $this->secrets, $webhook_authorities, $secrets_storage );
+		$this->webhook_profiles    = new WebhookProfileService( $this->providers, $this->secrets, $webhook_authorities, $secrets_storage, $webhook_state );
 	}
 
 	/**

@@ -225,10 +225,78 @@ final class WebhookStateStore {
 	}
 
 	/**
+	 * Clear passive delivery verification for every repository on a provider whose
+	 * `last_verified_secret_id` matches `$secret_id`, preserving any Booster-created
+	 * signing-secret provenance and pruning records that become empty.
+	 *
+	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
+	 */
+	public function clear_verified_for_secret( string $provider_code, string $secret_id ): string {
+		try {
+			$prefix = ProviderCode::parse( $provider_code )->value . ':';
+		} catch ( InvalidArgumentException ) {
+			return self::WRITE_FAILED;
+		}
+		if ( ! self::valid_verifying_secret_id( $secret_id ) ) {
+			return self::WRITE_FAILED;
+		}
+
+		return $this->mutate_all(
+			static function ( array $records ) use ( $prefix, $secret_id ): array {
+				foreach ( $records as $key => $record ) {
+					if ( ! str_starts_with( $key, $prefix ) || $record['last_verified_secret_id'] !== $secret_id ) {
+						continue;
+					}
+
+					if ( null === $record['created_secret_id'] || null === $record['created_secret_revision'] ) {
+						unset( $records[ $key ] );
+						continue;
+					}
+
+					$records[ $key ] = array(
+						'schema_version'          => self::SCHEMA_VERSION,
+						'last_verified_at'        => null,
+						'last_verified_secret_id' => null,
+						'created_secret_id'       => $record['created_secret_id'],
+						'created_secret_revision' => $record['created_secret_revision'],
+					);
+				}
+
+				return $records;
+			}
+		);
+	}
+
+	/**
 	 * @param callable(?WebhookStateRecord): (?WebhookStateRecord) $transform
 	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
 	 */
 	private function mutate( string $key, callable $transform ): string {
+		return $this->mutate_all(
+			static function ( array $records ) use ( $key, $transform ): array {
+				$current = $records[ $key ] ?? null;
+				$next    = $transform( $current );
+
+				if ( $next === $current ) {
+					return $records;
+				}
+
+				if ( null === $next ) {
+					unset( $records[ $key ] );
+				} else {
+					$records[ $key ] = $next;
+				}
+
+				return $records;
+			}
+		);
+	}
+
+	/**
+	 * @param callable(array<string, WebhookStateRecord>): array<string, WebhookStateRecord> $transform
+	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
+	 */
+	private function mutate_all( callable $transform ): string {
 		for ( $attempt = 0; $attempt < self::CAS_ATTEMPTS; ++$attempt ) {
 			$snapshot = ( $this->read_snapshot )();
 			$parsed   = $this->parse_map( $snapshot['value'] );
@@ -237,24 +305,17 @@ final class WebhookStateStore {
 			}
 
 			$records = $parsed['records'];
-			$current = $records[ $key ] ?? null;
-			$next    = $transform( $current );
+			$next    = $transform( $records );
 
-			if ( $next === $current && ! $parsed['dropped'] ) {
+			if ( $next === $records && ! $parsed['dropped'] ) {
 				return self::WRITE_UNCHANGED;
 			}
 
-			if ( null === $next ) {
-				unset( $records[ $key ] );
-			} else {
-				$records[ $key ] = $next;
-			}
-
-			if ( count( $records ) > self::MAX_RECORDS ) {
+			if ( count( $next ) > self::MAX_RECORDS ) {
 				return self::WRITE_FAILED;
 			}
 
-			if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $records, $snapshot['exists'] ) ) {
+			if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $next, $snapshot['exists'] ) ) {
 				$this->refresh_option_cache();
 
 				return self::WRITE_APPLIED;

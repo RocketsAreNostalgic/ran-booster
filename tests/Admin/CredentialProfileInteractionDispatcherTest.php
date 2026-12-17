@@ -61,6 +61,7 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
@@ -5076,6 +5077,60 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 	}
 
+	public function test_webhook_controller_preserves_verification_on_label_edit_and_clears_on_rotation_and_delete(): void {
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$state   = new WebhookStateStore(
+			static function ( string $o, mixed $e, mixed $replacement ) use ( &$storage ): bool {
+				unset( $o, $e );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+		$state->record_verified( 'fixture', '101', '2026-09-01T00:00:00Z', 'webhook_existing' );
+		$state->record_verified( 'fixture', '303', '2026-09-01T00:00:00Z', 'other_hook' );
+		$run  = function ( array $request ) use ( $state ): CapturedProviderProfileResponse {
+			$_POST['ran_booster'] = $request;
+			$_GET['view']         = 'signing-secrets';
+			$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$interaction          = new CapturingProviderProfileInteraction();
+			return $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), webhook_state: $state ) );
+		};
+		$save = array(
+			'action'   => 'save-webhook-profile',
+			'provider' => 'fixture',
+			'id'       => 'webhook_existing',
+			'label'    => 'Renamed hook',
+			'scope'    => 'owner',
+			'target'   => 'existing-workspace',
+			'secret'   => '',
+		);
+
+		self::assertSame( 'success', $run( $save )->kind );
+		self::assertSame( '2026-09-01T00:00:00Z', $state->find( 'fixture', '101' )['last_verified_at'] ?? null );
+
+		$save['secret'] = 'rotated-webhook-secret-value-0123456789abcdef';
+		self::assertSame( 'success', $run( $save )->kind );
+		self::assertNull( $state->find( 'fixture', '101' ) );
+		self::assertSame( 'other_hook', $state->find( 'fixture', '303' )['last_verified_secret_id'] ?? null );
+
+		$state->record_verified( 'fixture', '101', '2026-09-02T00:00:00Z', 'webhook_existing' );
+		$delete = array(
+			'action'    => 'delete-webhook-profile',
+			'provider'  => 'fixture',
+			'id'        => 'webhook_existing',
+			'confirmed' => '1',
+		);
+		self::assertSame( 'success', $run( $delete )->kind );
+		self::assertNull( $state->find( 'fixture', '101' ) );
+	}
+
 	private function dispatcher(
 		Dashboard $dashboard,
 		SecretsFile $secrets,
@@ -5087,7 +5142,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?ThemeRepository $themes = null,
 		?\RAN\Activity\ActivityStore $activity = null,
 		?CredentialUsageDatabase $usage_database = null,
-		?SecretsStorageProvisioner $secrets_storage = null
+		?SecretsStorageProvisioner $secrets_storage = null,
+		?WebhookStateStore $webhook_state = null
 	): Dispatcher {
 		$plugins ??= new class() extends PluginRepository { public function __construct() {} };
 		$themes  ??= new class() extends ThemeRepository { public function __construct() {} };
@@ -5120,7 +5176,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$interaction->facade(),
 				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
 				$activity,
-				$secrets_storage
+				$secrets_storage,
+				$webhook_state
 			)
 		);
 	}

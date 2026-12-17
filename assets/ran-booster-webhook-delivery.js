@@ -1,3 +1,7 @@
+/**
+ * Webhook management signed-delivery polling, result settlement, and feedback pointer presentation.
+ * Owns `[data-ran-booster-webhook-delivery-poll]` and `[data-ran-booster-webhook-result]` notices.
+ */
 (function () {
 	'use strict';
 
@@ -80,8 +84,9 @@
 		notice.focus?.({ preventScroll: true });
 	}
 
-	function politenessFor(notice, intent) {
+	function politenessFor(notice, intent, explicitOperation = '') {
 		const operation =
+			explicitOperation ||
 			notice?.getAttribute?.('data-ran-booster-webhook-result') ||
 			notice?.getAttribute?.('data-ran-booster-webhook-operation') ||
 			'';
@@ -89,6 +94,26 @@
 			return 'polite';
 		}
 		return 'assertive';
+	}
+
+	function presentFeedback(notice, intent, id, options = {}) {
+		if (!notice) {
+			return false;
+		}
+		const message = summary(notice);
+		let shown = notice.hasAttribute?.(TAKEN) === true;
+		if (!shown && message) {
+			shown =
+				window.ranBoosterFeedback?.show(message, {
+					intent,
+					id,
+					...options,
+				}) === true;
+			if (shown) {
+				notice.setAttribute?.(TAKEN, '');
+			}
+		}
+		return shown;
 	}
 
 	// Ends listening and puts the pending sentence back. A settled warning
@@ -116,21 +141,15 @@
 			return;
 		}
 		clearBusyStatus(state.notice);
-		const message = summary(state.notice);
 		const intent = state.notice.getAttribute(
 			'data-ran-booster-ui-notice-intent'
 		);
 		const id =
 			state.notice.getAttribute('data-feedback-key') ||
 			'repository-webhook-management:delivery';
-		const shown =
-			window.ranBoosterFeedback?.show(message, {
-				intent,
-				id,
-				target: state.notice,
-			}) === true;
-		if (shown) {
-			state.notice.setAttribute?.(TAKEN, '');
+		if (
+			presentFeedback(state.notice, intent, id, { target: state.notice })
+		) {
 			window.ranBoosterFeedback?.cleanResultUrl?.();
 		}
 		if (shouldFocus) {
@@ -202,24 +221,13 @@
 			result.removeAttribute?.(SETTLED);
 		}
 		clearBusyStatus(result);
-		const message = summary(result);
 		const intent =
 			result?.getAttribute?.('data-ran-booster-ui-notice-intent') ||
 			'success';
 		const id =
 			result?.getAttribute?.('data-feedback-key') ||
 			'repository-webhook-management:delivery';
-		let shown = result?.hasAttribute?.(TAKEN) === true;
-		if (!shown && message) {
-			shown =
-				window.ranBoosterFeedback?.show(message, {
-					intent,
-					id,
-				}) === true;
-			if (shown) {
-				result?.setAttribute?.(TAKEN, '');
-			}
-		}
+		const shown = presentFeedback(result, intent, id);
 		if (shown) {
 			window.ranBoosterFeedback?.cleanResultUrl?.();
 		}
@@ -353,23 +361,16 @@
 		const doc = notice.ownerDocument || document;
 		const intent =
 			notice.getAttribute('data-ran-booster-ui-notice-intent') || 'error';
-		const message = summary(notice);
 		const id =
 			notice.getAttribute('data-feedback-key') ||
 			'repository-webhook-management:' + operation;
 		const timed = intent === 'success' || intent === 'info';
-		let shown = notice.hasAttribute?.(TAKEN) === true;
-		if (!shown && message) {
-			shown =
-				window.ranBoosterFeedback?.show(message, {
-					intent,
-					id,
-					...(timed ? {} : { target: notice }),
-				}) === true;
-			if (shown) {
-				notice.setAttribute?.(TAKEN, '');
-			}
-		}
+		const shown = presentFeedback(
+			notice,
+			intent,
+			id,
+			timed ? {} : { target: notice }
+		);
 		const activeElement = doc.activeElement;
 		const canMoveFocus =
 			!activeElement ||
@@ -387,9 +388,7 @@
 		) {
 			window.ranBoosterAnnounce?.(
 				spokenText,
-				operation === 'validate' || intent !== 'error'
-					? 'polite'
-					: 'assertive',
+				politenessFor(notice, intent, operation),
 				notice
 			);
 		}

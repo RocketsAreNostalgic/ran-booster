@@ -169,7 +169,20 @@ foreach ( $prepared_provider_documentation as $prepared_provider_guide ) {
 		'sections' => array(),
 	);
 }
-$definitions = apply_filters( 'ran_booster_documentation_chapters', array(), $documentation_url, $documentation_scope );
+try {
+	$definitions = apply_filters( 'ran_booster_documentation_chapters', array(), $documentation_url, $documentation_scope );
+} catch ( \Throwable $failure ) {
+	\RAN\Logging\BoosterLogger::log_exception(
+		'documentation chapter filter failed',
+		$failure,
+		array(
+			'source' => 'admin',
+			'step'   => 'documentation_chapter_filter',
+			'event'  => 'ran_booster_documentation_chapters',
+		)
+	);
+	$definitions = array();
+}
 if ( is_array( $definitions ) ) {
 	foreach ( $definitions as $definition ) {
 		if ( ! is_array( $definition ) || ! is_string( $definition['id'] ?? null ) || ! is_string( $definition['title'] ?? null ) ) {

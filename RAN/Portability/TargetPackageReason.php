@@ -31,13 +31,15 @@ enum TargetPackageReason: string {
 	case PREVIEW_BUDGET_EXHAUSTED        = 'preview_budget_exhausted';
 	case UNSUPPORTED_BLUEPRINT_OPERATION = 'unsupported_blueprint_operation';
 	case BRANCH_SOURCES_PAUSED           = 'branch_sources_paused';
+	case LOCK_UNAVAILABLE                = 'lock_unavailable';
 
 	public function message(): string {
 		return match ( $this ) {
 			self::PREVIEW_RATE_LIMITED => __( 'Not checked: this credential scope was rate limited during this preview. Review again later.', 'ran-booster' ),
 			self::PREVIEW_BUDGET_EXHAUSTED => __( 'Not checked: this preview reached its time budget. Review again before applying.', 'ran-booster' ),
-			self::UNSUPPORTED_BLUEPRINT_OPERATION => __( 'This Blueprint record is valid, but its source or exact selection is not supported for application yet.', 'ran-booster' ),
+			self::UNSUPPORTED_BLUEPRINT_OPERATION => __( 'This migration record is valid, but its source or exact selection is not supported for application yet.', 'ran-booster' ),
 			self::BRANCH_SOURCES_PAUSED => __( 'Branch sources are turned off on this site. Enable them in Settings → General or define RAN_BOOSTER_ALLOW_BRANCH_SOURCES, then review again.', 'ran-booster' ),
+			self::LOCK_UNAVAILABLE => __( 'Another package operation is using the WordPress updater lock. Wait for it to finish, check Activity for a pending recovery, then retry.', 'ran-booster' ),
 			self::NONE => __( 'Ready to migrate; all checks passed.', 'ran-booster' ),
 			self::ALREADY_MANAGED => __( 'Managed by Booster', 'ran-booster' ),
 			self::MANAGEMENT_CONFLICT => __( 'Existing Booster management differs, so this package is protected.', 'ran-booster' ),
@@ -46,13 +48,13 @@ enum TargetPackageReason: string {
 			self::CREDENTIAL_REQUIRED => __( 'Repository access needs a target credential.', 'ran-booster' ),
 			self::LOCAL_SECRET_STORE_UNAVAILABLE => __( 'Target credential storage is unavailable. Configure secure storage, then review and apply this row again.', 'ran-booster' ),
 			self::REPOSITORY_ACCESS_FAILED => __( 'Booster could not confirm repository access.', 'ran-booster' ),
-			self::REPOSITORY_IDENTITY_MISMATCH => __( 'The repository does not match this Blueprint.', 'ran-booster' ),
-			self::DESTINATION_CONFLICT => __( 'The destination package conflicts with this Blueprint.', 'ran-booster' ),
-			self::PACKAGE_FOLDER_MISMATCH => __( 'This package would install under a different folder name from the one in this Blueprint.', 'ran-booster' ),
+			self::REPOSITORY_IDENTITY_MISMATCH => __( 'The repository does not match the requested configuration.', 'ran-booster' ),
+			self::DESTINATION_CONFLICT => __( 'The destination package conflicts with the requested configuration.', 'ran-booster' ),
+			self::PACKAGE_FOLDER_MISMATCH => __( 'This package would install under a different folder name from the requested configuration.', 'ran-booster' ),
 			self::PROVIDER_UNAVAILABLE => __( 'This Git provider is not available on the target.', 'ran-booster' ),
 			self::PROVIDER_TEMPORARILY_UNAVAILABLE => __( 'The Git provider is temporarily unavailable.', 'ran-booster' ),
 			self::RELEASE_UNAVAILABLE => __( 'No eligible published release is available for this package.', 'ran-booster' ),
-			self::RELEASE_REVIEW_CHANGED => __( 'The reviewed release changed. Review the Blueprint again before applying.', 'ran-booster' ),
+			self::RELEASE_REVIEW_CHANGED => __( 'The reviewed release changed. Review again before applying.', 'ran-booster' ),
 		};
 	}
 }

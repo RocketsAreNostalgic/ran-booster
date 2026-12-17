@@ -234,6 +234,9 @@ final class FeedbackFlash {
 			'debug_capture_started'               => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
 			'debug_capture_stopped'               => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
 			'debug_capture_deleted'               => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
+			'credential_validated'                => array( 'success', __( 'Repository credential validated successfully.', 'ran-booster' ) ),
+			'public_lookup_profile_saved'         => array( 'success', __( 'Default public repository lookup profile saved.', 'ran-booster' ) ),
+			'public_lookup_profile_anonymous'     => array( 'success', __( 'Public repository lookup will use anonymous access.', 'ran-booster' ) ),
 			default                               => null,
 		};
 	}

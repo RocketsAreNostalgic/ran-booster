@@ -538,6 +538,10 @@ final class ActivityStore {
 		if ( is_string( $existing['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $existing['branch_reason'] ) ) {
 			$preserved['branch_reason'] = $existing['branch_reason'];
 		}
+		$branch_detail = BoosterLogger::screened_branch_detail( $existing['branch_detail'] ?? null );
+		if ( null !== $branch_detail ) {
+			$preserved['branch_detail'] = $branch_detail;
+		}
 		if ( is_string( $existing['replaced_outcome'] ?? null ) && DeploymentOutcome::is_valid_code( $existing['replaced_outcome'] ) ) {
 			$preserved['replaced_outcome'] = $existing['replaced_outcome'];
 		}
@@ -612,15 +616,27 @@ final class ActivityStore {
 		if ( null === $id && null === $correlation ) {
 			return false;
 		}
+		if ( ! in_array( $status, array( 'succeeded', 'failed', 'rejected', 'skipped' ), true )
+			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true )
+			|| ! $this->valid_step_code( $reason ) ) {
+			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
+		}
 		try {
-			$this->validate_text( $reason, $message, $remediation );
 			$encoded = $this->encode_facts( $facts );
 		} catch ( InvalidArgumentException | \ValueError ) {
 			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
 		}
-		if ( ! in_array( $status, array( 'succeeded', 'failed', 'rejected', 'skipped' ), true )
-			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true ) ) {
-			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
+		$text_omitted = false;
+		if ( '' !== $message && FailureText::display( $message, 512 ) !== $message ) {
+			$message      = '';
+			$text_omitted = true;
+		}
+		if ( '' !== $remediation && FailureText::display( $remediation, 512 ) !== $remediation ) {
+			$remediation  = '';
+			$text_omitted = true;
+		}
+		if ( $text_omitted ) {
+			$this->unrecorded( 'complete', 'text_omitted', $id, $correlation, null, 'Activity completion text was omitted.' );
 		}
 		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
 		$where                                = null !== $id ? 'id = %d' : 'correlation = %s';
@@ -952,12 +968,12 @@ final class ActivityStore {
 	 * nothing: a row begun by another request or instance is logged without its operation and correlation.
 	 *
 	 * @param 'begin'|'progress'|'complete'    $step
-	 * @param 'unavailable'|'refused'|'failed' $event
+	 * @param 'unavailable'|'refused'|'failed'|'text_omitted' $event
 	 */
-	private function unrecorded( string $step, string $event, ?int $id = null, ?string $correlation = null, ?string $operation = null ): false {
+	private function unrecorded( string $step, string $event, ?int $id = null, ?string $correlation = null, ?string $operation = null, string $message = 'An Activity write was not recorded.' ): false {
 		$begun = null !== $id ? ( $this->begun[ $id ] ?? null ) : null;
 		BoosterLogger::log(
-			'An Activity write was not recorded.',
+			$message,
 			array_filter(
 				array(
 					'step'           => 'activity.' . $step,
@@ -1665,9 +1681,17 @@ final class ActivityStore {
 		}
 	}
 
-	private function validate_text( string $code, string $message, string $remediation = '' ): void {
+	/** Step and reason codes must survive the shared FailureText identifier boundary; operation codes keep the ActivityRequest grammar. */
+	private function valid_step_code( string $code ): bool {
+		return FailureText::identifier( $code ) === $code && ! CredentialShapedRef::matches( $code );
+	}
+
+	private function validate_text( string $code, string $message ): void {
+		if ( ! $this->valid_step_code( $code ) ) {
+			throw new InvalidArgumentException( 'Invalid activity code.' );
+		}
 		// Reuse the established provider text boundary, including its secret/header/path exclusions.
-		new ProviderDiagnosticResult( 'pass', $code, '' === $message ? 'Activity recorded.' : $message, '' === $remediation ? 'No action required.' : $remediation );
+		new ProviderDiagnosticResult( 'pass', $code, '' === $message ? 'Activity recorded.' : $message, 'No action required.' );
 	}
 
 	/** @param array<string,scalar|null> $facts */
@@ -1704,6 +1728,7 @@ final class ActivityStore {
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),
 				'deployment_settled_by' => 'runner_throw' === $value,
 				'branch_refusal' => 'target_is_working_copy' === $value,
+				'branch_detail' => is_string( $value ) && null !== BoosterLogger::screened_branch_detail( $value ),
 				'branch_reason' => is_string( $value ) && null !== FailureReason::tryFrom( $value ),
 				'replaced_outcome' => is_string( $value ) && DeploymentOutcome::is_valid_code( $value ),
 				'retry_at' => is_int( $value ) && $value > 0 && $value <= 253402300799,

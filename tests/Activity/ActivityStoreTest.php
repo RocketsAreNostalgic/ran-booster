@@ -655,6 +655,33 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array( 'example.stage..done', 'release.check', 'npm_publish' ), array_column( $this->connection->inserted, 'operation' ) );
 	}
 
+	public function test_activity_store_step_and_reason_codes_reject_what_failure_text_rejects(): void {
+		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
+		$valid    = array( 'release.check', 'branch.check', 'package.adopt', 'facet-fixture.inspect' );
+		foreach ( $valid as $code ) {
+			$reporter->begin( new ActivityRequest( $code, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+			self::assertTrue( $this->store->progress( 1, $code ), $code );
+			self::assertTrue( $this->store->complete( 1, 'succeeded', $code ), $code );
+		}
+		self::assertSame( $valid, array_column( $this->connection->inserted, 'operation' ) );
+
+		// Codes rejected by FailureText::identifier() or CredentialShapedRef fail fast in ActivityStore step and reason validation.
+		$invalid = array(
+			'example.stage..done',
+			'release.',
+			'npm_publish',
+			'sha256_check',
+			'x-token-auth',
+			'ghp_example',
+		);
+		$queries = count( $this->connection->queries );
+		foreach ( $invalid as $code ) {
+			self::assertFalse( $this->store->progress( 1, $code ), $code );
+			self::assertFalse( $this->store->complete( 1, 'failed', $code ), $code );
+		}
+		self::assertCount( $queries, $this->connection->queries );
+	}
+
 	public function test_legitimate_codes_versions_and_refs_are_stored(): void {
 		$facts = array(
 			'candidate_version'        => '1.0.0-beta.44+build.7',
@@ -813,24 +840,89 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array(), $this->connection->queries );
 	}
 
-	public function test_failure_text_shaped_like_urls_paths_digests_or_secrets_is_rejected_before_sql(): void {
-		foreach ( array( 'See https://example.com/a?x=1', 'Cannot write /var/www/html/x', 'Cannot write wp-content/uploads/x', 'Hash 0123456789abcdef0123456789abcdef01234567', 'Rejected token=abcdef', 'admin:hunter2@host', '<b>markup</b>' ) as $text ) {
-			self::assertFalse( $this->store->complete( 1, 'failed', 'checked', $text ), $text );
-			self::assertFalse( $this->store->complete( 1, 'failed', 'checked', '', $text ), $text );
+	public function test_failure_text_shaped_like_urls_paths_digests_or_secrets_never_reaches_sql_and_completes_row(): void {
+		$this->start_log_capture();
+		try {
+			$rejected = array( 'See https://example.com/a?x=1', 'Cannot write /var/www/html/x', 'Cannot write wp-content/uploads/x', 'Hash 0123456789abcdef0123456789abcdef01234567', 'Rejected token=abcdef', 'admin:hunter2@host', '<b>markup</b>' );
+			foreach ( $rejected as $text ) {
+				self::assertTrue( $this->store->complete( 1, 'failed', 'checked', $text ), $text );
+				$prepared = end( $this->connection->prepared );
+				self::assertIsArray( $prepared );
+				self::assertSame( '', $prepared['args'][2], $text );
+				self::assertSame( '', $prepared['args'][3], $text );
+
+				self::assertTrue( $this->store->complete( 1, 'failed', 'checked', 'Safe summary.', $text ), $text );
+				$prepared = end( $this->connection->prepared );
+				self::assertIsArray( $prepared );
+				self::assertSame( 'Safe summary.', $prepared['args'][2], $text );
+				self::assertSame( '', $prepared['args'][3], $text );
+			}
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
 		}
-		self::assertSame( array(), $this->connection->queries );
+
+		$all_sql  = implode( "\n", $this->connection->queries );
+		$all_args = implode( "\n", array_map( static fn ( array $entry ): string => implode( ' ', array_map( 'strval', $entry['args'] ) ), $this->connection->prepared ) );
+		$all_logs = implode( "\n", $lines );
+		foreach ( array( 'https://example.com', '/var/www/html', 'wp-content/uploads', '0123456789abcdef', 'token=abcdef', 'hunter2', '<b>markup</b>' ) as $unsafe ) {
+			self::assertStringNotContainsString( $unsafe, $all_sql );
+			self::assertStringNotContainsString( $unsafe, $all_args );
+			self::assertStringNotContainsString( $unsafe, $all_logs );
+		}
+		self::assertCount( 14, $lines );
+		self::assertSame( '[ran-booster] Activity completion text was omitted. {"step":"activity.complete","event":"text_omitted"}', $lines[0] );
 	}
 
-	public function test_disabled_and_active_handles_discard_invalid_scalar_payloads_without_sql(): void {
-		foreach ( array( null, 1 ) as $id ) {
-			$operation = new RecordedActivityOperation( $this->store, $id );
-			$operation->progress( 'invalid stage', 'Authorization: Bearer abcdefgh12345678' );
-			$operation->complete( 'unknown', 'checked' );
-			$operation->complete( 'succeeded', 'checked', '<script>remote</script>' );
-			$operation->complete( 'succeeded', 'checked', '', 'Authorization: Abcdefgh12345678' );
+	public function test_rejected_completion_text_never_strands_in_memory_activity_row_in_incomplete(): void {
+		$memory = new InMemoryActivityConnection();
+		$store  = new ActivityStore( $memory, 'ran_booster_activity' );
+		$this->start_log_capture();
+		try {
+			$id = $store->begin( 'gh', self::request(), self::capture() );
+			self::assertIsInt( $id );
+			self::assertSame( 'incomplete', $memory->rows[0]['status'] );
+
+			$operation = new RecordedActivityOperation( $store, $id );
+			$operation->complete( 'failed', 'provider_failed', 'See https://example.com/private?token=abc', 'Edit /var/www/wp-config.php' );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
 		}
+
+		self::assertSame( 'failed', $memory->rows[0]['status'] );
+		self::assertSame( 'provider_failed', $memory->rows[0]['reason'] );
+		self::assertNotNull( $memory->rows[0]['completed_at'] );
+		self::assertSame(
+			array(
+				'[ran-booster] Activity completion text was omitted. {"step":"activity.complete","event":"text_omitted","operation":"release.check","correlation_id":"' . $memory->rows[0]['correlation'] . '"}',
+			),
+			$lines
+		);
+	}
+
+	public function test_disabled_and_active_handles_discard_invalid_scalar_payloads_without_leaking_text(): void {
+		$disabled = new RecordedActivityOperation( $this->store, null );
+		$disabled->progress( 'invalid stage', 'Authorization: Bearer abcdefgh12345678' );
+		$disabled->complete( 'unknown', 'checked' );
+		$disabled->complete( 'succeeded', 'checked', '<script>remote</script>' );
+		$disabled->complete( 'succeeded', 'checked', '', 'Authorization: Abcdefgh12345678' );
 		self::assertSame( array(), $this->connection->prepared );
 		self::assertSame( array(), $this->connection->queries );
+
+		$active = new RecordedActivityOperation( $this->store, 1 );
+		$active->progress( 'invalid stage', 'Authorization: Bearer abcdefgh12345678' );
+		$active->complete( 'unknown', 'checked' );
+		self::assertSame( array(), $this->connection->prepared );
+		self::assertSame( array(), $this->connection->queries );
+
+		// Active handle completion omits unsafe text instead of stranding the row in incomplete.
+		$active->complete( 'succeeded', 'checked', '<script>remote</script>', 'Authorization: Abcdefgh12345678' );
+		self::assertCount( 1, $this->connection->prepared );
+		self::assertSame( 'succeeded', $this->connection->prepared[0]['args'][0] );
+		self::assertSame( 'checked', $this->connection->prepared[0]['args'][1] );
+		self::assertSame( '', $this->connection->prepared[0]['args'][2] );
+		self::assertSame( '', $this->connection->prepared[0]['args'][3] );
 		self::assertFalse( $this->store->complete( null, 'succeeded', 'checked', '', '', array( 'response' => 'raw response' ) ) );
 	}
 
@@ -1947,6 +2039,72 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 					facts: array( 'rejections' => $bad )
 				)
 			);
+		}
+	}
+
+	/** @return iterable<string, array{mixed, bool}> */
+	public static function branch_detail_fact_cases(): iterable {
+		yield 'snake_case code' => array( 'path_dot_segment', true );
+		yield 'header name' => array( 'Requires PHP', true );
+		yield 'http code' => array( 'http_404', true );
+		yield 'secret header' => array( 'Authorization: Bearer secret-canary', false );
+		yield 'path traversal' => array( '/var/www/secret', false );
+		yield 'overlong' => array( str_repeat( 'a', 65 ), false );
+		yield 'non-string' => array( 404, false );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'branch_detail_fact_cases' )]
+	public function test_branch_detail_fact_enforces_screening_preservation_and_display_projection( mixed $detail, bool $accepted ): void {
+		$id = $this->store->begin( 'gh', self::request(), self::capture() );
+		self::assertNotNull( $id );
+		self::assertSame(
+			$accepted,
+			$this->store->complete(
+				$id,
+				'failed',
+				'upgrader_failed',
+				facts: array(
+					'branch_reason' => 'core_wordpress_failed',
+					'branch_detail' => $detail,
+				)
+			)
+		);
+		$facts_json = (string) wp_json_encode( array( 'branch_detail' => $detail ) );
+		$projected  = \RAN\Admin\DeploymentOutcomeMessage::activity_facts( $facts_json );
+		self::assertSame( $accepted ? array( 'Branch detail' => (string) $detail ) : array(), $projected );
+
+		if ( $accepted ) {
+			$correlation                    = str_repeat( 'c', 32 );
+			$this->connection->read_results = array(
+				array(),
+				array(
+					array(
+						'facts' => (string) wp_json_encode(
+							array(
+								'branch_reason' => 'adopt_failed',
+								'branch_detail' => $detail,
+							)
+						),
+					),
+				),
+			);
+			self::assertTrue(
+				$this->store->progress_by_correlation(
+					$correlation,
+					'deployment.operator_reviewed',
+					facts: array(
+						'deployment_attempt_id'  => 99,
+						'deployment_state'       => 'needs_attention',
+						'deployment_resolved_at' => '2026-12-16 10:00:00',
+						'deployment_resolved_by' => 7,
+					)
+				)
+			);
+			$update = end( $this->connection->prepared );
+			self::assertIsArray( $update );
+			$written_facts = json_decode( (string) $update['args'][2], true );
+			self::assertIsArray( $written_facts );
+			self::assertSame( $detail, $written_facts['branch_detail'] ?? null );
 		}
 	}
 }

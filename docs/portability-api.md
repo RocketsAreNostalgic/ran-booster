@@ -155,6 +155,49 @@ supporting older Portability API 5 hosts should feature-detect the method with
 returns `false` on validation or authorization refusal, unsupported runtimes,
 best-effort hourly per-add-on-and-reason deduplication, or write failure.
 
+## Declaring conflicting deployment plugins
+
+External migration add-ons may declare the legacy deployment plugin they replace
+via the additive `ran_booster_conflicting_plugins` filter without changing
+`PortabilityFacade::API_VERSION` (remains API 5) or maintaining a vendor list in
+Core:
+
+```php
+add_filter(
+	'ran_booster_conflicting_plugins',
+	/**
+	 * @param array<string, string> $plugins
+	 * @return array<string, string>
+	 */
+	static function ( array $plugins ): array {
+		$plugins['legacy-tool/legacy-tool.php'] = 'Legacy Tool';
+
+		return $plugins;
+	}
+);
+```
+
+- **Contract:** Return `array<string, string>` mapping an exact WordPress plugin
+  basename (`dir/file.php`) to a non-empty single-line plain-text display label.
+- **Core invariants and validation:**
+  - Built-in WP Pusher (`'wppusher/wppusher.php' => 'WP Pusher'`) is always
+    enforced and cannot be removed or overridden by filter callbacks.
+  - Booster itself (`ran-booster/ran-booster.php` and the active Booster
+    installation basename) is always ignored.
+  - Every callback-supplied entry must use valid two-segment `dir/file.php`
+    plugin basename syntax (no path traversal, backslashes, or control
+    characters) and a non-empty single-line plain-text label of at most 80
+    characters (no control characters or `<`/`>`). Invalid entries fail closed
+    and are ignored.
+  - Core caps the resolved registry at 16 total declared entries (including
+    built-in WP Pusher) and isolates `apply_filters()` against `Throwable` so a
+    failing callback never breaks Core or weakens WP Pusher enforcement.
+- **Runtime scope:** Enforcement is active-check only (site-active or
+  network-active) with zero persisted state. Every valid active entry receives
+  the same coexistence boundary as WP Pusher: `activate_plugin` block, package
+  mutation refusal, queued `DeploymentWorker` pause, and Booster's persistent
+  admin warning notice.
+
 ## Source bridge and operator ownership
 
 Core is source-agnostic. A bridge must own source-version and schema checks,

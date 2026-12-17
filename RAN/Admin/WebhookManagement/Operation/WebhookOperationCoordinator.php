@@ -340,13 +340,19 @@ final class WebhookOperationCoordinator {
 			return $this->outcome( 'validate', $classified['code'], ping_code: 'skipped', remediation: $classified['remediation'], inline_safe: true );
 		}
 
-		$projection  = $check->to_array();
-		$state       = $projection['state'];
-		$code        = $this->safe_code( $projection['code'], 'operation_failed' );
-		$remediation = '' === $projection['remediation'] ? null : $projection['remediation'];
-		$confirmed   = $check->succeeded() && 'configuration_confirmed' === $code;
+		$projection       = $check->to_array();
+		$state            = $projection['state'];
+		$code             = $this->safe_code( $projection['code'], 'operation_failed' );
+		$remediation      = '' === $projection['remediation'] ? null : $projection['remediation'];
+		$configuration    = $projection['configuration'];
+		$claims_confirmed = $check->succeeded() && ! $check->confirms_absence() && 'configuration_confirmed' === $code;
+		$all_matched      = array( 'matched' ) === array_values( array_unique( $configuration ) );
+		if ( $claims_confirmed && ! $all_matched ) {
+			$code = in_array( 'mismatched', $configuration, true ) ? 'configuration_drift' : 'configuration_readback_invalid';
+		}
+		$confirmed = $claims_confirmed && $all_matched;
 
-		$this->complete_activity( $activity_id, 'check', $code, $check->succeeded(), $check );
+		$this->complete_activity( $activity_id, 'check', $code, $check->succeeded() && 'configuration_readback_invalid' !== $code, $check );
 
 		if ( ! $confirmed ) {
 			// Hook absence or drift redirects so the panel renders the settled result.

@@ -202,17 +202,16 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 	}
 
 	public function test_portability_apply_results_use_word_press_notice_states(): void {
-		$script = $this->asset( 'ran-booster-portability.js' );
+		$script     = $this->asset( 'ran-booster-portability.js' );
+		$controller = (string) file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/PortabilityController.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
 
-		self::assertStringContainsString( 'window.ranBoosterNotice.create(resultType', $script );
+		self::assertStringContainsString( 'apply_result_notice_markup', $controller );
+		self::assertStringContainsString( 'AdminNotice::markup', $controller );
 		self::assertStringNotContainsString( "'notice inline notice-'", $script );
-		self::assertStringContainsString( "result.status === 'failed'", $script );
-		self::assertStringContainsString( "result.status === 'skipped'", $script );
 		self::assertStringContainsString( 'initPortabilityExportDownload();', $script );
 		self::assertStringContainsString( 'initPortabilityPreview();', $script );
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( 'initPortabilityModeChooser();', $script );
-		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$', $script );
 		self::assertStringContainsString( 'selectMode(requestedMode);', $script );
 	}

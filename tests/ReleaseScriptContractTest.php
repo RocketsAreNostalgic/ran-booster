@@ -9,68 +9,9 @@ use PHPUnit\Framework\TestCase;
 final class ReleaseScriptContractTest extends TestCase {
 	public function test_archive_binds_core_bytes_and_manifest_to_the_commit_across_git_settings_and_umasks(): void {
 		$this->run_contract(
-			<<<'BASH'
-			mkdir scripts tools RAN assets views
-			for path in scripts/{build-release,verify-release,make-pot}.sh scripts/verify-runtime-dependencies.php \
-				.gitattributes .release-please-manifest.json composer.{json,lock} runtime-packaging-policy.json \
-				release-files.txt NOTICE.md autoload.php index.php license.txt ran-booster.php readme.txt uninstall.php \
-				RAN/{Booster,BoosterServiceProvider}.php RAN/Secrets/SecretsFile.php \
-				RAN/AddOn/Portability/PortabilityFacade.php \
-				RAN/RepositoryProvider/RepositoryWebhook{Lifecycle,OperationResult}.php; do
-				mkdir -p "$(dirname "$path")"
-				cp "$source_root/$path" "$path"
-			done
-			printf 'body {}\n' > assets/release-fixture.css
-			printf '<?php // View fixture.\n' > views/release-fixture.php
+			$this->release_fixture_setup() . "\n" . <<<'BASH'
 			# Make just one Core file eligible for CRLF conversion.
 			printf '\n* -text\n/assets/release-fixture.css text\n' >> .gitattributes
-
-			# Provide small local files for the committed packaging policy's surfaces.
-			# The real verifier still checks the lock, paths and archive bytes.
-			cat > tools/composer <<'COMPOSER'
-			#!/usr/bin/env bash
-			set -euo pipefail
-			for option in UNZIP UNZIPOPT ZIP ZIPOPT ZIPINFO ZIPINFOOPT; do
-				if [[ -n ${!option+x} ]]; then
-					printf 'Composer %s inherited %s\n' "$1" "$option" >&2
-					exit 1
-				fi
-			done
-			case "$1" in
-				validate)
-					[[ " $* " == *' --strict '* ]]
-					touch .validated
-					;;
-				install)
-					[[ -f .validated && " $* " == *' --no-dev '* ]]
-					php -r '
-						$policy = json_decode(file_get_contents("runtime-packaging-policy.json"), true, 16, JSON_THROW_ON_ERROR);
-						foreach ($policy["packages"] as $package) {
-							$root = $package["archive_root"];
-							mkdir($root, 0755, true);
-							foreach ($package["surfaces"] as $surface) {
-								$path = $root . "/" . $surface["path"];
-								if ($surface["kind"] === "directory") {
-									mkdir($path, 0755);
-									$path .= "/Fixture.php";
-								}
-								file_put_contents($path, "<?php // Runtime package fixture.\n");
-							}
-						}
-					'
-					;;
-				*) exit 1 ;;
-			esac
-			COMPOSER
-			cat > tools/wp <<'WP'
-			<?php
-			if ($argv[1] === '--info') { exit(0); }
-			if ($argv[1] === '--version') { echo "WP-CLI 2.12.0\n"; exit(0); }
-			if ($argv[1] !== 'i18n' || $argv[2] !== 'make-pot') { exit(1); }
-			file_put_contents($argv[4], "Fixed POT fixture\n");
-			WP
-			chmod +x tools/{composer,wp}
-			export PATH="$PWD/tools:$PATH"
 
 			record_commit 'Seed release fixture'
 			committed=$(git rev-parse HEAD)
@@ -132,6 +73,50 @@ final class ReleaseScriptContractTest extends TestCase {
 			cmp baseline.sha256 "$archive.sha256"
 			unzip -p "$archive" "ran-booster/$path" | cmp -s committed.css -
 			bash scripts/verify-release.sh "$archive" "$version" "$committed"
+			BASH
+		);
+	}
+
+	public function test_release_scripts_fail_closed_when_translations_or_generated_paths_are_committed(): void {
+		$this->run_contract(
+			$this->release_fixture_setup() . "\n" . <<<'BASH'
+			record_commit 'Seed release fixture'
+			clean_commit=$(git rev-parse HEAD)
+			version=$(php -r 'echo json_decode(file_get_contents(".release-please-manifest.json"), true)["."];')
+			archive="build/ran-booster-$version.zip"
+
+			# An untracked local POT in the working tree must not break building or verifying a clean commit.
+			mkdir -p languages
+			printf 'Local untracked POT\n' > languages/ran-booster.pot
+			bash scripts/build-release.sh "$clean_commit" "$version"
+			bash scripts/verify-release.sh "$archive" "$version" "$clean_commit"
+			rm -rf languages
+
+			for translation_path in \
+				languages/ran-booster-fr_FR.po \
+				languages/ran-booster-fr_FR.mo \
+				languages/ran-booster-fr_FR.l10n.php \
+				languages/ran-booster-fr_FR-0740f819f199a9141dd38d191f417a06.json \
+				languages/ran-booster.pot; do
+				git reset --quiet --hard "$clean_commit"
+				mkdir -p "$(dirname "$translation_path")"
+				printf 'fixture\n' > "$translation_path"
+				record_commit "Commit $translation_path"
+				committed_translation=$(git rev-parse HEAD)
+				reject_with 'release ref contains committed files under languages/; committed translations are not packaged by the release build.' \
+					bash scripts/build-release.sh "$committed_translation" "$version"
+				reject_with 'release ref contains committed files under languages/; committed translations are not packaged by the release build.' \
+					bash scripts/verify-release.sh "$archive" "$version" "$committed_translation"
+			done
+
+			git reset --quiet --hard "$clean_commit"
+			printf '{}\n' > ran-booster-release.json
+			record_commit 'Commit generated release marker'
+			committed_marker=$(git rev-parse HEAD)
+			reject_with 'generated release path must not be committed in release ref: ran-booster-release.json' \
+				bash scripts/build-release.sh "$committed_marker" "$version"
+			reject_with 'generated release path must not be committed in release ref: ran-booster-release.json' \
+				bash scripts/verify-release.sh "$archive" "$version" "$committed_marker"
 			BASH
 		);
 	}
@@ -207,6 +192,70 @@ final class ReleaseScriptContractTest extends TestCase {
 			[[ -z "$(ls -A "$TMPDIR")" ]]
 			BASH
 		);
+	}
+
+	private function release_fixture_setup(): string {
+		return <<<'BASH'
+			mkdir scripts tools RAN assets views
+			for path in scripts/{build-release,verify-release,make-pot}.sh scripts/verify-runtime-dependencies.php \
+				.gitattributes .release-please-manifest.json composer.{json,lock} runtime-packaging-policy.json \
+				release-files.txt NOTICE.md autoload.php index.php license.txt ran-booster.php readme.txt uninstall.php \
+				RAN/{Booster,BoosterServiceProvider}.php RAN/Secrets/SecretsFile.php \
+				RAN/AddOn/Portability/PortabilityFacade.php \
+				RAN/RepositoryProvider/RepositoryWebhook{Lifecycle,OperationResult}.php; do
+				mkdir -p "$(dirname "$path")"
+				cp "$source_root/$path" "$path"
+			done
+			printf 'body {}\n' > assets/release-fixture.css
+			printf '<?php // View fixture.\n' > views/release-fixture.php
+
+			# Provide small local files for the committed packaging policy's surfaces.
+			# The real verifier still checks the lock, paths and archive bytes.
+			cat > tools/composer <<'COMPOSER'
+			#!/usr/bin/env bash
+			set -euo pipefail
+			for option in UNZIP UNZIPOPT ZIP ZIPOPT ZIPINFO ZIPINFOOPT; do
+				if [[ -n ${!option+x} ]]; then
+					printf 'Composer %s inherited %s\n' "$1" "$option" >&2
+					exit 1
+				fi
+			done
+			case "$1" in
+				validate)
+					[[ " $* " == *' --strict '* ]]
+					touch .validated
+					;;
+				install)
+					[[ -f .validated && " $* " == *' --no-dev '* ]]
+					php -r '
+						$policy = json_decode(file_get_contents("runtime-packaging-policy.json"), true, 16, JSON_THROW_ON_ERROR);
+						foreach ($policy["packages"] as $package) {
+							$root = $package["archive_root"];
+							mkdir($root, 0755, true);
+							foreach ($package["surfaces"] as $surface) {
+								$path = $root . "/" . $surface["path"];
+								if ($surface["kind"] === "directory") {
+									mkdir($path, 0755);
+									$path .= "/Fixture.php";
+								}
+								file_put_contents($path, "<?php // Runtime package fixture.\n");
+							}
+						}
+					'
+					;;
+				*) exit 1 ;;
+			esac
+			COMPOSER
+			cat > tools/wp <<'WP'
+			<?php
+			if ($argv[1] === '--info') { exit(0); }
+			if ($argv[1] === '--version') { echo "WP-CLI 2.12.0\n"; exit(0); }
+			if ($argv[1] !== 'i18n' || $argv[2] !== 'make-pot') { exit(1); }
+			file_put_contents($argv[4], "Fixed POT fixture\n");
+			WP
+			chmod +x tools/{composer,wp}
+			export PATH="$PWD/tools:$PATH"
+			BASH;
 	}
 
 	private function run_contract( string $contract ): void {

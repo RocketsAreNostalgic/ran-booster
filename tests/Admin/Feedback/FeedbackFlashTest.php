@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\Feedback;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\NonceField;
 use RAN\Admin\Feedback\FeedbackFlash;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
@@ -361,6 +363,46 @@ final class FeedbackFlashTest extends TestCase {
 		FeedbackFlash::render();
 
 		return (string) ob_get_clean();
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function provider_success_flash_codes(): iterable {
+		yield 'credential validated' => array( 'credential_validated', 'Repository credential validated successfully.' );
+		yield 'public lookup saved' => array( 'public_lookup_profile_saved', 'Default public repository lookup profile saved.' );
+		yield 'public lookup anonymous' => array( 'public_lookup_profile_anonymous', 'Public repository lookup will use anonymous access.' );
+	}
+
+	#[DataProvider( 'provider_success_flash_codes' )]
+	public function test_provider_success_flash_codes_render_closed_copy( string $code, string $expected_copy ): void {
+		FeedbackFlash::enqueue( $code );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-feedback-key="' . $code . '"', $html );
+		self::assertStringContainsString( 'data-intent="success"', $html );
+		self::assertStringContainsString( $expected_copy, $html );
+	}
+
+	/** @return iterable<string, array{string, ?string, ?string, bool}> */
+	public static function scoped_error_feedback_key_cases(): iterable {
+		yield 'signing secret delete row emits key' => array( 'ran-booster-delete-webhook-profile-error', null, 'interaction_validation_failure', true );
+		yield 'webhook management panel emits key' => array( 'repository-webhook-management-error', null, 'interaction_unexpected_failure', true );
+		yield 'credential add/edit modal omits key' => array( 'ran-booster-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'credential delete modal omits key' => array( 'ran-booster-delete-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'credential swap modal omits key' => array( 'ran-booster-swap-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'webhook secret modal omits key' => array( 'ran-booster-webhook-profile-error', null, 'interaction_validation_failure', false );
+		yield 'field-level error omits key' => array( 'ran-booster-delete-webhook-profile-error', 'secret', 'interaction_validation_failure', false );
+		yield 'malformed key is rejected' => array( 'ran-booster-delete-webhook-profile-error', null, 'bad"key', false );
+	}
+
+	#[DataProvider( 'scoped_error_feedback_key_cases' )]
+	public function test_scoped_error_notice_emits_feedback_key_only_outside_modal_regions( string $region_id, ?string $field, ?string $key, bool $expect_key ): void {
+		$markup = NonceField::scoped_error_notice_markup( $region_id, 'Request failed.', $field, $key );
+
+		if ( $expect_key ) {
+			self::assertStringContainsString( 'data-feedback-key="' . (string) $key . '"', $markup );
+		} else {
+			self::assertStringNotContainsString( 'data-feedback-key=', $markup );
+		}
 	}
 
 	public function test_the_flash_is_rendered_only_by_the_booster_shell_view_after_the_shell_notices(): void {

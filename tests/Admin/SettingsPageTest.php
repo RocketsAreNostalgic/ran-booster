@@ -277,9 +277,11 @@ final class SettingsPageTest extends TestCase {
 			)
 		);
 
-		// This test defines no delete_site_transient(), so an attempt to clear offers fails the save.
+		// This test defines no delete_site_transient(), so an attempt to clear offers records a partial-save warning (R12).
 		self::assertFalse( $save( 'branch_sources' ) );
 		self::assertFalse( \RAN\Deployment\PackageSourceGate::allows( 'branch_sources' ) );
+		$partial_state = ( new ReflectionProperty( Dashboard::class, 'general_state' ) )->getValue( $dashboard );
+		self::assertTrue( is_array( $partial_state ) && true === ( $partial_state['feedback_warning'] ?? null ) );
 		$entries = array_column( $capture->snapshot()['entries'], 'line' );
 		\RAN\Logging\BoosterLogger::configure_capture( null );
 		foreach ( (array) glob( $directory . '/*' ) as $path ) {
@@ -737,7 +739,7 @@ final class SettingsPageTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-general.php';
 		$failed = (string) ob_get_clean();
-		self::assertStringContainsString( 'id="ran-booster-general-error" class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $failed );
+		self::assertStringContainsString( 'id="ran-booster-general-error" class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-feedback-key="general_settings_all" role="alert" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $failed );
 		self::assertStringContainsString( 'Settings changed. Review the values.', $failed );
 		$failed_dom      = new \DOMDocument();
 		$previous_errors = libxml_use_internal_errors( true );

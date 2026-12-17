@@ -1,4 +1,9 @@
 <?php
+/**
+ * Provider-backed repository and credential verifier for Portability review and apply workflows.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\Portability;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\UnknownProvider;
@@ -168,10 +174,11 @@ final class BlueprintRepositoryVerifier {
 		try {
 			return $this->verified_item( $item, null, $repository_private, $release_reviewer );
 		} catch ( Throwable $failure ) {
-			if ( ! $this->requires_credential( $failure ) && 429 !== $failure->getCode() ) {
+			$rate_limited = $this->is_rate_limited( $failure );
+			if ( ! $this->requires_credential( $failure ) && ! $rate_limited ) {
 				return $this->blocked_item( $item, $failure );
 			}
-			if ( 429 === $failure->getCode()
+			if ( $rate_limited
 				&& array() === $this->secrets->credential_profiles( $item->package->provider ) ) {
 				return $this->blocked_item( $item, $failure );
 			}
@@ -231,7 +238,7 @@ final class BlueprintRepositoryVerifier {
 			try {
 				$descriptor = $adapter->resolve_repository( new RepositoryLookupRequest( $package->repository, $credential_id ) );
 			} catch ( Throwable $failure ) {
-				if ( null !== $scope && 429 === $failure->getCode() ) {
+				if ( null !== $scope && $this->is_rate_limited( $failure ) ) {
 					$this->limited_scopes[ $scope ] = true;
 				}
 				throw $failure;
@@ -261,7 +268,15 @@ final class BlueprintRepositoryVerifier {
 		return null === $release_reviewer ? $verified : $release_reviewer( $verified, $credential_id, $repository_private );
 	}
 
+	private function is_rate_limited( Throwable $failure ): bool {
+		return in_array( ProviderFailure::from_throwable( $failure )?->reason, array( 'rate_limited', 'rate_limited_secondary' ), true );
+	}
+
 	private function requires_credential( Throwable $failure ): bool {
+		if ( $this->is_rate_limited( $failure ) ) {
+			return false;
+		}
+
 		return $failure instanceof InvalidCredentialInput
 			|| in_array( $failure->getCode(), array( 401, 403, 404 ), true );
 	}
@@ -273,8 +288,9 @@ final class BlueprintRepositoryVerifier {
 	private function failure_reason( Throwable $failure, bool $credential_required = false ): TargetPackageReason {
 		return match ( true ) {
 			$failure instanceof UnknownProvider => TargetPackageReason::PROVIDER_UNAVAILABLE,
+			$this->is_rate_limited( $failure ) => TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE,
 			$credential_required && $this->requires_credential( $failure ) => TargetPackageReason::CREDENTIAL_REQUIRED,
-			429 === $failure->getCode(), $failure->getCode() >= 500 => TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE,
+			$failure->getCode() >= 500 => TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE,
 			default => TargetPackageReason::REPOSITORY_ACCESS_FAILED,
 		};
 	}

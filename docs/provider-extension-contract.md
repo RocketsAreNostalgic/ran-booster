@@ -227,7 +227,12 @@ Every refusal before a remote change has state `failed`, never `ambiguous` or
 only after a `failed` result. Once a remote change is attempted, an unconfirmed
 outcome is `partial` or `ambiguous` unless the provider proves that no remote
 change remains or that it was undone.
-Results reuse `RepositoryWebhookOperationResult` with its existing bounds. No
+Results reuse `RepositoryWebhookOperationResult` with its existing bounds and
+also expose type-safe static named factories (`configuration()`, `created()`,
+`repaired()`, `confirmed()`, `drift()`, `absent()`, `ping_requested()`,
+`failed()`, `partial()`, and `ambiguous()`) that enforce valid
+state/code/configuration/delivery combinations by construction alongside the
+preserved 7-argument constructor. No
 action reports `verified`: only an authenticated inbound delivery verifies the
 signing secret. There are no read-only assessment methods; a credential that
 lacks webhook permission fails the action itself with the provider's bounded
@@ -583,7 +588,11 @@ nested namespaces may therefore accept locators such as
 
 Lookup, browse and archive-reference inputs are receiver-bound and therefore do
 not repeat the selected provider code. Core selects one registered provider
-before constructing them. Provider identity remains mandatory on descriptors,
+before constructing them. `RepositoryLookupRequest` accepts an optional trailing
+`?float $timeout = null` (positive finite seconds up to
+`RepositoryLookupRequest::MAX_TIMEOUT_SECONDS = 30.0`) so `ProviderDiagnostics`
+and other budgeted callers can pass a call-budget timeout directly through
+`resolve_repository()`. Provider identity remains mandatory on descriptors,
 webhook events and stored package/deployment data because those values cross
 back into provider-neutral Core. Core rejects a descriptor whose provider does
 not match the selected aggregate; add-ons must not dispatch these input values
@@ -604,7 +613,7 @@ archive into its private preflight file; WordPress receives only that verified
 local file. Providers remain responsible for any stricter origin, path and
 signed query policy required by their service.
 
-Provider API 16 owns two shared helpers for ordinary vendor implementations:
+Provider API 16 owns shared helpers for ordinary vendor implementations:
 
 - `GitReferenceSyntax::is_valid_named_reference()` applies Core's bounded generic
   branch/ref syntax check without assuming a particular hosting vendor.
@@ -612,6 +621,35 @@ Provider API 16 owns two shared helpers for ordinary vendor implementations:
   one-request authentication, redirect scrubbing, current-head verification and
   cleanup lifecycle. Its optional authorizer is consumed only for the exact
   archive URL, and reusable authorization must not survive a redirect.
+- Composable, trait-free helpers under `RAN\RepositoryProvider\Support\*`
+  depend directly only on PHP stdlib, WordPress HTTP primitives and public
+  `RAN\RepositoryProvider\*` contracts—with no direct Core-internal imports
+  (those public contracts themselves transitively reference
+  `RAN\Provider\ProviderCapability` and `RAN\UpdaterSupport\V1\FailureText`)—so
+  bundled and external providers share one implementation of bounded transport
+  and state-machine invariants:
+  - `BoundedHttpClient` — HTTPS origin allowlisting, `redirection: 0`,
+    `reject_unsafe_urls: true`, bounded `limit_response_size`,
+    `JSON_BIGINT_AS_STRING`, and closed `WP_Error`/HTTP-status to
+    `ProviderFailure` classification without echoing remote response text.
+  - `StandardCredentialPolicy` — validates credential kinds, declared fields,
+    required values and control characters directly from
+    `CredentialKindMetadata[]` with optional host configuration, submission and
+    constant closures.
+  - `StandardWebhookPolicy` — parameterized `ProviderWebhookPolicy` for
+    retained/signature headers, `#[\SensitiveParameter]` secret bounds,
+    `InvalidWebhookInput`, scope authorization and settings URLs.
+  - `ArchivePreparationFlow` — runs the three-mode `prepare_archive()` flow
+    (`selected_commit`, `expected_branch`, manual `ref`), enforces permanent
+    repository-ID verification on prepare and `verify_current_head()`, throws
+    `StaleDeployment`, and wires `AuthenticatedPreparedArchive` with
+    `operation_allowed`.
+  - `PaginatedBrowser` — runs bounded browse pagination (`has_capacity()`,
+    `MAX_RESULTS`, partial-reason mapping, `public_only` filtering and
+    case-insensitive deduplication/sorting) around one host page-fetch closure.
+  - `StatelessWebhookLifecycleRunner` — runs the `RepositoryWebhookLifecycle`
+    v4 preflight, verbatim callback-URL matching, mutation, readback and
+    compensating-delete state machine around host CRUD closures.
 
 Providers may enforce stricter vendor syntax and archive-origin policy. Core's
 `AdmittedBranchHostAdapter` downloads the prepared URL into its private local
@@ -998,22 +1036,46 @@ selecting an existing target credential uses that saved record unchanged.
 Webhook support remains optional. A webhook-capable provider implements
 `WebhookNormalizer`, whose `get_webhook_policy()` returns its
 `ProviderWebhookPolicy`. That policy declares the small allowlist of request
-headers Booster may retain, normalizes provider-owned webhook scope records and
-declares any supported deployment constants. Signature ambiguity and semantic
-header validation remain inside the provider normalizer. Booster retains no
-authorization or unplanned request headers, and it passes only the selected
-provider's declared headers to that normalizer.
+headers Booster may retain (`get_retained_headers()`), normalizes provider-owned
+webhook scope records and declares any supported deployment constants. Booster
+automatically retains the canonicalized header declared by
+`ProviderWebhookPolicy::get_signature_header()` in addition to
+`get_retained_headers()` (without duplicating an already-listed header), while
+still enforcing `WebhookRequest`'s sensitive-header rejection (`authorization`,
+`proxy-authorization`, `cookie`, `set-cookie`), canonical header-name rules and
+header count/size budgets. Signature ambiguity and semantic header validation
+remain inside the provider normalizer. Booster retains no authorization or
+unplanned request headers, and it passes only the selected provider's retained
+headers to that normalizer.
 
 Webhook signature verification is Core-owned; providers supply no verification
 code. A `ProviderWebhookPolicy` may optionally implement
 `WebhookVerificationSchemePolicy` to select its verification scheme from Core's
-closed set (`WebhookVerificationSchemePolicy::SCHEMES`). Policies that do not
+closed set (`WebhookVerificationSchemePolicy::SCHEMES`: `hub-hmac-sha256`,
+`raw-hmac-sha256`, `shared-token` and `standard-webhooks`). Policies that do not
 implement `WebhookVerificationSchemePolicy` default to `hub-hmac-sha256`
-(matching `sha256=<64 lowercase hex>` on the header named by
+(matching `sha256=<64 lowercase hex>` over the raw body on the header named by
 `get_signature_header()`), so existing GitHub and Bitbucket providers require no
-changes on Provider API 15. Declaring an unknown or unsupported scheme fails
-closed with an indistinguishable 401 response and internal
-`verification_scheme_unsupported` diagnostic.
+changes. Declaring an unknown or unsupported scheme fails closed with an
+indistinguishable 401 response and internal `verification_scheme_unsupported`
+diagnostic.
+
+- `raw-hmac-sha256`: verifies a raw HMAC-SHA256 digest over the raw request body
+  on the header named by `get_signature_header()`, requiring **exactly 64
+  lowercase hex characters** (no `sha256=` or other prefix; uppercase hex fails
+  closed).
+- `shared-token`: compares the header named by `get_signature_header()` in
+  constant time (via per-call keyed SHA-256 digests before exact `hash_equals()`
+  matching so stored secret lengths cannot leak via timing) against stored
+  provider secrets. Accepted tokens and matching secrets must be **32–256
+  bytes**, non-blank and free of ASCII control characters (aligned to
+  `WebhookRequest`'s 256-byte per-header limit; empty, whitespace-only,
+  over-256-byte or conflicting duplicate values on non-Standard-Webhooks headers
+  fail closed at `WebhookRequest` with 400 `invalid_request`, while missing,
+  malformed, out-of-bounds or non-matching tokens reaching verification fail
+  closed with the uniform 401 response). **Security caveat:** `shared-token`
+  provides **no payload body integrity and no replay protection**—it
+  authenticates only possession of the shared header token.
 
 When a policy declares `standard-webhooks`, it must retain the three Standard
 Webhooks v1 headers (`webhook-id`, `webhook-timestamp` and `webhook-signature`)

@@ -261,8 +261,10 @@ final readonly class BlueprintPackage {
 	private static function safe_repository_locator( string $repository ): void {
 		RepositoryLocator::require_valid( $repository );
 
-		// Blueprints never carry URL-form locators that could name a remote API host.
-		if ( str_contains( $repository, '://' ) || str_starts_with( ltrim( $repository ), '//' ) ) {
+		// Blueprints never carry URL-form or credential-bearing locators.
+		if ( str_contains( $repository, '://' )
+			|| str_starts_with( ltrim( $repository ), '//' )
+			|| str_contains( $repository, '@' ) ) {
 			throw new InvalidArgumentException( 'The portability package record is invalid.' );
 		}
 	}

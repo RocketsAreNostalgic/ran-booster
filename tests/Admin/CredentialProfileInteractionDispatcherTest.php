@@ -4954,6 +4954,51 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'https://git.example.test/api/my%20org/v4', $percent_draft['configuration']['instance_url'] ?? null );
 	}
 
+	public function test_credential_deletion_records_activity_and_secret_free_logs_on_success_and_failure(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$directory                               = sys_get_temp_dir() . '/ran-cred-del-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$interaction          = new CapturingProviderProfileInteraction();
+			$dashboard            = $this->createMock( Dashboard::class );
+			$lookup               = new InMemoryPublicRepositoryLookupProfileStore();
+			$_GET['view']         = 'credentials';
+			$_POST['ran_booster'] = array(
+				'action'    => 'delete-access-profile',
+				'provider'  => 'fixture',
+				'id'        => 'credential_existing',
+				'confirmed' => '1',
+			);
+			$ok                   = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, activity: $activity ) );
+			self::assertSame( 'success', $ok->kind );
+
+			// Second delete on the now-missing credential records failed credential.delete Activity + log.
+			$fail = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, activity: $activity ) );
+			self::assertSame( 'validation_failure', $fail->kind );
+
+			self::assertCount( 2, $connection->inserted );
+			self::assertSame( array( 'credential.delete', 'credential.delete' ), array_column( $connection->inserted, 'operation' ) );
+			$lines = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertStringContainsString( '"outcome_code":"credential_deleted"', $lines );
+			self::assertStringContainsString( '"outcome_code":"credential_delete_failed"', $lines );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
+
 	private function dispatcher(
 		Dashboard $dashboard,
 		SecretsFile $secrets,

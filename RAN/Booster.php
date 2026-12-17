@@ -77,6 +77,8 @@ class Booster {
 	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\PackageConnectionEligibility|null}|null Themes-screen row state, read on first use. */
 	private ?array $theme_row_state = null;
 
+	private bool $coexistence_notice_rendered = false;
+
 	/** @internal Core constructs the live runtime with its request-local container. */
 	public function __construct( ?CoreContainer $container = null ) {
 		$this->container = $container ?? new CoreContainer();
@@ -231,6 +233,11 @@ class Booster {
 				add_action( 'network_admin_notices', $notice );
 			}
 		}
+		$coexistence_notice = function (): void {
+			\RAN\Admin\BoosterNoticeScope::render( array( $this, 'render_coexistence_notice' ) );
+		};
+		add_action( 'admin_notices', $coexistence_notice );
+		add_action( 'network_admin_notices', $coexistence_notice );
 		add_action( 'load-plugins.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register' ) );
 		add_action( 'load-themes.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register_themes' ) );
 	}
@@ -314,6 +321,34 @@ class Booster {
 
 	public function register_webhook_routes(): void {
 		$this->service( 'RAN\Webhook\WebhookController' )->register_routes();
+	}
+
+	/** Render one persistent warning on Booster screens while a conflicting deployment plugin is active. */
+	public function render_coexistence_notice( ?string $screen_id = null ): void {
+		if ( $this->coexistence_notice_rendered
+			|| ! current_user_can( 'manage_options' )
+			|| ! \RAN\Admin\BoosterNoticeScope::is_booster_screen( $screen_id )
+			|| ! WpPusherCoexistencePolicy::conflict_active() ) {
+			return;
+		}
+		$this->coexistence_notice_rendered = true;
+		$active                            = WpPusherCoexistencePolicy::active_conflicts();
+		$message                           = match ( count( $active ) ) {
+			0 => __( 'Booster could not verify the list of active WordPress plugins, so package changes and deployments are paused. Repair the site active plugins option or deactivate Booster to continue.', 'ran-booster' ),
+			/* translators: %1$s: conflicting plugin name. */
+			1 => sprintf( __( '%1$s and Booster are both active. Booster has paused package changes and deployments while %1$s is active. Deactivate either %1$s or Booster to continue.', 'ran-booster' ), array_values( $active )[0] ),
+			/* translators: %s: comma-separated list of active conflicting plugin names. */
+			default => sprintf( __( 'Conflicting deployment plugins (%s) are active alongside Booster. Booster has paused package changes and deployments while they remain active. Deactivate the conflicting plugins or deactivate Booster to continue.', 'ran-booster' ), implode( ', ', array_values( $active ) ) ),
+		};
+
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			$message,
+			array(
+				'title'      => __( 'Booster package changes and deployments are paused', 'ran-booster' ),
+				'attributes' => array( 'data-ran-booster-coexistence-notice' => true ),
+			)
+		);
 	}
 
 	/** @return void */

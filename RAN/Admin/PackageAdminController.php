@@ -737,7 +737,7 @@ final class PackageAdminController {
 			'unlink' => __( 'unlinked', 'ran-booster' ),
 			default => __( 'unlinked and deleted', 'ran-booster' ),
 		};
-		$message = array(
+		$message             = array(
 			'type'    => 'success',
 			'message' => sprintf(
 				/* translators: 1: package type, 2: completed operation. */
@@ -746,11 +746,10 @@ final class PackageAdminController {
 				$completed
 			),
 		);
+		$message['feedback'] = 'package_' . str_replace( '-', '_', $operation );
 		if ( in_array( $operation, array( 'edit', 'edit-installed' ), true ) ) {
 			$message['saved_package'] = $identifier;
 			$message['saved_type']    = $type;
-		} else {
-			$message['feedback'] = 'package_' . str_replace( '-', '_', $operation );
 		}
 		$dashboard->add_message( $message );
 
@@ -872,14 +871,25 @@ final class PackageAdminController {
 				$message .= ' ' . __( 'The updates remain queued, but WordPress could not schedule the deployment runner. Open Troubleshooting to request it.', 'ran-booster' );
 			}
 
+			$skipped_count = $result->skipped();
+			$bulk_notice   = array(
+				'type'            => $skipped_count > 0 || 'unavailable' === $result->runner_status ? 'warning' : 'success',
+				'message'         => $message,
+				'code'            => 'bulk_update_queue',
+				'queued_updates'  => $result->queued,
+				'skipped_updates' => $skipped_count,
+			);
+			if ( $skipped_count > 0 ) {
+				$skip_title_template = 'plugin' === $type
+					/* translators: %d: number of skipped plugins. */
+					? _n( '%d plugin skipped.', '%d plugins skipped.', $skipped_count, 'ran-booster' )
+					/* translators: %d: number of skipped themes. */
+					: _n( '%d theme skipped.', '%d themes skipped.', $skipped_count, 'ran-booster' );
+				$bulk_notice['title'] = sprintf( $skip_title_template, $skipped_count );
+			}
+
 			$add_context_message(
-				array(
-					'type'            => $result->skipped() > 0 || 'unavailable' === $result->runner_status ? 'warning' : 'success',
-					'message'         => $message,
-					'code'            => 'bulk_update_queue',
-					'queued_updates'  => $result->queued,
-					'skipped_updates' => $result->skipped(),
-				),
+				$bulk_notice,
 				array(
 					'operation' => $result->operation,
 					'step'      => 'bulk_package_action',
@@ -1769,21 +1779,153 @@ final class PackageAdminController {
 		);
 	}
 
-	private function handle_branch_ajax( string $operation ): void {
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
-		$nonce   = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
-		if ( '' === $nonce || false === wp_verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
-			wp_send_json_error(
-				array(
-					'reason'  => 'invalid_nonce',
-					'message' => __( 'Your session could not be verified. Refresh the page and try again.', 'ran-booster' ),
-				),
-				403
-			);
+	/**
+	 * Render branch picker list rows shared by no-JS and HTMX branch list flows.
+	 *
+	 * @param list<string> $branches
+	 */
+	public static function render_branch_picker_items_html( array $branches, string $default_branch, string $form_attr = '', bool $enhanced_buttons = false ): string {
+		$items = '';
+		foreach ( $branches as $branch_item ) {
+			$is_default = '' !== $default_branch && hash_equals( $default_branch, $branch_item );
+			$btn_attrs  = $enhanced_buttons
+				? 'type="button"'
+				: 'type="submit" name="ran_booster[select_branch]" value="' . esc_attr( $branch_item ) . '" formnovalidate' . $form_attr;
+			$badge_html = $is_default
+				? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Default', 'ran-booster' ), 'none', array( 'class' => 'ran-booster-branch-picker__default' ) )
+				: '';
+			$items     .= '<li class="ran-booster-repository-picker__item-row ran-booster-branch-picker__row" data-ran-booster-branch-filter-text="' . esc_attr( strtolower( $branch_item ) ) . '">'
+				. '<button ' . $btn_attrs
+				. ' class="ran-booster-repository-picker__item ran-booster-branch-picker__item"'
+				. ' data-ran-booster-branch-option="' . esc_attr( $branch_item ) . '">'
+				. '<span class="ran-booster-repository-picker__repo ran-booster-branch-picker__name">'
+				. '<code class="ran-booster-branch-picker__branch">' . esc_html( $branch_item ) . '</code>'
+				. $badge_html
+				. '</span></button></li>';
 		}
 
-		$result = $this->dispatch_branch_operation( $operation, $request );
+		return $items;
+	}
+
+	/**
+	 * Render a single HTMX HTML fragment for branch lookup or branch list outcomes.
+	 *
+	 * @internal
+	 * @param array{success: bool, status: int, data: array<string, mixed>} $result
+	 */
+	public static function render_branch_htmx_response( string $operation, array $result ): string {
+		$data            = $result['data'];
+		$success         = $result['success'];
+		$reason          = is_string( $data['reason'] ?? null ) ? $data['reason'] : '';
+		$message         = is_string( $data['message'] ?? null ) ? trim( $data['message'] ) : '';
+		$credential_link = ! $success ? ( $data['credential_link'] ?? null ) : null;
+		$attrs           = array(
+			'data-ran-booster-branch-response' => '1',
+			'data-ran-booster-branch-ok'       => $success ? '1' : '0',
+			'data-ran-booster-branch-op'       => $operation,
+			'data-ran-booster-branch-reason'   => $reason,
+		);
+
+		if ( 'list' === $operation ) {
+			$raw_branches = $success && is_array( $data['branches'] ?? null ) ? $data['branches'] : array();
+			$branches     = array();
+			foreach ( $raw_branches as $branch ) {
+				if ( is_string( $branch ) && '' !== $branch ) {
+					$branches[] = $branch;
+				}
+			}
+			$default_branch = $success && is_string( $data['default_branch'] ?? null ) ? trim( $data['default_branch'] ) : '';
+			$count          = count( $branches );
+			if ( $success && '' === $message && 0 === $count ) {
+				$message = __( 'No branches were returned for this repository. Type a branch name directly if needed.', 'ran-booster' );
+			}
+			if ( ! $success && '' === $message ) {
+				$message = __( 'Branch list failed. Type a branch name directly or try again.', 'ran-booster' );
+			}
+			$status_html                              = ProviderTabLinks::message_with_credential_link_html( $message, $credential_link );
+			$attrs['data-ran-booster-branch-default'] = $default_branch;
+			$attrs['data-ran-booster-branch-count']   = (string) $count;
+			if ( $success ) {
+				$count_announcement = sprintf(
+					/* translators: %d is the number of listed branches. */
+					_n( '%d branch listed.', '%d branches listed.', $count, 'ran-booster' ),
+					$count
+				);
+				$attrs['data-ran-booster-branch-announcement'] = '' !== $message ? $count_announcement . ' ' . $message : $count_announcement;
+			} else {
+				$attrs['data-ran-booster-branch-announcement'] = wp_strip_all_tags( $status_html );
+			}
+			$body = '<div data-ran-booster-branch-fragment-status>' . $status_html . '</div>'
+				. '<ul data-ran-booster-branch-fragment-list>' . self::render_branch_picker_items_html( $branches, $default_branch, '', true ) . '</ul>';
+		} else {
+			$branch_name = $success && is_string( $data['branch'] ?? null ) ? trim( $data['branch'] ) : '';
+			if ( ! $success && '' === $message ) {
+				$message = __( 'Branch lookup failed. Check your connection and try again.', 'ran-booster' );
+			}
+			$status_html                                   = ProviderTabLinks::message_with_credential_link_html( $message, $credential_link );
+			$attrs['data-ran-booster-branch-name']         = $branch_name;
+			$attrs['data-ran-booster-branch-announcement'] = wp_strip_all_tags( $status_html );
+			$body = $status_html;
+		}
+
+		$attr_html = '';
+		foreach ( $attrs as $name => $value ) {
+			$attr_html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
+		}
+
+		return '<div' . $attr_html . '>' . $body . '</div>';
+	}
+
+	private function handle_branch_ajax( string $operation ): void {
+		$request      = $GLOBALS['_POST'] ?? null;
+		$request      = is_array( $request ) ? $request : array();
+		$context      = is_string( $request['context'] ?? null ) ? sanitize_key( wp_unslash( $request['context'] ) ) : 'create';
+		$package_type = is_string( $request['package_type'] ?? null ) ? sanitize_key( wp_unslash( $request['package_type'] ) ) : 'plugin';
+		$required_cap = 'edit' === $context
+			? ( 'theme' === $package_type ? 'update_themes' : 'update_plugins' )
+			: ( 'theme' === $package_type ? 'install_themes' : 'install_plugins' );
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $required_cap ) ) {
+			$this->send_branch_ajax_result(
+				$operation,
+				array(
+					'success' => false,
+					'status'  => 403,
+					'data'    => array(
+						'reason'  => 'forbidden',
+						'message' => __( 'You do not have permission to check branches for this package.', 'ran-booster' ),
+					),
+				)
+			);
+			return;
+		}
+
+		$nonce = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
+		if ( '' === $nonce || false === wp_verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
+			$this->send_branch_ajax_result(
+				$operation,
+				array(
+					'success' => false,
+					'status'  => 403,
+					'data'    => array(
+						'reason'  => 'invalid_nonce',
+						'message' => __( 'Your session could not be verified. Refresh the page and try again.', 'ran-booster' ),
+					),
+				)
+			);
+			return;
+		}
+
+		$this->send_branch_ajax_result( $operation, $this->dispatch_branch_operation( $operation, $request ) );
+	}
+
+	/** @param array{success: bool, status: int, data: array<string, mixed>} $result */
+	private function send_branch_ajax_result( string $operation, array $result ): void {
+		if ( AdminHttpTransport::is_htmx_request() && in_array( $operation, array( 'lookup', 'list' ), true ) ) {
+			AdminHttpTransport::send_htmx_ajax_html(
+				$result['status'],
+				self::render_branch_htmx_response( $operation, $result )
+			);
+		}
 		if ( $result['success'] ) {
 			wp_send_json_success( $result['data'], $result['status'] );
 		}

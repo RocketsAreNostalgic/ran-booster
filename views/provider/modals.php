@@ -286,7 +286,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<?php } ?>
 				<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 					<a href="<?php echo esc_url( $access_cancel_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
-					<button type="submit" form="ran-booster-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Save credential', 'ran-booster' ); ?></button>
+					<button type="submit" form="ran-booster-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Saving…', 'ran-booster' ); ?>"><?php esc_html_e( 'Save credential', 'ran-booster' ); ?></button>
 				</div>
 			</form>
 		</div>
@@ -705,7 +705,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 				<?php } else { ?>
 					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-webhook-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				<?php } ?>
-				<button type="submit" form="ran-booster-webhook-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Save webhook secret', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-webhook-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Saving…', 'ran-booster' ); ?>"><?php esc_html_e( 'Save webhook secret', 'ran-booster' ); ?></button>
 			</div>
 		</form>
 	</div>

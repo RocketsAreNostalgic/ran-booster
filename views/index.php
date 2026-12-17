@@ -17,14 +17,22 @@ if ( ! empty( $route_not_found ) && isset( $route_not_found_url ) ) { ?>
 	);
 	?>
 <?php } elseif ( isset( $add_on_tab, $add_on_context ) && $add_on_tab instanceof \RAN\Admin\AdminAddOnTab && $add_on_context instanceof \RAN\Admin\AdminAddOnContext ) { ?>
-	<?php try { ?>
-		<?php $add_on_tab->render( $add_on_context ); ?>
-	<?php } catch ( \Throwable $failure ) { ?>
-		<?php
+	<?php
+	$ran_booster_add_on_buffer_level = ob_get_level();
+	ob_start();
+	try {
+		$add_on_tab->render( $add_on_context );
+		while ( ob_get_level() > $ran_booster_add_on_buffer_level ) {
+			ob_end_flush();
+		}
+	} catch ( \Throwable $failure ) {
+		while ( ob_get_level() > $ran_booster_add_on_buffer_level ) {
+			ob_end_clean();
+		}
 		\RAN\Logging\BoosterLogger::log_exception( 'add-on tab rendering failed', $failure, array( 'step' => 'admin_add_on_render' ) );
 		\RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', 'ran-booster' ), array( 'global' => true ) );
-		?>
-	<?php } ?>
+	}
+	?>
 <?php } else { ?>
 	<?php
 	/** @var string $tab_view Built-in tab path supplied by Dashboard::get_index() in this branch. */

@@ -17,11 +17,15 @@ namespace RAN\RepositoryProvider;
 interface WebhookVerificationSchemePolicy {
 
 	public const HUB_HMAC_SHA256   = 'hub-hmac-sha256';
+	public const RAW_HMAC_SHA256   = 'raw-hmac-sha256';
+	public const SHARED_TOKEN      = 'shared-token';
 	public const STANDARD_WEBHOOKS = 'standard-webhooks';
 
 	/** Core-owned verification schemes accepted by Booster. */
 	public const SCHEMES = array(
 		self::HUB_HMAC_SHA256,
+		self::RAW_HMAC_SHA256,
+		self::SHARED_TOKEN,
 		self::STANDARD_WEBHOOKS,
 	);
 

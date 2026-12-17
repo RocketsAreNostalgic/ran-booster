@@ -141,50 +141,8 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 			<?php
 			if ( $has_repository_error ) {
 				if ( 'repository_not_found_or_no_access' === $repository_error_reason ) {
-					$not_found_lead         = '<strong>' . esc_html__( 'Not found, or private.', 'ran-booster' ) . '</strong>';
-					$repository_access_link = '<a href="#ran-booster-credential-id" data-ran-booster-focus-credential>' . esc_html__( 'Repository access', 'ran-booster' ) . '</a>';
-					if ( '' !== $add_credential_url ) {
-						$add_credential_link = '<a href="' . esc_url( $add_credential_url ) . '" data-ran-booster-credential-return-link="add">' . esc_html__( 'add a credential', 'ran-booster' ) . '</a>';
-						if ( $repository_update_uri_locked ) {
-							echo wp_kses_post(
-								sprintf(
-									/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
-									esc_html__( '%1$s Choose or %2$s in %3$s.', 'ran-booster' ),
-									$not_found_lead,
-									$add_credential_link,
-									$repository_access_link
-								)
-							);
-						} else {
-							echo wp_kses_post(
-								sprintf(
-									/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
-									esc_html__( '%1$s Check the name, or choose or %2$s in %3$s.', 'ran-booster' ),
-									$not_found_lead,
-									$add_credential_link,
-									$repository_access_link
-								)
-							);
-						}
-					} elseif ( $repository_update_uri_locked ) {
-						echo wp_kses_post(
-							sprintf(
-								/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
-								esc_html__( '%1$s Choose a credential in %2$s.', 'ran-booster' ),
-								$not_found_lead,
-								$repository_access_link
-							)
-						);
-					} else {
-						echo wp_kses_post(
-							sprintf(
-								/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
-								esc_html__( '%1$s Check the name, or choose a credential in %2$s.', 'ran-booster' ),
-								$not_found_lead,
-								$repository_access_link
-							)
-						);
-					}
+					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_not_found_error_html() escapes and filters markup via wp_kses_post().
+					echo \RAN\Admin\RepositoryPickerController::render_not_found_error_html( $add_credential_url, $repository_update_uri_locked );
 				} else {
 					echo esc_html( $repository_error_text );
 				}
@@ -250,26 +208,8 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 				<div class="ran-booster-repository-picker__list" aria-busy="false">
 					<?php
 					if ( null !== $lookup_repositories ) {
-						foreach ( $lookup_repositories as $listed_repository ) {
-							if ( ! is_array( $listed_repository ) || ! is_string( $listed_repository['locator'] ?? null ) ) {
-								continue;
-							}
-							$details_parts = array(
-								! empty( $listed_repository['private'] ) ? __( 'Private', 'ran-booster' ) : __( 'Public', 'ran-booster' ),
-							);
-							if ( is_string( $listed_repository['default_branch'] ?? null ) && '' !== $listed_repository['default_branch'] ) {
-								$details_parts[] = $listed_repository['default_branch'];
-							}
-							if ( is_string( $listed_repository['credential_label'] ?? null ) && '' !== $listed_repository['credential_label'] ) {
-								$details_parts[] = $listed_repository['credential_label'];
-							}
-							?>
-							<button type="submit" name="ran_booster[select_repository]" value="<?php echo esc_attr( $listed_repository['locator'] ); ?>" formnovalidate class="ran-booster-repository-picker__repository">
-								<span class="ran-booster-repository-picker__repository-name"><?php echo esc_html( $listed_repository['locator'] ); ?></span>
-								<span class="ran-booster-repository-picker__repository-details"><?php echo esc_html( implode( ' · ', $details_parts ) ); ?></span>
-							</button>
-							<?php
-						}
+						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- RepositoryPickerController::render_repository_list_items_html() escapes every attribute and label.
+						echo \RAN\Admin\RepositoryPickerController::render_repository_list_items_html( $lookup_repositories, false );
 					}
 					?>
 				</div>

@@ -6,7 +6,8 @@
  * - Desktop (1280x800) and mobile (390x844) geometry checks: zero horizontal
  *   overflow and title/icon/action non-overlap on Extensions cards scoped
  *   semantically by heading (no private data-* attributes).
- * - Required Install action presence on the compatible Bitbucket Cloud card.
+ * - Required Install action vs compatibility notice assertions on fixed-catalogue
+ *   extension cards derived from Core's active API compatibility constants.
  * - Mounted disclosure keyboard interaction (Settings) and Details dialog
  *   keyboard dismissal + focus return on Extensions.
  * - forcedColors: 'active' + reducedMotion: 'reduce' rendering and scoped Axe scans.
@@ -29,20 +30,54 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
+	wpEval,
 } from '../helpers/session.mjs';
 
-const EXTENSION_CARDS = [
-	{ name: 'Bitbucket Cloud', expectInstallButton: true },
-	{ name: 'WP Pusher Migrator', expectInstallButton: true },
-];
+const EXPECTED_EXTENSION_NAMES = ['Bitbucket Cloud', 'WP Pusher Migrator'];
 
-async function assertExtensionsCardGeometry(page, viewportLabel) {
+function readExpectedExtensionCards() {
+	const raw = wpEval(`
+		if ( ! function_exists( 'get_plugins' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		$installed = get_plugins();
+		$cards     = array();
+		foreach ( RAN\\Booster::extension_declarations( false ) as $declaration ) {
+			$compatible = true;
+			foreach ( $declaration['required_apis'] as $marker => $version ) {
+				if ( ! defined( $marker ) || constant( $marker ) !== $version ) {
+					$compatible = false;
+					break;
+				}
+			}
+			$is_installed = is_array( $installed ) && array_key_exists( $declaration['plugin'], $installed );
+			$cards[]      = array(
+				'name'                => $declaration['name'],
+				'expectInstallButton' => $compatible && ! $is_installed,
+			);
+		}
+		echo wp_json_encode( $cards );
+	`);
+	const cards = JSON.parse(raw);
+	expect(
+		cards.map((card) => card.name),
+		'Expected fixed extension catalogue to contain Bitbucket Cloud and WP Pusher Migrator.'
+	).toEqual(EXPECTED_EXTENSION_NAMES);
+	expect(
+		cards.some((card) => card.expectInstallButton),
+		'Expected at least one compatible fixed-catalogue extension with an Install button.'
+	).toBe(true);
+	return cards;
+}
+
+async function assertExtensionsCardGeometry(
+	page,
+	viewportLabel,
+	extensionCards
+) {
 	await assertNoHorizontalOverflow(page, `J02 Extensions (${viewportLabel})`);
 
-	for (const {
-		name: extensionName,
-		expectInstallButton,
-	} of EXTENSION_CARDS) {
+	for (const { name: extensionName, expectInstallButton } of extensionCards) {
 		const heading = page.getByRole('heading', {
 			name: extensionName,
 			level: 3,
@@ -132,6 +167,7 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 	test('verifies desktop/mobile geometry, mounted disclosures, Details dialog keyboard, and forced-colors @smoke', async ({
 		page,
 	}) => {
+		const extensionCards = readExpectedExtensionCards();
 		const errors = trackBrowserErrors(page);
 		await loginAsAdmin(page);
 		await navigateToBoosterSection(page, 'Extensions');
@@ -142,7 +178,11 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 
 		// Desktop (1280x800) geometry + Axe scan.
 		await page.setViewportSize(VIEWPORTS.desktop);
-		await assertExtensionsCardGeometry(page, 'desktop-1280x800');
+		await assertExtensionsCardGeometry(
+			page,
+			'desktop-1280x800',
+			extensionCards
+		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J02',
 			state: 'extensions-desktop',
@@ -151,7 +191,11 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 
 		// Mobile (390x844) geometry + Axe scan.
 		await page.setViewportSize(VIEWPORTS.mobile);
-		await assertExtensionsCardGeometry(page, 'mobile-390x844');
+		await assertExtensionsCardGeometry(
+			page,
+			'mobile-390x844',
+			extensionCards
+		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J02',
 			state: 'extensions-mobile',
@@ -208,7 +252,11 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 			forcedColors: 'active',
 			reducedMotion: 'reduce',
 		});
-		await assertExtensionsCardGeometry(page, 'forced-colors-desktop');
+		await assertExtensionsCardGeometry(
+			page,
+			'forced-colors-desktop',
+			extensionCards
+		);
 		await scanBoosterAccessibility(page, {
 			journey: 'J02',
 			state: 'extensions-forced-colors',
@@ -259,6 +307,7 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 	test('preserves native Extensions :target details, geometry, and <details> disclosure without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
+		const extensionCards = readExpectedExtensionCards();
 		const errors = trackBrowserErrors(page);
 		await loginAsAdmin(page);
 		await navigateToBoosterSection(page, 'Extensions');
@@ -268,10 +317,18 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 		).toBeVisible();
 
 		await page.setViewportSize(VIEWPORTS.desktop);
-		await assertExtensionsCardGeometry(page, 'nojs-desktop-1280x800');
+		await assertExtensionsCardGeometry(
+			page,
+			'nojs-desktop-1280x800',
+			extensionCards
+		);
 
 		await page.setViewportSize(VIEWPORTS.mobile);
-		await assertExtensionsCardGeometry(page, 'nojs-mobile-390x844');
+		await assertExtensionsCardGeometry(
+			page,
+			'nojs-mobile-390x844',
+			extensionCards
+		);
 
 		// Native :target anchor reveals the server-rendered details section in place.
 		await page.setViewportSize(VIEWPORTS.desktop);

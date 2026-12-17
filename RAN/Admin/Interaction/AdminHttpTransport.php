@@ -67,7 +67,7 @@ final readonly class AdminHttpTransport {
 	}
 
 	/**
-	 * Emit a prepared `HX-Location` redirect or fall back to WordPress `wp_safe_redirect()`.
+	 * Emit an `HX-Redirect`, a prepared `HX-Location` redirect, or fall back to WordPress `wp_safe_redirect()`.
 	 *
 	 * @param (callable(string, string): void)|null $emit_header Optional header emitter callback.
 	 * @param (callable(string): mixed)|null        $redirect    Optional native redirect callback.
@@ -76,9 +76,12 @@ final readonly class AdminHttpTransport {
 		string $url,
 		?string $htmx_location = null,
 		?callable $emit_header = null,
-		?callable $redirect = null
+		?callable $redirect = null,
+		bool $htmx_full_redirect = false
 	): never {
-		if ( null !== $htmx_location && '' !== $htmx_location ) {
+		if ( $htmx_full_redirect && self::is_htmx_request() ) {
+			null !== $emit_header ? $emit_header( 'HX-Redirect', $url ) : header( 'HX-Redirect: ' . $url );
+		} elseif ( null !== $htmx_location && '' !== $htmx_location ) {
 			null !== $emit_header ? $emit_header( 'HX-Location', $htmx_location ) : header( 'HX-Location: ' . $htmx_location );
 		} else {
 			null !== $redirect ? $redirect( $url ) : wp_safe_redirect( $url );
@@ -123,5 +126,25 @@ final readonly class AdminHttpTransport {
 			echo $html;
 		}
 		exit;
+	}
+
+	/**
+	 * Send an HTMX HTML fragment from a `wp_ajax_*` handler while preserving the HTTP status code through `wp_die()`.
+	 *
+	 * @param array<string, string> $headers Optional response headers (such as `HX-Retarget` / `HX-Reswap`).
+	 */
+	public static function send_htmx_ajax_html( int $status, string $html, array $headers = array() ): never {
+		status_header( $status );
+		if ( ! headers_sent() ) {
+			foreach ( $headers as $name => $value ) {
+				header( $name . ': ' . $value );
+			}
+			$charset = get_option( 'blog_charset', 'UTF-8' );
+			header( 'Content-Type: text/html; charset=' . ( is_string( $charset ) && '' !== $charset ? $charset : 'UTF-8' ) );
+		}
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered by Core admin controllers/presenters with escaped output.
+		echo $html;
+		// @phpstan-ignore argument.type (WordPress Core _ajax_wp_die_handler accepts null response to preserve status_header(), matching wp_send_json().)
+		wp_die( '', '', array( 'response' => null ) );
 	}
 }

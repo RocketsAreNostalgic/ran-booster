@@ -244,7 +244,7 @@ final class CoreAdminInteractionFacade implements
 		$this->flow->respond(
 			$request,
 			AdminInteractionOutcome::UNEXPECTED_FAILURE,
-			'We could not complete that request. Please try again.',
+			__( 'We could not complete that request. Please try again.', 'ran-booster' ),
 			$lock_holder
 		);
 	}
@@ -344,9 +344,12 @@ final class CoreAdminInteractionFacade implements
 
 		parse_str( (string) ( $url['query'] ?? '' ), $query );
 		if ( AdminInteractionTarget::TRANSPORTER_MIGRATION_SOURCE === $target ) {
-			if ( array( 'page', 'tab' ) !== array_keys( $query )
-				|| 'ran-booster' !== ( $query['page'] ?? null )
-				|| 'portability' !== ( $query['tab'] ?? null ) ) {
+			$is_canonical_transporter = array( 'page' ) === array_keys( $query )
+				&& 'ran-booster-transporter' === ( $query['page'] ?? null );
+			$is_legacy_transporter    = array( 'page', 'tab' ) === array_keys( $query )
+				&& 'ran-booster' === ( $query['page'] ?? null )
+				&& 'portability' === ( $query['tab'] ?? null );
+			if ( ! $is_canonical_transporter && ! $is_legacy_transporter ) {
 				throw new InvalidArgumentException( 'Administration interaction return URL must identify the canonical Transporter tab.' );
 			}
 

@@ -579,7 +579,7 @@ class DeploymentCoordinator {
 
 	/**
 	 * @return array{0: list<array{type: string, package: Package}>, 1: string} The matches, and when there are none
-	 *         the reason the closest candidate (same provider and repository) was rejected.
+	 *         the reason the closest candidate (same provider and immutable repository ID or locator) was rejected.
 	 */
 	private function matching_packages( PushEvent $event ): array {
 		$matches    = array();
@@ -593,8 +593,13 @@ class DeploymentCoordinator {
 		) as $type => $packages ) {
 			foreach ( $packages as $package ) {
 				if ( PackageMutationGuard::is_booster_plugin_file( $package->get_identifier() )
-					|| $package->get_provider_code() !== $event->provider->value
-					|| ! $policy->repository_target_matches( $event->repository, (string) $package->get_repository() ) ) {
+					|| $package->get_provider_code() !== $event->provider->value ) {
+					continue;
+				}
+				$stored_id  = $package->get_provider_repository_id();
+				$id_matches = null !== $stored_id && '' !== trim( $stored_id ) && hash_equals( $stored_id, $event->provider_repository_id );
+				// Match by immutable provider_repository_id first so renamed repositories keep deploying, while still inspecting same-name candidates to reject recreated-repo ID mismatches.
+				if ( ! $id_matches && ! $policy->repository_target_matches( $event->repository, (string) $package->get_repository() ) ) {
 					continue;
 				}
 				// Keys follow UNMATCHED_REASONS after no_candidate; the first false check rejects this candidate.
@@ -604,7 +609,7 @@ class DeploymentCoordinator {
 						1 => PackageSource::BRANCH === $package->get_source(),
 						2 => $package->get_deployment_policy()->allows_webhook_mutation(),
 						3 => (string) $package->get_branch() === $event->branch,
-						4 => null !== $package->get_provider_repository_id() && hash_equals( (string) $package->get_provider_repository_id(), $event->provider_repository_id ),
+						4 => $id_matches,
 						5 => $allowed,
 						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
 					),

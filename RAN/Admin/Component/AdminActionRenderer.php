@@ -67,12 +67,12 @@ final class AdminActionRenderer {
 				class="<?php echo esc_attr( ( $primary ? ButtonClasses::primary() : ButtonClasses::secondary() ) . ( $has_busy_state ? ' button-update-package' : '' ) ); ?>"
 				<?php disabled( true === $action['disabled'] ); ?>
 				<?php echo '' === $action['described_by'] ? '' : ' aria-describedby="' . esc_attr( $action['described_by'] ) . '"'; ?>
+				<?php echo '' === $confirm ? '' : ' data-reinstall-confirm-message="' . esc_attr( $confirm ) . '"'; ?>
 				<?php if ( $has_busy_state ) { ?>
 					data-ran-booster-update-button
 					data-idle-label="<?php echo esc_attr( $action['label'] ); ?>"
 					data-busy-label="<?php echo esc_attr( $busy_label ); ?>"
 					data-update-can-run="<?php echo esc_attr( true === $action['disabled'] ? '0' : '1' ); ?>"
-					<?php echo '' === $confirm ? '' : ' data-reinstall-confirm-message="' . esc_attr( $confirm ) . '"'; ?>
 				<?php } ?>
 			>
 				<?php if ( $has_busy_state ) { ?>

@@ -53,6 +53,7 @@ final readonly class GeneralSettingsAdminService {
 	 *
 	 * @param array{
 	 *   feedback: ?string,
+	 *   feedback_warning?: bool,
 	 *   errors: array<string, string>,
 	 *   attempted: array<string, string>,
 	 *   failed_scope: ?string,
@@ -105,6 +106,7 @@ final readonly class GeneralSettingsAdminService {
 			'general_token'            => $token,
 			'general_tokens'           => $tokens,
 			'general_feedback'         => $feedback,
+			'general_feedback_warning' => (bool) ( $state['feedback_warning'] ?? false ),
 			'general_errors'           => $state['errors'],
 			'general_attempted'        => $state['attempted'],
 			'general_failed_scope'     => $state['failed_scope'],
@@ -161,7 +163,8 @@ final readonly class GeneralSettingsAdminService {
 	 *   errors: array<string, string>,
 	 *   failed_scope: ?string,
 	 *   save_level_error: bool,
-	 *   feedback: ?string
+	 *   feedback: ?string,
+	 *   warning: bool
 	 * }
 	 */
 	public function save( array $request, string $plugin_file, string $plugin_version ): array {
@@ -219,7 +222,8 @@ final readonly class GeneralSettingsAdminService {
 						true,
 						$paused
 							? __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' )
-							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' )
+							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' ),
+						true
 					);
 				}
 			}
@@ -245,9 +249,9 @@ final readonly class GeneralSettingsAdminService {
 	/**
 	 * @param array<string, string> $attempted
 	 * @param array<string, string> $errors
-	 * @return array{saved: bool, attempted: array<string, string>, errors: array<string, string>, failed_scope: ?string, save_level_error: bool, feedback: ?string}
+	 * @return array{saved: bool, attempted: array<string, string>, errors: array<string, string>, failed_scope: ?string, save_level_error: bool, feedback: ?string, warning: bool}
 	 */
-	private function save_outcome( bool $saved, array $attempted, array $errors, ?string $failed_scope, bool $save_level_error, ?string $feedback ): array {
+	private function save_outcome( bool $saved, array $attempted, array $errors, ?string $failed_scope, bool $save_level_error, ?string $feedback, bool $warning = false ): array {
 		return array(
 			'saved'            => $saved,
 			'attempted'        => $attempted,
@@ -255,6 +259,7 @@ final readonly class GeneralSettingsAdminService {
 			'failed_scope'     => $failed_scope,
 			'save_level_error' => $save_level_error,
 			'feedback'         => $feedback,
+			'warning'          => $warning,
 		);
 	}
 

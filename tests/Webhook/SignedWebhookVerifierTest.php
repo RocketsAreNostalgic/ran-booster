@@ -1072,6 +1072,186 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $this->standard_request( $body, $id, (string) $now, $sig2 ), $policy )->get_profiles(), 'id' ) );
 	}
 
+	public function test_raw_hmac_sha256_verifies_raw_hex_digest_strips_secret_and_sorts_matches(): void {
+		$body      = "{\n\t\"ref\": \"refs/heads/main\",\n\t\"message\": \"Forgejo 🚀\"\n}";
+		$policy    = $this->scheme_policy( 'fj', WebhookVerificationSchemePolicy::RAW_HMAC_SHA256, 'x-forgejo-signature', array( 'x-forgejo-signature' ) );
+		$materials = array(
+			'owner-profile'    => $this->profile( 'owner', 'owner', '' ),
+			'repository-zeta'  => $this->profile( 'repository', 'owner/zeta', '2002' ),
+			'repository-alpha' => $this->profile( 'repository', 'owner/alpha', '1001' ),
+		);
+		$request   = new WebhookRequest(
+			ProviderCode::parse( 'fj' ),
+			$body,
+			array( 'X-Forgejo-Signature' => hash_hmac( 'sha256', $body, self::SECRET ) ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier( $materials )->verify( $request, $policy );
+
+		self::assertSame( 'fj', $verification->get_provider()->value );
+		self::assertSame(
+			array( 'repository-alpha', 'repository-zeta', 'owner-profile' ),
+			array_column( $verification->get_profiles(), 'id' )
+		);
+		foreach ( $verification->get_profiles() as $profile ) {
+			self::assertArrayNotHasKey( 'secret', $profile );
+			self::assertNotContains( self::SECRET, $profile );
+		}
+	}
+
+	/** @param string|list<string>|null $signature */
+	#[DataProvider( 'invalid_raw_hmac_provider' )]
+	public function test_raw_hmac_sha256_rejects_missing_malformed_and_wrong_signatures_uniformly(
+		string|array|null $signature,
+		int $expected_secret_reads,
+		string $reason
+	): void {
+		$policy  = $this->scheme_policy( 'fj', WebhookVerificationSchemePolicy::RAW_HMAC_SHA256, 'x-forgejo-signature', array( 'x-forgejo-signature' ) );
+		$headers = array();
+		if ( null !== $signature ) {
+			$headers['X-Forgejo-Signature'] = $signature;
+		}
+		$calls    = 0;
+		$secrets  = $this->counting_secrets( array( 'profile-one' => $this->profile() ), $calls );
+		$verifier = new SignedWebhookVerifier( $secrets );
+		$request  = new WebhookRequest( ProviderCode::parse( 'fj' ), '{}', $headers, $policy->get_retained_headers() );
+
+		$this->assert_authentication_failed( fn () => $verifier->verify( $request, $policy ), $reason );
+		self::assertSame( $expected_secret_reads, $calls );
+	}
+
+	/** @return iterable<string, array{string|list<string>|null, int, string}> */
+	public static function invalid_raw_hmac_provider(): iterable {
+		yield 'missing' => array( null, 0, 'signature_missing' );
+		yield 'hub-prefixed digest' => array( 'sha256=' . hash_hmac( 'sha256', '{}', self::SECRET ), 0, 'signature_malformed' );
+		yield 'uppercase hex' => array( strtoupper( hash_hmac( 'sha256', '{}', self::SECRET ) ), 0, 'signature_malformed' );
+		yield 'too short' => array( str_repeat( 'a', 63 ), 0, 'signature_malformed' );
+		yield 'too long' => array( str_repeat( 'a', 65 ), 0, 'signature_malformed' );
+		yield 'non-hex characters' => array( str_repeat( 'g', 64 ), 0, 'signature_malformed' );
+		yield 'whitespace padded' => array( ' ' . hash_hmac( 'sha256', '{}', self::SECRET ) . ' ', 0, 'signature_malformed' );
+		yield 'duplicate raw headers' => array(
+			array( hash_hmac( 'sha256', '{}', self::SECRET ), hash_hmac( 'sha256', '{}', self::SECRET ) ),
+			0,
+			'signature_malformed',
+		);
+		yield 'wrong digest' => array( str_repeat( '0', 64 ), 1, 'signature_mismatch' );
+	}
+
+	public function test_shared_token_verifies_exact_secret_strips_secret_and_sorts_matches(): void {
+		$policy    = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
+		$materials = array(
+			'owner-profile'    => $this->profile( 'owner', 'group', '' ),
+			'repository-zeta'  => $this->profile( 'repository', 'group/zeta', '2002' ),
+			'repository-alpha' => $this->profile( 'repository', 'group/alpha', '1001' ),
+		);
+		$request   = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{"object_kind":"push"}',
+			array( 'X-Gitlab-Token' => self::SECRET ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier( $materials )->verify( $request, $policy );
+
+		self::assertSame( 'gl', $verification->get_provider()->value );
+		self::assertSame(
+			array( 'repository-alpha', 'repository-zeta', 'owner-profile' ),
+			array_column( $verification->get_profiles(), 'id' )
+		);
+		foreach ( $verification->get_profiles() as $profile ) {
+			self::assertArrayNotHasKey( 'secret', $profile );
+			self::assertNotContains( self::SECRET, $profile );
+		}
+	}
+
+	public function test_shared_token_matches_constant_profile_and_distinct_secret_lengths(): void {
+		$long_secret = str_repeat( 'gitlab-shared-token-', 4 );
+		$policy      = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
+		$materials   = array(
+			'other-short'                 => $this->profile( 'repository', 'group/other', '10', self::SECRET ),
+			SecretsFile::CONSTANT_PROFILE => $this->profile( 'owner', 'group', '', $long_secret ),
+		);
+		$request     = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{"object_kind":"push"}',
+			array( 'X-Gitlab-Token' => $long_secret ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier( $materials )->verify( $request, $policy );
+
+		self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), array_column( $verification->get_profiles(), 'id' ) );
+	}
+
+	public function test_shared_token_enforces_256_byte_verifier_boundary(): void {
+		$max_token = str_repeat( 't', 256 );
+		$policy    = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
+		$materials = array(
+			'profile-max' => $this->profile( 'repository', 'group/repo', '100', $max_token ),
+		);
+		$request   = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{"object_kind":"push"}',
+			array( 'X-Gitlab-Token' => $max_token ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier( $materials )->verify( $request, $policy );
+		self::assertSame( array( 'profile-max' ), array_column( $verification->get_profiles(), 'id' ) );
+
+		// Even when a wider header slot reaches the verifier directly, SignedWebhookVerifier enforces the 256-byte cap and rejects whitespace-only >=32-byte tokens before reading secrets.
+		$wide_policy = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'webhook-signature', array( 'webhook-signature' ) );
+		foreach ( array(
+			'over 256 bytes'         => $max_token . 'x',
+			'32 ASCII spaces only'   => str_repeat( ' ', 32 ),
+			'spaces and tabs >=32 B' => str_repeat( " \t", 20 ),
+		) as $label => $bad_token ) {
+			$calls   = 0;
+			$secrets = $this->counting_secrets( $materials, $calls );
+			$wide    = new WebhookRequest(
+				ProviderCode::parse( 'gl' ),
+				'{}',
+				array( 'webhook-signature' => $bad_token ),
+				$wide_policy->get_retained_headers()
+			);
+			$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $wide, $wide_policy ), 'signature_malformed' );
+			self::assertSame( 0, $calls, $label );
+		}
+	}
+
+	/** @param string|list<string>|null $token */
+	#[DataProvider( 'invalid_shared_token_provider' )]
+	public function test_shared_token_rejects_missing_malformed_and_wrong_tokens_uniformly(
+		string|array|null $token,
+		int $expected_secret_reads,
+		string $reason
+	): void {
+		$policy  = $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-token' ) );
+		$headers = array();
+		if ( null !== $token ) {
+			$headers['X-Gitlab-Token'] = $token;
+		}
+		$calls    = 0;
+		$secrets  = $this->counting_secrets( array( 'profile-one' => $this->profile() ), $calls );
+		$verifier = new SignedWebhookVerifier( $secrets );
+		$request  = new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', $headers, $policy->get_retained_headers() );
+
+		$this->assert_authentication_failed( fn () => $verifier->verify( $request, $policy ), $reason );
+		self::assertSame( $expected_secret_reads, $calls );
+	}
+
+	/** @return iterable<string, array{string|list<string>|null, int, string}> */
+	public static function invalid_shared_token_provider(): iterable {
+		yield 'missing' => array( null, 0, 'signature_missing' );
+		yield 'too short' => array( str_repeat( 'a', 31 ), 0, 'signature_malformed' );
+		yield 'control character newline' => array( self::SECRET . "\n", 0, 'signature_malformed' );
+		yield 'control character nul' => array( self::SECRET . "\0", 0, 'signature_malformed' );
+		yield 'duplicate raw headers' => array( array( self::SECRET, self::SECRET ), 0, 'signature_malformed' );
+		yield 'wrong same-length token' => array( str_repeat( 'x', strlen( self::SECRET ) ), 1, 'signature_mismatch' );
+		yield 'wrong different-length token' => array( str_repeat( 'y', 64 ), 1, 'signature_mismatch' );
+	}
+
 	#[DataProvider( 'unsupported_scheme_provider' )]
 	public function test_unknown_or_throwing_declared_scheme_fails_closed_before_secret_reads( ?string $scheme ): void {
 		$policy  = $this->scheme_policy( 'gl', $scheme, 'webhook-signature', self::STANDARD_HEADERS );
@@ -1089,7 +1269,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 	/** @return iterable<string, array{?string}> */
 	public static function unsupported_scheme_provider(): iterable {
-		yield 'shared-token deferred' => array( 'shared-token' );
+		yield 'unsupported hmac-sha512' => array( 'hmac-sha512' );
 		yield 'unknown scheme' => array( 'rsa-sha256' );
 		yield 'uppercase scheme' => array( 'STANDARD-WEBHOOKS' );
 		yield 'empty scheme' => array( '' );

@@ -478,7 +478,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( '>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'Just the push event', $html );
 		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel hidden>Cancel</button>', $html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-save hidden>Save webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-save data-ran-booster-busy-label="Saving…" hidden>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $html );
 		$closing_pos = strpos( $html, 'Booster verifies the webhook when its first delivery arrives.' );
 		self::assertIsInt( $closing_pos );
@@ -525,7 +525,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint hidden>Saved secrets can’t be shown again.</p>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
 		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-save>Save webhook secret</button>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-save data-ran-booster-busy-label="Saving…">Save webhook secret</button>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-close hidden>Close</button>', $empty_html );
 
 		// When saving is disabled without a disabled reason (e.g. provider has no repository scope), omit "Copy the secret before saving." and Save.

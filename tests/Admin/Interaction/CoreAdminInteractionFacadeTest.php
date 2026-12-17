@@ -1151,6 +1151,73 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		}
 	}
 
+	public function test_canonical_transporter_page_route_is_accepted_for_attributes_redirects_and_notices(): void {
+		$facade        = $this->facade();
+		$canonical_url = 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher';
+		$request       = AdminInteractionRequest::transporter_migration_source_row(
+			'wp-pusher:review-package',
+			'wp-pusher:package-deadbeef',
+			$canonical_url,
+			'wp-pusher-migration-error'
+		);
+
+		// Form attributes render cleanly for canonical page=ran-booster-transporter.
+		ob_start();
+		$facade->render_form_attributes( $request );
+		$attributes = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $attributes );
+		self::assertSame( 2, substr_count( $attributes, $request->target_selector() ) );
+
+		// Native redirect round-trip + pending notice preparation succeed with page=ran-booster-transporter.
+		$this->capture_termination(
+			fn () => $facade->respond( AdminInteractionOutcome::success( $request, 'Transporter package reviewed.' ) )
+		);
+		self::assertCount( 1, $this->redirects );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&', $this->redirects[0] );
+
+		$this->load_query_from_url( $this->redirects[0] );
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		$facade->prepare_pending_feedback();
+		$notices = $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array();
+		self::assertCount( 1, $notices );
+
+		ob_start();
+		$notices[0]['callback']();
+		$notice_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Transporter package reviewed.', $notice_html );
+
+		// Multisite network admin accepts network page=ran-booster-transporter and rejects site route.
+		$GLOBALS['ran_booster_interaction_test_multisite'] = true;
+		$network_request                                   = AdminInteractionRequest::transporter_migration_source_row(
+			'wp-pusher:review-package',
+			'wp-pusher:package-deadbeef',
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter',
+			'wp-pusher-migration-error'
+		);
+		self::assertFalse( $facade->is_enhanced_request( $network_request ) );
+		$GLOBALS['ran_booster_interaction_test_multisite'] = false;
+
+		// Extra or mixed query parameters on page=ran-booster-transporter are still rejected.
+		foreach ( array(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&source=12',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&tab=portability',
+		) as $invalid_url ) {
+			try {
+				$facade->render_form_attributes(
+					AdminInteractionRequest::transporter_migration_source_row(
+						'wp-pusher:review-package',
+						'wp-pusher:package-deadbeef',
+						$invalid_url,
+						'wp-pusher-migration-error'
+					)
+				);
+				self::fail( 'Expected invalid Transporter route to be rejected: ' . $invalid_url );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'Administration interaction return URL must identify the canonical Transporter tab.', $failure->getMessage() );
+			}
+		}
+	}
+
 	private function transporter_request(): AdminInteractionRequest {
 		return AdminInteractionRequest::transporter_migration_source_row(
 			'wp-pusher:review-package',

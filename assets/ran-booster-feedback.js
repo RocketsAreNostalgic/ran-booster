@@ -1,3 +1,8 @@
+/**
+ * Unified Snackbar feedback host for confirmed Core results and inline failure/warning pointers.
+ * Owns `window.ranBoosterFeedback`, consumes `.ran-booster-feedback` and `[data-feedback-key]`
+ * notices outside open dialogs, and strips one-shot PRG query arguments on timed results.
+ */
 (function () {
 	'use strict';
 
@@ -489,9 +494,13 @@
 	}
 
 	let branchCheckConsumed = false;
+	let lastConsumeHasTimed = false;
+	let lastConsumeHasFailure = false;
 
 	function consume() {
 		let taken = 0;
+		let hasTimed = false;
+		let hasFailure = false;
 		place();
 		prune();
 		document
@@ -499,7 +508,18 @@
 			.forEach((container) => {
 				container
 					.querySelectorAll('[data-feedback-key]')
-					.forEach((item) => (taken += present(item)));
+					.forEach((item) => {
+						const shown = present(item);
+						taken += shown;
+						if (shown > 0) {
+							const intent = item.getAttribute('data-intent');
+							if (timed(intent)) {
+								hasTimed = true;
+							} else {
+								hasFailure = true;
+							}
+						}
+					});
 				if (!container.querySelector('[data-feedback-key]')) {
 					container.remove();
 				}
@@ -511,21 +531,35 @@
 					notice.hidden ||
 					notice.hasAttribute(TAKEN) ||
 					notice.closest?.(
-						'[aria-modal="true"], [role="dialog"], [role="alertdialog"]'
+						'[hidden], [inert], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'
 					)
 				) {
 					return;
 				}
-				taken += present(notice);
+				const shown = present(notice);
+				taken += shown;
+				if (shown > 0) {
+					const intent = notice.getAttribute(
+						'data-ran-booster-ui-notice-intent'
+					);
+					if (timed(intent)) {
+						hasTimed = true;
+					} else {
+						hasFailure = true;
+					}
+				}
 			});
+		lastConsumeHasTimed = hasTimed;
+		lastConsumeHasFailure = hasFailure;
 		return taken;
 	}
 
 	// A result reached by a full page load carries its closed marker in the
-	// address. Once the host has taken any item (success, pointer or info),
-	// strip the marker so a reload or Back never shows the earlier result
-	// again. The inline record of a failure stays in the page until the
-	// person leaves it. Swaps are left to the mutation handler.
+	// address. Strip the marker only for success/info (and standalone flash)
+	// outcomes so a reload or Back never replays a success snackbar, while
+	// failure URL params stay intact so reloading keeps the inline failure
+	// notice (matching no-JS behavior, #998). Swaps are left to the mutation
+	// handler.
 	const RESULT_ARGUMENT =
 		/^(general_saved|ran_booster_result|ran_booster_package|ran_booster_retry_(?:provider|at)|ran_booster_release_save_check|_ran_booster_release_save_nonce|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region|lock)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail)|webhook_management_(?:result|operation|state|ping|ping_state|since|provider|repository|marker)|_ran_booster_webhook_result_nonce)$/;
 	const SAVE_BRANCH_CHECK_ARGUMENT =
@@ -562,7 +596,9 @@
 					.querySelector('[data-ran-booster-provider-profile-focus]')
 					?.focus({ preventScroll: true });
 			}
-			cleanResultUrl();
+			if (lastConsumeHasTimed && !lastConsumeHasFailure) {
+				cleanResultUrl();
+			}
 		}
 	}
 

@@ -36,8 +36,25 @@ final class StandardsCoverageTest extends TestCase {
 		$source = file_get_contents( dirname( __DIR__, 2 ) . '/composer.json' );
 		self::assertIsString( $source );
 		$manifest = json_decode( $source, true, 512, JSON_THROW_ON_ERROR );
-		self::assertSame( 'phpcs --standard=.phpcs.xml --report=summary', $manifest['scripts']['standards'] ?? null, 'Command changes must preserve the real-checker inventory contract; extra paths or ignore arguments cannot silently narrow it.' );
-		self::assertSame( 'phpcbf --standard=.phpcs.xml --report=summary', $manifest['scripts']['standards:fix'] ?? null, 'Check and fix must keep the same reviewed selection.' );
+		self::assertSame( 'phpcs -d memory_limit=512M --standard=.phpcs.xml --report=summary', $manifest['scripts']['standards'] ?? null, 'Command changes must preserve the real-checker inventory contract; extra paths or ignore arguments cannot silently narrow it.' );
+		self::assertSame( 'phpcbf -d memory_limit=512M --standard=.phpcs.xml --report=summary', $manifest['scripts']['standards:fix'] ?? null, 'Check and fix must keep the same reviewed selection.' );
+		self::assertSame(
+			array(
+				'Composer\\Config::disableProcessTimeout',
+				'@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --fail-on-phpunit-deprecation',
+			),
+			$manifest['scripts']['test:unit'] ?? null,
+			'Unit tests must disable Composer process timeout before invoking PHPUnit.'
+		);
+		self::assertSame( 'bash tests/installed-runtime-expectations-contract.sh', $manifest['scripts']['test:installed-runtime-expectations'] ?? null );
+		self::assertContains( '@test:installed-runtime-expectations', $manifest['scripts']['test'] ?? array() );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local package manifest contract; do not execute manifest content.
+		$package_source = file_get_contents( dirname( __DIR__, 2 ) . '/package.json' );
+		self::assertIsString( $package_source );
+		$package_manifest = json_decode( $package_source, true, 512, JSON_THROW_ON_ERROR );
+		self::assertSame( "node --test 'tests/e2e/**/*.test.mjs'", $package_manifest['scripts']['test:e2e:unit'] ?? null );
+		self::assertStringContainsString( 'pnpm test:e2e:unit', (string) ( $package_manifest['scripts']['check'] ?? '' ) );
 	}
 
 	public function test_every_tracked_php_file_is_selected_by_the_real_checker(): void {

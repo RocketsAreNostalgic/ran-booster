@@ -1,3 +1,9 @@
+/*
+ * Inline repository and branch picker surfaces on Install/Connect and Package Edit forms.
+ * Depends on design tokens in 00-foundations.css. Explicit [hidden] rules below override
+ * author display declarations (e.g. display: flex) so hidden status/rows stay non-tabbable.
+ */
+
 .ran-booster-admin
 	.ran-booster-settings-field
 	.ran-booster-repository-field.ran-booster-repository-field--readonly {
@@ -122,6 +128,11 @@
 	color: var(--ran-booster-text);
 	cursor: pointer;
 	text-align: start;
+}
+
+/* Override author display: flex so filtered-out picker rows stay visually hidden and non-tabbable. */
+.ran-booster-repository-picker__repository[hidden] {
+	display: none;
 }
 
 .ran-booster-repository-picker__repository:focus,

@@ -11,6 +11,7 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
 use RAN\PackageRepositoryRequestResolver;
@@ -1307,5 +1308,76 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertStringContainsString( $expected_message, $unsafe_url_html );
 		self::assertStringNotContainsString( 'javascript:', $unsafe_url_html );
 		self::assertStringNotContainsString( 'Check saved credentials', $unsafe_url_html );
+	}
+
+	/** @return array<string, array{0: string, 1: array{success: bool, status: int, data: array<string, mixed>}, 2: string, 3: string}> */
+	public static function branch_htmx_cases(): array {
+		return array(
+			'lookup_escapes_message' => array(
+				'lookup',
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'branch'  => 'feat/<img src=x>',
+						'message' => 'Branch <script>x</script> verified.',
+					),
+				),
+				'data-ran-booster-branch-ok="1"',
+				'<script>',
+			),
+			'list_escapes_branches'  => array(
+				'list',
+				array(
+					'success' => true,
+					'status'  => 200,
+					'data'    => array(
+						'branches'       => array( 'main', 'fix/"onclick=1' ),
+						'default_branch' => 'main',
+					),
+				),
+				'data-ran-booster-branch-count="2"',
+				'"onclick=',
+			),
+		);
+	}
+
+	/** @param array{success: bool, status: int, data: array<string, mixed>} $result */
+	#[DataProvider( 'branch_htmx_cases' )]
+	public function test_render_branch_htmx_response_escapes_payloads( string $operation, array $result, string $expected, string $forbidden ): void {
+		$html = PackageAdminController::render_branch_htmx_response( $operation, $result );
+
+		self::assertStringContainsString( $expected, $html );
+		self::assertStringNotContainsString( $forbidden, $html );
+	}
+
+	public function test_handle_branch_ajax_checks_capability_before_nonce(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => false,
+			'install_plugins' => false,
+		);
+		$_POST                                    = array(
+			'context'      => 'create',
+			'package_type' => 'plugin',
+			'nonce'        => 'invalid-nonce',
+		);
+		$_SERVER['HTTP_HX_REQUEST']               = 'true';
+		$controller                               = $this->controller_for( $this->make_lister_provider(), null );
+		$method                                   = ( new \ReflectionClass( PackageAdminController::class ) )->getMethod( 'handle_branch_ajax' );
+
+		ob_start();
+		try {
+			$method->invoke( $controller, 'lookup' );
+			self::fail( 'Expected wp_die() for HTMX branch capability refusal.' );
+		} catch ( \RuntimeException $e ) {
+			self::assertSame( 'ran_booster_test_wp_die', $e->getMessage() );
+		} finally {
+			$html = (string) ob_get_clean();
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$_POST = array();
+		}
+
+		self::assertStringContainsString( 'data-ran-booster-branch-reason="forbidden"', $html );
+		self::assertStringNotContainsString( 'invalid_nonce', $html );
 	}
 }

@@ -2066,18 +2066,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				self::assertSame( 'captured-redirect', $exception->getMessage() );
 			}
 
-			self::assertIsString( $dispatcher->captured_location );
-			$scoped = json_decode( $dispatcher->captured_location, true );
-			self::assertSame(
-				array(
-					'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=fixture%2Ffixture.php&saved=1',
-					'target' => '#ran-booster-package-edit-region',
-					'select' => '#ran-booster-package-edit-region',
-					'swap'   => 'outerHTML show:none',
-					'push'   => 'false',
-				),
-				$scoped
-			);
+			self::assertNull( $dispatcher->captured_location );
 
 			unset( $_SERVER['HTTP_HX_TARGET'] );
 			try {

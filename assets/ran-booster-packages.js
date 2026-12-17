@@ -193,24 +193,33 @@
 		recordBoundNodes();
 	}
 
-	function revealBranchSettingsDisclosure(element) {
-		const host = element?.closest?.(
-			'[data-ran-booster-ui-disclosure="package-branch-settings"], [data-ran-booster-ui-disclosure="package-branch-advanced"]'
-		);
+	function openDisclosureHost(host) {
 		if (!host) {
 			return false;
 		}
-		const trigger = host.querySelector?.('[role="button"]');
+		const trigger = host.querySelector?.(
+			'[role="button"][aria-expanded], button[aria-expanded], [role="button"]'
+		);
 		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
 			trigger.click?.();
 			return true;
 		}
-		const details = host.querySelector?.(':scope > details:not([open])');
+		const details = host.querySelector?.(
+			':scope > details:not([open]), details:not([open])'
+		);
 		if (!trigger && details) {
 			details.open = true;
 			return true;
 		}
 		return false;
+	}
+
+	function revealBranchSettingsDisclosure(element) {
+		return openDisclosureHost(
+			element?.closest?.(
+				'[data-ran-booster-ui-disclosure="package-branch-settings"], [data-ran-booster-ui-disclosure="package-branch-advanced"]'
+			)
+		);
 	}
 
 	function initBranchSettingsDisclosure() {
@@ -1623,20 +1632,7 @@
 					}
 
 					event.preventDefault();
-
-					const trigger = host.querySelector(
-						'[role="button"][aria-expanded], button[aria-expanded]'
-					);
-					if (trigger?.getAttribute?.('aria-expanded') === 'false') {
-						trigger.click?.();
-					} else {
-						const details = host.querySelector(
-							':scope > details:not([open]), details:not([open])'
-						);
-						if (!trigger && details) {
-							details.open = true;
-						}
-					}
+					openDisclosureHost(host);
 
 					const readoptInput = unlinkForm.querySelector(
 						'[data-ran-booster-readopt-input], input[name="ran_booster[readopt]"]'

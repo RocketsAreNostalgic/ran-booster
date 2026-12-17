@@ -2165,18 +2165,6 @@ final class PackageStatusProjectionTest extends TestCase {
 				'raw &lt;text&gt;',
 				PackageStatusProjection::site_time_html( 'raw <text>' )
 			);
-
-			$retry_html = PackageStatusProjection::visitor_retry_time_html(
-				array(
-					'provider' => 'GitHub',
-					'retry_at' => $epoch + 600,
-				),
-				$epoch
-			);
-			self::assertSame(
-				'<time datetime="2026-11-21T16:43:07Z" data-ran-booster-rate-limit="GitHub">GitHub is limiting lookups from this site. Try again in about 10 minutes.</time>',
-				$retry_html
-			);
 		} finally {
 			if ( null === $previous_timezone ) {
 				unset( $GLOBALS['ran_booster_test_timezone'] );

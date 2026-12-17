@@ -27,7 +27,7 @@ use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
  * Single Core projection for package readiness, status, source indicators, and
- * list/edit display facts (#1203).
+ * list/edit display facts.
  *
  * @internal Shared by Managed Plugins/Themes lists, package edit screens,
  *           provider repository rows, release display, progress polling, and
@@ -388,7 +388,30 @@ final class PackageStatusProjection {
 	 * }
 	 */
 	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest, bool $working_copy = false ): array {
-		$readiness       = self::readiness( $package, $provider );
+		return self::reinstall_eligibility_from_readiness( $package, self::readiness( $package, $provider ), $latest, $working_copy );
+	}
+
+	/**
+	 * Compute reinstall eligibility from an already-projected readiness array so callers do not evaluate readiness twice.
+	 *
+	 * @param array{
+	 *   provider_available: bool,
+	 *   provider_can_deploy: bool,
+	 *   credential: array<string, mixed>|null,
+	 *   credential_available: bool
+	 * } $readiness
+	 * @return array{
+	 *   credential: array<string, mixed>|null,
+	 *   provider_can_deploy: bool,
+	 *   credential_available: bool,
+	 *   can_run: bool,
+	 *   in_progress: bool,
+	 *   needs_attention: bool,
+	 *   disabled_reason: string,
+	 *   settled_reason: string
+	 * }
+	 */
+	private static function reinstall_eligibility_from_readiness( Package $package, array $readiness, ?DeploymentAttempt $latest, bool $working_copy = false ): array {
 		$policy_disabled = DeploymentPolicy::DISABLED === $package->get_deployment_policy();
 		$can_run         = $readiness['provider_can_deploy'] && $readiness['credential_available'] && ! $policy_disabled && ! $working_copy;
 		$branch_attempt  = PackageSource::BRANCH === $package->get_source() ? $latest : null;
@@ -494,26 +517,14 @@ final class PackageStatusProjection {
 
 	/**
 	 * Resolve stored branch-check and update-attempt evidence into one shared
-	 * projection for both the package edit repository row and Branch list rows (#1474, #1203).
+	 * projection for both the package edit repository row and Branch list rows.
 	 *
 	 * @param array<string, mixed>|null $evidence
 	 * @return array{
 	 *   stored_outcome: ?string,
-	 *   stored_at: ?string,
-	 *   stored_ts: ?int,
-	 *   update_outcome: ?string,
-	 *   update_at: ?string,
-	 *   update_ts: ?int,
-	 *   effective_outcome: ?string,
-	 *   effective_at: ?string,
-	 *   effective_ts: ?int,
 	 *   replay_superseded: bool,
-	 *   branch_check_now: bool,
-	 *   update_evidence_wins: bool,
 	 *   result_outcome: ?string,
 	 *   verified: bool,
-	 *   row_credential_label: ?string,
-	 *   row_uses_credential: bool,
 	 *   known_message: string,
 	 *   list_message: ?string,
 	 *   checked_at: ?string,
@@ -674,28 +685,16 @@ final class PackageStatusProjection {
 		};
 
 		return array(
-			'stored_outcome'       => $stored_outcome,
-			'stored_at'            => $stored_at,
-			'stored_ts'            => $stored_ts,
-			'update_outcome'       => $update_outcome,
-			'update_at'            => $update_at,
-			'update_ts'            => $update_ts,
-			'effective_outcome'    => $effective_outcome,
-			'effective_at'         => $effective_at,
-			'effective_ts'         => $effective_ts,
-			'replay_superseded'    => $replay_superseded,
-			'branch_check_now'     => $branch_check_now,
-			'update_evidence_wins' => $update_evidence_wins,
-			'result_outcome'       => $result_outcome,
-			'verified'             => $verified,
-			'row_credential_label' => $row_credential_label,
-			'row_uses_credential'  => $row_uses_credential,
-			'known_message'        => $known_message,
-			'list_message'         => $list_message,
-			'checked_at'           => $checked_at,
-			'branch_checked_ts'    => $branch_checked_ts,
-			'evidence_date_line'   => $evidence_date_line,
-			'notice_outcome'       => ( $update_evidence_wins || $replay_superseded ) ? null : $request_outcome,
+			'stored_outcome'     => $stored_outcome,
+			'replay_superseded'  => $replay_superseded,
+			'result_outcome'     => $result_outcome,
+			'verified'           => $verified,
+			'known_message'      => $known_message,
+			'list_message'       => $list_message,
+			'checked_at'         => $checked_at,
+			'branch_checked_ts'  => $branch_checked_ts,
+			'evidence_date_line' => $evidence_date_line,
+			'notice_outcome'     => ( $update_evidence_wins || $replay_superseded ) ? null : $request_outcome,
 		);
 	}
 
@@ -870,9 +869,9 @@ final class PackageStatusProjection {
 
 		$readiness              = self::readiness( $package, $package_provider );
 		$provider_unavailable   = ! $readiness['provider_available'];
-		$reinstall              = self::reinstall_eligibility(
+		$reinstall              = self::reinstall_eligibility_from_readiness(
 			$package,
-			$package_provider,
+			$readiness,
 			$latest_attempt instanceof DeploymentAttempt ? $latest_attempt : null,
 			$package_is_working_copy
 		);
@@ -1215,10 +1214,9 @@ final class PackageStatusProjection {
 		?DeploymentAttempt $latest_attempt = null,
 		bool $package_working_copy = false
 	): array {
-		$provider_options      = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
-		$default_provider_code = is_string( $package_provider_settings['default_provider'] ?? null ) ? $package_provider_settings['default_provider'] : '';
-		$has_submission        = is_array( $submitted_package );
-		$submitted             = $has_submission ? $submitted_package : array();
+		$provider_options = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
+		$has_submission   = is_array( $submitted_package );
+		$submitted        = $has_submission ? $submitted_package : array();
 
 		$submitted_action       = isset( $submitted['action'] ) && is_scalar( $submitted['action'] )
 			? sanitize_key( wp_unslash( (string) $submitted['action'] ) )
@@ -1318,13 +1316,11 @@ final class PackageStatusProjection {
 
 		if ( $provider_unavailable ) {
 			$selected_credential_id = $package->get_credential_id();
-			$repository_value       = (string) $package->get_repository();
 			$branch_value           = (string) $package->get_branch();
 			$subdirectory_value     = (string) $package->get_subdirectory();
 			$deployment_policy      = $package->get_deployment_policy()->value;
 			$provider_repository_id = (string) ( $package->get_provider_repository_id() ?? '' );
 		} elseif ( $release_managed ) {
-			$repository_value   = (string) $package->get_repository();
 			$branch_value       = (string) $package->get_branch();
 			$subdirectory_value = (string) $package->get_subdirectory();
 		}
@@ -1333,7 +1329,6 @@ final class PackageStatusProjection {
 			$selected_credential_id = (string) ( $selected_provider_option['default_credential_id'] ?? '' );
 		}
 
-		$provider_browse_available  = true === ( $selected_provider_option['browse'] ?? false );
 		$provider_webhook_available = $readiness['provider_has_webhooks'];
 		$stored_repository_url_base = is_string( $selected_provider_option['repository_url_base'] ?? null )
 			? $selected_provider_option['repository_url_base']
@@ -1547,7 +1542,6 @@ final class PackageStatusProjection {
 
 		return array(
 			'provider_options'                    => $provider_options,
-			'default_provider_code'               => $default_provider_code,
 			'submitted_action'                    => $submitted_action,
 			'selected_credential_id'              => $selected_credential_id,
 			'repository_value'                    => $repository_value,
@@ -1556,7 +1550,6 @@ final class PackageStatusProjection {
 			'saved_subdirectory_value'            => $saved_subdirectory,
 			'saved_branch_value'                  => $saved_branch,
 			'package_deployed_commit'             => $deployed_commit,
-			'package_deployed_at'                 => $deployed_at,
 			'update_source_summary_detail'        => $update_source_summary_detail,
 			'update_source_track_label'           => $update_source_track_label,
 			'update_source_update_available'      => $update_source_update_available,
@@ -1591,7 +1584,6 @@ final class PackageStatusProjection {
 			'package_repository_ready'            => true,
 			'package_advanced_open'               => $package_advanced_open,
 			'package_danger_open'                 => $package_danger_open,
-			'provider_browse_available'           => $provider_browse_available,
 			'provider_webhook_available'          => $provider_webhook_available,
 			'stored_repository_url_base'          => $stored_repository_url_base,
 			'repository_url'                      => $repository_url,
@@ -1605,7 +1597,6 @@ final class PackageStatusProjection {
 			'branch_read_only'                    => $branch_read_only,
 			'can_disable_updates_only'            => $can_disable_updates_only,
 			'can_save_package_settings'           => $can_save_package_settings,
-			'word_press_enabled'                  => $word_press_enabled,
 			'word_press_state'                    => $word_press_status['label'],
 			'word_press_action_url'               => $word_press_action_url,
 			'word_press_action_label'             => $word_press_action_label,
@@ -1622,7 +1613,7 @@ final class PackageStatusProjection {
 			'package_repository_detail_url'       => $package_repository_detail_url,
 			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
-			'reinstall_eligibility'               => self::reinstall_eligibility( $package, $selected_provider_option, $latest_attempt, $package_working_copy ),
+			'reinstall_eligibility'               => self::reinstall_eligibility_from_readiness( $package, $readiness, $latest_attempt, $package_working_copy ),
 		);
 	}
 
@@ -1999,16 +1990,6 @@ final class PackageStatusProjection {
 		}
 
 		return '<time' . $class_attr . ' datetime="' . $escape_attr( gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) ) . '">' . $escape_html( $display ) . '</time>';
-	}
-
-	/**
-	 * Render a future retry deadline on the visitor's browser clock using the
-	 * shared `<time datetime>` markup and rate-limit script (#1304, #1167).
-	 *
-	 * @param array{provider?:mixed,retry_at?:mixed}|null $rate_limit Facts from ProviderFailure::rate_limit().
-	 */
-	public static function visitor_retry_time_html( ?array $rate_limit, ?int $now = null ): string {
-		return \RAN\RepositoryProvider\ProviderFailure::rate_limit_html( $rate_limit, $now );
 	}
 
 	/**

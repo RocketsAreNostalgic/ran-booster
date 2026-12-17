@@ -101,8 +101,10 @@ final class PackageConnectControllerTest extends TestCase {
 			$request['confirm_replace'] = '1';
 		}
 		if ( $forged_dry_run ) {
-			$request['dry-run']          = '1';
-			$request['exact_identifier'] = '1';
+			$request['dry-run']           = '1';
+			$request['exact_identifier']  = '1';
+			$request['connect_verified']  = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
+			$request['connect_link_only'] = '1';
 			$request[ 'install-plugin' === $action ? 'file' : 'stylesheet' ] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
 		}
 		$captured  = null;
@@ -126,8 +128,8 @@ final class PackageConnectControllerTest extends TestCase {
 		self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ) );
 		if ( ! $should_refuse ) {
 			self::assertIsArray( $captured );
-			self::assertArrayNotHasKey( 'dry-run', $captured );
-			self::assertArrayNotHasKey( 'exact_identifier', $captured );
+			self::assertArrayNotHasKey( 'connect_verified', $captured );
+			self::assertArrayNotHasKey( 'connect_link_only', $captured );
 			$operation = PackageOperation::from_input( $action, $captured );
 			self::assertFalse( $operation->link_only );
 			self::assertNull( $operation->identifier );
@@ -181,7 +183,11 @@ final class PackageConnectControllerTest extends TestCase {
 			);
 			self::assertSame( 'https://example.test/redirect', $result );
 			self::assertIsArray( $captured );
-			$operation = PackageOperation::from_input( 'install-plugin', $captured );
+			self::assertArrayNotHasKey( 'dry-run', $captured );
+			self::assertArrayNotHasKey( 'exact_identifier', $captured );
+			self::assertSame( $identifier, $captured['connect_verified'] ?? null );
+			self::assertTrue( $captured['connect_link_only'] ?? null );
+			$operation = PackageOperation::from_input( 'install-plugin', $captured, true, $identifier );
 			self::assertTrue( $operation->link_only );
 			self::assertSame( $identifier, $operation->identifier );
 		} finally {

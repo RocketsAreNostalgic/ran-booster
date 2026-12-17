@@ -110,11 +110,7 @@
 			'.ran-booster-open-repository-picker'
 		);
 
-		// An installed package keeps its repository, so its lookup control stays locked.
-		if (
-			!button ||
-			button.hasAttribute('data-ran-booster-repository-locked')
-		) {
+		if (!button) {
 			return;
 		}
 
@@ -505,7 +501,6 @@
 			)
 				? value.deploymentPolicy
 				: '',
-			dryRun: value.dryRun === true,
 			focusField:
 				value.focusField === 'credential' ? 'credential' : 'repository',
 			retryLookup: value.retryLookup === true,
@@ -1017,12 +1012,6 @@
 			'[data-ran-booster-source-choice="release_asset"]'
 		);
 		if (releaseChoice?.getAttribute?.('aria-pressed') === 'true') {
-			return true;
-		}
-		const sourceInput = form.querySelector?.(
-			'input[name="ran_booster[source]"]:checked, input[type="hidden"][name="ran_booster[source]"], select[name="ran_booster[source]"]'
-		);
-		if (sourceInput?.value === 'release_asset') {
 			return true;
 		}
 		const branchPane = form.querySelector?.(
@@ -1695,7 +1684,6 @@
 			'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
 		);
 		let previousPolicy = policy ? policy.value : '';
-		let linkMarker = null;
 		let confirmedReplaceSubmitInFlight = false;
 		let dialogRuntimeFailed = false;
 		const initialAutoSelectedConnect =
@@ -2198,18 +2186,6 @@
 					policy.value = previousPolicy || policy.value;
 				}
 			}
-			// The summary reads a hidden dry-run as "files unchanged"; the
-			// server drops it and decides from the Connect choice itself.
-			if (mode === 'working' && !linkMarker) {
-				linkMarker = doc.createElement('input');
-				linkMarker.type = 'hidden';
-				linkMarker.name = 'ran_booster[dry-run]';
-				linkMarker.value = '1';
-				form.appendChild(linkMarker);
-			} else if (mode !== 'working' && linkMarker) {
-				linkMarker.remove();
-				linkMarker = null;
-			}
 			if (primary) {
 				const label = primary.getAttribute(
 					{
@@ -2257,11 +2233,7 @@
 					'data-ran-booster-update-uri-locked'
 				);
 			}
-			[policy, linkMarker].forEach(function (control) {
-				control?.dispatchEvent?.(
-					new Event('change', { bubbles: true })
-				);
-			});
+			policy?.dispatchEvent?.(new Event('change', { bubbles: true }));
 		};
 
 		// A working copy connects with Updates fixed to Disabled.
@@ -3018,9 +2990,6 @@
 				form,
 				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
 			);
-			const dryRunInput = form.querySelector(
-				'input[type="checkbox"][name="ran_booster[dry-run]"]'
-			);
 
 			writeInstallReturnState(pickerStorage, {
 				version: 1,
@@ -3031,7 +3000,6 @@
 				branch: branchInput ? branchInput.value : '',
 				subdirectory: subdirectoryInput ? subdirectoryInput.value : '',
 				deploymentPolicy: policyInput ? policyInput.value : '',
-				dryRun: Boolean(dryRunInput && dryRunInput.checked),
 				focusField,
 				retryLookup: true,
 			});
@@ -4017,9 +3985,6 @@
 					form,
 					'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
 				);
-				const dryRunInput = form.querySelector(
-					'input[type="checkbox"][name="ran_booster[dry-run]"]'
-				);
 
 				if (
 					providerInput &&
@@ -4047,9 +4012,6 @@
 				}
 				if (policyInput && savedState.deploymentPolicy) {
 					policyInput.value = savedState.deploymentPolicy;
-				}
-				if (dryRunInput && !dryRunInput.disabled) {
-					dryRunInput.checked = savedState.dryRun;
 				}
 				const targetCredential =
 					savedCredentialId || savedState.credentialId;

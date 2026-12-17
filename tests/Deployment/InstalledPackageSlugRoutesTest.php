@@ -481,13 +481,16 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 				: PackageMutationResult::changed( PackageStorageOperation::INSERT )
 		);
 		$service               = $this->link_service();
-		$input                 = $this->install_input() + array( 'dry-run' => '1' );
+		$input                 = $this->install_input();
 		$input['subdirectory'] = $exact ? 'packages/MyPackage' : 'packages/mypackage';
-		if ( $exact ) {
-			$input['exact_identifier']                           = '1';
-			$input[ 'plugin' === $type ? 'file' : 'stylesheet' ] = (string) $package->get_identifier();
-		}
-		$result = $service->execute( PackageOperation::from_input( 'install-' . $type, $input ) );
+		$result                = $service->execute(
+			PackageOperation::from_input(
+				'install-' . $type,
+				$input,
+				true,
+				$exact ? (string) $package->get_identifier() : null
+			)
+		);
 		self::assertSame( $managed ? 'already-managed' : 'linked', $result['status'] );
 		self::assertArrayHasKey( 'package', $result );
 		self::assertSame( $package, $result['package'] ?? null );
@@ -535,14 +538,10 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 				'Existing package management data was found.'
 			)
 		);
-		$input   = $this->install_input() + array(
-			'dry-run'                                  => '1',
-			'exact_identifier'                         => '1',
-			'plugin' === $type ? 'file' : 'stylesheet' => (string) $requested->get_identifier(),
-		);
+		$input   = $this->install_input();
 		$service = $this->link_service();
 		$this->expectException( \RAN\Storage\PackageStorageFailure::class );
-		$service->execute( PackageOperation::from_input( 'install-' . $type, $input ) );
+		$service->execute( PackageOperation::from_input( 'install-' . $type, $input, true, (string) $requested->get_identifier() ) );
 	}
 
 	private function link_service(): PackageOperationService {

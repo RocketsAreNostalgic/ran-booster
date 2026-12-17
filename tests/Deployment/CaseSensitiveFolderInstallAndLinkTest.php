@@ -174,13 +174,10 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 					$this->install_input(
 						'owner/My-Plugin',
 						'R_other_plugin',
-						'My-Plugin',
-						array(
-							'dry-run'          => '1',
-							'exact_identifier' => '1',
-							'file'             => 'My-Plugin/other.php',
-						)
-					)
+						'My-Plugin'
+					),
+					true,
+					'My-Plugin/other.php'
 				)
 			);
 			self::fail( 'Linking a second plugin into a case-colliding managed folder must be refused.' );
@@ -196,13 +193,10 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 					$this->install_input(
 						'owner/My-Theme',
 						'R_other_theme',
-						'My-Theme',
-						array(
-							'dry-run'          => '1',
-							'exact_identifier' => '1',
-							'stylesheet'       => 'My-Theme',
-						)
-					)
+						'My-Theme'
+					),
+					true,
+					'My-Theme'
 				)
 			);
 			self::fail( 'Linking a theme whose folder collides in case with a managed theme must be refused.' );
@@ -219,13 +213,10 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 				$this->install_input(
 					'owner/my-plugin',
 					'R_plugin',
-					'my-plugin',
-					array(
-						'dry-run'          => '1',
-						'exact_identifier' => '1',
-						'file'             => 'my-plugin/main.php',
-					)
-				)
+					'my-plugin'
+				),
+				true,
+				'my-plugin/main.php'
 			)
 		);
 		$repeat_theme  = $service->execute(
@@ -234,13 +225,10 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 				$this->install_input(
 					'owner/my-theme',
 					'R_theme',
-					'my-theme',
-					array(
-						'dry-run'          => '1',
-						'exact_identifier' => '1',
-						'stylesheet'       => 'my-theme',
-					)
-				)
+					'my-theme'
+				),
+				true,
+				'my-theme'
 			)
 		);
 		self::assertSame( 'already-managed', $repeat_plugin['status'] );

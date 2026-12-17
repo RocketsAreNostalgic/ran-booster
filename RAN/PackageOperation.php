@@ -53,7 +53,6 @@ final readonly class PackageOperation {
 		public bool $link_only,
 		public ?string $subdirectory,
 		public ?string $package_slug,
-		public ?string $ref,
 		public array $expected_package,
 		public ?string $selected_commit = null,
 		public ?string $expected_identifier = null
@@ -131,7 +130,6 @@ final readonly class PackageOperation {
 			$adopt,
 			$subdirectory,
 			$package_slug,
-			null,
 			array(),
 			$selected_commit,
 			$expected_identifier
@@ -141,28 +139,31 @@ final readonly class PackageOperation {
 	/**
 	 * Parse an already-decoded admin request into a validated package operation.
 	 *
+	 * Internal `$link_only` / `$link_identifier` adoption intent is supplied by
+	 * admitted server callers only and is never accepted from raw `$input`.
+	 *
 	 * @param array<string, mixed> $input
 	 */
-	public static function from_input( string $action, array $input ): self {
+	public static function from_input( string $action, array $input, bool $link_only = false, ?string $link_identifier = null ): self {
 		$parts = self::action_parts( $action );
 		if ( null === $parts ) {
 			throw new InvalidArgumentException( 'Choose a valid package operation.' );
 		}
 
 		[$operation, $package_type] = $parts;
-		$selected_commit            = $input['selected_commit'] ?? null;
-		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update', 'edit' ), true ) || isset( $input['dry-run'] ) || isset( $input['expected_head'] ) || ( isset( $input['ref'] ) && $input['ref'] !== $selected_commit ) ) ) {
+		if ( ( $link_only || null !== $link_identifier ) && 'install' !== $operation ) {
+			throw new InvalidArgumentException( 'Choose a valid package operation.' );
+		}
+		$selected_commit = $input['selected_commit'] ?? null;
+		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update', 'edit' ), true ) || $link_only ) ) {
 			throw new InvalidArgumentException( 'Choose one valid historical commit without a current-head constraint.' );
 		}
 		$expected_identifier = $input['expected_identifier'] ?? null;
-		if ( null !== $expected_identifier && ( ! is_string( $expected_identifier ) || 'install' !== $operation || isset( $input['dry-run'] ) || 1 !== preg_match( 'plugin' === $package_type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $expected_identifier ) ) ) {
+		if ( null !== $expected_identifier && ( ! is_string( $expected_identifier ) || 'install' !== $operation || $link_only || 1 !== preg_match( 'plugin' === $package_type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $expected_identifier ) ) ) {
 			throw new InvalidArgumentException( 'Choose a valid initial package identity.' );
 		}
-		$link_only  = 'install' === $operation && isset( $input['dry-run'] );
 		$identifier = 'install' === $operation
-			? ( $link_only && '1' === (string) ( $input['exact_identifier'] ?? '' )
-				? self::nullable_scalar( $input[ 'plugin' === $package_type ? 'file' : 'stylesheet' ] ?? null )
-				: null )
+			? $link_identifier
 			: self::required_identifier( $input, 'plugin' === $package_type ? 'file' : 'stylesheet' );
 
 		if ( in_array( $operation, array( 'unlink', 'unlink-and-delete' ), true ) ) {
@@ -190,7 +191,6 @@ final readonly class PackageOperation {
 				false,
 				null,
 				null,
-				null,
 				array(
 					'source_revision' => $expected_source_revision,
 					'adoption_token'  => self::expected_adoption_token( $input['expected_adoption_token'] ?? null ),
@@ -214,7 +214,6 @@ final readonly class PackageOperation {
 				false,
 				null,
 				null,
-				self::nullable_scalar( $input['ref'] ?? null ),
 				self::expected_package( $input ),
 				$selected_commit
 			);
@@ -280,7 +279,6 @@ final readonly class PackageOperation {
 			false,
 			$subdirectory,
 			null,
-			null,
 			self::expected_package( $input ),
 			$selected_commit,
 			null
@@ -316,7 +314,6 @@ final readonly class PackageOperation {
 			false,
 			DeploymentPolicy::MANUAL,
 			false,
-			null,
 			null,
 			null,
 			array(

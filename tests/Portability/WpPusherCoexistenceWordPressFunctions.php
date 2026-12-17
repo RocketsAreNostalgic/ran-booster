@@ -55,3 +55,15 @@ function wp_die( string $message ): never {
 	// Test helper captures the already escaped wp_die message.
 	throw new \RuntimeException( $message );
 }
+
+function apply_filters( string $hook_name, mixed $value ): mixed {
+	$filter = $GLOBALS['ran_booster_wp_pusher_conflicting_plugins_filter'] ?? null;
+	return 'ran_booster_conflicting_plugins' === $hook_name && is_callable( $filter ) ? $filter( $value ) : $value;
+}
+
+function plugin_basename( string $file ): string {
+	$override = $GLOBALS['ran_booster_wp_pusher_current_booster_basename'] ?? null;
+	return is_string( $override ) && '' !== $override && str_ends_with( str_replace( '\\', '/', $file ), '/ran-booster.php' )
+		? $override
+		: basename( dirname( $file ) ) . '/' . basename( $file );
+}

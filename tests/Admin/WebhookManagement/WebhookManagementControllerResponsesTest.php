@@ -34,30 +34,9 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		bool $confirmed
 	): void {
 		$responses = array();
-		$facade    = new class( $responses ) implements AdminInteractionFacade {
-			/** @param list<AdminInteractionOutcome> $responses */
-			public function __construct( public array &$responses ) {
-			}
-
-			public function render_form_attributes( AdminInteractionRequest $request ): void {
-				unset( $request );
-			}
-
-			public function is_enhanced_request( AdminInteractionRequest $request ): bool {
-				unset( $request );
-
-				return true;
-			}
-
-			public function respond( AdminInteractionOutcome $outcome ): never {
-				$this->responses[] = $outcome;
-				throw new \RuntimeException( 'responded' );
-			}
-		};
-
-		$provider = new ControllerTestLifecycleProvider();
-		$harness  = $this->harness( $provider );
-		$harness['controller']->use_admin_interaction_facade( $facade );
+		$provider  = new ControllerTestLifecycleProvider();
+		$harness   = $this->harness( $provider );
+		$harness['controller']->use_admin_interaction_facade( $this->enhanced_spy_facade( $responses ) );
 
 		$redirect = $harness['controller']->handle_admin_post(
 			$this->post_request( $operation, '', $profile_id, $confirmed ),
@@ -79,6 +58,64 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 			)
 		);
 		self::assertSame( 'invalid_request', $forged_query['webhook_management_result'] ?? null );
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function missing_webhook_secret_operations(): array {
+		return array(
+			'upsert requires secret' => array( 'upsert', true ),
+			'validate skips secret'  => array( 'validate', false ),
+			'remove skips secret'    => array( 'remove', false ),
+		);
+	}
+
+	#[DataProvider( 'missing_webhook_secret_operations' )]
+	public function test_missing_webhook_secret_fails_only_on_upsert_without_remote_calls_or_boxed_inline_notice(
+		string $operation,
+		bool $expects_missing_secret
+	): void {
+		$responses = array();
+		$provider  = new ControllerTestLifecycleProvider();
+		$harness   = $this->harness( $provider );
+		if ( $expects_missing_secret ) {
+			$harness['controller']->use_admin_interaction_facade( $this->enhanced_spy_facade( $responses ) );
+		}
+
+		$query = $this->query_of(
+			$harness['controller']->handle_admin_post(
+				$this->post_request( $operation, 'cred_1', '', true ),
+				$this->nonce( $operation )
+			)
+		);
+
+		if ( $expects_missing_secret ) {
+			self::assertSame( array(), $provider->calls );
+			self::assertSame( array(), $responses );
+			self::assertSame( 'missing_webhook_secret', $query['webhook_management_result'] ?? null );
+			self::assertSame( 'upsert', $query['webhook_management_operation'] ?? null );
+		} else {
+			self::assertNotSame( 'missing_webhook_secret', $query['webhook_management_result'] ?? null );
+			self::assertNotSame( array(), $provider->calls );
+		}
+	}
+
+	/** @param list<AdminInteractionOutcome> $responses */
+	private function enhanced_spy_facade( array &$responses ): AdminInteractionFacade {
+		return new class( $responses ) implements AdminInteractionFacade {
+			/** @param list<AdminInteractionOutcome> $responses */
+			public function __construct( public array &$responses ) {}
+			public function render_form_attributes( AdminInteractionRequest $request ): void {
+				unset( $request );
+			}
+			public function is_enhanced_request( AdminInteractionRequest $request ): bool {
+				unset( $request );
+				return true;
+			}
+			public function respond( AdminInteractionOutcome $outcome ): never {
+				$this->responses[] = $outcome;
+				throw new \RuntimeException( 'responded' );
+			}
+		};
 	}
 
 	#[DataProvider( 'failure_mapping_cases' )]

@@ -405,6 +405,9 @@ final readonly class PackageRemovalService {
 			if ( ! $this->wordpress->plugin_path_is_safe( $identifier ) ) {
 				return 'unsafe_path';
 			}
+			if ( PackageMutationGuard::is_working_copy_identifier( $type, $identifier ) ) {
+				return 'working_copy';
+			}
 			if ( $this->wordpress->plugin_shares_directory( $identifier ) ) {
 				return 'shared_plugin_directory';
 			}
@@ -417,6 +420,9 @@ final readonly class PackageRemovalService {
 
 		if ( ! $this->wordpress->theme_path_is_safe( $identifier ) ) {
 			return 'unsafe_path';
+		}
+		if ( PackageMutationGuard::is_working_copy_identifier( $type, $identifier ) ) {
+			return 'working_copy';
 		}
 
 		return $this->wordpress->theme_deletion_blocker( $identifier );
@@ -535,6 +541,7 @@ final readonly class PackageRemovalService {
 			'package_deleted' => __( 'Package deleted and unlinked from Booster.', 'ran-booster' ),
 			'package_removal.unconfirmed' => __( 'Package removal state could not be confirmed.', 'ran-booster' ),
 			'operation_in_progress' => __( 'Another package operation is in progress.', 'ran-booster' ),
+			'working_copy' => __( 'Package deletion was blocked because the installed package is a version-controlled working copy.', 'ran-booster' ),
 			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
 			'package_unlink_failed' => __( 'Package unlink failed.', 'ran-booster' ),
 			default => 'package.unlink' === $operation

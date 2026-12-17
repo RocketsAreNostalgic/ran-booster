@@ -17,6 +17,7 @@ use RAN\Admin\PackageAdminController;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\ManagedRepository;
 use RAN\PackageOperation;
 use RAN\PackageRemoval\PackageRemovalGateway;
@@ -737,6 +738,90 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 	}
 
+	/** @return array<string, array{'plugin'|'theme', string, 'dir'|'file'|'symlink'}> */
+	public static function working_copy_deletion_cases(): array {
+		return array(
+			'plugin .git directory' => array( 'plugin', '.git', 'dir' ),
+			'plugin .git file'      => array( 'plugin', '.git', 'file' ),
+			'plugin .git symlink'   => array( 'plugin', '.git', 'symlink' ),
+			'plugin .svn directory' => array( 'plugin', '.svn', 'dir' ),
+			'plugin .hg directory'  => array( 'plugin', '.hg', 'dir' ),
+			'plugin .bzr directory' => array( 'plugin', '.bzr', 'dir' ),
+			'theme .git directory'  => array( 'theme', '.git', 'dir' ),
+			'theme .git file'       => array( 'theme', '.git', 'file' ),
+			'theme .git symlink'    => array( 'theme', '.git', 'symlink' ),
+			'theme .svn directory'  => array( 'theme', '.svn', 'dir' ),
+			'theme .hg directory'   => array( 'theme', '.hg', 'dir' ),
+			'theme .bzr directory'  => array( 'theme', '.bzr', 'dir' ),
+		);
+	}
+
+	#[DataProvider( 'working_copy_deletion_cases' )]
+	public function test_working_copy_deletion_is_refused_before_deactivation_or_file_removal(
+		string $type,
+		string $marker,
+		string $kind
+	): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Provide a disposable plugin root when no earlier suite defined it.
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-removal-plugins' );
+		}
+		$slug       = 'wc-refuse-' . bin2hex( random_bytes( 6 ) );
+		$identifier = 'plugin' === $type ? $slug . '/' . $slug . '.php' : $slug;
+		$root       = 'plugin' === $type ? (string) constant( 'WP_PLUGIN_DIR' ) : get_theme_root( $slug );
+		$folder     = rtrim( $root, '/\\' ) . '/' . $slug;
+		$marker_at  = $folder . '/' . $marker;
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated working-copy fixture owned by this test.
+		self::assertTrue( is_dir( $folder ) || mkdir( $folder, 0700, true ) );
+		if ( 'dir' === $kind ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated VCS marker fixture owned by this test.
+			self::assertTrue( mkdir( $marker_at, 0700 ) );
+		} elseif ( 'file' === $kind ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated Git worktree/submodule marker fixture owned by this test.
+			self::assertNotFalse( file_put_contents( $marker_at, 'gitdir: /tmp/worktree' ) );
+		} else {
+			self::assertTrue( symlink( sys_get_temp_dir() . '/ran-booster-missing-vcs-' . $slug, $marker_at ) );
+		}
+
+		try {
+			$fixture = 'plugin' === $type ? $this->fixture( $identifier, 'example' ) : $this->fixture( 'example/example.php', $identifier );
+			if ( 'plugin' === $type ) {
+				$fixture->gateway->plugin_active = true;
+			}
+			$input  = 'plugin' === $type ? $this->input( array( 'file' => $identifier ) ) : $this->theme_input( array( 'stylesheet' => $identifier ) );
+			$result = $fixture->service->execute( PackageOperation::from_input( 'unlink-delete-' . $type, $input ) );
+
+			$package    = 'plugin' === $type ? $fixture->plugin : $fixture->theme;
+			$repository = 'plugin' === $type ? $fixture->plugins : $fixture->themes;
+			self::assertSame( 'failed', $result->status );
+			self::assertSame( 'working_copy', $result->outcome_code );
+			self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy() );
+			self::assertSame( 7, $package->get_source_revision() );
+			self::assertFalse( $repository->unlinked );
+			self::assertSame( array( $type . '_path' ), $fixture->gateway->events );
+			self::assertTrue( PackageMutationGuard::is_working_copy_identifier( $type, $identifier ) );
+
+			// Stop managing (unlink without deletion) remains permitted and leaves the working copy intact.
+			$unlink = $fixture->service->execute( PackageOperation::from_input( 'unlink-' . $type, $input ) );
+			self::assertSame( 'unlinked', $unlink->status );
+			self::assertTrue( $repository->unlinked );
+			self::assertTrue( PackageMutationGuard::is_working_copy_identifier( $type, $identifier ) );
+		} finally {
+			if ( 'dir' === $kind && is_dir( $marker_at ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable VCS marker fixture.
+				rmdir( $marker_at );
+			} elseif ( file_exists( $marker_at ) || is_link( $marker_at ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable VCS marker fixture.
+				unlink( $marker_at );
+			}
+			if ( is_dir( $folder ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable package fixture folder.
+				rmdir( $folder );
+			}
+		}
+	}
+
 	public function test_dashboard_maps_only_bounded_removal_failures_to_safe_notices(): void {
 		$dashboard  = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$controller = ( new \ReflectionClass( PackageAdminController::class ) )->newInstanceWithoutConstructor();
@@ -755,6 +840,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				'shared_plugin_directory',
 				'stale',
 				'unsafe_path',
+				'working_copy',
 			) as $outcome_code
 		) {
 			$dashboard->messages = array();
@@ -781,6 +867,22 @@ final class PackageRemovalServiceTest extends TestCase {
 				$dashboard->messages[0]['message']
 			);
 		}
+		self::assertStringContainsString( 'version-controlled working copy', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Stop managing plugin', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Plugins screen', $dashboard->messages[0]['message'] );
+
+		$dashboard->messages = array();
+		$method->invoke(
+			$controller,
+			PackageOperation::from_input( 'unlink-delete-theme', $this->theme_input() ),
+			'working_copy',
+			static function ( WP_Error $message ) use ( $dashboard ): void {
+				$dashboard->messages[] = array( 'message' => $message->get_error_message() );
+			}
+		);
+		self::assertStringContainsString( 'version-controlled working copy', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Stop managing theme', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Themes screen', $dashboard->messages[0]['message'] );
 	}
 
 	public function test_dashboard_removal_failure_uses_contextual_package_type_translation(): void {
@@ -1016,9 +1118,9 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 	}
 
-	private function fixture(): RemovalFixture {
-		$plugin = RemovalPlugin::make( 'example/example.php' );
-		$theme  = new RemovalTheme( 'example' );
+	private function fixture( string $plugin_file = 'example/example.php', string $theme_stylesheet = 'example' ): RemovalFixture {
+		$plugin = RemovalPlugin::make( $plugin_file );
+		$theme  = new RemovalTheme( $theme_stylesheet );
 		foreach ( array( $plugin, $theme ) as $package ) {
 			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
 			$package->set_deployment_policy( DeploymentPolicy::MANUAL );
@@ -1027,7 +1129,7 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 		$plugins                    = new RemovalPluginRepository( $plugin );
 		$themes                     = new RemovalThemeRepository( $theme );
-		$gateway                    = new RemovalGateway();
+		$gateway                    = new RemovalGateway( $plugin_file, $theme_stylesheet );
 		$gateway->physical_presence = static fn ( string $type ): bool => 'plugin' === $type ? $plugins->installed : $themes->installed;
 
 		return new RemovalFixture(
@@ -1269,6 +1371,12 @@ final class RemovalSwitchToReleasesCheckStore extends SwitchToReleasesCheckStore
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
 final class RemovalGateway implements PackageRemovalGateway {
+	public function __construct(
+		private readonly string $plugin_identifier = 'example/example.php',
+		private readonly string $theme_identifier = 'example'
+	) {
+	}
+
 	public string $fingerprint                  = 'installed';
 	public bool $cleanup_fails                  = false;
 	public ?\Closure $on_installed_fingerprint  = null;
@@ -1276,7 +1384,7 @@ final class RemovalGateway implements PackageRemovalGateway {
 	/** @var list<string> */
 	public array $invalidated = array();
 	public function installed_targets( string $type ): array {
-		return array( 'plugin' === $type ? 'example/example.php' : 'example' => 'Example' );
+		return array( 'plugin' === $type ? $this->plugin_identifier : $this->theme_identifier => 'Example' );
 	}
 	public function installed_fingerprint( string $type, string $identifier ): string {
 		unset( $type, $identifier );

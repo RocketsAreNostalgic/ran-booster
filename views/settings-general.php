@@ -104,7 +104,12 @@ $render_configuration = static function ( array $constants ) use ( $field, $sour
 		<summary id="<?php echo esc_attr( $configuration_id . '-summary' ); ?>"><?php esc_html_e( 'Configuration constants', 'ran-booster' ); ?></summary>
 		<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 			<?php foreach ( $constants as $setting_key => $configuration_constant ) { ?>
-				<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $field( $setting_key )['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <code><?php echo esc_html( $configuration_value( $field( $setting_key )['value'] ) ); ?></code></p>
+				<?php $setting_field = $field( $setting_key ); ?>
+				<?php if ( 'max_download_bytes' === $setting_key && 'invalid_code' === ( $setting_field['error'] ?? null ) ) { ?>
+					<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <?php esc_html_e( 'Invalid; archive downloads blocked', 'ran-booster' ); ?></p>
+				<?php } else { ?>
+					<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $setting_field['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <code><?php echo esc_html( $configuration_value( $setting_field['value'] ) ); ?></code></p>
+				<?php } ?>
 			<?php } ?>
 		</div>
 	</details>
@@ -122,7 +127,9 @@ $discovery              = $field( 'self_update_discovery' );
 $hide_locked            = true === $hide['locked'] || ! $github_visibility['eligible'];
 $hide_confirmed         = $github_visibility['eligible'] && (bool) $hide['value'];
 $hide_display_value     = $github_visibility['eligible'] && '1' === ( $general_attempted['hide_github'] ?? ( $hide['value'] ? '1' : '0' ) );
-$download_bytes         = (int) $field( 'max_download_bytes' )['value'];
+$download_field         = $field( 'max_download_bytes' );
+$download_code_invalid  = 'invalid_code' === ( $download_field['error'] ?? null );
+$download_bytes         = (int) $download_field['value'];
 $mib_value              = static function ( int $bytes ): string {
 	$whole     = intdiv( $bytes, 1048576 );
 	$remainder = $bytes % 1048576;
@@ -137,10 +144,14 @@ $mib_value              = static function ( int $bytes ): string {
 	}
 	return $whole . '.' . $fraction;
 };
-$download_mib_value     = is_string( $general_attempted['max_download_bytes'] ?? null )
-	? $general_attempted['max_download_bytes']
-	: $mib_value( $download_bytes );
-$branch_ceiling         = $download_bytes <= intdiv( PHP_INT_MAX, 4 ) ? $download_bytes * 4 : null;
+$download_mib_value     = $download_code_invalid
+	? ''
+	: ( is_string( $general_attempted['max_download_bytes'] ?? null )
+		? $general_attempted['max_download_bytes']
+		: $mib_value( $download_bytes ) );
+$branch_ceiling         = $download_code_invalid
+	? null
+	: ( $download_bytes <= intdiv( PHP_INT_MAX, 4 ) ? $download_bytes * 4 : null );
 $branch_ceiling_mib     = null === $branch_ceiling ? null : $mib_value( $branch_ceiling );
 $status_mode            = is_string( $core_update_status['effective_mode'] ?? null ) ? $core_update_status['effective_mode'] : 'disabled';
 $status_reason          = is_string( $core_update_status['reason'] ?? null ) ? $core_update_status['reason'] : '';
@@ -183,7 +194,7 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 }
 $general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $download_code_invalid, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
@@ -241,11 +252,30 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		<input type="hidden" name="ran_booster[scope]" value="<?php echo esc_attr( $scope ); ?>">
 		<input type="hidden" name="ran_booster[token]" value="<?php echo esc_attr( $general_tokens[ $scope ] ?? '' ); ?>">
 		<?php
+		$scope_error_detail = '';
+		if ( $failed ) {
+			$current_detail = $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' );
+			if ( $is_numeric ) {
+				$current_detail = $download_code_invalid
+					? sprintf(
+						/* translators: 1: saved maximum records, 2: saved retention days. */
+						__( 'Maximum records: %1$s; Retention days: %2$s; Download limit: unavailable (invalid constant).', 'ran-booster' ),
+						(string) $field( 'history_rows' )['value'],
+						(string) $field( 'history_days' )['value']
+					)
+					: sprintf(
+						/* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */
+						__( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ),
+						(string) $field( 'history_rows' )['value'],
+						(string) $field( 'history_days' )['value'],
+						$mib_value( $download_bytes )
+					);
+			}
+			$scope_error_detail = esc_html__( 'Current saved value:', 'ran-booster' ) . ' ' . esc_html( $current_detail );
+		}
 		$scope_error_body = '<p data-ran-booster-ui-notice-primary>' . esc_html( $notice_primary ) . '</p>'
 			. '<p data-ran-booster-ui-notice-detail' . ( $failed ? '' : ' hidden' ) . '>'
-			. ( $failed
-				? esc_html__( 'Current saved value:', 'ran-booster' ) . ' ' . esc_html( $is_numeric ? sprintf( /* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */ __( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ), (string) $field( 'history_rows' )['value'], (string) $field( 'history_days' )['value'], $mib_value( $download_bytes ) ) : ( $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) )
-				: '' )
+			. $scope_error_detail
 			. '</p>';
 		if ( $numeric_summary ) {
 			$scope_error_body .= '<ul data-ran-booster-field-error-summary' . ( $numeric_has_request_error ? ' data-ran-booster-ui-notice-request-field' : '' ) . '>';
@@ -592,7 +622,7 @@ if ( 'all' === $general_scope ) {
 						}
 						?>
 					</div>
-					<?php if ( null === $branch_ceiling ) { ?>
+					<?php if ( ! $download_code_invalid && null === $branch_ceiling ) { ?>
 					<p class="description"><?php esc_html_e( 'The derived branch expansion ceiling cannot be calculated on this host.', 'ran-booster' ); ?></p>
 					<?php } ?>
 				<?php $render_configuration( array( 'max_download_bytes' => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) ); ?>

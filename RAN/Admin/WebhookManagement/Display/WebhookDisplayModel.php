@@ -1014,6 +1014,7 @@ final class WebhookDisplayModel {
 			'forbidden' => __( 'You are not permitted to manage this repository webhook. Nothing was changed.', 'ran-booster' ),
 			'invalid_request' => __( 'The webhook request was invalid or expired. Nothing was changed; reload this repository and try again.', 'ran-booster' ),
 			'invalid_token' => __( 'Select one saved credential, then try again.', 'ran-booster' ),
+			'missing_webhook_secret' => __( 'Select a webhook secret, then try again.', 'ran-booster' ),
 			'operation_unauthorized' => __( 'Core could not authorize this repository webhook operation. Nothing was changed.', 'ran-booster' ),
 			'operation_busy' => __( 'Another webhook operation is already in progress for this repository. Wait for it to finish, then try again.', 'ran-booster' ),
 			'operation_failed' => __( 'Webhook management could not confirm the operation outcome. Inspect the Git provider before retrying.', 'ran-booster' ),

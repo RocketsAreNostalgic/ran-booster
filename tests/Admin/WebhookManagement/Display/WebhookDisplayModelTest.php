@@ -681,6 +681,15 @@ final class WebhookDisplayModelTest extends TestCase {
 		}
 	}
 
+	public function test_missing_webhook_secret_maps_to_dedicated_field_guidance(): void {
+		$model = $this->display_model();
+
+		self::assertSame(
+			'Select a webhook secret, then try again.',
+			$model->notice( 'missing_webhook_secret', 'GitHub', null, 'upsert', 'failed' )
+		);
+	}
+
 	/**
 	 * Render the fixed Core cleanup view for one cleanup_panel() display model.
 	 *

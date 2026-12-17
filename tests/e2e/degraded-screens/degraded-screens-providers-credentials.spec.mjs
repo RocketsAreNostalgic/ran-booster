@@ -13,7 +13,12 @@
 
 import { expect, test } from '@playwright/test';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertInsideContainer,
+	assertMinimumTargetSize,
+	assertNoHorizontalOverflow,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
 	fillSecretInput,
@@ -23,6 +28,7 @@ import {
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
+	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
 	assertNoPhpErrors,
@@ -444,10 +450,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		await page.setViewportSize(VIEWPORTS.desktop);
 		await loginAsAdmin(page, runtime);
 
-		// First verify GitHub -> Credentials summary card + expired/expiring badges on desktop.
-		// (Mobile 390x844 on GitHub -> Credentials with expiring/expired credentials currently
-		// triggers a pre-existing +10px horizontal overflow defect; capture desktop+mobile cleanly
-		// on Managed Plugins where the global Credential expiry reminder banner renders cleanly.)
+		// First verify GitHub -> Credentials summary card, expired/expiring badges, and zero mobile overflow (390px & 320px).
 		await page.goto(
 			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`,
 			{ waitUntil: 'domcontentloaded' }
@@ -463,8 +466,87 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		});
 		expect(credentialsDesktopAxe.violationCount).toBe(0);
 
+		const credentialsCollection = page
+			.locator('.ran-booster-collection')
+			.first();
+		const firstCredentialCopyButton = page
+			.locator(
+				'.ran-booster-provider-management-table--access [data-copy-value-button]'
+			)
+			.first();
+		const applyRowsButton = page
+			.locator('.ran-booster-provider-table-navigation')
+			.getByRole('button', { name: 'Apply', exact: true });
+		for (const mobileViewport of [
+			VIEWPORTS.mobile,
+			{ width: 320, height: 844 },
+		]) {
+			await page.setViewportSize(mobileViewport);
+			await waitForPaintSettle(page);
+			await assertNoHorizontalOverflow(
+				page,
+				`cat3-expiry-credentials (${mobileViewport.width}px)`
+			);
+			await assertInsideContainer(
+				firstCredentialCopyButton,
+				credentialsCollection,
+				`cat3-expiry-credentials copy button (${mobileViewport.width}px)`
+			);
+			await assertMinimumTargetSize(
+				firstCredentialCopyButton,
+				`cat3-expiry-credentials copy button (${mobileViewport.width}px)`,
+				32
+			);
+
+			// Focusing the visually hidden pagination Apply button must reveal it in flow with 0px overflow and 0 Axe violations.
+			await applyRowsButton.focus();
+			await expect(applyRowsButton).toBeVisible();
+			const focusedStyles = await applyRowsButton.evaluate((el) => {
+				const style = el.ownerDocument.defaultView.getComputedStyle(el);
+				return {
+					position: style.position,
+					clipPath: style.clipPath,
+					overflow: style.overflow,
+					opacity: Number.parseFloat(style.opacity),
+					outlineStyle: style.outlineStyle,
+					outlineWidth: Number.parseFloat(style.outlineWidth),
+				};
+			});
+			expect(focusedStyles.position).toBe('static');
+			expect(focusedStyles.clipPath).toBe('none');
+			expect(focusedStyles.overflow).toBe('visible');
+			expect(focusedStyles.opacity).toBeGreaterThan(0);
+			expect(focusedStyles.outlineStyle).toBe('solid');
+			expect(focusedStyles.outlineWidth).toBeGreaterThan(0);
+			await assertInsideContainer(
+				applyRowsButton,
+				credentialsCollection,
+				`cat3-expiry-credentials focused Apply button (${mobileViewport.width}px)`
+			);
+			await assertMinimumTargetSize(
+				applyRowsButton,
+				`cat3-expiry-credentials focused Apply button (${mobileViewport.width}px)`,
+				32
+			);
+			await assertNoHorizontalOverflow(
+				page,
+				`cat3-expiry-credentials focused Apply (${mobileViewport.width}px)`
+			);
+			const focusedApplyAxe = await scanBoosterAccessibility(page, {
+				journey: 'DEGRADED',
+				state: `cat3-expiry-credentials-apply-focus-${mobileViewport.width}px`,
+				media: 'default',
+			});
+			expect(focusedApplyAxe.violationCount).toBe(0);
+			await applyRowsButton.blur();
+		}
+		await page.setViewportSize(VIEWPORTS.desktop);
+
 		// Capture global Credential expiry reminder banner on Managed Plugins across desktop & mobile.
-		await navigateToBoosterSection(page, 'Plugins');
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins`,
+			{ waitUntil: 'domcontentloaded' }
+		);
 		const expiryBanner = page.locator(
 			'[data-ran-booster-credential-expiry-notice]'
 		);
@@ -719,9 +801,6 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			phpLogOffset,
 			runtime,
 			filteredExpectedHttpErrors,
-			knownMobileOverflowPx: 10,
-			knownDefect:
-				'Pre-existing +10px mobile horizontal overflow (400px > 390px) on GitHub -> Credentials table row when a saved credential ID + Copy button renders.',
 		});
 		assertZeroBlockedOutbound(runtime);
 	});
@@ -811,9 +890,6 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			errors,
 			phpLogOffset,
 			runtime,
-			knownMobileOverflowPx: 10,
-			knownDefect:
-				'Pre-existing +10px mobile horizontal overflow (400px > 390px) on GitHub -> Credentials table row underneath the delete confirmation dialog.',
 		});
 		assertZeroBlockedOutbound(runtime);
 	});

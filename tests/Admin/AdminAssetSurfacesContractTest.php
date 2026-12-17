@@ -620,7 +620,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 			$responsive
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-admin \\.ran-booster-data-table > tbody > tr > \\[data-label\\] > \\* \\{\\s+grid-column: 2;\\s+justify-self: start;\\s+\\}/',
+			'/\\.ran-booster-admin \\.ran-booster-data-table > tbody > tr > \\[data-label\\] > \\* \\{\\s+grid-column: 2;\\s+justify-self: start;\\s+min-inline-size: 0;\\s+max-inline-size: 100%;\\s+\\}/',
 			$responsive
 		);
 		self::assertStringNotContainsString( 'padding: var(--ran-booster-space-14) var(--ran-booster-space-16);', $responsive );
@@ -637,7 +637,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringNotContainsString( 'ran-booster-package-row__content', $css );
 		self::assertStringNotContainsString( 'ran-booster-package-row__secondary', $css );
 		self::assertMatchesRegularExpression(
-			'/@media screen and \\(max-width: 782px\\)[\\s\\S]+\\.ran-booster-provider :is\\(\\.button, \\.ran-wp-ui-button\\) \\{\\s+inline-size: auto;\\s+align-self: flex-start;\\s+text-align: center;\\s+\\}/',
+			'/@media screen and \\(max-width: 782px\\)[\\s\\S]+\\.ran-booster-provider\\s+:is\\(\\.button, \\.ran-wp-ui-button\\):not\\(:where\\(\\.screen-reader-text\\)\\) \\{\\s+inline-size: auto;\\s+align-self: flex-start;\\s+text-align: center;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(

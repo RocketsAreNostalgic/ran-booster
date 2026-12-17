@@ -288,7 +288,10 @@
 		align-items: flex-start;
 	}
 
-	.ran-booster-admin .ran-booster-provider :is(.button, .ran-wp-ui-button) {
+	/* Preserve WordPress Core's 1px .screen-reader-text box without raising specificity past (0,3,0). */
+	.ran-booster-admin
+		.ran-booster-provider
+		:is(.button, .ran-wp-ui-button):not(:where(.screen-reader-text)) {
 		inline-size: auto;
 		align-self: flex-start;
 		text-align: center;
@@ -386,9 +389,12 @@
 		gap: var(--ran-booster-space-12);
 	}
 
+	/* Keep stacked cell children bounded to column 2 so copyable code rows shrink cleanly at 390px and 320px. */
 	.ran-booster-admin .ran-booster-data-table > tbody > tr > [data-label] > * {
 		grid-column: 2;
 		justify-self: start;
+		min-inline-size: 0;
+		max-inline-size: 100%;
 	}
 
 	.ran-booster-admin

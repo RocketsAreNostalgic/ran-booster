@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionRenderer.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Deployment\DeploymentPolicy;
@@ -160,6 +161,62 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 				1.0,
 				$xpath->evaluate( 'count(//select[@id="ran-booster-deployment-policy"][not(@disabled)]/option[@value="manual"][@selected])' )
 			);
+		}
+	}
+
+	/** @return array<string, array{'plugin'|'theme', bool}> */
+	public static function danger_zone_working_copy_cases(): array {
+		return array(
+			'plugin working copy'     => array( 'plugin', true ),
+			'plugin non-working copy' => array( 'plugin', false ),
+			'theme working copy'      => array( 'theme', true ),
+			'theme non-working copy'  => array( 'theme', false ),
+		);
+	}
+
+	#[DataProvider( 'danger_zone_working_copy_cases' )]
+	public function test_danger_zone_warns_before_deleting_a_git_working_copy_while_keeping_confirmed_deletion_permitted(
+		string $type,
+		bool $package_working_copy
+	): void {
+		$is_theme = 'theme' === $type;
+		if ( $is_theme ) {
+			$package = new \RAN\Theme();
+			$package->set_repository( new ManagedRepository( 'gh', 'owner/working-theme', 'repository-2', 'main' ) );
+			$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+		} else {
+			$package = $this->plugin( 'working/working.php', 'Working Plugin' );
+		}
+		$package_view        = $is_theme ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
+		$identifier_value    = $is_theme ? 'working-theme' : 'working/working.php';
+		$package_danger_open = true;
+		$checkbox_id         = 'ran-booster-confirm-delete-' . $type;
+		$warning_id          = $checkbox_id . '-working-copy-warning';
+		$description_id      = $checkbox_id . '-description';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . (string) ob_get_clean(), LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath          = new \DOMXPath( $document );
+		$checkbox_label = trim( (string) $xpath->evaluate( 'string(//label[@for="' . $checkbox_id . '"])' ) );
+		$warning_nodes  = $xpath->query( '//*[@id="' . $warning_id . '" and @data-ran-booster-working-copy-delete-warning]' );
+		self::assertInstanceOf( \DOMNodeList::class, $warning_nodes );
+		$warning = $warning_nodes->item( 0 );
+
+		self::assertSame( $package_working_copy ? $warning_id . ' ' . $description_id : $description_id, (string) $xpath->evaluate( 'string(//input[@id="' . $checkbox_id . '"]/@aria-describedby)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@id="' . $checkbox_id . '"]]//button[@type="submit" and not(@disabled) and ' . ( $package_working_copy ? '@aria-describedby="' . $warning_id . '"' : 'not(@aria-describedby)' ) . '])' ) );
+		if ( $package_working_copy ) {
+			self::assertInstanceOf( \DOMElement::class, $warning );
+			$warning_text = (string) $xpath->evaluate( 'string(//*[@id="' . $warning_id . '"])' );
+			foreach ( array( 'Git working copy', '.git', 'unpushed local commits', 'Stop managing ' . $type ) as $phrase ) {
+				self::assertStringContainsString( $phrase, $warning_text );
+			}
+			self::assertStringContainsString( 'Git working copy', $checkbox_label );
+			self::assertStringContainsString( '.git', $checkbox_label );
+		} else {
+			self::assertNull( $warning );
+			self::assertSame( 'I understand this will remove the ' . $type . ' from this WordPress site.', $checkbox_label );
 		}
 	}
 

@@ -453,7 +453,37 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-summary="Ping sent. Reload to check that it arrived."', $listen_html );
 	}
 
-	public function test_missing_credential_roundtrip_renders_validity_indicator_on_select_without_duplicate_notice(): void {
+	/** @return array<string, array{result_code: string, select_id: string, error_id: string, hint_id: string, option_value: string, expected_message: string}> */
+	public static function inline_select_error_roundtrip_cases(): array {
+		return array(
+			'missing credential'     => array(
+				'result_code'      => 'invalid_token',
+				'select_id'        => 'repository-webhook-management-saved-credential',
+				'error_id'         => 'repository-webhook-management-saved-credential-error',
+				'hint_id'          => 'repository-webhook-management-saved-credential-hint',
+				'option_value'     => 'cred_1',
+				'expected_message' => 'Select one saved credential, then try again.',
+			),
+			'missing webhook secret' => array(
+				'result_code'      => 'missing_webhook_secret',
+				'select_id'        => 'repository-webhook-management-webhook-profile',
+				'error_id'         => 'repository-webhook-management-webhook-profile-error',
+				'hint_id'          => 'repository-webhook-management-webhook-profile-hint',
+				'option_value'     => 'wh_1',
+				'expected_message' => 'Select a webhook secret, then try again.',
+			),
+		);
+	}
+
+	#[DataProvider( 'inline_select_error_roundtrip_cases' )]
+	public function test_missing_selection_roundtrip_renders_validity_indicator_on_select_without_duplicate_notice(
+		string $result_code,
+		string $select_id,
+		string $error_id,
+		string $hint_id,
+		string $option_value,
+		string $expected_message
+	): void {
 		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
 		$controls = $this->controls(
 			$registry,
@@ -467,18 +497,28 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 					'source'    => 'file',
 					'immutable' => false,
 				),
+			),
+			array(
+				'wh_1' => array(
+					'id'       => 'wh_1',
+					'provider' => 'gh',
+					'label'    => 'Repo secret',
+					'scope'    => 'repository',
+					'target'   => 'owner/repo',
+					'source'   => 'file',
+				),
 			)
 		);
 		$controls->register();
 
-		$invalid_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'invalid_token', 'upsert', 'failed' );
-		$_GET           = array(
-			'webhook_management_result'         => 'invalid_token',
+		$action = WebhookManagementController::result_nonce_action( 'gh', '101', $result_code, 'upsert', 'failed' );
+		$_GET   = array(
+			'webhook_management_result'         => $result_code,
 			'webhook_management_operation'      => 'upsert',
 			'webhook_management_state'          => 'failed',
 			'webhook_management_provider'       => 'gh',
 			'webhook_management_repository'     => '101',
-			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $invalid_action ),
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $action ),
 		);
 		ob_start();
 		$controls->render_repository_webhook_setup(
@@ -494,28 +534,25 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 
-		$select_nodes = $xpath->query( '//select[@id="repository-webhook-management-saved-credential"]' );
+		$select_nodes = $xpath->query( '//select[@id="' . $select_id . '"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $select_nodes );
 		$select = $select_nodes->item( 0 );
 		self::assertInstanceOf( \DOMElement::class, $select );
 		self::assertSame( 'true', $select->getAttribute( 'aria-invalid' ) );
 		self::assertTrue( $select->hasAttribute( 'autofocus' ) );
-		self::assertSame(
-			'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint',
-			$select->getAttribute( 'aria-describedby' )
-		);
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@id="repository-webhook-management-saved-credential"]/option[@value="cred_1" and @selected])' ) );
+		self::assertSame( $error_id . ' ' . $hint_id, $select->getAttribute( 'aria-describedby' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@id="' . $select_id . '"]/option[@value="' . $option_value . '" and @selected])' ) );
 
-		$indicator_nodes = $xpath->query( '//p[@id="repository-webhook-management-saved-credential-error"]' );
+		$indicator_nodes = $xpath->query( '//p[@id="' . $error_id . '"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $indicator_nodes );
 		$indicator = $indicator_nodes->item( 0 );
 		self::assertInstanceOf( \DOMElement::class, $indicator );
 		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
 		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
-		self::assertSame( 'Select one saved credential, then try again.', trim( (string) $xpath->evaluate( 'string(//p[@id="repository-webhook-management-saved-credential-error"])' ) ) );
+		self::assertSame( $expected_message, trim( (string) $xpath->evaluate( 'string(//p[@id="' . $error_id . '"])' ) ) );
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//div[contains(@class,"ran-booster-repository-webhook-management__select-action")]/following-sibling::*[1][self::p and @id="repository-webhook-management-saved-credential-error"]/following-sibling::*[1][self::span and @id="repository-webhook-management-saved-credential-hint"])' )
+			$xpath->evaluate( 'count(//div[contains(@class,"ran-booster-repository-webhook-management__select-action")]/following-sibling::*[1][self::p and @id="' . $error_id . '"]/following-sibling::*[1][self::span and @id="' . $hint_id . '"])' )
 		);
 		self::assertStringNotContainsString( 'ran-booster-repository-webhook-management__result', $html );
 	}

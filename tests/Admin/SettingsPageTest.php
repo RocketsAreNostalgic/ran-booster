@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
@@ -1575,6 +1578,68 @@ final class SettingsPageTest extends TestCase {
 			new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers ),
 			$this->createStub( WordPressUpdaterLock::class )
 		);
+	}
+
+	/** @return array<string, array{mixed, bool, string, bool, bool, list<string>, list<string>}> */
+	public static function download_limit_display_cases(): array {
+		return array(
+			'unset default'    => array( null, false, '50', false, false, array( '200 MiB', '52428800' ), array( 'Invalid; archive downloads blocked' ) ),
+			'valid constant'   => array( 20 * 1024 * 1024, true, '20', true, false, array( '80 MiB', '20971520' ), array( 'Invalid; archive downloads blocked' ) ),
+			'invalid constant' => array( false, true, '', true, true, array( 'Invalid; archive downloads blocked', 'Download limit: unavailable (invalid constant).' ), array( '200 MiB', 'About branch package limits', 'cannot be calculated on this host', '52428800', 'Download limit: 50 MiB.' ) ),
+		);
+	}
+
+	/**
+	 * @param list<string> $contains
+	 * @param list<string> $excludes
+	 */
+	#[DataProvider( 'download_limit_display_cases' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_download_limit_projection_renders_active_or_blocked_state(
+		mixed $constant,
+		bool $define_constant,
+		string $expected_value,
+		bool $disabled,
+		bool $invalid,
+		array $contains,
+		array $excludes
+	): void {
+		if ( $define_constant ) {
+			define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', $constant );
+		}
+
+		$xpath = $this->general_view(
+			array(
+				'general_settings'         => ( new GeneralPreferenceStore() )->projection(),
+				'general_tokens'           => array( 'numeric' => 'token' ),
+				'general_errors'           => array(),
+				'general_attempted'        => array(),
+				'general_scope'            => 'numeric',
+				'general_save_succeeded'   => $invalid ? false : null,
+				'general_feedback'         => $invalid ? 'Settings could not be saved.' : null,
+				'general_failed_scope'     => $invalid ? 'numeric' : null,
+				'general_save_level_error' => $invalid,
+				'github_visibility'        => array(
+					'eligible' => true,
+					'hidden'   => false,
+					'reason'   => '',
+				),
+				'core_update_status'       => array(),
+			)
+		);
+		$html  = (string) $xpath->document->saveHTML();
+
+		self::assertSame( $expected_value, (string) $xpath->evaluate( 'string(//input[@id="ran-booster-max-download-mib"]/@value)' ) );
+		self::assertSame( $disabled ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @disabled])' ) );
+		self::assertSame( $invalid ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @aria-invalid="true"])' ) );
+		self::assertSame( $invalid ? 1.0 : 0.0, $xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden)])' ) );
+		foreach ( $contains as $expected ) {
+			self::assertStringContainsString( $expected, $html );
+		}
+		foreach ( $excludes as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $html );
+		}
 	}
 }
 

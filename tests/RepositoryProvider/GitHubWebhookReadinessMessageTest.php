@@ -44,6 +44,6 @@ final class GitHubWebhookReadinessMessageTest extends TestCase {
 
 		self::assertSame( $status, $result->status );
 		self::assertSame( $code, $result->code );
-		self::assertStringContainsString( '2026-08-13 12:00:00 site time', $result->message );
+		self::assertStringContainsString( '2026-08-13 12:00:00 UTC', $result->message );
 	}
 }

@@ -158,15 +158,16 @@ try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Copy only the installed, locked runtime source.
 			$ran_booster_bytes          = (string) file_get_contents( $ran_booster_source . '/' . $ran_booster_relative );
 			$ran_booster_protocol_files = array(
-				'bootstrap.php'                        => 6,
-				'runtime.php'                          => 2,
-				'src/Runtime/RequestBroker.php'        => 2,
-				'src/Runtime/RuntimeCopySelector.php'  => 2,
-				'src/Runtime/SelectedRuntimeState.php' => 4,
+				'bootstrap.php'                            => 13,
+				'runtime.php'                              => 1,
+				'src/Runtime/RequestBroker.php'            => 2,
+				'src/Runtime/RequestProtocolValidator.php' => 1,
+				'src/Runtime/RuntimeCopySelector.php'      => 4,
+				'src/Runtime/SelectedRuntimeState.php'     => 4,
 			);
 			if ( 'conflict' === $ran_booster_kind && isset( $ran_booster_protocol_files[ $ran_booster_relative ] ) ) {
 				// A coherent synthetic protocol-8 family, not qualification of a published older runtime.
-				$ran_booster_mutated = preg_replace( '/\b12\b/', '8', $ran_booster_bytes, -1, $ran_booster_replacements );
+				$ran_booster_mutated = preg_replace( '/(?<!\{1,)\b12\b/', '8', $ran_booster_bytes, -1, $ran_booster_replacements );
 				$ran_booster_assert( is_string( $ran_booster_mutated ) && $ran_booster_protocol_files[ $ran_booster_relative ] === $ran_booster_replacements, 'Every protocol literal must be accounted for in the synthetic family.' );
 				$ran_booster_bytes = (string) $ran_booster_mutated;
 			}

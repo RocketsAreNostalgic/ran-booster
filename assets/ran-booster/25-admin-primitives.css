@@ -9,14 +9,28 @@
 /*
  * Where sticky content may stop: below the sticky Admin Shell, with a gap.
  * ran-booster.js publishes the shell's measured bottom edge; without it the
- * fallback keeps the shell's own 192px focus and anchor allowance.
+ * fallback keeps the shell's own 192px focus and anchor allowance. Setting
+ * scroll-padding-block-start on html:has(.ran-booster-admin) insets the root
+ * scrollport below the sticky shell for keyboard focus scrolling, PageUp/Down,
+ * and scrollIntoView() without altering non-Booster wp-admin screens; focused
+ * descendants inside .ran-booster-admin then keep a bounded breathing margin
+ * instead of double-counting the full sticky shell offset.
  */
 
+html:has(.ran-booster-admin),
 .ran-booster-admin {
 	--ran-booster-sticky-top: calc(
 		var(--ran-booster-shell-offset, 176px) + var(--ran-booster-space-16)
 	);
 	--ran-admin-shell-scroll-margin: var(--ran-booster-sticky-top);
+}
+
+html:has(.ran-booster-admin) {
+	scroll-padding-block-start: var(--ran-booster-sticky-top);
+}
+
+.ran-admin-shell ~ .ran-booster-admin :focus {
+	scroll-margin-block-start: calc(var(--ran-booster-space-24) * 3);
 }
 
 .ran-booster-admin .ran-booster-card:not([data-ran-booster-card="extensions"]) {

@@ -35,6 +35,12 @@ final class BoundedHttpClientTest extends TestCase {
 		self::assertFalse( $client->is_allowed_url( 'https://user:pass@api.example.test/v1/repos' ) );
 		self::assertFalse( $client->is_allowed_url( 'https://api.example.test/v1/repos#frag' ) );
 		self::assertFalse( $client->is_allowed_url( "https://api.example.test/v1/repos\r\n" ) );
+		self::assertFalse( $client->is_allowed_url( 'https://git.example.test:8443:443/api/v1/repos' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://git.example.test:8443:443/api/v1/repos' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://exa"mple.test/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://[not-ipv6]/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://example..test/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://-example.test/v1' ) );
 	}
 
 	public function test_rejects_invalid_constructor_origins(): void {
@@ -361,6 +367,37 @@ final class BoundedHttpClientTest extends TestCase {
 		);
 		self::assertSame( 'https://git.other.test/api/v4/projects?page=2', BoundedHttpClient::next_link_url( $cached['response'] ) );
 		self::assertSame( 2, BoundedHttpClient::next_page_number( $cached['response'] ) );
+
+		// RFC 8288 Link parsing handles commas inside <URL> or quoted parameters and ignores quoted rel=next lookalikes.
+		self::assertSame(
+			'https://git.other.test/api/v4/projects?topic=wp,plugin&page=2',
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'LINK' => '<https://git.other.test/api/v4/projects?topic=wp,plugin&page=2>; rel="next"',
+					),
+				)
+			)
+		);
+		self::assertSame(
+			'https://git.other.test/p2',
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'Link' => '<https://git.other.test/p1>; title="Prev, page 1"; rel="prev", <https://git.other.test/p2>; title="Next, page 2"; rel="next collection"',
+					),
+				)
+			)
+		);
+		self::assertNull(
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'Link' => '<https://git.other.test/p1>; title="x; rel=next"; rel="prev", <https://git.other.test/p2>; title="say \"hi\"; rel=next"; rel="last"',
+					),
+				)
+			)
+		);
 
 		// request_no_content accepts 200, 202, 204 and rejects 201.
 		foreach ( array( 200, 202, 204 ) as $ok_status ) {

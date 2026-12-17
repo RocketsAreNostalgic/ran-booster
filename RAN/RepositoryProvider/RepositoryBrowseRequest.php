@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded repository browsing request enforcing remote-call, deadline, and response-size budgets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\RepositoryProvider;
 use InvalidArgumentException;
 use RuntimeException;
 
+/** Bounded repository browse request carrying mode, scope, and transport budget invariants. */
 final class RepositoryBrowseRequest {
 
 	public const MAX_REMOTE_CALLS   = 5;

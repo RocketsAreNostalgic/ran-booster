@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\RepositoryProvider;
 
 use Closure;
+use RAN\RepositoryProvider\Support\BoundedHttpClient;
 use RAN\RepositoryProvider\Support\OperationRefused;
 use RuntimeException;
 use Throwable;
@@ -108,8 +109,10 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 				throw new RuntimeException( 'Provider archive retry is unavailable.' );
 			}
 			$this->assert_operation_allowed();
-			$this->authorizer    = $retry;
-			$this->redirect_hops = 0;
+			$this->authorizer       = $retry;
+			$this->redirect_hops    = 0;
+			$this->redirect_hooks   = null;
+			$this->injected_headers = array();
 			add_filter( 'http_request_args', array( $this, 'authenticate_request' ), 10, 2 );
 			$this->authentication_filter_registered = true;
 		};
@@ -172,7 +175,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- Requests before_redirect fixes all five positional arguments; retain the reference location and data/options slots before the original request.
 	public function strip_authentication_from_redirect( #[\SensitiveParameter] mixed &$location, #[\SensitiveParameter] array &$headers, mixed $data, mixed $options, mixed $original ): void {
 		$hooks       = is_array( $options ) ? ( $options['hooks'] ?? null ) : null;
-		$owned_chain = null !== $this->operation_guard && is_object( $hooks ) && $hooks === $this->redirect_hooks?->get();
+		$owned_chain = is_object( $hooks ) && $hooks === $this->redirect_hooks?->get();
 		if ( ! is_object( $original ) || ! isset( $original->url ) || ( $original->url !== $this->url && ! $owned_chain ) ) {
 			return;
 		}
@@ -181,6 +184,8 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 			if ( ! is_object( $hooks ) || ( null !== $this->redirect_hooks?->get() && ! $owned_chain ) ) {
 				throw new OperationRefused( 'Provider archive operation is unavailable.' );
 			}
+		}
+		if ( is_object( $hooks ) && null === $this->redirect_hooks?->get() ) {
 			$this->redirect_hooks = WeakReference::create( $hooks );
 		}
 
@@ -293,16 +298,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	}
 
 	private static function is_safe_redirect_location( #[\SensitiveParameter] mixed $location ): bool {
-		if ( ! is_string( $location ) || '' === $location || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $location ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Archive redirect boundary runs both inside WordPress and standalone contract tests.
-		$parts = parse_url( $location );
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || '' === ( $parts['host'] ?? '' ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
-			return false;
-		}
-		$port = $parts['port'] ?? null;
-		if ( null !== $port && ( $port < 1 || $port > 65535 ) ) {
+		if ( ! is_string( $location ) || null === BoundedHttpClient::extract_https_origin( $location ) ) {
 			return false;
 		}
 

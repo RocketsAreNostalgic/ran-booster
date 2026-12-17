@@ -646,6 +646,8 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 			'http://insecure.example.test/archive.zip',
 			'https://user:pass@cdn.example.test/archive.zip',
 			'https://cdn.example.test/archive.zip#frag',
+			'https://cdn.example.test:8443:443/archive.zip',
+			'https://example..test/archive.zip',
 			'/relative/path.zip',
 		) as $bad_target ) {
 			$headers = array( 'Authorization' => 'Bearer hop-canary' );
@@ -676,6 +678,58 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$archive->cleanup();
 		$this->expectException( OperationRefused::class );
 		$archive->get_url();
+	}
+
+	public function test_unguarded_archive_enforces_hop_two_bounds_and_download_retry_resets_redirect_chain(): void {
+		// Unguarded private archive must still track the redirect chain on Hop 2+.
+		$url       = 'https://archives.example.test/unguarded-chain.zip';
+		$unguarded = new AuthenticatedPreparedArchive( $url, self::REF, $this->authorizer( 'Bearer unguarded-canary' ) );
+		$scrub     = $this->actions()[0]['callback'];
+		$hooks     = new \stdClass();
+		$hop_one   = 'https://cdn.example.test/hop-1.zip';
+		$headers   = array( 'Authorization' => 'Bearer unguarded-canary' );
+		$scrub( $hop_one, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
+		self::assertSame( array(), $headers );
+
+		$hop_two_headers = array( 'Cookie' => 'session=leaked' );
+		$bad_hop_two     = 'http://downgrade.example.test/hop-2.zip';
+		try {
+			$scrub( $bad_hop_two, $hop_two_headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $hop_one ) );
+			self::fail( 'Hop 2 plaintext redirect must fail closed even without an operation guard.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Provider archive redirect target is invalid.', $exception->getMessage() );
+			self::assertSame( array(), $hop_two_headers );
+		}
+		$unguarded->cleanup();
+		$this->assert_no_hooks();
+
+		// Retry after a redirected attempt resets redirect_hooks and redirect_hops for the fresh HTTP call.
+		$retry_url = 'https://archives.example.test/retry-redirect-chain.zip';
+		$guarded   = new AuthenticatedPreparedArchive(
+			$retry_url,
+			self::REF,
+			$this->authorizer( 'Bearer retry-canary' ),
+			operation_guard: static fn (): bool => true
+		);
+		$retry     = $guarded->reserve_download_retry( static fn ( array $args ): bool => true === ( $args['stream'] ?? false ) );
+		self::assertNotNull( $retry );
+		$guarded->authenticate_request( array( 'stream' => true ), $retry_url );
+		$scrub_guarded = $this->actions()[0]['callback'];
+		$attempt_one   = new \stdClass();
+		$target_one    = 'https://cdn.example.test/attempt-1.zip';
+		$headers_one   = array( 'Authorization' => 'Bearer retry-canary' );
+		$scrub_guarded( $target_one, $headers_one, null, array( 'hooks' => $attempt_one ), (object) array( 'url' => $retry_url ) );
+		self::assertSame( array(), $headers_one );
+
+		$retry( $retry_url, self::REF );
+		$guarded->authenticate_request( array( 'stream' => true ), $retry_url );
+		$attempt_two = new \stdClass();
+		$target_two  = 'https://cdn.example.test/attempt-2.zip';
+		$headers_two = array( 'Authorization' => 'Bearer retry-canary' );
+		$scrub_guarded( $target_two, $headers_two, null, array( 'hooks' => $attempt_two ), (object) array( 'url' => $retry_url ) );
+		self::assertSame( array(), $headers_two );
+		$guarded->cleanup();
+		$this->assert_no_hooks();
 	}
 
 	private function assert_no_hooks(): void {

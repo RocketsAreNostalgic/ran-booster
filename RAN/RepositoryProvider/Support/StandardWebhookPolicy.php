@@ -67,7 +67,7 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 	private ?Closure $from_constants;
 
 	/**
-	 * @param list<string>                                                                                                                         $retained_headers      Additional HTTP header names retained for webhook verification (`$signature_header` is included automatically).
+	 * @param list<string>                                                                                                                         $retained_headers      Additional HTTP header names retained for webhook verification (`$signature_header` and Standard Webhooks headers are included automatically).
 	 * @param string                                                                                                                               $signature_header      HTTP header carrying the webhook signature or shared token.
 	 * @param callable(string): bool                                                                                                               $is_valid_repository   Validates a repository-scoped target or locator.
 	 * @param (callable(string): bool)|null                                                                                                        $is_valid_owner        Optional owner-scope validator; omit for repository-only or multi-host providers.
@@ -107,6 +107,11 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 			$normalized_retained[ self::validate_header_name( $header ) ] = true;
 		}
 		$normalized_retained[ $normalized_signature ] = true;
+		if ( WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $verification_scheme ) {
+			$normalized_retained['webhook-id']        = true;
+			$normalized_retained['webhook-timestamp'] = true;
+			$normalized_retained['webhook-signature'] = true;
+		}
 		if ( count( $normalized_retained ) > self::MAX_RETAINED_HEADERS
 			|| $min_secret_bytes < self::DEFAULT_MIN_SECRET_BYTES
 			|| $effective_max_bytes < $min_secret_bytes

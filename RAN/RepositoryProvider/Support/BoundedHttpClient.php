@@ -250,15 +250,11 @@ final readonly class BoundedHttpClient {
 			return null;
 		}
 		foreach ( self::response_header_values( $response, 'link' ) as $header ) {
-			foreach ( explode( ',', $header ) as $entry ) {
+			foreach ( self::split_link_header( $header, ',' ) as $entry ) {
 				if ( 1 !== preg_match( '/\A\s*<([^>\s]+)>\s*(;.+)\z/s', $entry, $matches ) ) {
 					continue;
 				}
-				if ( 1 !== preg_match( '/;\s*rel\s*=\s*(?:"([^"]*)"|([^\s;]+))/i', $matches[2], $rel_matches ) ) {
-					continue;
-				}
-				$rel_tokens = preg_split( '/\s+/', strtolower( trim( '' !== $rel_matches[1] ? $rel_matches[1] : ( $rel_matches[2] ?? '' ) ) ) );
-				if ( ! is_array( $rel_tokens ) || ! in_array( 'next', $rel_tokens, true ) ) {
+				if ( ! self::link_parameters_have_next_rel( $matches[2] ) ) {
 					continue;
 				}
 				$url = trim( $matches[1] );
@@ -393,17 +389,21 @@ final readonly class BoundedHttpClient {
 		if ( is_object( $headers ) && is_callable( array( $headers, 'getValues' ) ) ) {
 			return self::header_value_list( $headers->getValues( $header ) ?? $headers->getValues( strtolower( $header ) ) );
 		}
+		if ( is_array( $headers ) ) {
+			$needle = strtolower( $header );
+			$values = array();
+			foreach ( $headers as $name => $value ) {
+				if ( is_string( $name ) && strtolower( $name ) === $needle ) {
+					$values = array_merge( $values, self::header_value_list( $value ) );
+				}
+			}
+
+			return $values;
+		}
 		if ( function_exists( 'wp_remote_retrieve_header' ) ) {
 			return self::header_value_list( wp_remote_retrieve_header( $response, $header ) );
 		}
-		if ( is_array( $headers ) ) {
-			$needle = strtolower( $header );
-			foreach ( $headers as $name => $value ) {
-				if ( is_string( $name ) && strtolower( $name ) === $needle ) {
-					return self::header_value_list( $value );
-				}
-			}
-		} elseif ( $headers instanceof ArrayAccess ) {
+		if ( $headers instanceof ArrayAccess ) {
 			$lower = strtolower( $header );
 			if ( $headers->offsetExists( $header ) || $headers->offsetExists( $lower ) ) {
 				return self::header_value_list( $headers->offsetGet( $headers->offsetExists( $header ) ? $header : $lower ) );
@@ -506,7 +506,7 @@ final readonly class BoundedHttpClient {
 	}
 
 	private static function parse_https_origin( string $url, bool $allow_path_and_query ): ?string {
-		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $url ) ) {
+		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $url ) || false === filter_var( $url, FILTER_VALIDATE_URL ) ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone Support SDK helper operates without requiring WordPress bootstrap.
@@ -523,8 +523,94 @@ final readonly class BoundedHttpClient {
 		}
 
 		$host = strtolower( $parts['host'] );
+		if ( ! self::is_valid_url_host( $host ) ) {
+			return null;
+		}
 
 		return null === $port || 443 === $port ? 'https://' . $host : 'https://' . $host . ':' . $port;
+	}
+
+	private static function is_valid_url_host( string $host ): bool {
+		if ( str_starts_with( $host, '[' ) && str_ends_with( $host, ']' ) ) {
+			return false !== filter_var( substr( $host, 1, -1 ), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 );
+		}
+		if ( str_contains( $host, ':' ) || false !== strpbrk( $host, '[]' ) ) {
+			return false;
+		}
+
+		return false !== filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME )
+			|| false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 );
+	}
+
+	/**
+	 * Split an RFC 8288 Link header or parameter list on a top-level delimiter outside `<...>` and quoted strings.
+	 *
+	 * @return list<string>
+	 */
+	private static function split_link_header( string $value, string $delimiter ): array {
+		$parts    = array();
+		$buffer   = '';
+		$in_angle = false;
+		$in_quote = false;
+		$escaped  = false;
+		$length   = strlen( $value );
+		for ( $i = 0; $i < $length; ++$i ) {
+			$char = $value[ $i ];
+			if ( $in_quote ) {
+				$buffer .= $char;
+				if ( $escaped ) {
+					$escaped = false;
+				} elseif ( '\\' === $char ) {
+					$escaped = true;
+				} elseif ( '"' === $char ) {
+					$in_quote = false;
+				}
+				continue;
+			}
+			if ( $in_angle ) {
+				$buffer .= $char;
+				if ( '>' === $char ) {
+					$in_angle = false;
+				}
+				continue;
+			}
+			if ( '<' === $char ) {
+				$in_angle = true;
+				$buffer  .= $char;
+				continue;
+			}
+			if ( '"' === $char ) {
+				$in_quote = true;
+				$buffer  .= $char;
+				continue;
+			}
+			if ( $delimiter === $char ) {
+				$parts[] = $buffer;
+				$buffer  = '';
+				continue;
+			}
+			$buffer .= $char;
+		}
+		$parts[] = $buffer;
+
+		return $parts;
+	}
+
+	private static function link_parameters_have_next_rel( string $parameters ): bool {
+		foreach ( self::split_link_header( ltrim( $parameters, " \t;" ), ';' ) as $parameter ) {
+			if ( 1 !== preg_match( '/\A\s*rel\s*=\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^;\s"]+))\s*\z/i', $parameter, $rel_matches ) ) {
+				continue;
+			}
+			$raw_rel = '' !== $rel_matches[1]
+				? (string) preg_replace( '/\\\\(.)/', '$1', $rel_matches[1] )
+				: ( $rel_matches[2] ?? '' );
+			$tokens  = preg_split( '/\s+/', strtolower( trim( $raw_rel ) ) );
+			if ( is_array( $tokens ) && in_array( 'next', $tokens, true ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/** @return 'rate_limited'|'rate_limited_secondary'|null */

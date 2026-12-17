@@ -30,13 +30,73 @@ return static function ( string $directory ): void {
 	if ( ! is_resource( $server ) ) {
 		throw new RuntimeException( 'Could not start the loopback fixture.' );
 	}
-	$base     = 'http://' . $address;
-	$archives = array();
-	$drift    = null;
+	$loopback_base      = 'http://' . $address;
+	$https_base         = 'https://127.0.0.1';
+	$archives           = array();
+	$drift              = null;
+	$allow_fixture_host = static function ( bool $external, string $host, string $url ) use ( $https_base ): bool {
+		return '127.0.0.1' === $host && str_starts_with( $url, $https_base . '/' ) ? true : $external;
+	};
+	$transport          = new class( $https_base, $loopback_base ) implements \WpOrg\Requests\Transport {
+		public function __construct(
+			private readonly string $https_base,
+			private readonly string $loopback_base
+		) {}
+
+		/**
+		 * @param string               $url
+		 * @param array<string, mixed> $headers
+		 * @param string|array<mixed>  $data
+		 * @param array<string, mixed> $options
+		 * @return string
+		 */
+		public function request( $url, $headers = array(), $data = array(), $options = array() ) {
+			$target                = str_starts_with( $url, $this->https_base . '/' )
+				? $this->loopback_base . substr( $url, strlen( $this->https_base ) )
+				: $url;
+			$options['verify']     = false;
+			$options['verifyname'] = false;
+
+			return $this->inner_transport()->request( $target, $headers, $data, $options );
+		}
+
+		/**
+		 * @param array<mixed>         $requests
+		 * @param array<string, mixed> $options
+		 * @return array<mixed>
+		 */
+		public function request_multiple( $requests, $options ) {
+			return $this->inner_transport()->request_multiple( $requests, $options );
+		}
+
+		private function inner_transport(): \WpOrg\Requests\Transport {
+			return \WpOrg\Requests\Transport\Curl::test()
+				? new \WpOrg\Requests\Transport\Curl()
+				: new \WpOrg\Requests\Transport\Fsockopen();
+		}
+
+		/**
+		 * @param array<string, bool> $capabilities
+		 * @return bool
+		 */
+		public static function test( $capabilities = array() ) {
+			unset( $capabilities );
+
+			return true;
+		}
+	};
+	$route_https        = static function ( string &$url, array &$headers, mixed &$data, string &$type, array &$options ) use ( $https_base, $transport ): void {
+		unset( $headers, $data, $type );
+		if ( str_starts_with( $url, $https_base . '/' ) ) {
+			$options['transport'] = $transport;
+		}
+	};
+	add_filter( 'http_request_host_is_external', $allow_fixture_host, 10, 3 );
+	add_action( 'requests-requests.before_request', $route_https, 10, 5 );
 	try {
 		$ready = false;
 		for ( $attempt = 0; $attempt < 30; ++$attempt ) {
-			$response = wp_remote_get( $base . '/ready', array( 'timeout' => 1 ) );
+			$response = wp_remote_get( $loopback_base . '/ready', array( 'timeout' => 1 ) );
 			if ( ! is_wp_error( $response ) && 'ready' === wp_remote_retrieve_body( $response ) ) {
 				$ready = true;
 				break;
@@ -58,7 +118,7 @@ return static function ( string $directory ): void {
 					$arguments['headers']['Authorization'] = 'Bearer fixture-only';
 					return $arguments;
 				};
-				$archive    = new AuthenticatedPreparedArchive( $base . $prefix . '/start', 'fixture-ref', $private ? $authorize : null, operation_guard: $guard );
+				$archive    = new AuthenticatedPreparedArchive( $https_base . $prefix . '/start', 'fixture-ref', $private ? $authorize : null, operation_guard: $guard );
 				$archives[] = $archive;
 				$drift      = static function () use ( &$redirects, &$available, $lose_selection ): void {
 					++$redirects;
@@ -82,7 +142,7 @@ return static function ( string $directory ): void {
 					throw new RuntimeException( 'Real Requests redirect outcome did not match the guard.' );
 				}
 				// A foreign request uses a distinct real Requests hook object even while this archive is unavailable.
-				$other      = new AuthenticatedPreparedArchive( $base . $prefix . '-other/start', 'other-ref', operation_guard: static fn (): bool => true );
+				$other      = new AuthenticatedPreparedArchive( $https_base . $prefix . '-other/start', 'other-ref', operation_guard: static fn (): bool => true );
 				$archives[] = $other;
 				$foreign    = wp_remote_get( $other->get_url() );
 				$archive->cleanup();
@@ -112,7 +172,34 @@ return static function ( string $directory ): void {
 				}
 			}
 		}
+
+		// Plaintext HTTP redirect targets must be refused before any redirected request is sent.
+		$insecure         = new AuthenticatedPreparedArchive(
+			$https_base . '/downgrade/insecure-start',
+			'fixture-ref',
+			static function ( array $arguments ): array {
+				$arguments['headers']['Authorization'] = 'Bearer fixture-only';
+				return $arguments;
+			},
+			operation_guard: static fn (): bool => true
+		);
+		$archives[]       = $insecure;
+		$downgrade_denied = false;
+		try {
+			wp_remote_get( $insecure->get_url(), array( 'timeout' => 5 ) );
+		} catch ( RuntimeException $exception ) {
+			if ( 'Provider archive redirect target is invalid.' !== $exception->getMessage() ) {
+				throw $exception;
+			}
+			$downgrade_denied = true;
+		}
+		$insecure->cleanup();
+		if ( ! $downgrade_denied ) {
+			throw new RuntimeException( 'Plaintext HTTP redirect target was not refused.' );
+		}
 	} finally {
+		remove_action( 'requests-requests.before_request', $route_https, 10 );
+		remove_filter( 'http_request_host_is_external', $allow_fixture_host, 10 );
 		if ( null !== $drift ) {
 			remove_action( 'requests-requests.before_redirect', $drift, 9 );
 		}

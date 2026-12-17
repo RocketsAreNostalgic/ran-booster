@@ -193,6 +193,18 @@ final class StandardWebhookPolicyTest extends TestCase {
 		self::assertSame( array( 'x-example-event', 'x-example-signature' ), $auto_included->get_retained_headers() );
 		self::assertSame( array( 'RAN_BOOSTER_EXAMPLE_WEBHOOK_SECRET' ), $auto_included->get_constant_names() );
 
+		$standard_webhooks = new StandardWebhookPolicy(
+			ProviderCode::parse( 'example' ),
+			array( 'X-Example-Event' ),
+			'webhook-signature',
+			static fn ( string $repo ): bool => '' !== $repo,
+			verification_scheme: WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS
+		);
+		self::assertSame(
+			array( 'x-example-event', 'webhook-signature', 'webhook-id', 'webhook-timestamp' ),
+			$standard_webhooks->get_retained_headers()
+		);
+
 		// SHARED_TOKEN defaults to 256-byte cap matching SignedWebhookVerifier.
 		try {
 			$auto_included->normalize_webhook(

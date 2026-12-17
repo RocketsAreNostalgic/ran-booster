@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded repository branch-listing request enforcing remote-call, deadline, and response-size budgets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\RepositoryProvider;
 use InvalidArgumentException;
 use RuntimeException;
 
+/** Bounded branch-listing request bound to a stable provider repository identity and transport budget. */
 final class RepositoryBranchListRequest {
 
 	public const MAX_REMOTE_CALLS   = 5;

@@ -185,29 +185,18 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 	 * Normalize a canonical HTTPS base URL allowing an optional clean subpath prefix (e.g. `https://example.com/gitlab`).
 	 */
 	private static function normalize_https_base_url( string $value ): ?string {
-		if ( '' === $value || strlen( $value ) > 2048 || 1 !== preg_match( '//u', $value ) || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $value ) ) {
+		if ( '' === $value || strlen( $value ) > 2048 || 1 !== preg_match( '//u', $value ) ) {
 			return null;
 		}
-		if ( false === filter_var( $value, FILTER_VALIDATE_URL ) ) {
+		$origin = BoundedHttpClient::extract_https_origin( $value );
+		if ( null === $origin ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone Support SDK helper operates without requiring WordPress bootstrap.
 		$parts = parse_url( $value );
-		if ( ! is_array( $parts )
-			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| '' === ( $parts['host'] ?? '' )
-			|| isset( $parts['user'] )
-			|| isset( $parts['pass'] )
-			|| isset( $parts['query'] )
-			|| isset( $parts['fragment'] )
-		) {
+		if ( ! is_array( $parts ) || isset( $parts['query'] ) ) {
 			return null;
 		}
-		$port = $parts['port'] ?? null;
-		if ( null !== $port && ( $port < 1 || $port > 65535 ) ) {
-			return null;
-		}
-		$origin   = 'https://' . strtolower( $parts['host'] ) . ( null === $port || 443 === $port ? '' : ':' . $port );
 		$raw_path = (string) ( $parts['path'] ?? '' );
 		if ( '' === $raw_path || '/' === $raw_path ) {
 			return $origin;

@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\{CredentialProfileService, PortabilityController};
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer};
 use RAN\Portability\{BlueprintArchive, BlueprintRepositoryVerifier, PortabilityApplicationService};
-use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy};
+use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, WebhookRequest};
 use RAN\Secrets\SecretsDocumentCodec;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -126,7 +126,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\RepositoryProvider\Support\BoundedHttpClient' => array( 'response_header_values($header)' ),
 		'RAN\RepositoryProvider\Support\StandardCredentialPolicy' => array( '__construct($from_constants)' ),
 		'RAN\RepositoryProvider\Support\StandardWebhookPolicy' => array( '__construct($from_constants)' ),
-		'RAN\RepositoryProvider\WebhookRequest'            => array( '__construct($headers)', 'validate_retained_headers($headers)' ),
+		'RAN\RepositoryProvider\WebhookRequest'            => array( 'validate_retained_headers($headers)' ),
 		'RAN\Secrets\SecretsStorageProvisioner'            => array( 'adopt_recovery($token)', 'reset_orphaned_storage($confirmation)' ),
 		'RAN\Secrets\WpConfigSecretsPathWriter'            => array( 'provenance_string($token)' ),
 		'RAN\Settings\GeneralPreferenceStore'              => array( 'boolean_default($key)', 'boolean_projection($key)', 'integer_default($key)', 'integer_projection($key)', 'saved_integer($key)', 'saved_value($key)', 'source_override_projection($key)', 'valid_integer($key)' ),
@@ -169,13 +169,12 @@ final class CredentialParameterTraceTest extends TestCase {
 					continue;
 				}
 				$reflection = new ReflectionClass( $fqcn );
-				$is_secrets = str_starts_with( $fqcn, 'RAN\\Secrets\\' );
 				foreach ( $reflection->getMethods() as $method ) {
 					if ( $method->getDeclaringClass()->getName() !== $fqcn ) {
 						continue;
 					}
 					foreach ( $method->getParameters() as $parameter ) {
-						if ( ! $this->should_audit_parameter( $parameter, $is_secrets ) ) {
+						if ( ! $this->should_audit_parameter( $parameter, $fqcn ) ) {
 							continue;
 						}
 						$member = $method->getName() . '($' . $parameter->getName() . ')';
@@ -209,6 +208,8 @@ final class CredentialParameterTraceTest extends TestCase {
 			ProviderCredentialPolicy::class . '::credential_from_constants($constants)',
 			ProviderWebhookPolicy::class . '::normalize_webhook($secret)',
 			ProviderWebhookPolicy::class . '::webhook_from_constants($constants)',
+			WebhookRequest::class . '::__construct($headers)',
+			WebhookRequest::class . '::normalize_header_value($values)',
 			PortabilityController::class . '::export_password_error($password)',
 			PortabilityController::class . '::export_password_error($confirmation)',
 			PortabilityController::class . '::lookup_review_scope($credential)',
@@ -303,6 +304,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		$password_canary       = 'blueprint-password-canary-9876543210';
 		$confirmation_canary   = 'blueprint-confirmation-canary-1234567890';
 		$salt_canary           = 'blueprint-salt-canary-5555555555';
+		$header_canary         = 'webhook-shared-token-header-canary-7777777777';
 		$accepts_password      = ( new ReflectionMethod( BlueprintArchive::class, 'accepts_password' ) )->getClosure();
 		$sealing_key           = ( new ReflectionMethod( BlueprintArchive::class, 'sealing_key' ) )->getClosure();
 		$export_password_error = ( new ReflectionMethod( PortabilityController::class, 'export_password_error' ) )->getClosure();
@@ -338,6 +340,16 @@ final class CredentialParameterTraceTest extends TestCase {
 				'export_password_error',
 				static fn () => $export_password_error( true, $password_canary, array( $confirmation_canary ) ),
 			),
+			array(
+				WebhookRequest::class,
+				'normalize_header_value',
+				static fn () => new WebhookRequest(
+					ProviderCode::parse( 'fixture' ),
+					'{}',
+					array( 'x-webhook-token' => array( $header_canary, 'ambiguous-second-value' ) ),
+					array( 'x-webhook-token' )
+				),
+			),
 		);
 
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporarily enable exception frame arguments to prove #[\SensitiveParameter] redaction at runtime.
@@ -346,7 +358,7 @@ final class CredentialParameterTraceTest extends TestCase {
 			foreach ( $cases as list( $expected_class, $expected_method, $invoke ) ) {
 				try {
 					$invoke();
-					self::fail( 'Expected Portability boundary call to throw for trace inspection.' );
+					self::fail( 'Expected secret-carrying boundary call to throw for trace inspection.' );
 				} catch ( Throwable $failure ) {
 					$trace = $failure->getTrace();
 					self::assertSame( $expected_class, $trace[0]['class'] ?? null );
@@ -358,11 +370,17 @@ final class CredentialParameterTraceTest extends TestCase {
 						array_filter( $args, static fn ( mixed $arg ): bool => $arg instanceof SensitiveParameterValue ),
 						'Sensitive parameters must appear as SensitiveParameterValue wrappers in the stack trace.'
 					);
-					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove password redaction.
+					if ( WebhookRequest::class === $expected_class ) {
+						self::assertSame( WebhookRequest::class, $trace[1]['class'] ?? null );
+						self::assertSame( '__construct', $trace[1]['function'] ?? null );
+						self::assertInstanceOf( SensitiveParameterValue::class, $trace[1]['args'][2] ?? null );
+					}
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
 					$serialized = var_export( $trace, true );
 					self::assertStringNotContainsString( $password_canary, $serialized );
 					self::assertStringNotContainsString( $confirmation_canary, $serialized );
 					self::assertStringNotContainsString( $salt_canary, $serialized );
+					self::assertStringNotContainsString( $header_canary, $serialized );
 				}
 			}
 		} finally {
@@ -373,7 +391,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		}
 	}
 
-	private function should_audit_parameter( ReflectionParameter $parameter, bool $is_secrets_namespace ): bool {
+	private function should_audit_parameter( ReflectionParameter $parameter, string $fqcn ): bool {
 		$name = $parameter->getName();
 		if ( in_array( $name, self::NON_SECRET_PARAM_NAMES, true ) ) {
 			return false;
@@ -383,7 +401,8 @@ final class CredentialParameterTraceTest extends TestCase {
 			return false;
 		}
 
-		return ( $is_secrets_namespace && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+		return ( str_starts_with( $fqcn, 'RAN\\Secrets\\' ) && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+			|| ( WebhookRequest::class === $fqcn && 'values' === $name )
 			|| 1 === preg_match( self::CARRIERS, $name );
 	}
 }

@@ -50,7 +50,7 @@ final class WebhookRequest {
 	public function __construct(
 		private ProviderCode $provider,
 		private string $body,
-		array $headers,
+		#[\SensitiveParameter] array $headers,
 		array $retained_headers
 	) {
 		if ( strlen( $body ) > self::MAX_BODY_BYTES ) {
@@ -209,7 +209,7 @@ final class WebhookRequest {
 	/**
 	 * @param list<string> $values Header values from WordPress.
 	 */
-	private function normalize_header_value( array $values ): string {
+	private function normalize_header_value( #[\SensitiveParameter] array $values ): string {
 		foreach ( $values as $value ) {
 			if ( ! is_string( $value ) ) {
 				throw new InvalidArgumentException( 'Webhook header values must be strings.' );

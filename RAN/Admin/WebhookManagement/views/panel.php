@@ -18,6 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /** @var bool $manual_setup_available */
 /** @var string $manual_disabled_reason */
 /** @var string $credential_error */
+/** @var string $webhook_profile_error */
 $disabled               = true === ( $model['disabled'] ?? false );
 $file_mods_disabled     = true === ( $model['file_mods_disabled'] ?? false );
 $profile_disabled       = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
@@ -28,6 +29,7 @@ $site_blocked           = '' !== $site_notice_id;
 $manual_setup_available = isset( $manual_setup_available ) && true === $manual_setup_available;
 $manual_disabled_reason = isset( $manual_disabled_reason ) && is_string( $manual_disabled_reason ) ? $manual_disabled_reason : '';
 $credential_error       = isset( $credential_error ) && is_string( $credential_error ) ? $credential_error : '';
+$webhook_profile_error  = isset( $webhook_profile_error ) && is_string( $webhook_profile_error ) ? $webhook_profile_error : '';
 
 $render_result_notices = static function () use ( $result_notices, $webhooks_url ): void {
 	?>
@@ -195,15 +197,20 @@ if ( 'actions' === $panel_part ) {
 	return;
 }
 
-$selected_profile         = is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '';
-$has_webhook_settings     = ! array_key_exists( 'has_webhook_settings', $model ) || true === $model['has_webhook_settings'];
-$active_secret            = is_array( $model['active_secret'] ?? null ) ? $model['active_secret'] : null;
-$has_credential_error     = '' !== $credential_error;
-$credential_error_message = __( 'Select one saved credential, then try again.', 'ran-booster' );
-$credential_describedby   = $has_credential_error
+$has_webhook_settings          = ! array_key_exists( 'has_webhook_settings', $model ) || true === $model['has_webhook_settings'];
+$active_secret                 = is_array( $model['active_secret'] ?? null ) ? $model['active_secret'] : null;
+$has_credential_error          = '' !== $credential_error;
+$credential_error_message      = __( 'Select one saved credential, then try again.', 'ran-booster' );
+$credential_describedby        = $has_credential_error
 	? 'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint'
 	: 'repository-webhook-management-saved-credential-hint';
-$selected_credential_id   = $has_credential_error ? '' : ( $model['management_credential_id'] ?? null );
+$selected_credential_id        = $has_credential_error ? '' : ( $model['management_credential_id'] ?? null );
+$has_webhook_profile_error     = '' !== $webhook_profile_error;
+$webhook_profile_error_message = __( 'Select a webhook secret, then try again.', 'ran-booster' );
+$webhook_profile_describedby   = $has_webhook_profile_error
+	? 'repository-webhook-management-webhook-profile-error repository-webhook-management-webhook-profile-hint'
+	: 'repository-webhook-management-webhook-profile-hint';
+$selected_profile              = $has_webhook_profile_error ? '' : ( is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '' );
 ?>
 <div class="ran-booster-repository-webhook-management">
 	<div class="ran-booster-repository-webhook-management__panel">
@@ -230,11 +237,11 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 					<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
 				</div>
 
-				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
+				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide ran-booster-settings-field">
 					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
 					<?php \RAN\Admin\Component\RepositoryDetailRenderer::render_active_webhook_secret( $active_secret, $file_mods_disabled ); ?>
 					<div class="ran-booster-repository-webhook-management__select-action">
-						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled || $site_blocked ); ?>>
+						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="<?php echo esc_attr( $webhook_profile_describedby ); ?>" data-error-target="repository-webhook-management-webhook-profile-error" data-error-message="<?php echo esc_attr( $webhook_profile_error_message ); ?>"<?php echo $has_webhook_profile_error ? ' aria-invalid="true" autofocus' : ''; ?><?php disabled( $profile_disabled || $site_blocked ); ?>>
 							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
 							<option value="create_repository_secret"<?php disabled( $file_mods_disabled ); ?>><?php esc_html_e( 'Create a repository webhook secret', 'ran-booster' ); ?></option>
 							<?php foreach ( $model['webhook_profile_choices'] as $choice ) : ?>
@@ -245,6 +252,7 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
 						<?php endif; ?>
 					</div>
+					<p id="repository-webhook-management-webhook-profile-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="webhook_profile"<?php echo $has_webhook_profile_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $webhook_profile_error ); ?></span></p>
 					<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved webhook secret, or create one only for this repository.', 'ran-booster' ); ?></span>
 				</div>
 

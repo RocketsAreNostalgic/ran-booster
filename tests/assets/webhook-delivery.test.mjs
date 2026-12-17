@@ -863,46 +863,61 @@ test('background delivery confirmation preserves focus on an unrelated control e
 	assert.deepEqual(page.spoken, []);
 });
 
-test('submitting the webhook form without a management credential blocks submit, shows ValidityIndicator, focuses select, and clears on change', () => {
-	const page = install();
-	const indicatorSpan = { textContent: '' };
+function makeSelectField(page, id, message, value = '') {
+	const span = { textContent: '' };
 	const indicator = {
-		id: 'repository-webhook-management-saved-credential-error',
+		id: id + '-error',
 		hidden: true,
-		querySelector: (selector) =>
-			selector === 'span' ? indicatorSpan : null,
+		querySelector: (selector) => (selector === 'span' ? span : null),
 	};
-	const selectAttrs = new Map([
-		[
-			'aria-describedby',
-			'repository-webhook-management-saved-credential-hint',
-		],
+	const attrs = new Map([
+		['aria-describedby', id + '-hint'],
 		['data-error-target', indicator.id],
-		['data-error-message', 'Select one saved credential, then try again.'],
+		['data-error-message', message],
 	]);
 	let focusCount = 0;
 	const select = {
-		id: 'repository-webhook-management-saved-credential',
+		id,
 		disabled: false,
-		value: '',
+		value,
 		ownerDocument: page.document,
-		getAttribute: (name) => selectAttrs.get(name) ?? null,
-		setAttribute: (name, value) => selectAttrs.set(name, String(value)),
-		removeAttribute: (name) => selectAttrs.delete(name),
+		getAttribute: (name) => attrs.get(name) ?? null,
+		setAttribute: (name, next) => attrs.set(name, String(next)),
+		removeAttribute: (name) => attrs.delete(name),
 		focus() {
 			focusCount += 1;
 			page.document.activeElement = select;
 		},
 	};
+	return { select, indicator, span, focusCount: () => focusCount };
+}
+
+test('submitting the webhook form without a management credential blocks submit, shows ValidityIndicator, focuses select, and clears on change', () => {
+	const page = install();
+	const cred = makeSelectField(
+		page,
+		'repository-webhook-management-saved-credential',
+		'Select one saved credential, then try again.'
+	);
+	const profile = makeSelectField(
+		page,
+		'repository-webhook-management-webhook-profile',
+		'Select a webhook secret, then try again.'
+	);
+	const { select, indicator, span: indicatorSpan, focusCount } = cred;
 	const form = {
 		id: 'repository-webhook-management-form',
 		querySelector: (selector) =>
-			selector === '#repository-webhook-management-saved-credential'
-				? select
-				: null,
+			({
+				['#' + cred.select.id]: cred.select,
+				['#' + profile.select.id]: profile.select,
+			})[selector] ?? null,
 	};
 	page.document.getElementById = (id) =>
-		id === indicator.id ? indicator : null;
+		({
+			[cred.indicator.id]: cred.indicator,
+			[profile.indicator.id]: profile.indicator,
+		})[id] ?? null;
 	page.run();
 
 	let prevented = false;
@@ -929,7 +944,7 @@ test('submitting the webhook form without a management credential blocks submit,
 		select.getAttribute('aria-describedby'),
 		'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint'
 	);
-	assert.equal(focusCount, 1);
+	assert.equal(focusCount(), 1);
 	assert.equal(page.document.activeElement, select);
 
 	select.value = 'cred_1';
@@ -968,6 +983,40 @@ test('submitting the webhook form without a management credential blocks submit,
 	});
 	assert.equal(noValidatePrevented, false);
 	assert.equal(indicator.hidden, true);
+
+	// Set up (upsert) also requires a webhook secret; Validate and Remove clear stale secret errors.
+	const submit = (op) => {
+		let blocked = false;
+		page.dispatch('submit', {
+			target: form,
+			submitter: { value: op },
+			preventDefault() {
+				blocked = true;
+			},
+			stopImmediatePropagation() {},
+		});
+		return blocked;
+	};
+	select.value = 'cred_1';
+	assert.equal(submit('upsert'), true);
+	assert.equal(profile.indicator.hidden, false);
+	assert.equal(profile.select.getAttribute('aria-invalid'), 'true');
+	assert.equal(page.document.activeElement, profile.select);
+	for (const op of ['validate', 'remove']) {
+		assert.equal(submit(op), false);
+		assert.equal(profile.indicator.hidden, true);
+		assert.equal(profile.select.getAttribute('aria-invalid'), null);
+	}
+	select.value = '';
+	assert.equal(submit('upsert'), true);
+	assert.equal(page.document.activeElement, select);
+	assert.equal(profile.select.getAttribute('aria-invalid'), 'true');
+	profile.select.value = 'create_repository_secret';
+	page.dispatch('change', { target: profile.select });
+	select.value = 'cred_1';
+	page.dispatch('change', { target: select });
+	assert.equal(profile.indicator.hidden, true);
+	assert.equal(submit('upsert'), false);
 });
 
 test('htmx swap with a server-rendered invalid management credential focuses the select only inside the swapped region', () => {

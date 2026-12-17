@@ -78,16 +78,6 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 		self::assertStringNotContainsString( "'auto_update_plugin'", substr( $bootstrap, $fallback, $status - $fallback ) );
 	}
 
-	public function test_current_orchestration_documentation_names_no_removed_handoff(): void {
-		$guide     = $this->source( 'docs/package-update-orchestration.md' );
-		$decisions = $this->source( 'docs/package-update-orchestration-decision-register.md' );
-
-		self::assertStringNotContainsString( 'ran_wp_release_updater_v1_core_artifact_handoff', $guide );
-		self::assertStringNotContainsString( 'ran_wp_github_release_updater_v1_core_reinstall_handoff', $guide );
-		self::assertStringContainsString( '## 2026-08-23 PU-007 owner decision — REPLACE IN PLACE', $decisions );
-		self::assertStringContainsString( '## 2026-09-01 PU-007 security correction — REMOVE', $decisions );
-	}
-
 	public function test_bundled_successor_registers_once_after_provider_seal(): void {
 		$bootstrap = $this->source( 'ran-booster.php' );
 

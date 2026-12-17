@@ -1,5 +1,6 @@
 /**
- * Webhook management signed-delivery polling, result settlement, and feedback pointer presentation.
+ * Webhook management signed-delivery polling, result settlement, feedback pointer
+ * presentation, and client-side validation for #repository-webhook-management-form.
  * Owns `[data-ran-booster-webhook-delivery-poll]` and `[data-ran-booster-webhook-result]` notices.
  */
 (function () {
@@ -397,8 +398,10 @@
 	const FORM_ID = 'repository-webhook-management-form';
 	const CREDENTIAL_SELECT_ID =
 		'repository-webhook-management-saved-credential';
+	const WEBHOOK_PROFILE_SELECT_ID =
+		'repository-webhook-management-webhook-profile';
 
-	function credentialErrorIndicator(select) {
+	function selectErrorIndicator(select) {
 		const id = select?.getAttribute?.('data-error-target');
 		if (!id) {
 			return null;
@@ -407,8 +410,8 @@
 		return doc.getElementById?.(id) || null;
 	}
 
-	function setCredentialFieldError(select, message) {
-		const indicator = credentialErrorIndicator(select);
+	function setSelectFieldError(select, message) {
+		const indicator = selectErrorIndicator(select);
 		if (!select || !indicator) {
 			return;
 		}
@@ -431,12 +434,12 @@
 		}
 	}
 
-	function clearCredentialFieldError(select) {
+	function clearSelectFieldError(select) {
 		if (!select || select.getAttribute?.('aria-invalid') !== 'true') {
 			return;
 		}
 		select.removeAttribute?.('aria-invalid');
-		const indicator = credentialErrorIndicator(select);
+		const indicator = selectErrorIndicator(select);
 		if (!indicator) {
 			return;
 		}
@@ -455,6 +458,12 @@
 		indicator.hidden = true;
 	}
 
+	function isBlankEnabledSelect(select) {
+		return Boolean(
+			select && !select.disabled && (select.value || '').trim() === ''
+		);
+	}
+
 	function validateWebhookForm(event) {
 		const form = event.target;
 		if (form?.id !== FORM_ID) {
@@ -466,27 +475,54 @@
 		) {
 			return;
 		}
-		const select = form.querySelector?.('#' + CREDENTIAL_SELECT_ID);
-		if (!select || select.disabled || (select.value || '').trim() !== '') {
+		const operation =
+			event.submitter?.value ??
+			event.submitter?.getAttribute?.('value') ??
+			'';
+		const credentialSelect = form.querySelector?.(
+			'#' + CREDENTIAL_SELECT_ID
+		);
+		const profileSelect = form.querySelector?.(
+			'#' + WEBHOOK_PROFILE_SELECT_ID
+		);
+		const invalidSelects = [];
+		if (isBlankEnabledSelect(credentialSelect)) {
+			setSelectFieldError(
+				credentialSelect,
+				credentialSelect.getAttribute('data-error-message') || ''
+			);
+			invalidSelects.push(credentialSelect);
+		}
+		if (operation === 'upsert') {
+			if (isBlankEnabledSelect(profileSelect)) {
+				setSelectFieldError(
+					profileSelect,
+					profileSelect.getAttribute('data-error-message') || ''
+				);
+				invalidSelects.push(profileSelect);
+			}
+		} else if (profileSelect) {
+			clearSelectFieldError(profileSelect);
+		}
+		if (!invalidSelects.length) {
 			return;
 		}
 		event.preventDefault();
 		event.stopImmediatePropagation?.();
-		setCredentialFieldError(
-			select,
-			select.getAttribute('data-error-message') || ''
-		);
-		select.focus?.();
+		invalidSelects[0].focus?.();
 	}
 
-	function focusInvalidCredential(root, fromSwap) {
-		const select = root?.matches?.(
-			'#' + CREDENTIAL_SELECT_ID + '[aria-invalid="true"]'
-		)
+	function findInvalidField(root, id) {
+		const selector = '#' + id + '[aria-invalid="true"]';
+		return root?.matches?.(selector)
 			? root
-			: root?.querySelector?.(
-					'#' + CREDENTIAL_SELECT_ID + '[aria-invalid="true"]'
-				);
+			: root?.querySelector?.(selector) || null;
+	}
+
+	function focusInvalidField(root, fromSwap) {
+		const select =
+			findInvalidField(root, CREDENTIAL_SELECT_ID) ||
+			findInvalidField(root, WEBHOOK_PROFILE_SELECT_ID);
 		if (!select) {
 			return;
 		}
@@ -504,7 +540,7 @@
 		if (confirmingSwap) {
 			return;
 		}
-		focusInvalidCredential(root, fromSwap);
+		focusInvalidField(root, fromSwap);
 		const found = root?.matches?.('[' + LISTEN + ']')
 			? [root]
 			: Array.from(root?.querySelectorAll?.('[' + LISTEN + ']') || []);
@@ -529,8 +565,11 @@
 
 	document.addEventListener('submit', validateWebhookForm, true);
 	document.addEventListener('change', (event) => {
-		if (event.target?.id === CREDENTIAL_SELECT_ID) {
-			clearCredentialFieldError(event.target);
+		if (
+			event.target?.id === CREDENTIAL_SELECT_ID ||
+			event.target?.id === WEBHOOK_PROFILE_SELECT_ID
+		) {
+			clearSelectFieldError(event.target);
 		}
 	});
 	// htmx paints a swap before it settles and fires htmx:load, so a result

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded package removal outcome value object.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -27,6 +32,7 @@ final readonly class PackageRemovalResult {
 		'theme_has_children',
 		'theme_parent_in_use',
 		'unsafe_path',
+		'working_copy',
 	);
 
 	private function __construct(

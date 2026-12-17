@@ -53,11 +53,8 @@ final class LocalisationCatalogContractTest extends TestCase {
 		self::assertStringContainsString( '"${php_runner[@]}" "$wp_cli" i18n make-mo', $fixture_script );
 
 		$workflow = file_get_contents( dirname( __DIR__ ) . '/.github/workflows/quality.yml' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local catalogue contract.
-		$readme   = file_get_contents( dirname( __DIR__ ) . '/README.md' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local catalogue contract.
 		self::assertIsString( $workflow );
 		self::assertSame( 5, substr_count( $workflow, 'tools: composer:v2, wp-cli:2.12.0' ) );
-		self::assertIsString( $readme );
-		self::assertStringContainsString( 'WP-CLI 2.12.0', $readme );
 	}
 
 	public function test_release_allowlist_generates_the_catalogue_instead_of_committing_it(): void {

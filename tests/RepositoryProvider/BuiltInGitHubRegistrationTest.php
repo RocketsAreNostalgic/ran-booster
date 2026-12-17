@@ -276,7 +276,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$metadata->admin->setup?->releases_documentation_url
 		);
 		self::assertInstanceOf( ExtensionMetadata::class, $metadata->extension );
-		self::assertSame( 'v1.0.0-beta.36', $metadata->extension->version );
+		self::assertSame( 'v1.0.0-beta.38', $metadata->extension->version );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider', $metadata->extension->homepage_url );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues', $metadata->extension->support_url );
 		self::assertSame( 'GitHub', $metadata->extension->short_label );
@@ -1132,7 +1132,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				),
 			);
 
-			// 1. Execute a real managed update check through the actual pinned NativePackageUpdater (v1.0.0-beta.30) + real GitHubReleaseService.
+			// 1. Execute a real managed update check through the actual pinned NativePackageUpdater (v1.0.0-beta.32) + real GitHubReleaseService.
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the real pinned wp-release-updater scoped refresh hook.
 			$report = apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', 'example/example.php' );
 			self::assertIsArray( $report );
@@ -1271,7 +1271,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				array_column( $live_failure->rejections, 'reason' )
 			);
 
-			// 2. Drive the actual pinned NativePackageUpdater (v1.0.0-beta.30) through a managed check emitting that exact live ReleaseFailure via 3-arg ran_wp_release_updater_check_completed_v1.
+			// 2. Drive the actual pinned NativePackageUpdater (v1.0.0-beta.32) through a managed check emitting that exact live ReleaseFailure via 3-arg ran_wp_release_updater_check_completed_v1.
 			$adapter = new class( $live_failure ) implements ReleaseAdapter {
 				public int $calls = 0;
 

@@ -38,12 +38,20 @@ final class RepositoryPickerController {
 	const AJAX_ACTION  = 'ran_booster_list_repositories';
 	const NONCE_ACTION = 'ran-booster-repository-picker';
 
+	/** @var (\Closure(): \DateTimeImmutable)|null */
+	private ?\Closure $clock;
+
+	/**
+	 * @param (callable(): \DateTimeImmutable)|null $clock Testable current UTC time for expiry checks.
+	 */
 	public function __construct(
 		private ProviderRegistry $providers,
 		private SecretsFile $secrets,
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles,
-		private ?CredentialExpiryObservationStore $expiry_observations = null
+		private ?CredentialExpiryObservationStore $expiry_observations = null,
+		?callable $clock = null
 	) {
+		$this->clock = null === $clock ? null : \Closure::fromCallable( $clock );
 	}
 
 	public function handle(): mixed {
@@ -1038,7 +1046,7 @@ final class RepositoryPickerController {
 			return null;
 		}
 
-		$reminder = new CredentialExpiryReminder( $this->providers, $this->secrets, $this->expiry_observations );
+		$reminder = new CredentialExpiryReminder( $this->providers, $this->secrets, $this->expiry_observations, $this->clock );
 		$status   = $reminder->status( $provider_code->value, $credential['profile'] );
 		if ( 'expired' !== $status['stage'] ) {
 			return null;

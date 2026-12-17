@@ -362,6 +362,7 @@ final class PackagePagePresenter {
 	 * @param array<string, array<string, mixed>|null>|callable(Package): (array<string, mixed>|null) $branch_check_evidence
 	 * @param array<string, array<string, string>> $provider_restore_args
 	 * @param array<string, string> $package_return_args
+	 * @param list<string> $conflicted_providers
 	 * @return array<string, mixed>
 	 */
 	public function index(
@@ -372,7 +373,8 @@ final class PackagePagePresenter {
 		array $push_delivery_evidence = array(),
 		array|callable $branch_check_evidence = array(),
 		array $provider_restore_args = array(),
-		array $package_return_args = array()
+		array $package_return_args = array(),
+		array $conflicted_providers = array()
 	): array {
 		$package_provider_options = $this->provider_filter_options( $packages, $package_providers );
 		if ( '' !== $package_list_state['provider']
@@ -452,7 +454,8 @@ final class PackagePagePresenter {
 				is_array( $resolved_branch_check_evidence[ $identifier ] ?? null ) ? $resolved_branch_check_evidence[ $identifier ] : null,
 				$active_theme_state,
 				$package_return_args,
-				$settings_linked
+				$settings_linked,
+				in_array( $provider_code, $conflicted_providers, true )
 			);
 		}
 

@@ -834,6 +834,50 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertTrue( $rejected_result['data']['credential_editable'] );
 	}
 
+	public function test_date_only_expiry_boundary_allows_same_day_utc_and_rejects_next_day_utc(): void {
+		$code       = ProviderCode::parse( 'gh' );
+		$provider   = $this->lookup_provider(
+			$code,
+			static fn ( RepositoryLookupRequest $r ): RepositoryDescriptor => new RepositoryDescriptor( $code, $r->locator, 'private-plugin', '101', true, 'main', $r->credential_id ),
+			true
+		);
+		$profiles   = array(
+			'same_day_cred' => array(
+				'id'            => 'same_day_cred',
+				'provider'      => 'gh',
+				'label'         => 'Release token',
+				'kind'          => 'fixture',
+				'configuration' => array(),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+				'self_destruct' => true,
+				'destroy_on'    => '2026-07-23',
+			),
+		);
+		$now        = new \DateTimeImmutable( '2026-07-23T00:00:00Z', new \DateTimeZone( 'UTC' ) );
+		$clock      = static function () use ( &$now ): \DateTimeImmutable {
+			return $now;
+		};
+		$controller = new RepositoryPickerController(
+			new ProviderRegistry( array( $provider ) ),
+			new RepositoryPickerSecretsFile( array( 'gh' => $profiles ) ),
+			$this->public_lookup_profiles,
+			new InMemoryCredentialExpiryObservationStore(),
+			$clock
+		);
+
+		self::assertTrue( $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'same_day_cred' )['success'] );
+		$now = new \DateTimeImmutable( '2026-07-23T23:59:59Z', new \DateTimeZone( 'UTC' ) );
+		self::assertTrue( $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'same_day_cred' )['success'] );
+		self::assertCount( 2, $provider->lookups );
+
+		$now      = new \DateTimeImmutable( '2026-07-24T00:00:00Z', new \DateTimeZone( 'UTC' ) );
+		$next_day = $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'same_day_cred' );
+		self::assertSame( array( false, 401, 'credential_expired', '2026-07-23' ), array( $next_day['success'], $next_day['status'], $next_day['data']['reason'], $next_day['data']['expired_on'] ) );
+		self::assertCount( 2, $provider->lookups );
+	}
+
 	public function test_lookup_validates_repository_format_and_preserves_bitbucket_403_and_rate_limit_without_fallthrough(): void {
 		$provider   = $this->lookup_provider(
 			ProviderCode::parse( 'bb' ),

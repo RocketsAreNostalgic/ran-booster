@@ -1,22 +1,25 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
 /**
- * Inherited from the including package template.
+ * Package edit Danger zone unlink and delete forms inherited from views/packages/edit.php.
  *
  * @var string $identifier_value
  * @var \RAN\Plugin|\RAN\Theme $package
  * @var bool $package_danger_open
  * @var \RAN\Admin\PackagePagePresenter $package_view
+ * @var bool $package_working_copy
  */
 
 defined( 'WPINC' ) || die;
 
-$package_readopt     = true === ( $package_readopt ?? false );
-$package_danger_open = true === ( $package_danger_open ?? false ) || $package_readopt;
-$package_type_label  = strtolower( $package_view->get_singular_label() );
-$unlink_checkbox_id  = 'ran-booster-confirm-unlink-' . $package_view->get_type();
-$delete_checkbox_id  = 'ran-booster-confirm-delete-' . $package_view->get_type();
-$delete_description  = 'plugin' === $package_view->get_type()
+$package_readopt       = true === ( $package_readopt ?? false );
+$package_working_copy  = true === ( $package_working_copy ?? false );
+$package_danger_open   = true === ( $package_danger_open ?? false ) || $package_readopt;
+$package_type_label    = strtolower( $package_view->get_singular_label() );
+$unlink_checkbox_id    = 'ran-booster-confirm-unlink-' . $package_view->get_type();
+$delete_checkbox_id    = 'ran-booster-confirm-delete-' . $package_view->get_type();
+$delete_description_id = 'ran-booster-confirm-delete-' . $package_view->get_type() . '-description';
+$delete_description    = 'plugin' === $package_view->get_type()
 	? __( 'WordPress will deactivate the plugin and run its package-defined uninstall before deletion. Settings may be permanently removed, while incomplete cleanup may leave incompatible data. This is not a rollback.', 'ran-booster' )
 	: __( 'WordPress will delete the inactive theme before Booster unlinks it. Active, parent and depended-on themes are protected. Theme deletion is not a database rollback.', 'ran-booster' );
 
@@ -47,23 +50,65 @@ $delete_description  = 'plugin' === $package_view->get_type()
 			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		</form>
 
-		<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
-			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'unlink-delete' ), $identifier_value ) ); ?>
-			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'unlink-delete' ) ); ?>">
-			<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $identifier_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
-			<input type="hidden" name="ran_booster[expected_adoption_token]" value="<?php echo esc_attr( (string) \RAN\AdoptionIdentity::of( $package ) ); ?>">
-			<input type="hidden" name="ran_booster[expected_source_revision]" value="<?php echo esc_attr( (string) $package->get_source_revision() ); ?>">
-			<label for="<?php echo esc_attr( $delete_checkbox_id ); ?>">
-				<input id="<?php echo esc_attr( $delete_checkbox_id ); ?>" type="checkbox" name="ran_booster[confirm_package_removal]" value="1" required data-ran-booster-package-removal-confirm>
-				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'I understand this will remove the %s from this WordPress site.', 'ran-booster' ), $package_type_label ) ); ?>
-			</label>
-			<p class="description">
-				<?php echo esc_html( $delete_description ); ?>
-			</p>
-			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Deleting…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Removing the package. This can take a few seconds.', 'ran-booster' ) ); ?>">
-				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Stop managing and delete %s', 'ran-booster' ), $package_type_label ) ); ?>
-			</button>
-			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-		</form>
+		<?php if ( $package_working_copy ) { ?>
+			<?php
+			$working_copy_stop_label     = sprintf( /* translators: %s is plugin or theme. */ __( 'Stop managing %s', 'ran-booster' ), $package_type_label );
+			$working_copy_delete_message = 'plugin' === $package_view->get_type()
+				? sprintf(
+					/* translators: 1: .git code literal, 2: .svn code literal, 3: .hg code literal, 4: .bzr code literal, 5: stop managing action label. */
+					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to unlink it in Booster, then delete the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' ),
+					'<code>.git</code>',
+					'<code>.svn</code>',
+					'<code>.hg</code>',
+					'<code>.bzr</code>',
+					esc_html( $working_copy_stop_label )
+				)
+				: sprintf(
+					/* translators: 1: .git code literal, 2: .svn code literal, 3: .hg code literal, 4: .bzr code literal, 5: stop managing action label. */
+					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to unlink it in Booster, then delete the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
+					'<code>.git</code>',
+					'<code>.svn</code>',
+					'<code>.hg</code>',
+					'<code>.bzr</code>',
+					esc_html( $working_copy_stop_label )
+				);
+			\RAN\Admin\Component\AdminNotice::print(
+				'warning',
+				'<p>' . wp_kses(
+					$working_copy_delete_message,
+					array(
+						'code'   => array(),
+						'strong' => array(),
+					)
+				) . '</p>',
+				array(
+					'id'         => 'ran-booster-delete-working-copy-notice-' . $package_view->get_type(),
+					'title'      => __( 'Deletion unavailable for working copies', 'ran-booster' ),
+					'attributes' => array(
+						'data-ran-booster-working-copy-delete-notice' => true,
+					),
+				)
+			);
+			?>
+		<?php } else { ?>
+			<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
+				<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'unlink-delete' ), $identifier_value ) ); ?>
+				<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'unlink-delete' ) ); ?>">
+				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $identifier_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
+				<input type="hidden" name="ran_booster[expected_adoption_token]" value="<?php echo esc_attr( (string) \RAN\AdoptionIdentity::of( $package ) ); ?>">
+				<input type="hidden" name="ran_booster[expected_source_revision]" value="<?php echo esc_attr( (string) $package->get_source_revision() ); ?>">
+				<label for="<?php echo esc_attr( $delete_checkbox_id ); ?>">
+					<input id="<?php echo esc_attr( $delete_checkbox_id ); ?>" type="checkbox" name="ran_booster[confirm_package_removal]" value="1" required aria-describedby="<?php echo esc_attr( $delete_description_id ); ?>" data-ran-booster-package-removal-confirm>
+					<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'I understand this will remove the %s from this WordPress site.', 'ran-booster' ), $package_type_label ) ); ?>
+				</label>
+				<p id="<?php echo esc_attr( $delete_description_id ); ?>" class="description">
+					<?php echo esc_html( $delete_description ); ?>
+				</p>
+				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Deleting…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Removing the package. This can take a few seconds.', 'ran-booster' ) ); ?>">
+					<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Stop managing and delete %s', 'ran-booster' ), $package_type_label ) ); ?>
+				</button>
+				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+			</form>
+		<?php } ?>
 	</div>
 </details></div>

@@ -1128,6 +1128,12 @@
 	margin-block: var(--ran-booster-space-10) var(--ran-booster-space-16);
 }
 
+.ran-booster-admin .ran-booster-package-danger-zone__actions > .notice {
+	align-self: start;
+	min-inline-size: 0;
+	margin: 0;
+}
+
 .ran-booster-admin .ran-booster-package-danger-zone__actions .ran-wp-ui-button {
 	justify-self: start;
 	inline-size: 100%;

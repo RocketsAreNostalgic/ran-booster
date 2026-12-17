@@ -135,6 +135,7 @@ final class SupportReport {
 		'package_deleted',
 		'stale',
 		'unsafe_path',
+		'working_copy',
 		'shared_plugin_directory',
 		'active_dependents',
 		'deactivation_failed',

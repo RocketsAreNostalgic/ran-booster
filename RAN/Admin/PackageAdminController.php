@@ -3821,6 +3821,9 @@ final class PackageAdminController {
 				__( '%s was not removed because WordPress could not verify a safe installed path.', 'ran-booster' ),
 				$type
 			),
+			'working_copy' => 'plugin' === $operation->package_type
+				? __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing plugin to unlink it in Booster, then remove the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' )
+				: __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing theme to unlink it in Booster, then remove the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
 			default => sprintf(
 				/* translators: %s: package type, such as Plugin or Theme. */
 				__( '%s removal could not be completed safely.', 'ran-booster' ),

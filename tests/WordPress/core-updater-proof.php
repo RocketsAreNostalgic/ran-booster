@@ -234,7 +234,7 @@ final class RAN_Booster_CoreUpdaterProof {
 		);
 		$assert_refusal = static function ( mixed $result ): void {
 			if ( ! $result instanceof WP_Error || 'ran_wp_release_updater_target_is_working_copy' !== $result->get_error_code()
-				|| 'The update operation was not admitted.' !== $result->get_error_message() ) {
+				|| 'Version-control working copies cannot be overwritten by release updates.' !== $result->get_error_message() ) {
 				throw new RuntimeException( 'Native working-copy refusal did not retain its exact error contract.' );
 			}
 		};

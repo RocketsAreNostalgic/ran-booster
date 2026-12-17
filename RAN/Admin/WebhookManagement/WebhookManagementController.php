@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin-post and AJAX request boundary for repository webhook management.
+ *
+ * @package RAN\Booster
+ */
 
 declare( strict_types = 1 );
 
@@ -105,7 +110,7 @@ final class WebhookManagementController {
 			if ( '' === $credential_id ) {
 				$result['code'] = 'invalid_token';
 			} elseif ( 'upsert' === $operation && '' === $profile_id ) {
-				$result['code'] = 'invalid_request';
+				$result['code'] = 'missing_webhook_secret';
 			} elseif ( 'remove' === $operation && '1' !== $this->string_value( $request, 'ran_booster_confirmed' ) ) {
 				$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $repository_id );
 				$interaction_request = $this->interaction_request( $return_url );
@@ -158,7 +163,7 @@ final class WebhookManagementController {
 			&& null !== $interaction_request
 			&& $metadata instanceof ProviderMetadata
 			&& true === $result['inline_safe']
-			&& 'invalid_token' !== $result_code
+			&& ! in_array( $result_code, array( 'invalid_token', 'missing_webhook_secret' ), true )
 			&& ! ( 'validate' === $result_op && null !== $ping ) ) {
 			$notice  = $this->display->notice( $result_code, $metadata->label, $result['remediation'], $result_op, $result_state );
 			$outcome = true === $result['successful']

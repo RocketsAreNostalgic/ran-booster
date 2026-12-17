@@ -480,10 +480,6 @@
 .ran-booster-admin
 	.ran-booster-repository-detail
 	.ran-booster-settings-section__header
-	p,
-.ran-booster-admin
-	.ran-booster-repository-detail
-	.ran-booster-readiness-panel__top
 	p {
 	margin-block: var(--ran-booster-card-heading-gap) 0;
 }
@@ -982,11 +978,6 @@
 	border-radius: var(--ran-booster-radius-inset);
 	box-shadow: none;
 	background: transparent;
-}
-
-.ran-booster-admin .ran-booster-release-workflow__body {
-	padding: var(--ran-booster-panel-header-inset-block)
-		var(--ran-booster-panel-header-inset-inline);
 }
 
 /*

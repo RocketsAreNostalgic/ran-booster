@@ -449,23 +449,6 @@ test('a prominent body shares its trigger text edge and a compact body keeps its
 	);
 });
 
-test('the nested panel header matches the readiness panel header', () => {
-	const top = parse(packageSettings).find(
-		(r) =>
-			r.selector ===
-			'.ran-booster-admin .ran-booster-readiness-panel__top'
-	);
-	assert.ok(top, 'readiness panel header rule is missing');
-	assert.match(
-		top.body,
-		/padding-block: var\(--ran-booster-panel-header-inset-block\)/
-	);
-	assert.match(
-		top.body,
-		/padding-inline: var\(--ran-booster-panel-header-inset-inline\)/
-	);
-});
-
 const TOKENS =
 	/--ran-booster-(?:header-inset-inline|panel-header-inset-inline|settings-card-inset|receiver-inset)\b/;
 const HEADER_OR_BODY =

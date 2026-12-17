@@ -95,10 +95,6 @@
 	border: 0;
 }
 
-.ran-booster-admin .ran-booster-package-source__header {
-	margin-block-end: var(--ran-booster-space-14);
-}
-
 .ran-booster-admin .ran-booster-package-source__guidance {
 	margin-block: 0 var(--ran-booster-space-14);
 	color: var(--ran-booster-text-subtle);
@@ -153,30 +149,6 @@
 
 .ran-booster-admin .ran-booster-package-source-pane__header p {
 	margin: var(--ran-booster-space-3) 0 0;
-	color: var(--ran-booster-text-muted);
-}
-
-/*
- * Source switch bar: the state row shown only on the tab of the source that is
- * not active (Branch while Releases is active, and the reverse). Message at
- * the start, one action at the end; it wraps on narrow widths.
- */
-
-.ran-booster-admin .ran-booster-source-switch-bar {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
-	margin-block: var(--ran-booster-space-16);
-	padding: var(--ran-booster-space-14) var(--ran-booster-space-16);
-	border: 1px solid var(--ran-booster-border);
-	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin .ran-booster-source-switch-bar > p {
-	margin: 0;
-	min-inline-size: 0;
 	color: var(--ran-booster-text-muted);
 }
 
@@ -806,32 +778,6 @@
 	white-space: nowrap;
 }
 
-.ran-booster-admin .ran-booster-readiness-panel {
-	border: 1px solid var(--ran-booster-border);
-	background: var(--ran-booster-surface);
-}
-
-.ran-booster-admin .ran-booster-readiness-panel__top {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-18);
-	padding-block: var(--ran-booster-panel-header-inset-block);
-	padding-inline: var(--ran-booster-panel-header-inset-inline);
-	border-block-end: 1px solid var(--ran-booster-border);
-}
-
-.ran-booster-admin .ran-booster-readiness-panel__top :is(h3, h4) {
-	margin: 0;
-	color: var(--ran-booster-text);
-	font-size: var(--ran-booster-font-size-md);
-}
-
-.ran-booster-admin .ran-booster-readiness-panel__top p {
-	margin: var(--ran-booster-space-3) 0 0;
-	color: var(--ran-booster-text-muted);
-}
-
 .ran-booster-admin
 	.ran-booster-readiness-disclosure
 	> summary
@@ -930,23 +876,6 @@
 	display: none;
 }
 
-.ran-booster-admin .ran-booster-readiness-actions__links {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	column-gap: var(--ran-booster-space-16);
-	row-gap: var(--ran-booster-space-4);
-}
-
-.ran-booster-admin .ran-booster-readiness-actions__links > a {
-	white-space: nowrap;
-}
-
-.ran-booster-admin .ran-booster-readiness-actions__links > .notice {
-	flex-basis: 100%;
-	margin: 0;
-}
-
 .ran-booster-admin
 	.ran-booster-package-source-pane.ran-booster-branch-pane--direct {
 	display: grid;
@@ -1027,30 +956,14 @@
 	text-overflow: clip;
 }
 
-.ran-booster-admin .ran-booster-release-code {
-	overflow-x: auto;
-	margin-block: var(--ran-booster-space-10);
-	padding-block: var(--ran-booster-space-10);
-	padding-inline: var(--ran-booster-space-12);
-	border: 1px solid var(--ran-booster-border);
-	background: var(--ran-booster-surface-subtle);
-	white-space: nowrap;
-}
-
 .ran-booster-admin
 	.ran-booster-readiness-disclosure__body
-	> .ran-booster-release-remediation,
-.ran-booster-admin
-	.ran-booster-readiness-panel
 	> .ran-booster-release-remediation {
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
 .ran-booster-admin
 	.ran-booster-readiness-disclosure__body
-	.ran-booster-release-remediation,
-.ran-booster-admin
-	.ran-booster-readiness-panel
 	.ran-booster-release-remediation {
 	padding-block: var(--ran-booster-space-16);
 	padding-inline: var(--ran-booster-space-18);
@@ -1059,23 +972,8 @@
 .ran-booster-admin
 	.ran-booster-readiness-disclosure__body
 	.ran-booster-release-remediation
-	> p,
-.ran-booster-admin
-	.ran-booster-readiness-panel
-	.ran-booster-release-remediation
 	> p {
 	margin: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-readiness-disclosure__body
-	.ran-booster-release-remediation
-	> .ran-booster-release-code,
-.ran-booster-admin
-	.ran-booster-readiness-panel
-	.ran-booster-release-remediation
-	> .ran-booster-release-code {
-	margin-block: var(--ran-booster-card-heading-gap) 0;
 }
 
 .ran-booster-admin .ran-booster-release-switch-form > .notice:first-of-type,
@@ -1229,10 +1127,6 @@
 
 	.ran-booster-admin .ran-booster-readiness-item > span:last-child {
 		grid-column: 2;
-	}
-
-	.ran-booster-admin .ran-booster-readiness-actions__links {
-		flex-basis: 100%;
 	}
 }
 

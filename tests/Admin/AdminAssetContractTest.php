@@ -90,7 +90,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertStringNotContainsString( "\n.ran-booster-troubleshooting__tabs {", $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-activity__table', $css );
 
-		self::assertStringContainsString( '.ran-booster-dialog {', $css );
+		self::assertStringNotContainsString( '.ran-booster-dialog {', $css );
+		self::assertStringContainsString( '.ran-booster-dialog__header {', $css );
 		self::assertStringContainsString( '.ran-booster-repository-picker {', $css );
 		self::assertStringNotContainsString( '.ran-booster-repository-picker-modal', $css );
 		self::assertStringNotContainsString( '.ran-booster-repository-picker-portal', $css );
@@ -218,7 +219,6 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	public function test_headings_take_their_size_from_the_shared_type_scale(): void {
 		$allowed = array(
 			'dashicons'                          => 'Icon glyph size, not text.',
-			'ran-booster-dialog__close'          => 'Icon button glyph size.',
 			'ran-booster-portability__mode-icon' => 'Icon glyph size.',
 			'ran-booster-overview-package-count' => 'Stat numeral, not a heading.',
 		);
@@ -636,8 +636,9 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-page-shell__header {', $primitives );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-page-shell__body {', $primitives );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-section__title {', $primitives );
-		self::assertStringContainsString( '.ran-booster-dialog__surface {', $primitives );
-		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-dialog {', $primitives );
+		self::assertStringNotContainsString( '.ran-booster-dialog__surface {', $primitives );
+		self::assertStringNotContainsString( '.ran-booster-dialog {', $primitives );
+		self::assertStringContainsString( '.ran-booster-dialog__title {', $primitives );
 		self::assertStringContainsString( 'ran-booster-page-heading__title', $provider );
 		self::assertStringContainsString( 'ran-booster-page-heading__title', $portability );
 		self::assertStringContainsString( 'ran-booster-page-heading__title', $documentation );

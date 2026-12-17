@@ -273,7 +273,7 @@ test('no PHP-rendered notice relies on React mounting and all static notices use
 test('in-place intent changes go through the notice helper', () => {
 	for (const [file, calls] of [
 		['assets/ran-booster-portability.js', 2],
-		['assets/ran-booster-enhanced-mutations.js', 3],
+		['assets/ran-booster-enhanced-mutations.js', 2],
 		['assets/ran-booster-packages.js', 1],
 	]) {
 		const source = fs.readFileSync(file, 'utf8');

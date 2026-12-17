@@ -330,17 +330,11 @@
 			return;
 		}
 
-		const chooserHeading = root.querySelector(
-			'#ran-booster-portability-mode-heading'
-		);
 		const modeButtons = Array.from(
 			root.querySelectorAll('[data-portability-mode]')
 		);
 		const flows = Array.from(
 			root.querySelectorAll('.ran-booster-portability__flow')
-		);
-		const switchButtons = root.querySelectorAll(
-			'[data-portability-switch]'
 		);
 
 		function selectMode(mode) {
@@ -369,20 +363,6 @@
 		modeButtons.forEach(function (button) {
 			button.addEventListener('click', function () {
 				selectMode(button.getAttribute('data-portability-mode'));
-			});
-		});
-
-		switchButtons.forEach(function (button) {
-			button.addEventListener('click', function () {
-				flows.forEach(function (flow) {
-					flow.hidden = true;
-				});
-				modeButtons.forEach(function (modeButton) {
-					modeButton.setAttribute('aria-expanded', 'false');
-				});
-				if (chooserHeading) {
-					chooserHeading.focus();
-				}
 			});
 		});
 

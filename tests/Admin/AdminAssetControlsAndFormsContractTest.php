@@ -14,7 +14,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 	public function test_link_target_size_rule_leaves_button_styled_anchors_to_the_button_minimum(): void {
 		$css = $this->asset( 'ran-booster.css' );
 
-		if ( 1 !== preg_match( '/\.ran-booster-readiness-actions__links,[\s\S]*?\)\s*> a(:not\(\.ran-wp-ui-button\))?,[\s\S]*?\{([^}]*)\}/', $css, $rule ) ) {
+		if ( 1 !== preg_match( '/\.ran-booster-readiness-actions,[\s\S]*?\)\s*> a(:not\(\.ran-wp-ui-button\))?,[\s\S]*?\{([^}]*)\}/', $css, $rule ) ) {
 			self::fail( 'The container link target size rule is missing.' );
 		}
 		self::assertSame( ':not(.ran-wp-ui-button)', $rule[1], 'Button-styled anchors keep the Button minimum height.' );

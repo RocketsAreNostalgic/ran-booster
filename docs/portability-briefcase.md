@@ -427,7 +427,12 @@ The code also rejects unsafe repository locators, control characters, duplicate
 package identities, duplicate credential payloads, and mismatched
 package-to-credential associations.
 
-Package-only preview, export and Apply need `manage_options`. Credential
+Package-only preview, export and Apply need `manage_options`. Applying a fresh
+`install` row also needs `install_plugins` or `install_themes` for that package
+type; applying an `adopt` row needs both `install_plugins` and `update_plugins`
+(or `install_themes` and `update_themes`), matching direct package connection.
+Credential-only recovery on an already-managed row requires credential
+authority rather than package installation or update capabilities. Credential
 material needs more authority. Exporting a selected credential also needs
 `activate_plugins`, and the password is checked before any secret is read.
 Importing a carried credential needs `activate_plugins` and is refused while

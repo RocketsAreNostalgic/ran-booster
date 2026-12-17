@@ -37,7 +37,9 @@ final class NativePortabilityFacade extends PortabilityFacade {
 	) {
 		$this->can_manage   = null === $can_manage
 			? static fn ( string $type, bool $apply ): bool => current_user_can( 'manage_options' )
-				&& ( ! $apply || current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ) )
+				&& ( ! $apply
+					|| ( current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' )
+						&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) )
 			: \Closure::fromCallable( $can_manage );
 		$this->verify_nonce = null === $verify_nonce
 			? static fn ( string $nonce, string $action ): bool => false !== wp_verify_nonce( $nonce, $action )

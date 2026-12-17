@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\Portability\NativePortabilityFacade;
@@ -99,6 +100,65 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertSame( PortabilityReviewResult::BLOCKED, $result->action );
 		self::assertSame( 'forbidden', $result->reason );
 		self::assertSame( array(), $this->provider?->credential_ids );
+	}
+
+	/** @param array<string, bool> $capabilities */
+	#[DataProvider( 'default_apply_capability_cases' )]
+	public function test_default_apply_authorization_requires_install_and_update_capabilities( string $type, string $identifier, array $capabilities, bool $allowed ): void {
+		$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		$facade                                   = $this->facade( true, use_default_can_manage: true, type: $type );
+		$candidate                                = $this->candidate(
+			array(
+				'type'       => $type,
+				'identifier' => $identifier,
+			)
+		);
+
+		self::assertSame( PortabilityReviewResult::ADOPT, $facade->review( $candidate, 'valid-nonce' )->action );
+		$result = $facade->apply( $candidate, 'v1:' . str_repeat( 'a', 64 ), 'valid-nonce' );
+
+		self::assertSame( $allowed ? PortabilityApplyResult::BLOCKED : PortabilityApplyResult::FAILED, $result->status );
+		self::assertSame( $allowed ? 'review_changed' : 'forbidden', $result->reason );
+		self::assertCount( $allowed ? 2 : 1, $this->provider->credential_ids ?? array() );
+	}
+
+	/** @return iterable<string, array{string, string, array<string, bool>, bool}> */
+	public static function default_apply_capability_cases(): iterable {
+		foreach ( array(
+			array( 'plugin', 'example/example.php', 'install_plugins', 'update_plugins' ),
+			array( 'theme', 'example-theme', 'install_themes', 'update_themes' ),
+		) as [ $type, $identifier, $install_cap, $update_cap ] ) {
+			yield $type . ' with install capability only' => array(
+				$type,
+				$identifier,
+				array(
+					'manage_options' => true,
+					$install_cap     => true,
+					$update_cap      => false,
+				),
+				false,
+			);
+			yield $type . ' with update capability only' => array(
+				$type,
+				$identifier,
+				array(
+					'manage_options' => true,
+					$install_cap     => false,
+					$update_cap      => true,
+				),
+				false,
+			);
+			yield $type . ' with install and update capabilities' => array(
+				$type,
+				$identifier,
+				array(
+					'manage_options' => true,
+					$install_cap     => true,
+					$update_cap      => true,
+				),
+				true,
+			);
+		}
 	}
 
 	public function test_a_saved_credential_needs_secret_authority_before_review_or_apply(): void {
@@ -243,17 +303,19 @@ final class NativePortabilityFacadeTest extends TestCase {
 		?Plugin $managed_package = null,
 		bool $authorized = true,
 		bool $provider_private = false,
-		?ActivityStore $activity = null
+		?ActivityStore $activity = null,
+		bool $use_default_can_manage = false,
+		string $type = 'plugin'
 	): NativePortabilityFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( $managed );
+		$plugins->method( 'is_installed' )->willReturn( $installed && 'plugin' === $type );
+		$plugins->method( 'has_management_record' )->willReturn( $managed && 'plugin' === $type );
 		if ( null !== $managed_package ) {
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_package );
 		}
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'is_installed' )->willReturn( $installed && 'theme' === $type );
+		$themes->method( 'has_management_record' )->willReturn( $managed && 'theme' === $type );
 
 		$catalog        = new ProviderSecretPolicyCatalog();
 		$secrets        = new SecretsFile( null, array(), $catalog );
@@ -274,7 +336,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		return new NativePortabilityFacade(
 			application: $service,
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The Portability authorization callback retains its production callable signature while this fixture selects a controlled result.
-			can_manage: static fn ( string $type, bool $apply ): bool => $authorized,
+			can_manage: $use_default_can_manage ? null : static fn ( string $type, bool $apply ): bool => $authorized,
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The Portability authorization callback retains its production callable signature while this fixture selects a controlled result.
 			verify_nonce: static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce,
 			activity: $activity

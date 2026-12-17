@@ -44,3 +44,12 @@ Use this rubric during code review (`../SKILL.md`) and simplification passes (`.
 | `file_get_contents()` UI/HTML/CSS regex source scanners in `tests/Admin/` | Tests raw source text instead of rendered markup, runtime styles, or real browser behavior, creating brittle false failures and false confidence. | Test rendered view/presenter output, asset module contracts in `tests/assets/`, or real browser assertions under `tests/browser/` (and `#1046` Playwright/`axe-core`). | **Ratcheted** (`CodeHealthRatchetTest`) |
 | Hand-rolled fake-DOM harnesses | Reimplements partial browser behavior inaccurately and hides real DOM, focus, or CSS regressions. | Use `tests/assets/` lightweight contracts only where appropriate, and verify real DOM/focus/geometry in `tests/browser/` against a disposable WordPress site. | Review / `#1047` |
 | Standalone inline-stub test files (> ~250 lines) | Duplicates WordPress function stubs across dozens of one-off files and slows suite maintenance. | Append focused test methods to the owning test class and reuse shared test support helpers under `tests/Support/`. | Review / `#1047` |
+
+## Standing Credential & Auth-Header Non-Leakage Rule
+
+Whenever a PR introduces, accepts, or touches an authentication header, token prefix, or secret-bearing field, review must verify all four layers (omitting any layer is a **Critical** finding):
+
+1. **`#[\SensitiveParameter]`:** Mark every function, method, and closure parameter carrying a secret, secret-bearing URL, or authentication header map with `#[\SensitiveParameter]` so stack traces cannot capture raw credentials.
+2. **Cross-origin redirect stripping:** Permanently strip authentication headers on any redirect outside pinned `allowed_origins`, and never transmit secrets in query strings.
+3. **Error / log / `FailureText` screening:** Confirm `ran/updater-support` `FailureText` rules and `BoosterLogger` redaction cover the header name and token prefix, backed by hostile-corpus/mutant test coverage.
+4. **Inbound & diagnostic header refusal:** Confirm `WebhookRequest`, `StandardWebhookPolicy`, and `SupportReport` never retain, forward, or echo the authentication header or secret value.

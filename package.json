@@ -15,6 +15,7 @@
     "test:e2e:smoke": "playwright test --project=chromium-smoke --project=chromium-nojs-smoke",
     "test:e2e": "playwright test --project=chromium-full",
     "test:e2e:nojs": "playwright test --project=chromium-nojs",
+    "e2e:degraded-screens": "RAN_E2E_AXE_MODE=enforce playwright test --project=chromium-degraded-screens",
     "ui:build": "node scripts/build-ui.mjs && node tools/wp-ui-static/cli.mjs --prefix ran-wp-ui --out assets/lib/ran-booster-wp-ui-static.css && node scripts/build-wpds-tokens.mjs",
     "ui:check": "node scripts/build-ui.mjs --check && node tools/wp-ui-static/cli.mjs --prefix ran-wp-ui --out assets/lib/ran-booster-wp-ui-static.css --check && node scripts/build-wpds-tokens.mjs --check",
     "check": "pnpm ui:check && pnpm format:check && pnpm lint:js && pnpm lint:css && pnpm test:assets && pnpm test:e2e:unit",

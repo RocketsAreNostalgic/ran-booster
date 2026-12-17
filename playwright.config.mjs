@@ -2,8 +2,9 @@
  * Playwright configuration for RAN Booster browser journey tests (#1046).
  *
  * Uses a single worker against one disposable WordPress + MySQL instance with
- * deterministic loopback provider stubbing. Supports four project tiers:
- * chromium-smoke, chromium-nojs-smoke, chromium-full, and chromium-nojs.
+ * deterministic loopback provider stubbing. Supports four journey project tiers
+ * (chromium-smoke, chromium-nojs-smoke, chromium-full, chromium-nojs) plus the
+ * on-demand chromium-degraded-screens visual & accessibility suite.
  */
 
 import path from 'node:path';
@@ -81,6 +82,16 @@ export default defineConfig({
 				...devices['Desktop Chrome'],
 				viewport: { width: 1280, height: 800 },
 				javaScriptEnabled: false,
+			},
+		},
+		{
+			name: 'chromium-degraded-screens',
+			testDir: './tests/e2e/degraded-screens',
+			testMatch: /.*\.spec\.mjs$/,
+			use: {
+				...devices['Desktop Chrome'],
+				viewport: { width: 1280, height: 800 },
+				javaScriptEnabled: true,
 			},
 		},
 	],

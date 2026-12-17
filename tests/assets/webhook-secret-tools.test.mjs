@@ -888,13 +888,16 @@ test('add and edit modal population clear stale generated secret state', () => {
 	}
 });
 
-test('adding a secret on a repository-only provider selects its supported scope', () => {
+test('adding a secret defaults to repository scope when offered and falls back when absent', () => {
 	const state = initialize({ crypto: undefined });
+	const ownerScope = control('owner');
+	ownerScope.setAttribute('data-requires-target', '1');
+	ownerScope.setAttribute('data-target-label', 'Owner');
 	const repositoryScope = control('repository');
 	repositoryScope.setAttribute('data-requires-target', '1');
 	repositoryScope.setAttribute('data-target-label', 'Repository');
 	const scope = control();
-	scope.options = [repositoryScope];
+	scope.options = [ownerScope, repositoryScope];
 	Object.defineProperty(scope, 'value', {
 		get() {
 			return this.options[this.selectedIndex]?.value ?? '';
@@ -905,10 +908,32 @@ test('adding a secret on a repository-only provider selects its supported scope'
 			);
 		},
 	});
+	const ownerGroup = {
+		dataset: { webhookTargetOptions: 'owner' },
+		disabled: false,
+		hidden: false,
+		toggleAttribute(name, force) {
+			this[name] = Boolean(force);
+		},
+		querySelector: () => null,
+	};
+	const repoGroup = {
+		dataset: { webhookTargetOptions: 'repository' },
+		disabled: false,
+		hidden: false,
+		toggleAttribute(name, force) {
+			this[name] = Boolean(force);
+		},
+		querySelector: () => null,
+	};
+	const ownerOption = control('acme');
+	ownerOption.parentElement = ownerGroup;
+	const repoOption = control('acme/plugin');
+	repoOption.parentElement = repoGroup;
 	const target = control();
-	target.options = [];
+	target.options = [ownerOption, repoOption];
 	target.selectedIndex = -1;
-	target.querySelectorAll = () => [];
+	target.querySelectorAll = () => [ownerGroup, repoGroup];
 	const label = control();
 	const field = control();
 	field.querySelector = (selector) =>
@@ -942,6 +967,9 @@ test('adding a secret on a repository-only provider selects its supported scope'
 				}[selector] || null
 			);
 		},
+		querySelectorAll() {
+			return [];
+		},
 	};
 	const populateCredentialModal = loadFunction('populateCredentialModal', {
 		captureModalHiddenDefaults,
@@ -952,11 +980,37 @@ test('adding a secret on a repository-only provider selects its supported scope'
 	});
 
 	try {
+		// Dual-scope provider (owner listed first, like GitHub) defaults new secrets to repository.
 		assert.doesNotThrow(() => populateCredentialModal(modal, control()));
-		assert.equal(scope.selectedIndex, 0);
+		assert.equal(scope.selectedIndex, 1);
 		assert.equal(scope.value, 'repository');
 		assert.equal(target.required, true);
 		assert.equal(label.textContent, 'Repository (required)');
+		assert.equal(ownerOption.disabled, true);
+		assert.equal(repoOption.disabled, false);
+
+		// Editing an existing owner-scoped secret keeps owner scope and enables owner targets.
+		const editOwner = control();
+		editOwner.setAttribute('data-id', 'wh_owner_1');
+		editOwner.setAttribute('data-scope', 'owner');
+		editOwner.setAttribute('data-target', 'acme');
+		ownerOption.dataset.webhookProfileId = 'wh_owner_1';
+		populateCredentialModal(modal, editOwner);
+		assert.equal(scope.value, 'owner');
+		assert.equal(label.textContent, 'Owner (required)');
+		assert.equal(ownerOption.disabled, false);
+		assert.equal(repoOption.disabled, true);
+
+		// Owner-only provider still falls back to owner scope.
+		scope.options = [ownerScope];
+		populateCredentialModal(modal, control());
+		assert.equal(scope.value, 'owner');
+
+		// Repository-only provider selects repository and tolerates unselected state.
+		scope.options = [repositoryScope];
+		populateCredentialModal(modal, control());
+		assert.equal(scope.selectedIndex, 0);
+		assert.equal(scope.value, 'repository');
 
 		scope.selectedIndex = -1;
 		assert.doesNotThrow(() => updateWebhookFields(modal));

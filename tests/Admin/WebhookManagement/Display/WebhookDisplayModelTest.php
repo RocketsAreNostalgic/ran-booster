@@ -809,6 +809,42 @@ final class WebhookDisplayModelTest extends TestCase {
 		);
 	}
 
+	/** @return array<string, array{code: string, expected_fragment: string, forbid_remote_inspect: bool}> */
+	public static function local_secret_preparation_notices(): array {
+		return array(
+			'duplicate repository secret' => array(
+				'code'                  => 'webhook_secret_exists',
+				'expected_fragment'     => 'already exists for this repository',
+				'forbid_remote_inspect' => true,
+			),
+			'webhook secret limit'        => array(
+				'code'                  => 'webhook_secret_limit_reached',
+				'expected_fragment'     => 'reached its webhook secret limit',
+				'forbid_remote_inspect' => true,
+			),
+			'local secret preparation'    => array(
+				'code'                  => 'secret_preparation_failed',
+				'expected_fragment'     => 'could not prepare the local webhook secret',
+				'forbid_remote_inspect' => true,
+			),
+			'replaced secret rollback'    => array(
+				'code'                  => 'secret_rollback_failed',
+				'expected_fragment'     => 'could not restore the previous webhook secret',
+				'forbid_remote_inspect' => false,
+			),
+		);
+	}
+
+	#[DataProvider( 'local_secret_preparation_notices' )]
+	public function test_local_secret_preparation_notices_avoid_remote_inspection_guidance( string $code, string $expected_fragment, bool $forbid_remote_inspect ): void {
+		$notice = $this->display_model()->notice( $code, 'GitHub', null, 'upsert', 'failed' );
+		self::assertStringContainsString( $expected_fragment, $notice );
+		if ( $forbid_remote_inspect ) {
+			self::assertStringContainsString( 'Nothing was changed', $notice );
+			self::assertStringNotContainsString( 'Inspect the Git provider', $notice );
+		}
+	}
+
 	private function release_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( $identifier );

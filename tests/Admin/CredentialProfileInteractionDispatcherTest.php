@@ -181,7 +181,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$interaction          = new CapturingProviderProfileInteraction();
 		$response             = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
-		self::assertSame( 'success', $response->kind );
+		self::assertSame( 'warning', $response->kind );
 		$profiles = $secrets->credential_profiles( 'gh' );
 		self::assertCount( 1, $profiles );
 		$id       = array_key_first( $profiles );
@@ -1126,7 +1126,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	#[DataProvider( 'accepted_checks' )]
-	public function test_saving_a_new_secret_checks_it_once_after_the_save_has_finished( CredentialValidationResult $result, string $check ): void {
+	public function test_saving_a_new_secret_checks_it_once_before_saving( CredentialValidationResult $result, string $check ): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$events                                  = $this->recording_lock();
@@ -1135,8 +1135,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->use_checking_provider(
 			function ( string $id ) use ( $events, &$checked, $result ): CredentialValidationResult {
 				$events->append( 'check' );
-				$checked[] = array( $id, $this->secrets->credential_material_tag( 'fixture', $id ) );
-				self::assertSame( 'Deployment access', $this->secrets->credential_profiles( 'fixture' )[ $id ]['label'] ?? null );
+				$material  = $this->secrets->credential_material( 'fixture', $id );
+				$checked[] = array( $id, is_array( $material ) ? ( $material['source'] ?? null ) : null );
+				self::assertStringStartsWith( 'tmp_', $id );
+				self::assertSame( 'Deployment access', is_array( $material ) ? ( $material['label'] ?? null ) : null );
+				self::assertArrayNotHasKey( $id, $this->secrets->credential_profiles( 'fixture' ) );
 				$this->assert_secrets_lock_is_free();
 				return $result;
 			}
@@ -1148,12 +1151,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 'Repository credential saved.' . $check, $response->feedback_message );
-		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
+		self::assertSame( array( 'check', 'lock', 'unlock' ), $events->getArrayCopy() );
 		self::assertCount( 1, $checked );
-		[ $id, $tag ] = $checked[0];
-		self::assertNotNull( $tag );
-		self::assertSame( $tag, $this->secrets->credential_material_tag( 'fixture', $id ) );
-		self::assertSame( $result->expiry?->expires_at, $expiry->get( 'fixture', $id )['provider_expires_at'] ?? null );
+		self::assertSame( 'temporary', $checked[0][1] );
+		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
+		self::assertCount( 1, $saved );
+		$saved_id = $saved[0]['id'];
+		self::assertNotNull( $this->secrets->credential_material_tag( 'fixture', $saved_id ) );
+		self::assertSame( $result->expiry?->expires_at, $expiry->get( 'fixture', $saved_id )['provider_expires_at'] ?? null );
 		self::assertSame( 'credential.validate', $database->inserted[0]['operation'] ?? null );
 		$completion = end( $database->prepared );
 		self::assertIsArray( $completion );
@@ -1166,7 +1171,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->use_checking_provider(
 			function ( string $id ) use ( $events, &$checked ): CredentialValidationResult {
 				$events->append( 'check' );
-				$checked[] = $this->secrets->credential_material_tag( 'fixture', $id );
+				$material  = $this->secrets->credential_material( 'fixture', $id );
+				$checked[] = is_array( $material ) ? ( $material['secret'] ?? null ) : null;
+				self::assertStringStartsWith( 'tmp_', $id );
 				$this->assert_secrets_lock_is_free();
 				return CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) );
 			}
@@ -1190,10 +1197,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 'Repository credential replaced. It expires on November 13, 2027.', $response->feedback_message );
-		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
-		self::assertCount( 1, $checked );
-		self::assertNotSame( $before_tag, $checked[0] );
-		self::assertSame( $this->secrets->credential_material_tag( 'fixture', 'credential_existing' ), $checked[0] );
+		self::assertSame( array( 'check', 'lock', 'unlock' ), $events->getArrayCopy() );
+		self::assertSame( array( 'replacement-secret-canary' ), $checked );
+		self::assertNotSame( $before_tag, $this->secrets->credential_material_tag( 'fixture', 'credential_existing' ) );
 		// The previous secret's 2026-09-10 observation no longer applies; only the new secret's check is current.
 		self::assertSame( '2027-11-13T08:30:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
 	}
@@ -1506,24 +1512,24 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @return array<string, array{\Closure(): CredentialValidationResult, string, string}> */
-	public static function failed_checks(): array {
+	public static function transient_failed_checks(): array {
 		return array(
-			'rejected'     => array(
-				static fn (): CredentialValidationResult => CredentialValidationResult::invalid(),
-				'Repository credential saved. The repository provider rejected this credential.',
-				'',
-			),
-			'rate limited' => array(
+			'rate limited'     => array(
 				static fn (): CredentialValidationResult => CredentialValidationResult::rate_limited( new ProviderFailure( 'rate_limited', 429, 180 ) ),
 				'Repository credential saved. The Git provider rate limit has been reached. Try again in about 3 minutes.',
 				'"reason":"rate_limited"',
 			),
-			'unreachable'  => array(
+			'unreachable'      => array(
 				static fn (): CredentialValidationResult => CredentialValidationResult::unavailable(),
 				'Repository credential saved. The repository provider could not validate this credential. Try again later.',
 				'',
 			),
-			'throws'       => array(
+			'invalid response' => array(
+				static fn (): CredentialValidationResult => CredentialValidationResult::invalid_response(),
+				'Repository credential saved. The repository provider returned an invalid credential-validation response.',
+				'',
+			),
+			'throws'           => array(
 				static function (): CredentialValidationResult {
 					throw new \RuntimeException( 'Authorization: Bearer confidential-fixture-secret' );
 				},
@@ -1534,8 +1540,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @param \Closure(): CredentialValidationResult $check */
-	#[DataProvider( 'failed_checks' )]
-	public function test_a_failed_check_keeps_the_saved_secret_and_says_why( \Closure $check, string $message, string $logged ): void {
+	#[DataProvider( 'transient_failed_checks' )]
+	public function test_a_transient_failed_check_saves_the_secret_with_warning_outcome( \Closure $check, string $message, string $logged ): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
@@ -1546,7 +1552,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		$response = $this->dispatch_save( $expiry, new \RAN\Activity\ActivityStore( $database, 'test_activity' ) );
 
-		self::assertSame( 'success', $response->kind );
+		self::assertSame( 'warning', $response->kind );
 		self::assertSame( $message, $response->feedback_message );
 		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
 		self::assertCount( 1, $saved );
@@ -1554,7 +1560,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $expiry->get( 'fixture', $saved[0]['id'] ) );
 		$completion = end( $database->prepared );
 		self::assertIsArray( $completion );
-		self::assertContains( $completion['args'][0], array( 'rejected', 'failed' ) );
+		self::assertSame( 'failed', $completion['args'][0] );
 		$lines = implode( "\n", $this->captured_log_lines() );
 		self::assertStringNotContainsString( 'confidential', $lines . $response->feedback_message );
 		self::assertStringNotContainsString( 'secret-canary-access', $lines );
@@ -1562,6 +1568,51 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertStringContainsString( $logged, $lines );
 			self::assertStringContainsString( '"operation":"credential_validation"', $lines );
 		}
+	}
+
+	/** @return array<string, array{?string}> */
+	public static function rejection_modes(): array {
+		return array(
+			'new credential'     => array( null ),
+			'replace credential' => array( 'credential_existing' ),
+		);
+	}
+
+	#[DataProvider( 'rejection_modes' )]
+	public function test_definite_provider_rejection_aborts_before_lock_and_preserves_disk( ?string $existing_id ): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$database                                = new \RAN\Tests\Activity\ActivityConnection();
+		$events                                  = $this->recording_lock();
+		$this->use_checking_provider(
+			static function () use ( $events ): CredentialValidationResult {
+				$events->append( 'check' );
+
+				return CredentialValidationResult::invalid();
+			}
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify encrypted sidecar bytes remain unchanged on definite rejection.
+		$before_bytes         = file_get_contents( $this->path );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'id'     => $existing_id ?? '',
+			'secret' => 'rejected-secret-canary',
+		) + $this->new_access_request();
+
+		$dashboard = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dispatcher  = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore(), activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' ) );
+		$error       = $this->native_failure( $dashboard, $interaction, $dispatcher );
+
+		self::assertSame( 'The repository provider rejected this credential.', $error );
+		self::assertSame( array( 'secret' => 'The repository provider rejected this credential.' ), ProviderProfileAdminController::take_field_errors( 'fixture' ) );
+		self::assertSame( array( 'check' ), $events->getArrayCopy() );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify encrypted sidecar bytes remain unchanged on definite rejection.
+		self::assertSame( $before_bytes, file_get_contents( $this->path ) );
+		self::assertSame( 'fixture-existing-access-secret', $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+		$completion = end( $database->prepared );
+		self::assertIsArray( $completion );
+		self::assertSame( array( 'rejected', 'credential.invalid' ), array_slice( $completion['args'], 0, 2 ) );
 	}
 
 	public function test_automatic_removal_confirmation_keeps_the_check_result_and_earlier_provider_deadline(): void {
@@ -3813,7 +3864,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
 			self::assertSame( '0', $usage_db->count );
 			self::assertContains(
-				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				"UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND credential_id = ''))",
 				$usage_db->queries
 			);
 			self::assertContains( 'COMMIT', $usage_db->queries );

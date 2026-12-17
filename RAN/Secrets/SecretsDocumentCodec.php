@@ -33,7 +33,7 @@ final class SecretsDocumentCodec {
 
 	/** @param array<string, mixed>|null $constants */
 	public function __construct(
-		private readonly ?array $constants,
+		#[\SensitiveParameter] private readonly ?array $constants,
 		private readonly ProviderSecretPolicyCatalog $provider_policies
 	) {
 	}
@@ -235,10 +235,11 @@ final class SecretsDocumentCodec {
 	 */
 	public function validate_credential(
 		string $provider,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] mixed $secret,
 		bool $submitted = false
 	): array {
+		unset( $metadata['secret'] );
 		$retention = $this->parse_self_destruct_fields( $metadata );
 		unset( $metadata['self_destruct'], $metadata['destroy_on'], $metadata['provider_destroy_on'] );
 
@@ -292,7 +293,7 @@ final class SecretsDocumentCodec {
 	 */
 	public function validate_webhook(
 		string $provider,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] mixed $secret,
 		bool $submitted = false
 	): array {
@@ -320,7 +321,7 @@ final class SecretsDocumentCodec {
 	}
 
 	/** @param array<string, StoredWebhook> $records */
-	public function assert_webhook_collection( array $records, bool $submitted = false ): void {
+	public function assert_webhook_collection( #[\SensitiveParameter] array $records, bool $submitted = false ): void {
 		if ( count( $records ) > SecretsFile::MAXIMUM_WEBHOOK_PROFILES ) {
 			throw new RuntimeException( 'A provider cannot store more than 64 webhook secrets.' );
 		}
@@ -413,14 +414,14 @@ final class SecretsDocumentCodec {
 	}
 
 	/** @param array<string, mixed> $record */
-	public function credential_destroyed( array $record ): bool {
+	public function credential_destroyed( #[\SensitiveParameter] array $record ): bool {
 		$destroy_on = $this->credential_destroy_on( $record );
 
 		return null !== $destroy_on && gmdate( 'Y-m-d' ) > $destroy_on;
 	}
 
 	/** @param array<string, mixed> $record */
-	public function credential_destroy_on( array $record ): ?string {
+	public function credential_destroy_on( #[\SensitiveParameter] array $record ): ?string {
 		if ( true !== ( $record['self_destruct'] ?? false ) ) {
 			return null;
 		}

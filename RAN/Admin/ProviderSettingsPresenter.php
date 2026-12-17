@@ -786,12 +786,15 @@ final readonly class ProviderSettingsPresenter {
 			return array();
 		}
 
-		$inventory     = $this->inventory();
-		$raw_profiles  = $this->secrets->credential_profiles( $provider );
-		$display_names = $include_details && array() !== $raw_profiles
+		$inventory        = $this->inventory();
+		$raw_profiles     = $this->secrets->credential_profiles( $provider );
+		$sole_fallback_id = ! isset( $raw_profiles[ SecretsFile::CONSTANT_PROFILE ] ) && 1 === count( $raw_profiles )
+			? (string) array_key_first( $raw_profiles )
+			: null;
+		$display_names    = $include_details && array() !== $raw_profiles
 			? $inventory->package_display_names( $provider, $packages )
 			: array();
-		$profiles      = array();
+		$profiles         = array();
 
 		foreach ( $raw_profiles as $profile ) {
 			$kind          = $admin->get_credential_kind( (string) ( $profile['kind'] ?? '' ) );
@@ -817,7 +820,7 @@ final readonly class ProviderSettingsPresenter {
 			);
 			if ( $include_details ) {
 				try {
-					$usage = array( 'available' => true ) + $this->credential_usage->read( $provider, $id );
+					$usage = array( 'available' => true ) + $this->credential_usage->read( $provider, $id, $id === $sole_fallback_id );
 				} catch ( RuntimeException ) {
 					$usage['available'] = false;
 				}

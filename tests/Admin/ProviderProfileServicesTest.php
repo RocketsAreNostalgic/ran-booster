@@ -280,6 +280,7 @@ final class ProviderProfileServicesTest extends TestCase {
 				array(
 					'id'      => 'cred_saved',
 					'message' => 'Repository credential saved.',
+					'warning' => false,
 				),
 				$saved
 			);
@@ -381,6 +382,146 @@ final class ProviderProfileServicesTest extends TestCase {
 
 		$saved = $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', false, true, $submitted_date, $self_destruct );
 		self::assertSame( array( 'cred_saved', $expected_message, $self_destruct ? $submitted_date : null ), array( $saved['id'], $saved['message'], $saved_profiles['cred_saved']['destroy_on'] ) );
+	}
+
+	public function test_saving_second_credential_and_deleting_sole_credential_warn_about_implicit_private_fallback(): void {
+		$provider       = ProviderCode::parse( 'fixture' );
+		$registry       = $this->email_field_provider_registry( $provider, false );
+		$make_profile   = static fn ( string $id, string $label ): array => array(
+			'id'            => $id,
+			'label'         => $label,
+			'kind'          => 'api-token',
+			'configuration' => array( 'account_email' => '' ),
+			'source'        => 'file',
+			'immutable'     => false,
+			'configured'    => true,
+			'self_destruct' => false,
+			'destroy_on'    => null,
+		);
+		$saved_profiles = array( 'cred_sole' => $make_profile( 'cred_sole', 'Sole token' ) );
+		$secrets        = $this->createMock( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturnCallback(
+			static function () use ( &$saved_profiles ): array {
+				return $saved_profiles;
+			}
+		);
+		$secrets->method( 'save_credential' )->willReturnCallback(
+			static function () use ( &$saved_profiles, $make_profile ): string {
+				$saved_profiles['cred_second'] = $make_profile( 'cred_second', 'Second token' );
+
+				return 'cred_second';
+			}
+		);
+		$secrets->method( 'delete_credential' )->willReturnCallback(
+			static function ( ProviderCode $code, string $id ) use ( &$saved_profiles ): bool {
+				unset( $code, $saved_profiles[ $id ] );
+
+				return true;
+			}
+		);
+
+		$usage_db                         = new \RAN\Tests\Support\CredentialUsageDatabase();
+		$usage_db->implicit_private_count = '2';
+		$usage_db->count                  = '2';
+		$usage_db->private_count          = '2';
+		$usage_db->rows                   = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'private-one/plugin.php',
+			),
+			(object) array(
+				'type'    => '1',
+				'package' => 'private-two/plugin.php',
+			),
+		);
+		$usage_db->update_result          = 0;
+		$usage_db->post_update_count      = '0';
+
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( true );
+		$evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$evidence->expects( self::once() )->method( 'bump_provider_generation' )->with( 'fixture' );
+		$evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'cred_sole' );
+		$service = new CredentialProfileService(
+			$registry,
+			$secrets,
+			$lock,
+			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages' ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$evidence
+		);
+
+		$second = $service->save( $provider, null, 'Second token', 'api-token', array(), 'second-secret' );
+		self::assertTrue( $second['warning'] );
+		self::assertStringContainsString( '2 private packages using Default / public repository lost their implicit credential fallback', $second['message'] );
+
+		unset( $saved_profiles['cred_second'] );
+		try {
+			$service->delete( $provider, 'cred_sole', null );
+			self::fail( 'Deleting a sole credential with implicit private fallback packages must require a replacement.' );
+		} catch ( CredentialRequestException $exception ) {
+			self::assertSame( 'replacement_id', $exception->field );
+		}
+
+		$deleted = $service->delete( $provider, 'cred_sole', CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT );
+		self::assertTrue( $deleted['warning'] );
+		self::assertStringContainsString( '2 private packages using Default / public repository no longer have an implicit credential fallback.', $deleted['message'] );
+	}
+
+	public function test_pre_validation_rejects_invalid_secret_before_first_time_storage_is_provisioned(): void {
+		$provider    = ProviderCode::parse( 'fixture' );
+		$policies    = new \RAN\RepositoryProvider\ProviderSecretPolicyCatalog();
+		$secrets     = new SecretsFile( null, array(), $policies );
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::never() )->method( 'status' );
+		$provisioner->expects( self::never() )->method( 'provision' );
+		$checked_ids = array();
+		$kind        = new CredentialKindMetadata( 'api-token', 'API token', 'API token', '', array() );
+		/** @var RepositoryProvider&ProviderCredentialPolicySupplier&\RAN\RepositoryProvider\CredentialValidator&\PHPUnit\Framework\MockObject\Stub $validator */
+		$validator = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, \RAN\RepositoryProvider\CredentialValidator::class ) );
+		$validator->method( 'get_metadata' )->willReturn(
+			new ProviderMetadata(
+				$provider,
+				'Fixture',
+				'https://fixture.example/',
+				'Owner',
+				new ProviderAdminMetadata( array( $kind ), array() )
+			)
+		);
+		$validator->method( 'get_credential_policy' )->willReturn( new \RAN\RepositoryProvider\Support\StandardCredentialPolicy( $provider, array( $kind ) ) );
+		$validator->method( 'validate_credential' )->willReturnCallback(
+			static function ( string $credential_id ) use ( $provider, $secrets, &$checked_ids ): \RAN\RepositoryProvider\CredentialValidationResult {
+				$checked_ids[] = $credential_id;
+				if ( 'invalid-first-secret' !== ( $secrets->credential_material( $provider, $credential_id )['secret'] ?? null ) ) {
+					throw new \RuntimeException( 'Temporary secret was unavailable before storage provisioning.' );
+				}
+
+				return \RAN\RepositoryProvider\CredentialValidationResult::invalid();
+			}
+		);
+		$lock = $this->createMock( WordPressUpdaterLock::class );
+		$lock->expects( self::never() )->method( 'acquire' );
+		$service = new CredentialProfileService(
+			new ProviderRegistry( array( $validator ), $policies ),
+			$secrets,
+			$lock,
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			new RepositoryBranchCheckEvidenceStore(),
+			$provisioner
+		);
+
+		try {
+			$service->save( $provider, null, 'First token', 'api-token', array(), 'invalid-first-secret' );
+			self::fail( 'Definite provider rejection must abort before storage provisioning.' );
+		} catch ( CredentialRequestException $exception ) {
+			self::assertSame( 'secret', $exception->field );
+		}
+		self::assertCount( 1, $checked_ids );
+		self::assertStringStartsWith( 'tmp_', $checked_ids[0] );
 	}
 
 	private function email_field_provider_registry( ProviderCode $provider, bool $required ): ProviderRegistry {

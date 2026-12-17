@@ -32,6 +32,9 @@ final class SignedAdminInteractionFlow {
 	private const QUERY_NONCE        = '_ran_booster_interaction_nonce';
 	private const QUERY_LOCK         = 'ran_booster_interaction_lock';
 
+	/** Core-only warning outcome kind for completed mutations that require operator follow-up. */
+	public const WARNING = 'warning';
+
 	/** The one-shot per-user row that carries an outcome's display text, so the text never enters a URL (R16). */
 	public const MESSAGE_META_KEY = '_ran_booster_interaction_outcome';
 
@@ -102,7 +105,7 @@ final class SignedAdminInteractionFlow {
 		$this->assert_outcome( $kind, $message );
 		$lock = null !== $lock_holder && 1 === preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ? $lock_holder : null;
 		if ( $this->is_enhanced_request( $request ) ) {
-			if ( $this->has_success_feedback( $kind ) || null !== $lock ) {
+			if ( $this->has_success_feedback( $kind ) || self::WARNING === $kind || null !== $lock ) {
 				// A success reloads the page, as a provider save does: the message is held server side and shown by the page it lands on, which a located swap would reach only through its follow-up request.
 				// A lock refusal loads the page too, so it can offer that owner's Release form outside the submitted form.
 				( $this->emit_status )( $this->status( $kind ) );
@@ -175,7 +178,7 @@ final class SignedAdminInteractionFlow {
 	 * Verify any pending signed interaction outcome on this request and schedule its feedback.
 	 * Returns the outcome only when its held result was freshly claimed (not on neutral fallback reloads).
 	 *
-	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE}|null
+	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|self::WARNING|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE}|null
 	 */
 	public function prepare_pending_feedback(): ?array {
 		$this->reap_expired_message();
@@ -207,21 +210,22 @@ final class SignedAdminInteractionFlow {
 				$intent = $outcome['fallback'] ? 'info' : match ( $outcome['kind'] ) {
 					AdminInteractionOutcome::SUCCESS            => 'success',
 					AdminInteractionOutcome::ACCEPTED           => 'info',
+					self::WARNING                               => 'warning',
 					AdminInteractionOutcome::VALIDATION_FAILURE,
 					AdminInteractionOutcome::UNEXPECTED_FAILURE => 'error',
 				};
-				$role = $outcome['fallback'] || $this->has_success_feedback( $outcome['kind'] ) ? 'status' : 'alert';
+				$role = 'error' === $intent ? 'alert' : 'status';
 				\RAN\Admin\BoosterNoticeScope::render(
 					static function () use ( $intent, $role, $outcome ): void {
 						// Booster screens load static Notice CSS; elsewhere emit a native WordPress admin notice.
 						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
-						if ( $booster && ! $outcome['fallback'] && 'error' !== $intent ) {
+						if ( $booster && ! $outcome['fallback'] && in_array( $intent, array( 'success', 'info' ), true ) ) {
 							// The static form of the snackbar: the host converts it, and without JavaScript it stays a notice (#755 R14).
 							echo FeedbackFlash::container( FeedbackFlash::item( 'interaction_' . $outcome['kind'], $intent, $outcome['message'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- item() escapes every value.
 							return;
 						}
 						$attributes = array( 'role' => $role );
-						if ( 'error' === $intent ) {
+						if ( in_array( $intent, array( 'error', 'warning' ), true ) ) {
 							$attributes['data-feedback-key'] = 'interaction_' . $outcome['kind'];
 						}
 						if ( $booster ) {
@@ -293,7 +297,7 @@ final class SignedAdminInteractionFlow {
 	}
 
 	/**
-	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE, message: string, fallback: bool, lock: ?string}|null
+	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|self::WARNING|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE, message: string, fallback: bool, lock: ?string}|null
 	 */
 	private function pending_outcome(): ?array {
 		$operation  = $this->query_string( self::QUERY_OPERATION );
@@ -433,13 +437,14 @@ final class SignedAdminInteractionFlow {
 		return is_int( $deleted ) && $deleted > 0;
 	}
 
-	/** @phpstan-assert AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE $kind */
+	/** @phpstan-assert AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|self::WARNING|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE $kind */
 	private function assert_outcome( string $kind, string $message ): void {
 		if ( ! in_array(
 			$kind,
 			array(
 				AdminInteractionOutcome::SUCCESS,
 				AdminInteractionOutcome::ACCEPTED,
+				self::WARNING,
 				AdminInteractionOutcome::VALIDATION_FAILURE,
 				AdminInteractionOutcome::UNEXPECTED_FAILURE,
 			),
@@ -452,10 +457,11 @@ final class SignedAdminInteractionFlow {
 		}
 	}
 
-	/** @param AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE $kind */
+	/** @param AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|self::WARNING|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE $kind */
 	private function status( string $kind ): int {
 		return match ( $kind ) {
-			AdminInteractionOutcome::SUCCESS            => 200,
+			AdminInteractionOutcome::SUCCESS,
+			self::WARNING                               => 200,
 			AdminInteractionOutcome::ACCEPTED           => 202,
 			AdminInteractionOutcome::VALIDATION_FAILURE => 422,
 			AdminInteractionOutcome::UNEXPECTED_FAILURE => 500,

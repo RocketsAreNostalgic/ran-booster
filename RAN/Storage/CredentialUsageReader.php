@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fail-closed managed-package credential usage reads and atomic credential reassignment.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -26,45 +31,26 @@ final class CredentialUsageReader {
 	}
 
 	/**
+	 * Read managed packages referencing one credential, optionally including private packages
+	 * relying on the provider's sole saved credential via implicit fallback.
+	 *
 	 * @return array{total: int, packages: list<array{type: string, identifier: string, installed: bool}>}
 	 */
-	public function read( ProviderCode|string $provider, string $credential_id ): array {
-		try {
-			$this->database_lifecycle->require_ready();
-		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage because database storage is unavailable.' );
-		}
-
+	public function read( ProviderCode|string $provider, string $credential_id, bool $include_implicit_private_fallback = false ): array {
+		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
 			throw new RuntimeException( 'The repository credential identity is invalid.' );
 		}
+		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
 
-		$database = $this->database;
-		if ( null === $database ) {
-			global $wpdb;
-			$database = $wpdb;
-		}
-		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
-		}
-		$table       = $this->table_name ?? ran_booster_table_name();
-		$where       = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
-		$count_query = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, $provider_code->value, $credential_id, $provider_code->value, $credential_id );
+		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id, $include_implicit_private_fallback );
+		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, ...$arguments );
 		if ( ! is_string( $count_query ) ) {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
 		}
 		// This safety-critical check must read current references immediately before deletion.
-		$count = $database->get_var( $count_query );
-		$this->assert_query_succeeded( $database );
-		if ( ! is_int( $count ) && ( ! is_string( $count ) || 1 !== preg_match( '/^(0|[1-9][0-9]*)$/D', $count ) ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
-		}
-
-		$total = (int) $count;
-		if ( $total < 0 || ( is_string( $count ) && (string) $total !== $count ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
-		}
+		$total = $this->read_count( $database, $count_query );
 		if ( 0 === $total ) {
 			return array(
 				'total'    => 0,
@@ -75,11 +61,8 @@ final class CredentialUsageReader {
 		$detail_query = $database->prepare(
 			'SELECT package_type AS type, package FROM %i' . $where . ' ORDER BY package_type ASC, package ASC, id ASC LIMIT %d',
 			$table,
-			$provider_code->value,
-			$credential_id,
-			$provider_code->value,
-			$credential_id,
-			self::DISPLAY_LIMIT
+			...$arguments,
+			...array( self::DISPLAY_LIMIT )
 		);
 		if ( ! is_string( $detail_query ) ) {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
@@ -120,19 +103,50 @@ final class CredentialUsageReader {
 		);
 	}
 
+	/** Count private managed packages referencing one credential (plus implicit-fallback private packages when requested). */
+	public function count_private( ProviderCode|string $provider, string $credential_id, bool $include_implicit_private_fallback = false ): int {
+		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
+		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
+			throw new RuntimeException( 'The repository credential identity is invalid.' );
+		}
+		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
+
+		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id, $include_implicit_private_fallback );
+		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where . ' AND private = 1', $table, ...$arguments );
+		if ( ! is_string( $count_query ) ) {
+			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+		}
+
+		return $this->read_count( $database, $count_query );
+	}
+
+	/** Count private managed packages on a provider with no explicit credential_id that rely on implicit fallback. */
+	public function count_implicit_private_fallback( ProviderCode|string $provider ): int {
+		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
+		$provider_code        = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
+		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
+		$count_query          = $database->prepare(
+			"SELECT COUNT(*) FROM %i WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND private = 1 AND (credential_id IS NULL OR credential_id = '')",
+			$table,
+			$provider_code->value,
+			$provider_code->value
+		);
+		if ( ! is_string( $count_query ) ) {
+			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+		}
+
+		return $this->read_count( $database, $count_query );
+	}
+
 	/**
 	 * Atomically reassign every managed package using one credential on a provider to another credential,
 	 * or clear the credential reference for default/public access when $to_credential_id is null.
 	 *
 	 * @return int Number of managed package rows updated.
 	 */
-	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id ): int {
-		try {
-			$this->database_lifecycle->require_ready();
-		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
-			throw new RuntimeException( 'Booster could not reassign connected packages because database storage is unavailable.' );
-		}
-
+	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id, bool $include_implicit_private_fallback = false ): int {
+		$this->require_database_ready( 'Booster could not reassign connected packages because database storage is unavailable.' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $from_credential_id )
 			|| ( null !== $to_credential_id
@@ -140,44 +154,35 @@ final class CredentialUsageReader {
 					|| $from_credential_id === $to_credential_id ) ) ) {
 			throw new RuntimeException( 'The replacement repository credential identity is invalid.' );
 		}
+		[ $database, $table ] = $this->resolve_database( 'Booster could not reassign connected packages to the replacement credential.' );
 
-		$database = $this->database;
-		if ( null === $database ) {
-			global $wpdb;
-			$database = $wpdb;
+		if ( ! $include_implicit_private_fallback ) {
+			$where     = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
+			$arguments = array( $provider_code->value, $from_credential_id, $provider_code->value, $from_credential_id );
+		} elseif ( null === $to_credential_id ) {
+			// Rows already holding credential_id = NULL stay NULL; normalize explicit matches and blank strings.
+			$where     = " WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND credential_id = ''))";
+			$arguments = array( $provider_code->value, $provider_code->value, $from_credential_id, $from_credential_id );
+		} else {
+			[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $from_credential_id, true );
 		}
-		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
-			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
-		}
-
-		$table = $this->table_name ?? ran_booster_table_name();
-		$where = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
 
 		$update_query = null === $to_credential_id
 			? $database->prepare(
 				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1' . $where,
 				$table,
-				$provider_code->value,
-				$from_credential_id,
-				$provider_code->value,
-				$from_credential_id
+				...$arguments
 			)
 			: $database->prepare(
 				'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1' . $where,
 				$table,
 				$to_credential_id,
-				$provider_code->value,
-				$from_credential_id,
-				$provider_code->value,
-				$from_credential_id
+				...$arguments
 			);
 		$count_query  = $database->prepare(
 			'SELECT COUNT(*) FROM %i' . $where,
 			$table,
-			$provider_code->value,
-			$from_credential_id,
-			$provider_code->value,
-			$from_credential_id
+			...$arguments
 		);
 		if ( ! is_string( $update_query ) || ! is_string( $count_query ) ) {
 			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
@@ -245,6 +250,64 @@ final class CredentialUsageReader {
 
 		// A theme is installed when WordPress can read its stylesheet under the theme's own root.
 		return is_file( get_theme_root( $identifier ) . '/' . $identifier . '/style.css' );
+	}
+
+	private function require_database_ready( string $unavailable_message ): void {
+		try {
+			$this->database_lifecycle->require_ready();
+		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+			throw new RuntimeException( $unavailable_message );
+		}
+	}
+
+	/**
+	 * @return array{0: \wpdb|CredentialUsageConnection, 1: string}
+	 */
+	private function resolve_database( string $connection_message ): array {
+		$database = $this->database;
+		if ( null === $database ) {
+			global $wpdb;
+			$database = $wpdb;
+		}
+		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+			throw new RuntimeException( $connection_message );
+		}
+
+		return array( $database, $this->table_name ?? ran_booster_table_name() );
+	}
+
+	/**
+	 * @return array{0: string, 1: list<string>}
+	 */
+	private function credential_where_clause( string $provider_value, string $credential_id, bool $include_implicit_private_fallback ): array {
+		if ( ! $include_implicit_private_fallback ) {
+			return array(
+				' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				array( $provider_value, $credential_id, $provider_value, $credential_id ),
+			);
+		}
+
+		return array(
+			" WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND (credential_id IS NULL OR credential_id = '')))",
+			array( $provider_value, $provider_value, $credential_id, $credential_id ),
+		);
+	}
+
+	private function read_count( \wpdb|CredentialUsageConnection $database, string $count_query ): int {
+		$count = $database->get_var( $count_query );
+		$this->assert_query_succeeded( $database );
+		if ( ! is_int( $count ) && ( ! is_string( $count ) || 1 !== preg_match( '/^(0|[1-9][0-9]*)$/D', $count ) ) ) {
+			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+		}
+
+		$total = (int) $count;
+		if ( $total < 0 || ( is_string( $count ) && (string) $total !== $count ) ) {
+			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+		}
+
+		return $total;
 	}
 
 	private function assert_query_succeeded( object $database ): void {

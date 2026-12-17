@@ -180,7 +180,7 @@ class ProviderProfileAdminController {
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields. */
-	private static function request_nonce_action( string $action, array $request ): string {
+	private static function request_nonce_action( string $action, #[\SensitiveParameter] array $request ): string {
 		$provider = self::request_string( $request, 'provider' );
 		if ( ! array_key_exists( 'id', $request ) ) {
 			$profile_id = null;
@@ -199,7 +199,7 @@ class ProviderProfileAdminController {
 	 *
 	 * @param array<string, mixed> $request Untrusted request fields, validated before use.
 	 */
-	public function manage_credential_profiles( array $request ): void {
+	public function manage_credential_profiles( #[\SensitiveParameter] array $request ): void {
 		$action       = is_string( $request['action'] ?? null ) ? $request['action'] : '';
 		$error_region = $this->profile_error_region( $action, $request );
 		$this->authorize( self::request_nonce_action( $action, $request ), $error_region );
@@ -208,6 +208,7 @@ class ProviderProfileAdminController {
 		$saved_credential_id = null;
 		$return_url          = null;
 		$message             = '';
+		$warning             = false;
 		$provider            = null;
 		$id                  = null;
 		try {
@@ -229,7 +230,9 @@ class ProviderProfileAdminController {
 					$this->require_confirmation( $provider, 'delete-credential', $this->credential_profiles->assert_removable( $provider, $id ), __( 'Confirm this deletion before continuing.', 'ran-booster' ) );
 					return;
 				}
-				$message = $this->credential_profiles->delete( $provider, $id, $this->replacement_profile_id( $request ), '1' === ( $request['transfer_public_lookup'] ?? null ) );
+				$deleted = $this->credential_profiles->delete( $provider, $id, $this->replacement_profile_id( $request ), '1' === ( $request['transfer_public_lookup'] ?? null ) );
+				$message = $deleted['message'];
+				$warning = $deleted['warning'];
 			} elseif ( 'delete-webhook-profile' === $action ) {
 				if ( ! $confirmed ) {
 					$this->require_confirmation( $provider, 'delete-webhook-secret', $this->webhook_profiles->assert_removable( $provider, $id ), __( 'Confirm this deletion before continuing.', 'ran-booster' ) );
@@ -261,6 +264,7 @@ class ProviderProfileAdminController {
 					);
 					$saved_credential_id     = $saved['id'];
 					$message                 = $saved['message'];
+					$warning                 = $saved['warning'];
 				} else {
 					$saved           = $this->webhook_profiles->save(
 						$provider,
@@ -289,7 +293,7 @@ class ProviderProfileAdminController {
 		if ( null !== $return_url ) {
 			$this->complete_install_return( $return_url, $message );
 		}
-		$this->complete_mutation( $message, $interaction_request );
+		$this->complete_mutation( $message, $interaction_request, $warning );
 	}
 
 	/**
@@ -517,12 +521,12 @@ class ProviderProfileAdminController {
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields. */
-	private static function request_string( array $request, string $key ): string {
+	private static function request_string( #[\SensitiveParameter] array $request, string $key ): string {
 		return is_string( $request[ $key ] ?? null ) ? wp_unslash( $request[ $key ] ) : '';
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields. */
-	private function validation_error_credential_id( array $request ): ?string {
+	private function validation_error_credential_id( #[\SensitiveParameter] array $request ): ?string {
 		$target = $_SERVER['HTTP_HX_TARGET'] ?? null;
 		if ( is_string( $target ) && 1 === preg_match( '/\Aran-booster-credential-validation-error-([A-Za-z0-9_-]{3,64})\z/D', trim( $target ), $matches ) ) {
 			return $matches[1];
@@ -533,17 +537,17 @@ class ProviderProfileAdminController {
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
-	private function profile_id( array $request ): ?string {
+	private function profile_id( #[\SensitiveParameter] array $request ): ?string {
 		return $this->validated_profile_id( $request, 'id', __( 'Choose a valid credential profile.', 'ran-booster' ) );
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
-	private function replacement_profile_id( array $request ): ?string {
+	private function replacement_profile_id( #[\SensitiveParameter] array $request ): ?string {
 		return $this->validated_profile_id( $request, 'replacement_id', __( 'Choose a valid replacement.', 'ran-booster' ), 'replacement_id', true );
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
-	private function validated_profile_id( array $request, string $key, string $error, ?string $field = null, bool $allow_default = false ): ?string {
+	private function validated_profile_id( #[\SensitiveParameter] array $request, string $key, string $error, ?string $field = null, bool $allow_default = false ): ?string {
 		if ( ! array_key_exists( $key, $request ) ) {
 			return null;
 		}
@@ -567,7 +571,7 @@ class ProviderProfileAdminController {
 	 *
 	 * @param array<string, mixed> $request
 	 */
-	private function install_return_url( array $request, ProviderCode $provider, string $saved_credential_id ): ?string {
+	private function install_return_url( #[\SensitiveParameter] array $request, ProviderCode $provider, string $saved_credential_id ): ?string {
 		$return_page = sanitize_key( self::request_string( $request, 'return_page' ) );
 		if ( ! in_array( $return_page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true )
 			|| 1 !== preg_match( self::PROFILE_ID_PATTERN, $saved_credential_id ) ) {
@@ -618,18 +622,28 @@ class ProviderProfileAdminController {
 		$this->terminate_htmx_response();
 	}
 
-	private function complete_mutation( string $message, ?SignedAdminInteractionRequest $request ): void {
+	private function complete_mutation( string $message, ?SignedAdminInteractionRequest $request, bool $warning = false ): void {
 		if ( null === $request || null === $this->interaction ) {
-			$this->dashboard->add_message( $message );
+			$this->dashboard->add_message(
+				$warning
+					? array(
+						'type'    => 'warning',
+						'message' => $message,
+					)
+					: $message
+			);
 			return;
 		}
 		// The signed interaction response ends the request inside the dispatcher's hold, so held Activity listeners run first.
 		\RAN\Activity\ActivityStore::announce_held();
+		if ( $warning ) {
+			$this->interaction->respond_to_provider_profile_warning( $request, $message );
+		}
 		$this->interaction->respond_to_provider_profile_success( $request, $message );
 	}
 
 	/** @param array<string, mixed> $submitted_request Untrusted request fields, sanitized before capture. */
-	private function profile_failure( string $action, ?SignedAdminInteractionRequest $request, \Throwable $exception, ?ProviderCode $provider = null, ?string $id = null, array $submitted_request = array() ): void {
+	private function profile_failure( string $action, ?SignedAdminInteractionRequest $request, \Throwable $exception, ?ProviderCode $provider = null, ?string $id = null, #[\SensitiveParameter] array $submitted_request = array() ): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable ? $this->storage_unavailable_error() : $this->input_error( $exception );
 		// Take the refusal before the failure notice consumes it, so a signed response can carry it too (#1336).
@@ -675,6 +689,7 @@ class ProviderProfileAdminController {
 		}
 		if ( null === $request || null === $this->interaction ) {
 			if ( $htmx_request ) {
+				\RAN\Activity\ActivityStore::announce_held();
 				$this->respond_to_htmx_error(
 					null !== $actionable_error ? 422 : 500,
 					$error,
@@ -685,6 +700,7 @@ class ProviderProfileAdminController {
 			}
 			return;
 		}
+		\RAN\Activity\ActivityStore::announce_held();
 		if ( null !== $actionable_error ) {
 			$this->interaction->respond_to_provider_profile_validation_failure( $request, $this->bounded_interaction_error( $error, $storage_unavailable ), $error_field );
 		}
@@ -775,7 +791,7 @@ class ProviderProfileAdminController {
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
-	private function provider_code( array $request ): ProviderCode {
+	private function provider_code( #[\SensitiveParameter] array $request ): ProviderCode {
 		try {
 			if ( ! is_string( $request['provider'] ?? null ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
@@ -848,7 +864,7 @@ class ProviderProfileAdminController {
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields. */
-	private function profile_error_region( string $action, array $request ): ?string {
+	private function profile_error_region( string $action, #[\SensitiveParameter] array $request ): ?string {
 		if ( 'save-webhook-profile' === $action && 'manual_setup' === ( $request['form_source'] ?? null ) ) {
 			return self::MANUAL_WEBHOOK_ERROR_REGION;
 		}

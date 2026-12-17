@@ -12,7 +12,7 @@ namespace RAN\Admin;
 use RAN\Activity\{ActivityRequest, ActivityStore};
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialValidationResult, CredentialValidator, ProviderCode, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability};
+use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialExpiryReport, CredentialValidationResult, CredentialValidator, ProviderCode, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
@@ -74,11 +74,11 @@ final readonly class CredentialProfileService {
 	}
 
 	/**
-	 * Validate, persist under lock, and optionally live-check a repository access credential.
+	 * Validate, optionally pre-check against the provider in memory, and persist under lock a repository access credential.
 	 *
 	 * @param array<mixed, mixed> $submitted_configuration Unslashed configuration fields submitted for the credential kind.
-	 * @return array{id: string, message: string}
-	 * @throws CredentialRequestException When credential input, expiry policy, host-field policy, or read-back fails.
+	 * @return array{id: string, message: string, warning: bool}
+	 * @throws CredentialRequestException When credential input, expiry policy, host-field policy, definite provider rejection, or read-back fails.
 	 */
 	public function save(
 		ProviderCode $provider,
@@ -86,7 +86,7 @@ final readonly class CredentialProfileService {
 		string $label,
 		string $kind,
 		array $submitted_configuration,
-		string $secret,
+		#[\SensitiveParameter] string $secret,
 		bool $require_secret = false,
 		bool $manual_expiry_submitted = false,
 		mixed $raw_expires_on = null,
@@ -173,10 +173,36 @@ final readonly class CredentialProfileService {
 			&& null !== $provider_expiry
 			&& $manual_expiry === $provider_expiry;
 
+		// Pre-check secret-changing saves in memory before acquiring updater_lock or writing to disk (#1842).
+		$pre_check = null;
+		if ( '' !== $secret ) {
+			if ( $require_secret && null !== $id ) {
+				$existing_before_check = $this->secrets->credential_profiles( $provider )[ $id ] ?? null;
+				if ( ! is_array( $existing_before_check ) || ! empty( $existing_before_check['immutable'] ) || 'file' !== ( $existing_before_check['source'] ?? null ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+				}
+			}
+			$pre_check = $this->pre_validate_secret(
+				$provider,
+				$id,
+				array(
+					'label'         => $label,
+					'kind'          => $kind,
+					'configuration' => $configuration,
+					'self_destruct' => $self_destruct,
+					'destroy_on'    => $self_destruct ? $manual_expiry : null,
+				),
+				$secret
+			);
+		}
+
 		$saved_id = '';
+		$warning  = false;
 		$message  = $this->updater_lock->run(
-			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
-				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
+			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
+				$profiles_before  = $this->secrets->credential_profiles( $provider );
+				$existing_profile = null === $id ? null : ( $profiles_before[ $id ] ?? null );
 				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
@@ -241,23 +267,57 @@ final readonly class CredentialProfileService {
 				if ( $manual_expiry_submitted && ! $manual_expiry_is_provider_fallback ) {
 					$this->expiry_observations->set_manual_expiry( $provider->value, $saved_id, $manual_expiry );
 				}
+				if ( null !== $pre_check && null !== $pre_check['result'] && $pre_check['result']->is_valid() && null !== $pre_check['result']->expiry ) {
+					try {
+						$material_tag = $this->secrets->credential_material_tag( $provider, $saved_id );
+					} catch ( \Throwable ) {
+						$material_tag = null;
+					}
+					$this->record_valid_expiry( $provider, $saved_id, $pre_check['result']->expiry, $material_tag );
+				}
+				$implicit_fallback_changed = null === $id && ! isset( $profiles_before[ SecretsFile::CONSTANT_PROFILE ] ) && count( $profiles_before ) <= 1;
+				if ( $implicit_fallback_changed ) {
+					$this->invalidate_branch_evidence( $provider, 'save-access-profile', 'repository branch evidence invalidation failed after credential save' );
+				}
+				$implicit_private_broken = 0;
+				if ( $implicit_fallback_changed && 1 === count( $profiles_before ) ) {
+					try {
+						$implicit_private_broken = $this->credential_usage->count_implicit_private_fallback( $provider );
+					} catch ( \RuntimeException ) {
+						$implicit_private_broken = 0;
+					}
+				}
 				$base_message = match ( true ) {
 					$self_destruct  => __( 'Repository credential saved with automatic removal enabled.', 'ran-booster' ),
 					$is_replacement => __( 'Repository credential replaced.', 'ran-booster' ),
 					default         => __( 'Repository credential saved.', 'ran-booster' ),
 				};
-
-				return $storage_created
+				$full_message                       = $storage_created
 					? __( 'Encrypted storage created.', 'ran-booster' ) . ' ' . $base_message
 					: $base_message;
+				[ $check_sentence, $check_warning ] = $this->format_pre_check_outcome( $provider, $pre_check );
+				if ( '' !== $check_sentence ) {
+					$full_message .= ' ' . $check_sentence;
+				}
+				$warning = $check_warning;
+				if ( $implicit_private_broken > 0 ) {
+					$warning       = true;
+					$full_message .= ' ' . sprintf(
+						/* translators: %d is the number of private managed packages relying on implicit credential fallback. */
+						_n( '%d private package using Default / public repository lost its implicit credential fallback; assign it a saved credential.', '%d private packages using Default / public repository lost their implicit credential fallback; assign them a saved credential.', $implicit_private_broken, 'ran-booster' ),
+						$implicit_private_broken
+					);
+				}
+
+				return $full_message;
 			},
 			owner_operation: 'credential_save'
 		);
 
-		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
 		return array(
 			'id'      => $saved_id,
-			'message' => '' === $secret ? $message : $this->with_check_result( $message, $provider, $saved_id ),
+			'message' => $message,
+			'warning' => $warning,
 		);
 	}
 
@@ -297,38 +357,42 @@ final readonly class CredentialProfileService {
 			);
 		}
 		if ( $result->is_valid() && null !== $result->expiry ) {
-			$skipped = 'material_tag_unavailable';
-			if ( null !== $material_tag ) {
-				$current = $this->expiry_observations->record_provider_expiry(
-					$provider->value,
-					$id,
-					$result->expiry,
-					gmdate( 'Y-m-d\\TH:i:s\\Z' ),
-					$material_tag
-				);
-				// A configured constant is read-only, and validation never writes the sidecar while file changes are disallowed.
-				if ( SecretsFile::CONSTANT_PROFILE !== $id && $result->expiry->is_known() && is_string( $result->expiry->expires_at ) && ! PackageMutationGuard::file_mods_disabled() ) {
-					$current = $this->secrets->record_credential_provider_expiry(
-						$provider,
-						$id,
-						substr( $result->expiry->expires_at, 0, 10 ),
-						$material_tag
-					) && $current;
-				}
-				$skipped = $current ? null : 'material_tag_changed';
-			}
-			if ( null !== $skipped ) {
-				BoosterLogger::log(
-					'Credential validation result not recorded.',
-					array(
-						'operation'    => 'credential_validation',
-						'outcome_code' => $skipped,
-					)
-				);
-			}
+			$this->record_valid_expiry( $provider, $id, $result->expiry, $material_tag );
 		}
 
 		return $result;
+	}
+
+	private function record_valid_expiry( ProviderCode $provider, string $id, CredentialExpiryReport $expiry, ?string $material_tag ): void {
+		$skipped = 'material_tag_unavailable';
+		if ( null !== $material_tag ) {
+			$current = $this->expiry_observations->record_provider_expiry(
+				$provider->value,
+				$id,
+				$expiry,
+				gmdate( 'Y-m-d\\TH:i:s\\Z' ),
+				$material_tag
+			);
+			// A configured constant is read-only, and validation never writes the sidecar while file changes are disallowed.
+			if ( SecretsFile::CONSTANT_PROFILE !== $id && $expiry->is_known() && is_string( $expiry->expires_at ) && ! PackageMutationGuard::file_mods_disabled() ) {
+				$current = $this->secrets->record_credential_provider_expiry(
+					$provider,
+					$id,
+					substr( $expiry->expires_at, 0, 10 ),
+					$material_tag
+				) && $current;
+			}
+			$skipped = $current ? null : 'material_tag_changed';
+		}
+		if ( null !== $skipped ) {
+			BoosterLogger::log(
+				'Credential validation result not recorded.',
+				array(
+					'operation'    => 'credential_validation',
+					'outcome_code' => $skipped,
+				)
+			);
+		}
 	}
 
 	/**
@@ -481,9 +545,10 @@ final readonly class CredentialProfileService {
 	/**
 	 * Remove a file-backed repository credential under lock, reassigning connected packages and updating default public lookup first.
 	 *
+	 * @return array{message: string, warning: bool}
 	 * @throws CredentialRequestException When profile, replacement, reassignment, or deletion verification fails.
 	 */
-	public function delete( ProviderCode $provider, ?string $id, ?string $replacement_id = null, bool $transfer_public_lookup = false ): string {
+	public function delete( ProviderCode $provider, ?string $id, ?string $replacement_id = null, bool $transfer_public_lookup = false ): array {
 		if ( null === $id ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Choose a repository credential to remove.', 'ran-booster' ) );
@@ -491,14 +556,17 @@ final readonly class CredentialProfileService {
 
 		try {
 			$result = $this->updater_lock->run(
-				function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): string {
+				function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): array {
 					$profiles = $this->secrets->credential_profiles( $provider );
 					$this->assert_removable_profile( $profiles[ $id ] ?? null );
 
-					$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
+					$has_constant        = isset( $profiles[ SecretsFile::CONSTANT_PROFILE ] );
+					$is_sole_fallback    = ! $has_constant && 1 === count( $profiles ) && array_key_first( $profiles ) === $id;
+					$usage_count         = $this->credential_usage->read( $provider, $id, $is_sole_fallback )['total'];
 					$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
 					$reassigned_count    = 0;
 					$reassigned_public   = false;
+					$private_affected    = 0;
 					$replacement_label   = '';
 					$transfer_target_id  = null;
 					if ( $usage_count > 0 ) {
@@ -515,9 +583,11 @@ final readonly class CredentialProfileService {
 						$reassigned_public = self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id;
 						if ( ! $reassigned_public ) {
 							$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+						} else {
+							$private_affected = $this->credential_usage->count_private( $provider, $id, $is_sole_fallback );
 						}
 						$this->secrets->assert_managed_storage_ready();
-						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id );
+						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id, $is_sole_fallback );
 						if ( $reassigned_count > 0 ) {
 							BoosterLogger::log(
 								sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
@@ -545,7 +615,9 @@ final readonly class CredentialProfileService {
 
 					$this->expiry_observations->reset_for_replacement( $provider->value, $id );
 					$this->invalidate_branch_evidence( $provider, 'delete-access-profile', 'repository branch evidence invalidation failed after credential removal', $id );
-					$lookup_suffix = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
+					$lookup_suffix        = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
+					$remaining_file_count = count( $profiles ) - 1 - ( $has_constant ? 1 : 0 );
+					$private_loses_auth   = $reassigned_public && $private_affected > 0 && ! $has_constant && 1 !== $remaining_file_count;
 					if ( $reassigned_count > 0 ) {
 						$message = $reassigned_public
 							? sprintf(
@@ -559,13 +631,24 @@ final readonly class CredentialProfileService {
 								$reassigned_count,
 								$replacement_label
 							);
-
-						return '' !== $lookup_suffix ? $message . ' ' . $lookup_suffix : $message;
+						if ( $private_loses_auth ) {
+							$message .= ' ' . __( 'Private packages will not authenticate until assigned a saved credential.', 'ran-booster' );
+						}
+					} else {
+						$message = __( 'Repository credential removed.', 'ran-booster' );
+						if ( $private_loses_auth ) {
+							$message .= ' ' . sprintf(
+								/* translators: %d is the number of private managed packages that relied on implicit credential fallback. */
+								_n( '%d private package using Default / public repository no longer has an implicit credential fallback.', '%d private packages using Default / public repository no longer have an implicit credential fallback.', $private_affected, 'ran-booster' ),
+								$private_affected
+							);
+						}
 					}
 
-					return '' !== $lookup_suffix
-						? __( 'Repository credential removed.', 'ran-booster' ) . ' ' . $lookup_suffix
-						: __( 'Repository credential removed.', 'ran-booster' );
+					return array(
+						'message' => '' !== $lookup_suffix ? $message . ' ' . $lookup_suffix : $message,
+						'warning' => $private_loses_auth,
+					);
 				},
 				owner_operation: 'credential_delete'
 			);
@@ -599,36 +682,110 @@ final readonly class CredentialProfileService {
 		return $result;
 	}
 
-	/** The save stands whatever the check finds; the notice reports both. */
-	private function with_check_result( string $message, ProviderCode $provider, string $id ): string {
+	/**
+	 * Pre-validate a newly submitted or replacement secret in memory before acquiring updater_lock or writing to disk.
+	 *
+	 * @param array<string, mixed> $metadata
+	 * @return array{result: ?CredentialValidationResult, thrown: bool}|null
+	 * @throws CredentialRequestException When the provider definitively rejects the secret.
+	 */
+	private function pre_validate_secret(
+		ProviderCode $provider,
+		?string $id,
+		array $metadata,
+		#[\SensitiveParameter] string $secret
+	): ?array {
 		try {
-			$result = $this->check_credential( $provider, $id );
-			if ( null === $result ) {
-				return $message;
-			}
-			$expires_at = $result->expiry?->expires_at;
-			if ( ! $result->is_valid() ) {
-				$check = (string) $result->get_display_message();
-			} elseif ( is_string( $expires_at ) ) {
-				/* translators: %s is the credential expiry date formatted in the site's date format. */
-				$check = sprintf( __( 'It expires on %s.', 'ran-booster' ), PackageStatusProjection::format_site_date( $expires_at, true ) );
-			} else {
-				/* translators: %s is the Git provider name. */
-				$check = sprintf( __( '%s accepted it but did not report an expiry date.', 'ran-booster' ), $this->providers->get( $provider )->get_metadata()->label );
-			}
-		} catch ( \Throwable $failure ) {
-			BoosterLogger::log_provider_failure(
-				'credential check after save failed',
-				$failure,
-				array(
-					'operation' => 'credential_validation',
-					'provider'  => $provider->value,
-				)
-			);
-			$check = __( 'Booster could not check it with the Git provider. Use Validate to try again.', 'ran-booster' );
+			$validator = $this->providers->require_capability( $provider, CredentialValidator::class );
+		} catch ( UnsupportedProviderCapability ) {
+			return null;
 		}
 
-		return $message . ' ' . $check;
+		$check = $this->secrets->with_temporary_credential(
+			$provider,
+			$metadata,
+			$secret,
+			function ( string $temporary_id ) use ( $provider, $id, $validator ): array {
+				$activity_id = $this->begin_credential_activity( $provider, $id );
+				try {
+					$result = $validator->validate_credential( $temporary_id );
+				} catch ( \Throwable $failure ) {
+					$this->complete_credential_activity( $activity_id, null );
+					BoosterLogger::log_provider_failure(
+						'credential check before save failed',
+						$failure,
+						array(
+							'operation' => 'credential_validation',
+							'provider'  => $provider->value,
+						)
+					);
+
+					return array(
+						'result' => null,
+						'thrown' => true,
+					);
+				}
+				$this->complete_credential_activity( $activity_id, $result );
+				if ( null !== $result->failure ) {
+					BoosterLogger::log_failure(
+						'credential validation failed',
+						$result->failure,
+						array(
+							'operation' => 'credential_validation',
+							'provider'  => $provider->value,
+						)
+					);
+				}
+
+				return array(
+					'result' => $result,
+					'thrown' => false,
+				);
+			}
+		);
+
+		$result = $check['result'];
+		if ( null !== $result && CredentialValidationResult::INVALID === $result->reason ) {
+			$message = $result->get_display_message() ?? __( 'The repository provider rejected this credential.', 'ran-booster' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed core validation message escaped by the controller response boundary.
+			throw new CredentialRequestException( $message, field: 'secret' );
+		}
+
+		return $check;
+	}
+
+	/**
+	 * @param array{result: ?CredentialValidationResult, thrown: bool}|null $pre_check
+	 * @return array{0: string, 1: bool}
+	 */
+	private function format_pre_check_outcome( ProviderCode $provider, ?array $pre_check ): array {
+		if ( null === $pre_check ) {
+			return array( '', false );
+		}
+		if ( $pre_check['thrown'] || null === $pre_check['result'] ) {
+			return array(
+				__( 'Booster could not check it with the Git provider. Use Validate to try again.', 'ran-booster' ),
+				true,
+			);
+		}
+		$result = $pre_check['result'];
+		if ( ! $result->is_valid() ) {
+			return array( (string) $result->get_display_message(), true );
+		}
+		$expires_at = $result->expiry?->expires_at;
+		if ( is_string( $expires_at ) ) {
+			return array(
+				/* translators: %s is the credential expiry date formatted in the site's date format. */
+				sprintf( __( 'It expires on %s.', 'ran-booster' ), PackageStatusProjection::format_site_date( $expires_at, true ) ),
+				false,
+			);
+		}
+
+		return array(
+			/* translators: %s is the Git provider name. */
+			sprintf( __( '%s accepted it but did not report an expiry date.', 'ran-booster' ), $this->providers->get( $provider )->get_metadata()->label ),
+			false,
+		);
 	}
 
 	private function record_credential_delete_activity( ProviderCode $provider, string $id, bool $succeeded ): void {
@@ -670,7 +827,7 @@ final readonly class CredentialProfileService {
 		}
 	}
 
-	private function begin_credential_activity( ProviderCode $provider, string $id ): ?int {
+	private function begin_credential_activity( ProviderCode $provider, ?string $id ): ?int {
 		return $this->activity?->begin(
 			$provider->value,
 			new ActivityRequest( 'credential.validate' ),

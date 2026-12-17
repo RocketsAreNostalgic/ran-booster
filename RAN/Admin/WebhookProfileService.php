@@ -31,7 +31,7 @@ final readonly class WebhookProfileService {
 	 * @return array{message: string, rotated_webhook: ?string}
 	 * @throws CredentialRequestException When scope, target, secret, capacity, or read-back checks fail.
 	 */
-	public function save( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, string $secret ): array {
+	public function save( ProviderCode $provider, ?string $id, string $label, string $scope, string $target, #[\SensitiveParameter] string $secret ): array {
 		$admin          = CredentialProfileService::require_provider_admin( $this->providers, $provider );
 		$normalizer     = $this->providers->require_capability( $provider, WebhookNormalizer::class );
 		$scope_metadata = $admin->get_webhook_scope( $scope );

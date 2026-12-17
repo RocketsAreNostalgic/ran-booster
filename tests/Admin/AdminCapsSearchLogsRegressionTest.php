@@ -315,6 +315,13 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 					return 'cred_saved_1';
 				}
 			);
+			$secrets->method( 'with_temporary_credential' )->willReturnCallback(
+				static function ( ProviderCode|string $provider, array $metadata, string $secret, callable $operation ): mixed {
+					unset( $provider, $metadata, $secret );
+
+					return $operation( 'tmp_saved_1' );
+				}
+			);
 			$secrets->method( 'credential_material_tag' )->willReturn( 'tag-1' );
 			$secrets->method( 'credential_profiles' )->willReturnCallback(
 				static function () use ( &$profiles ): array {

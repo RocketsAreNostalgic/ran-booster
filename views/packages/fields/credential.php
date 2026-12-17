@@ -91,9 +91,28 @@ $focus_credential_for_locked_not_found = null !== $credential_lookup_data
 	&& isset( $repository_update_uri_locked )
 	&& true === $repository_update_uri_locked;
 
+$selected_credential_missing = '' !== $selected_credential_id
+	&& 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $selected_credential_id );
+if ( $selected_credential_missing ) {
+	foreach ( $provider_options as $candidate_provider_option ) {
+		if ( ( $candidate_provider_option['code'] ?? '' ) !== $provider_code ) {
+			continue;
+		}
+		foreach ( $candidate_provider_option['credential_profiles'] as $candidate_profile ) {
+			if ( ( $candidate_profile['id'] ?? '' ) === $selected_credential_id ) {
+				$selected_credential_missing = false;
+				break 2;
+			}
+		}
+	}
+}
+
 $credential_described_by_parts = array();
 if ( $has_credential_error ) {
 	$credential_described_by_parts[] = 'ran-booster-credential-id-error';
+}
+if ( $selected_credential_missing ) {
+	$credential_described_by_parts[] = 'ran-booster-credential-id-missing';
 }
 $credential_described_by_parts[] = 'ran-booster-credential-id-help';
 if ( '' !== $credential_permission_hint ) {
@@ -124,8 +143,35 @@ $credential_described_by = implode( ' ', $credential_described_by_parts );
 					<?php
 				}
 			}
+			if ( $selected_credential_missing ) {
+				?>
+				<option value="<?php echo esc_attr( $selected_credential_id ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>" <?php selected( true ); ?>>
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: %s: missing saved credential profile identifier. */
+							__( 'Missing profile (%s)', 'ran-booster' ),
+							$selected_credential_id
+						)
+					);
+					?>
+				</option>
+				<?php
+			}
 			?>
 		</select>
+		<?php if ( $selected_credential_missing ) { ?>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'warning',
+				__( 'The saved credential profile for this package is missing. Choose another saved credential or Default / public repository to change it; leaving it selected keeps the existing reference when saving other settings.', 'ran-booster' ),
+				array(
+					'id'         => 'ran-booster-credential-id-missing',
+					'attributes' => array( 'data-ran-booster-missing-credential' => true ),
+				)
+			);
+			?>
+		<?php } ?>
 		<?php if ( ! $repository_read_only ) { ?>
 			<p id="ran-booster-credential-id-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span>
 			<?php

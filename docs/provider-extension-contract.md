@@ -984,10 +984,11 @@ provider callbacks never run while Core holds the sidecar lock. A displayed
 file-backed profile is stored; its provider validity is checked on use.
 
 `ProviderCredentialPolicy::validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void`
-is called by Core only for newly submitted or replacement material (providers
-without extra shape rules implement it as a no-op); existing saved,
-constant-backed and imported credentials continue to bypass this shape check so
-a later provider-format change cannot make historical material unreadable.
+is called by Core for newly submitted or replacement material and for retained
+secrets when an edit changes `kind` (providers without extra shape rules
+implement it as a no-op); unchanged-kind edits, constant-backed, and imported
+credentials continue to bypass this shape check so a later provider-format
+change cannot make historical material unreadable.
 
 Validation may throw `InvalidCredentialInput` with one of three provider-neutral
 reasons: `invalid_configuration`, `credential_kind_mismatch` or

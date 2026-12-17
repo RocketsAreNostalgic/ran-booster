@@ -184,8 +184,8 @@ final class PackageAdminController {
 				return false;
 			}
 		}
-		// Only a skipped provider re-check or verified confirmation set below may carry these markers; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'] );
+		// Only a skipped provider re-check, admitted Connect working copy, or verified confirmation set below may carry these markers; never the browser.
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'], $request['dry-run'], $request['exact_identifier'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {

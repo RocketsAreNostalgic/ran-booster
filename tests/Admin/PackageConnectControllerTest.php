@@ -75,18 +75,20 @@ final class PackageConnectControllerTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{0: 'install-plugin'|'install-theme', 1: string, 2: string, 3: bool}> */
+	/** @return array<string, array{0: 'install-plugin'|'install-theme', 1: string, 2: string, 3: bool, 4: bool}> */
 	public static function branch_connect_capability_provider(): array {
 		return array(
-			'plugin connect without update_plugins'       => array( 'install-plugin', 'example/example.php', 'update_plugins', true ),
-			'theme connect without update_themes'         => array( 'install-theme', 'example-theme', 'update_themes', true ),
-			'plugin fresh install without update_plugins' => array( 'install-plugin', '', 'update_plugins', false ),
-			'theme fresh install without update_themes'   => array( 'install-theme', '', 'update_themes', false ),
+			'plugin connect without update_plugins'       => array( 'install-plugin', 'example/example.php', 'update_plugins', true, false ),
+			'theme connect without update_themes'         => array( 'install-theme', 'example-theme', 'update_themes', true, false ),
+			'plugin fresh install without update_plugins' => array( 'install-plugin', '', 'update_plugins', false, false ),
+			'theme fresh install without update_themes'   => array( 'install-theme', '', 'update_themes', false, false ),
+			'plugin raw dry-run without update_plugins'   => array( 'install-plugin', '', 'update_plugins', false, true ),
+			'theme raw dry-run without update_themes'     => array( 'install-theme', '', 'update_themes', false, true ),
 		);
 	}
 
 	#[DataProvider( 'branch_connect_capability_provider' )]
-	public function test_manage_requires_update_capability_for_connect_but_not_fresh_install( string $action, string $connect, string $missing_capability, bool $should_refuse ): void {
+	public function test_manage_requires_update_capability_for_connect_but_not_fresh_install( string $action, string $connect, string $missing_capability, bool $should_refuse, bool $forged_dry_run ): void {
 		$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
 		$request = array(
 			'provider'          => 'gh',
@@ -98,13 +100,98 @@ final class PackageConnectControllerTest extends TestCase {
 			$request['connect']         = $connect;
 			$request['confirm_replace'] = '1';
 		}
+		if ( $forged_dry_run ) {
+			$request['dry-run']          = '1';
+			$request['exact_identifier'] = '1';
+			$request[ 'install-plugin' === $action ? 'file' : 'stylesheet' ] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
+		}
+		$captured  = null;
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( $should_refuse ? self::never() : self::once() )->method( 'post_package_operation' )->willReturn( 'https://example.test/redirect' );
+		$dashboard->expects( $should_refuse ? self::never() : self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				$action,
+				self::callback(
+					static function ( array $resolved ) use ( &$captured ): bool {
+						$captured = $resolved;
+						return true;
+					}
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
 		if ( $should_refuse ) {
 			$this->expectException( \RuntimeException::class );
 			$this->expectExceptionMessage( 'wp_die:You do not have sufficient permissions to access this page.' );
 		}
 		self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ) );
+		if ( ! $should_refuse ) {
+			self::assertIsArray( $captured );
+			self::assertArrayNotHasKey( 'dry-run', $captured );
+			self::assertArrayNotHasKey( 'exact_identifier', $captured );
+			$operation = PackageOperation::from_input( $action, $captured );
+			self::assertFalse( $operation->link_only );
+			self::assertNull( $operation->identifier );
+		}
+	}
+
+	public function test_admit_connect_still_sets_link_only_for_working_copy_with_update_capability(): void {
+		$identifier = 'wc-example/wc-example.php';
+		$plugin_dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/wc-example';
+		$git_dir    = $plugin_dir . '/.git';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temp test directory outside WordPress.
+		mkdir( $git_dir, 0777, true );
+		try {
+			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
+				$identifier => array(
+					'Name'      => 'Working Copy',
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://example.test/owner/example',
+				),
+			);
+			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
+				$identifier => '1.0.0',
+			);
+			$captured  = null;
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'add_message' );
+			$dashboard->expects( self::once() )
+				->method( 'post_package_operation' )
+				->with(
+					'install-plugin',
+					self::callback(
+						static function ( array $resolved ) use ( &$captured ): bool {
+							$captured = $resolved;
+							return true;
+						}
+					)
+				)
+				->willReturn( 'https://example.test/redirect' );
+
+			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'connect'           => $identifier,
+					'provider'          => 'gh',
+					'repository'        => 'owner/example',
+					'branch'            => 'main',
+					'deployment_policy' => 'disabled',
+				),
+				true
+			);
+			self::assertSame( 'https://example.test/redirect', $result );
+			self::assertIsArray( $captured );
+			$operation = PackageOperation::from_input( 'install-plugin', $captured );
+			self::assertTrue( $operation->link_only );
+			self::assertSame( $identifier, $operation->identifier );
+		} finally {
+			foreach ( array( $git_dir, $plugin_dir, WP_PLUGIN_DIR ) as $cleanup_dir ) {
+				if ( is_dir( $cleanup_dir ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated temp test cleanup.
+					rmdir( $cleanup_dir );
+				}
+			}
+		}
 	}
 
 	public function test_admit_connect_accepts_mixed_case_valid_punctuation_and_over_191_byte_plugin_identifiers(): void {

@@ -37,10 +37,26 @@ function loadFunction(name, translations = {}) {
 
 	assert.notEqual(end, -1, `The ${name} function must be complete.`);
 
+	const sprintf = (template, ...values) => {
+		let positional = 0;
+		return template.replace(/%(?:(\d+)\$)?[ds]/g, (_match, order) => {
+			const idx = order ? Number(order) - 1 : positional++;
+			return String(values[idx]);
+		});
+	};
+
 	return Function(
 		'__',
+		'_nx',
+		'sprintf',
 		`"use strict"; return (${source.slice(start, end)});`
-	)((message) => translations[message] || message);
+	)(
+		(message) => translations[message] || message,
+		(single, plural, count) =>
+			translations[count === 1 ? single : plural] ||
+			(count === 1 ? single : plural),
+		sprintf
+	);
 }
 
 function control() {
@@ -650,5 +666,106 @@ test('server-returned export password errors route to the password ValidityIndic
 		assert.equal(password.focusCount, 1);
 	} finally {
 		cleanup();
+	}
+});
+
+test('export selection formats package and credential counts via wp.i18n.sprintf', () => {
+	const cases = [
+		{
+			packages: [false, false],
+			credentials: [false, false],
+			selectedText: '0 selected',
+			summaryText: '0 packages, no repository credentials.',
+			disabled: true,
+		},
+		{
+			packages: [true, false],
+			credentials: [false, false],
+			selectedText: '1 selected',
+			summaryText: '1 package, no repository credentials.',
+			disabled: false,
+		},
+		{
+			packages: [true, false],
+			credentials: [true, false],
+			selectedText: '1 selected',
+			summaryText:
+				'1 package, 1 credential. Credential permissions have not been assessed.',
+			disabled: false,
+		},
+		{
+			packages: [true, true],
+			credentials: [true, true],
+			selectedText: '2 selected',
+			summaryText:
+				'2 packages, 2 credentials. Credential permissions have not been assessed.',
+			disabled: false,
+		},
+	];
+
+	for (const scenario of cases) {
+		const master = {
+			checked: false,
+			indeterminate: false,
+			addEventListener() {},
+		};
+		const choices = scenario.packages.map((checked, idx) => ({
+			checked,
+			getAttribute: (name) =>
+				name === 'data-portability-export-package-index'
+					? String(idx)
+					: null,
+			addEventListener() {},
+		}));
+		const credentialChoices = scenario.credentials.map((checked) => ({
+			checked,
+			disabled: false,
+			addEventListener() {},
+		}));
+		const credentialRows = credentialChoices.map((choice, idx) => ({
+			hidden: false,
+			dataset: { portabilityCredentialPackages: String(idx) },
+			querySelector: (sel) =>
+				sel === '[data-portability-export-credential]' ? choice : null,
+		}));
+		const summary = { textContent: '' };
+		const submit = { disabled: false };
+		const selectedCount = { textContent: '' };
+		const form = { dispatchEvent() {} };
+		globalThis.document = {
+			querySelector(sel) {
+				return (
+					{
+						'[data-portability-export-select-all]': master,
+						'[data-portability-export-form]': form,
+						'[data-portability-export-summary]': summary,
+						'[data-portability-export-submit]': submit,
+						'[data-portability-export-selected-count]':
+							selectedCount,
+					}[sel] || null
+				);
+			},
+			querySelectorAll(sel) {
+				return (
+					{
+						'[data-portability-export-select]': choices,
+						'[data-portability-export-credential-row]':
+							credentialRows,
+						'[data-portability-export-credential]':
+							credentialChoices,
+					}[sel] || []
+				);
+			},
+		};
+		globalThis.window = {};
+		try {
+			loadFunction('initPortabilityExportSelection')();
+			assert.equal(selectedCount.textContent, scenario.selectedText);
+			assert.equal(summary.textContent, scenario.summaryText);
+			assert.equal(submit.disabled, scenario.disabled);
+		} finally {
+			delete globalThis.document;
+			delete globalThis.window;
+		}
 	}
 });

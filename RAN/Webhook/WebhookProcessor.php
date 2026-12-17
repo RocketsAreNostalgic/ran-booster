@@ -87,7 +87,7 @@ final readonly class WebhookProcessor {
 			if ( $envelope->is_ignored() ) {
 				BoosterLogger::capture_webhook( $envelope->get_reason() ?? 'ignored' );
 
-				return $this->response( 202, 'Webhook event ignored.' );
+				return $this->response( 202, 'Webhook accepted.' );
 			}
 
 			$verified_deliveries = array();
@@ -110,12 +110,12 @@ final readonly class WebhookProcessor {
 				$this->mark_delivery_verified( $verification, $repository_id, $authorizing_ids );
 			}
 			$entered_admission = true;
-			$result            = $this->coordinator->accept_webhook(
+			$this->coordinator->accept_webhook(
 				$envelope->get_events(),
 				hash( 'sha256', $webhook->get_body() )
 			);
 
-			return $this->response( 202, 'Webhook accepted.', $result );
+			return $this->response( 202, 'Webhook accepted.' );
 		} catch ( WebhookRejected $exception ) {
 			$reason = $exception->get_reason() ?? 'rejected';
 			// An unreadable secrets store is Booster's fault, so the provider may retry; every other refusal stays 401.
@@ -386,19 +386,7 @@ final readonly class WebhookProcessor {
 		};
 	}
 
-	/**
-	 * @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}|null $result
-	 */
-	private function response( int $status, string $message, ?array $result = null ): WebhookResponse {
-		$data = array( 'message' => $message );
-
-		if ( null !== $result ) {
-			$data['status']           = $result['status'];
-			$data['correlation_id']   = $result['correlation_id'];
-			$data['accepted_targets'] = $result['accepted_targets'];
-			$data['runner_status']    = $result['runner_status'];
-		}
-
-		return new WebhookResponse( $status, $data );
+	private function response( int $status, string $message ): WebhookResponse {
+		return new WebhookResponse( $status, array( 'message' => $message ) );
 	}
 }

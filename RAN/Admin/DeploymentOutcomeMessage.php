@@ -33,6 +33,7 @@ final class DeploymentOutcomeMessage {
 			'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
 			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
 			'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
+			'webhook.unmatched.file_mods_disabled' => __( 'Push received; WordPress file modifications are disabled for this site.', 'ran-booster' ),
 			'webhook.skipped.needs_attention' => __( 'Push received; an earlier deployment needs review first.', 'ran-booster' ),
 			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its webhook secrets.', 'ran-booster' ),
 			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved webhook secret is not valid. Save it again.', 'ran-booster' ),

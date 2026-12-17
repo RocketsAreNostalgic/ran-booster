@@ -106,7 +106,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			self::assertStringEndsWith( $note, $copy, $reason );
 			$sentences[] = $copy;
 		}
-		self::assertCount( 7, array_unique( $sentences ) );
+		self::assertCount( 8, array_unique( $sentences ) );
 		self::assertStringNotContainsString( $note, DeploymentOutcomeMessage::for_activity( 'skipped', 'policy_disabled' ) );
 		self::assertSame(
 			'Push received; an earlier deployment needs review first.' . $note,

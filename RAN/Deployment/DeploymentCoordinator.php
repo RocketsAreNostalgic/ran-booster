@@ -43,7 +43,7 @@ use Throwable;
 class DeploymentCoordinator {
 
 	/** Why a signed push matched no package: the closest candidate's first failing check, in check order. */
-	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy' );
+	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy', 'file_mods_disabled' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
@@ -582,11 +582,12 @@ class DeploymentCoordinator {
 	 *         the reason the closest candidate (same provider and immutable repository ID or locator) was rejected.
 	 */
 	private function matching_packages( PushEvent $event ): array {
-		$matches    = array();
-		$closest    = 0;
-		$normalizer = $this->providers->require_capability( $event->provider, WebhookNormalizer::class );
-		$policy     = $normalizer->get_webhook_policy();
-		$allowed    = PackageSourceGate::allows( 'branch_sources' );
+		$matches           = array();
+		$closest           = 0;
+		$normalizer        = $this->providers->require_capability( $event->provider, WebhookNormalizer::class );
+		$policy            = $normalizer->get_webhook_policy();
+		$allowed           = PackageSourceGate::allows( 'branch_sources' );
+		$file_mods_allowed = ! PackageMutationGuard::file_mods_disabled();
 		foreach ( array(
 			'plugin' => $this->plugins->all_deployment_plugins(),
 			'theme'  => $this->themes->all_deployment_themes(),
@@ -612,6 +613,7 @@ class DeploymentCoordinator {
 						4 => $id_matches,
 						5 => $allowed,
 						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
+						7 => $file_mods_allowed,
 					),
 					true
 				);

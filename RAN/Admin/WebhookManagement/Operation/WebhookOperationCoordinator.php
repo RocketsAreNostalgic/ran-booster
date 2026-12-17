@@ -15,6 +15,7 @@ use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
@@ -30,6 +31,17 @@ use Throwable;
 /**
  * Owns one authorized stateless webhook operation against RepositoryWebhookLifecycle v4.
  *
+ * @phpstan-import-type WebhookStateRecord from WebhookStateStore
+ * @phpstan-type ReplacedWebhookSecret array{
+ *   id: string,
+ *   label: string,
+ *   scope: 'repository',
+ *   target: string,
+ *   authority_id: string,
+ *   origin: 'assisted',
+ *   secret: string,
+ *   revision: int
+ * }
  * @phpstan-type WebhookOperationOutcome array{
  *   operation: 'upsert'|'validate'|'remove',
  *   code: string,
@@ -203,6 +215,7 @@ final class WebhookOperationCoordinator {
 		}
 
 		$previous_state   = $this->state->find( $provider_code, $repository_id );
+		$replaced_secret  = null;
 		$created_id       = null;
 		$created_revision = null;
 		$provider_started = false;
@@ -211,40 +224,45 @@ final class WebhookOperationCoordinator {
 
 		try {
 			if ( $created_new ) {
-				$created_id       = $this->save_generated_webhook_secret( $provider, $provider_code, $repository_id, $repository );
-				$created_revision = 1;
+				$replaced_secret  = $this->find_replaceable_repository_webhook_secret( $provider_code, $repository_id );
+				$created_id       = $this->save_generated_webhook_secret( $provider, $provider_code, $repository_id, $repository, $replaced_secret );
+				$created_revision = null === $replaced_secret ? 1 : $replaced_secret['revision'] + 1;
 				$selection        = $this->readiness->resolve_webhook_secret( $provider_code, $repository_id, $repository, $created_id );
+				if ( null !== $selection ) {
+					$created_revision = $selection['revision'];
+				}
 			}
 			if ( null === $selection ) {
-				if ( $created_new && null !== $created_id && null !== $created_revision ) {
-					$this->delete_created_secret_if_unchanged( $provider_code, $created_id, $created_revision );
+				$rollback = $this->rollback_prepared_secret_or_outcome( $activity_id, $provider_code, $repository_id, $created_new, $created_id, $created_revision, $replaced_secret, $previous_state );
+				if ( null !== $rollback ) {
+					return $rollback;
 				}
-				$this->complete_activity( $activity_id, 'upsert', 'operation_failed', false, null );
+				$this->complete_activity( $activity_id, 'upsert', 'secret_preparation_failed', false, null, 'failed' );
 
-				return $this->outcome( 'upsert', 'operation_failed', inline_safe: true );
+				return $this->outcome( 'upsert', 'secret_preparation_failed', inline_safe: true );
 			}
 
 			$provider_started = true;
 			$remote           = $provider->upsert( $repository_id, $repository, $endpoint, $credential_id, $selection['secret'] );
 		} catch ( Throwable $failure ) {
 			if ( $provider_started ) {
+				if ( null !== $replaced_secret && null !== $created_id && null !== $created_revision ) {
+					$this->state->record_upsert( $provider_code, $repository_id, $created_id, $created_revision );
+				}
 				$this->log_provider_throw( 'upsert', $provider_code, 'provider_upsert', $failure );
 				$this->complete_activity( $activity_id, 'upsert', 'setup_outcome_unknown', false, null );
 
 				return $this->outcome( 'upsert', 'setup_outcome_unknown', state: 'ambiguous', inline_safe: false );
 			}
 			$this->log_operation_exception( 'webhook secret preparation failed', 'upsert', $provider_code, 'prepare_secret', $failure );
-			if ( $created_new && null !== $created_id && null !== $created_revision ) {
-				$cleaned = $this->delete_created_secret_if_unchanged( $provider_code, $created_id, $created_revision );
-				if ( ! $cleaned ) {
-					$this->complete_activity( $activity_id, 'upsert', 'profile_cleanup_failed', false, null );
-
-					return $this->outcome( 'upsert', 'profile_cleanup_failed', state: 'partial', inline_safe: false );
-				}
+			$rollback = $this->rollback_prepared_secret_or_outcome( $activity_id, $provider_code, $repository_id, $created_new, $created_id, $created_revision, $replaced_secret, $previous_state );
+			if ( null !== $rollback ) {
+				return $rollback;
 			}
-			$this->complete_activity( $activity_id, 'upsert', 'operation_failed', false, null );
+			$local_code = $this->classify_secret_preparation_failure( $failure );
+			$this->complete_activity( $activity_id, 'upsert', $local_code, false, null, 'failed' );
 
-			return $this->outcome( 'upsert', 'operation_failed', inline_safe: true );
+			return $this->outcome( 'upsert', $local_code, inline_safe: true );
 		}
 
 		$projection  = $remote->to_array();
@@ -253,12 +271,9 @@ final class WebhookOperationCoordinator {
 		$remediation = '' === $projection['remediation'] ? null : $projection['remediation'];
 
 		if ( 'failed' === $state ) {
-			if ( $created_new && null !== $created_id && null !== $created_revision ) {
-				if ( ! $this->delete_created_secret_if_unchanged( $provider_code, $created_id, $created_revision ) ) {
-					$this->complete_activity( $activity_id, 'upsert', 'profile_cleanup_failed', false, $remote );
-
-					return $this->outcome( 'upsert', 'profile_cleanup_failed', state: 'partial', remediation: $remediation, inline_safe: false );
-				}
+			$rollback = $this->rollback_prepared_secret_or_outcome( $activity_id, $provider_code, $repository_id, $created_new, $created_id, $created_revision, $replaced_secret, $previous_state, $remote, $remediation );
+			if ( null !== $rollback ) {
+				return $rollback;
 			}
 			$this->complete_activity( $activity_id, 'upsert', $code, false, $remote );
 
@@ -266,6 +281,9 @@ final class WebhookOperationCoordinator {
 		}
 
 		if ( ! $remote->succeeded() ) {
+			if ( null !== $replaced_secret && null !== $created_id && null !== $created_revision ) {
+				$this->state->record_upsert( $provider_code, $repository_id, $created_id, $created_revision );
+			}
 			$this->complete_activity( $activity_id, 'upsert', $code, false, $remote );
 
 			return $this->outcome( 'upsert', $code, state: $state, remediation: $remediation, inline_safe: false );
@@ -291,12 +309,12 @@ final class WebhookOperationCoordinator {
 			return $this->outcome( 'upsert', 'record_update_failed', state: 'partial', remediation: $remediation, inline_safe: false );
 		}
 
-		// If a newly created secret replaced an earlier unchanged Booster-created secret, release the old one.
-		if ( $created_new
+		// Release any earlier unchanged Booster-created secret whenever a succeeded Set up switches to a different secret.
+		if ( ! PackageMutationGuard::file_mods_disabled()
 			&& null !== $previous_state
 			&& null !== $previous_state['created_secret_id']
 			&& null !== $previous_state['created_secret_revision']
-			&& ! hash_equals( $previous_state['created_secret_id'], (string) $prov_id ) ) {
+			&& ! hash_equals( $previous_state['created_secret_id'], $selection['id'] ) ) {
 			$this->delete_created_secret_if_unchanged( $provider_code, $previous_state['created_secret_id'], $previous_state['created_secret_revision'] );
 		}
 
@@ -490,19 +508,96 @@ final class WebhookOperationCoordinator {
 	}
 
 	/**
-	 * Save a freshly generated assisted webhook signing secret, auto-provisioning default
-	 * encrypted storage once when unconfigured storage can be provisioned automatically.
+	 * Locate an existing file-backed Booster-created repository signing secret for in-place replacement.
+	 *
+	 * Rejects a pre-existing manual repository-scoped secret before contacting the provider so manual
+	 * secrets are never silently overwritten.
+	 *
+	 * @return ReplacedWebhookSecret|null
+	 * @throws InvalidWebhookInput When a manual repository-scoped secret already exists for this repository.
 	 */
-	private function save_generated_webhook_secret( RepositoryWebhookLifecycle $provider, string $provider_code, string $repository_id, string $repository ): string {
-		$secret       = $this->generate_webhook_secret( $provider );
+	private function find_replaceable_repository_webhook_secret( string $provider_code, string $repository_id ): ?array {
+		$existing_id     = null;
+		$existing_origin = null;
+		foreach ( $this->secrets->webhook_profiles( $provider_code ) as $profile_id => $profile ) {
+			if ( ! is_string( $profile_id )
+				|| 'file' !== ( $profile['source'] ?? null )
+				|| ! empty( $profile['immutable'] )
+				|| 'repository' !== ( $profile['scope'] ?? null )
+				|| ! is_string( $profile['authority_id'] ?? null )
+				|| ! hash_equals( $repository_id, $profile['authority_id'] ) ) {
+				continue;
+			}
+			$existing_id     = $profile_id;
+			$existing_origin = is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual';
+			break;
+		}
+		if ( null === $existing_id ) {
+			return null;
+		}
+		if ( 'assisted' !== $existing_origin ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
+			throw new InvalidWebhookInput( InvalidWebhookInput::DUPLICATE_TARGET );
+		}
+
+		$material = $this->secrets->webhook_materials( $provider_code )[ $existing_id ] ?? null;
+		if ( ! is_array( $material )
+			|| 'file' !== ( $material['source'] ?? null )
+			|| ! empty( $material['immutable'] )
+			|| 'repository' !== ( $material['scope'] ?? null )
+			|| 'assisted' !== ( $material['origin'] ?? null )
+			|| ! is_string( $material['label'] ?? null )
+			|| ! is_string( $material['target'] ?? null )
+			|| ! is_string( $material['authority_id'] ?? null )
+			|| ! hash_equals( $repository_id, $material['authority_id'] )
+			|| ! is_string( $material['secret'] ?? null )
+			|| '' === $material['secret'] ) {
+			throw new \RuntimeException( 'The existing Booster-created webhook secret could not be read for replacement.' );
+		}
+
+		$revision = (int) ( $material['revision'] ?? 0 );
+		if ( $revision < 1 ) {
+			throw new \RuntimeException( 'The existing Booster-created webhook secret revision is invalid.' );
+		}
+
+		return array(
+			'id'           => $existing_id,
+			'label'        => $material['label'],
+			'scope'        => 'repository',
+			'target'       => $material['target'],
+			'authority_id' => $material['authority_id'],
+			'origin'       => 'assisted',
+			'secret'       => $material['secret'],
+			'revision'     => $revision,
+		);
+	}
+
+	/**
+	 * Save a freshly generated assisted webhook signing secret (creating a new profile or replacing an
+	 * existing Booster-created repository secret in place), auto-provisioning default encrypted storage
+	 * once when unconfigured storage can be provisioned automatically.
+	 *
+	 * @param ReplacedWebhookSecret|null $existing
+	 */
+	private function save_generated_webhook_secret(
+		RepositoryWebhookLifecycle $provider,
+		string $provider_code,
+		string $repository_id,
+		string $repository,
+		#[\SensitiveParameter] ?array $existing = null
+	): string {
+		$secret = $this->generate_webhook_secret( $provider );
+		if ( null !== $existing && hash_equals( $existing['secret'], $secret ) ) {
+			$secret = $this->generate_webhook_secret( $provider );
+		}
 		$save_webhook = fn (): string => $this->secrets->save_webhook(
 			$provider_code,
-			null,
+			$existing['id'] ?? null,
 			array(
 				'label'        => 'Repository webhook for ' . $repository,
 				'scope'        => 'repository',
-				'target'       => $repository,
-				'authority_id' => $repository_id,
+				'target'       => $existing['target'] ?? $repository,
+				'authority_id' => $existing['authority_id'] ?? $repository_id,
 				'origin'       => 'assisted',
 			),
 			$secret
@@ -520,6 +615,131 @@ final class WebhookOperationCoordinator {
 				}
 			}
 		)['id'];
+	}
+
+	/**
+	 * Roll back any secret written before a definite upsert failure and return the partial failure outcome if rollback fails.
+	 *
+	 * @param ReplacedWebhookSecret|null $replaced_secret
+	 * @param WebhookStateRecord|null    $previous_state
+	 * @return WebhookOperationOutcome|null
+	 */
+	private function rollback_prepared_secret_or_outcome(
+		?int $activity_id,
+		string $provider_code,
+		string $repository_id,
+		bool $created_new,
+		?string $created_id,
+		?int $created_revision,
+		#[\SensitiveParameter] ?array $replaced_secret,
+		?array $previous_state,
+		?RepositoryWebhookOperationResult $remote = null,
+		?string $remediation = null
+	): ?array {
+		if ( ! $created_new || null === $created_id || null === $created_revision ) {
+			return null;
+		}
+		if ( $this->rollback_prepared_secret( $provider_code, $repository_id, $created_id, $created_revision, $replaced_secret, $previous_state ) ) {
+			return null;
+		}
+		if ( null !== $replaced_secret ) {
+			$actual_revision = $created_revision;
+			try {
+				$current = $this->secrets->webhook_profiles( $provider_code )[ $created_id ] ?? null;
+				if ( is_array( $current ) && (int) ( $current['revision'] ?? 0 ) >= 1 ) {
+					$actual_revision = (int) $current['revision'];
+				}
+			} catch ( Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fall back to $created_revision if the store cannot be read after rollback failure.
+			}
+			$this->state->record_upsert( $provider_code, $repository_id, $created_id, $actual_revision );
+		}
+		$rollback_code = null !== $replaced_secret ? 'secret_rollback_failed' : 'profile_cleanup_failed';
+		$this->complete_activity( $activity_id, 'upsert', $rollback_code, false, $remote, null === $remote ? 'partial' : null );
+
+		return $this->outcome( 'upsert', $rollback_code, state: 'partial', remediation: $remediation, inline_safe: false );
+	}
+
+	/**
+	 * Roll back a newly created or in-place replaced Booster-created repository secret after a
+	 * pre-remote preparation error or definite remote upsert failure.
+	 *
+	 * @param ReplacedWebhookSecret|null $replaced_secret
+	 * @param WebhookStateRecord|null    $previous_state
+	 */
+	private function rollback_prepared_secret(
+		string $provider_code,
+		string $repository_id,
+		string $profile_id,
+		int $created_revision,
+		#[\SensitiveParameter] ?array $replaced_secret,
+		?array $previous_state
+	): bool {
+		if ( null === $replaced_secret ) {
+			return $this->delete_created_secret_if_unchanged( $provider_code, $profile_id, $created_revision );
+		}
+
+		try {
+			$current = $this->secrets->webhook_profiles( $provider_code )[ $replaced_secret['id'] ] ?? null;
+			if ( ! is_array( $current ) || (int) ( $current['revision'] ?? 0 ) !== $created_revision ) {
+				// Already deleted or modified concurrently during the remote call: leave it alone.
+				return true;
+			}
+			$this->secrets->save_webhook(
+				$provider_code,
+				$replaced_secret['id'],
+				array(
+					'label'        => $replaced_secret['label'],
+					'scope'        => $replaced_secret['scope'],
+					'target'       => $replaced_secret['target'],
+					'authority_id' => $replaced_secret['authority_id'],
+					'origin'       => $replaced_secret['origin'],
+				),
+				$replaced_secret['secret']
+			);
+			$restored          = $this->secrets->webhook_profiles( $provider_code )[ $replaced_secret['id'] ] ?? null;
+			$restored_revision = is_array( $restored ) ? (int) ( $restored['revision'] ?? 0 ) : 0;
+			if ( $restored_revision < 1 ) {
+				return false;
+			}
+			if ( null !== $previous_state
+				&& null !== $previous_state['created_secret_id']
+				&& null !== $previous_state['created_secret_revision']
+				&& $previous_state['created_secret_revision'] === $replaced_secret['revision']
+				&& hash_equals( $previous_state['created_secret_id'], $replaced_secret['id'] ) ) {
+				$write = $this->state->record_upsert( $provider_code, $repository_id, $replaced_secret['id'], $restored_revision );
+				if ( WebhookStateStore::WRITE_FAILED === $write ) {
+					return false;
+				}
+				if ( null !== $previous_state['last_verified_at'] ) {
+					$verified_write = $this->state->record_verified(
+						$provider_code,
+						$repository_id,
+						$previous_state['last_verified_at'],
+						$previous_state['last_verified_secret_id']
+					);
+					if ( WebhookStateStore::WRITE_FAILED === $verified_write ) {
+						return false;
+					}
+				}
+			}
+
+			return true;
+		} catch ( Throwable $failure ) {
+			$this->log_operation_exception( 'webhook replaced secret rollback failed', 'secret_rollback', $provider_code, 'secret_rollback', $failure );
+			return false;
+		}
+	}
+
+	private function classify_secret_preparation_failure( Throwable $failure ): string {
+		if ( $failure instanceof InvalidWebhookInput ) {
+			return match ( $failure->reason ) {
+				InvalidWebhookInput::DUPLICATE_TARGET => 'webhook_secret_exists',
+				InvalidWebhookInput::CAPACITY         => 'webhook_secret_limit_reached',
+				default                               => 'secret_preparation_failed',
+			};
+		}
+
+		return 'secret_preparation_failed';
 	}
 
 	private function generate_webhook_secret( RepositoryWebhookLifecycle $provider ): string {
@@ -664,14 +884,14 @@ final class WebhookOperationCoordinator {
 		);
 	}
 
-	private function complete_activity( ?int $id, string $operation, string $code, bool $successful, ?RepositoryWebhookOperationResult $remote ): void {
+	private function complete_activity( ?int $id, string $operation, string $code, bool $successful, ?RepositoryWebhookOperationResult $remote, ?string $local_state = null ): void {
 		if ( null === $this->activity || null === $id ) {
 			return;
 		}
 		$projection = $remote?->to_array();
-		$state      = $projection['state'] ?? 'ambiguous';
+		$state      = $projection['state'] ?? $local_state ?? 'ambiguous';
 		$delivery   = $projection['delivery'] ?? 'unknown';
-		$uncertain  = in_array( $code, array( 'record_conflict', 'record_update_failed', 'local_profile_release_failed', 'profile_cleanup_failed', 'operation_failed' ), true );
+		$uncertain  = in_array( $code, array( 'record_conflict', 'record_update_failed', 'local_profile_release_failed', 'profile_cleanup_failed', 'secret_rollback_failed', 'operation_failed' ), true );
 		$status     = $successful ? 'succeeded' : 'failed';
 		if ( in_array( $state, array( 'partial', 'ambiguous' ), true ) || ( 'succeeded' === $state && $uncertain ) ) {
 			$status = 'failed';

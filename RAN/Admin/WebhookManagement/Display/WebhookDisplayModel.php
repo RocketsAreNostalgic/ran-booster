@@ -1046,6 +1046,10 @@ final class WebhookDisplayModel {
 			'hook_ownership_mismatch' => __( 'The remote webhook does not match this site. Run Set up before sending a ping.', 'ran-booster' ),
 			'local_profile_release_failed' => __( 'The remote webhook was removed, but Booster could not delete the webhook secret it created. Remove it in Webhook secrets if unused.', 'ran-booster' ),
 			'profile_cleanup_failed' => __( 'Webhook setup failed and Booster could not delete the webhook secret it created. Inspect Webhook secrets before retrying.', 'ran-booster' ),
+			'secret_rollback_failed' => __( 'Webhook setup failed and Booster could not restore the previous webhook secret. Inspect Webhook secrets before retrying.', 'ran-booster' ),
+			'webhook_secret_exists' => __( 'A repository webhook secret already exists for this repository. Select it above, or delete it in Webhook secrets before creating a new one. Nothing was changed.', 'ran-booster' ),
+			'webhook_secret_limit_reached' => __( 'This Git provider has reached its webhook secret limit. Select an existing secret, or remove an unused secret in Webhook secrets before creating a new one. Nothing was changed.', 'ran-booster' ),
+			'secret_preparation_failed' => __( 'Booster could not prepare the local webhook secret. Nothing was changed; review Webhook secrets or Secure credential storage and try again.', 'ran-booster' ),
 			'record_update_failed' => __( 'The remote webhook operation completed, but Booster could not save its local state. Validate to confirm current state.', 'ran-booster' ),
 			'operation_lock_release_failed' => __( 'The webhook operation completed, but Core could not release its coordination lock. Wait for the current request to end, then Validate before retrying.', 'ran-booster' ),
 			default => null !== $remediation && strlen( $remediation ) <= 255

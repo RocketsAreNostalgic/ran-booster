@@ -2783,9 +2783,9 @@
 			});
 			const scope =
 				button.getAttribute('data-scope') ||
-				(scopes.length && !scopes.includes('owner')
-					? scopes[0]
-					: 'owner');
+				(scopes.includes('repository')
+					? 'repository'
+					: scopes[0] || 'repository');
 			const target = button.getAttribute('data-target') || '';
 			modal.dataset.webhookProfileId = profileId;
 			if (form.dataset) {
@@ -2981,8 +2981,13 @@
 				profileId !== '' && scopeOption.value !== option.value;
 		});
 		Array.from(target.options).forEach(function (targetOption) {
+			const groupScope =
+				targetOption.parentElement?.dataset?.webhookTargetOptions || '';
+			const inactiveGroup =
+				groupScope !== '' && groupScope !== option.value;
 			const configuredFor = targetOption.dataset.webhookProfileId || '';
 			targetOption.disabled =
+				inactiveGroup ||
 				targetOption.value === '' ||
 				(profileId !== ''
 					? configuredFor !== profileId

@@ -103,6 +103,7 @@ final class DeploymentOutcomeMessage {
 			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
 			'stale' => __( 'Package settings changed before removal started.', 'ran-booster' ),
 			'unsafe_path', 'shared_plugin_directory' => __( 'Package deletion was blocked because the installed path is not isolated.', 'ran-booster' ),
+			'working_copy' => __( 'Package deletion was blocked because the installed package is a version-controlled working copy.', 'ran-booster' ),
 			'active_dependents' => __( 'Plugin deletion was blocked because active plugins depend on it.', 'ran-booster' ),
 			'deactivation_failed' => __( 'Plugin could not be deactivated before deletion.', 'ran-booster' ),
 			'files_still_present', 'deletion_failed' => __( 'WordPress could not confirm package file deletion.', 'ran-booster' ),

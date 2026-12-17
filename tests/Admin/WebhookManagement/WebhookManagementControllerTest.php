@@ -99,7 +99,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		$query    = $this->query_of( $redirect );
 
 		self::assertSame( array(), $provider->calls );
-		self::assertSame( 'invalid_request', $query['webhook_management_result'] ?? null );
+		self::assertSame( 'missing_webhook_secret', $query['webhook_management_result'] ?? null );
 	}
 
 	public function test_validate_runs_check_then_ping_on_confirmed_and_skips_ping_on_drift_or_absence(): void {

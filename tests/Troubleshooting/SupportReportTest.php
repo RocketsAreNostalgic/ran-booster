@@ -1084,7 +1084,7 @@ final class SupportReportTest extends TestCase {
 				'reason'           => $reason,
 			);
 		}
-		$rows[] = (object) array(
+		$rows[]         = (object) array(
 			'id'               => (string) $id++,
 			'subject_type'     => 'plugin',
 			'subject_identity' => 'demo/demo.php',
@@ -1093,6 +1093,30 @@ final class SupportReportTest extends TestCase {
 			'status'           => 'failed',
 			'reason'           => 'private_unbounded_canary_reason',
 		);
+		$lifecycle_rows = array(
+			array( 'package.update', 'release_updated' ),
+			array( 'package.switch', 'release_enabled' ),
+			array( 'package.unlink', 'package_unlinked' ),
+			array( 'package.unlink', 'package_unlink_failed' ),
+			array( 'package.unlink', 'package_recovery_failed' ),
+			array( 'package.delete', 'package_deleted' ),
+			array( 'credential.delete', 'credential.deleted' ),
+			array( 'storage.provision', 'storage_configured' ),
+			array( 'storage.adopt', 'storage_adopted' ),
+			array( 'storage.adopt', 'storage_recovery_failed' ),
+			array( 'storage.reset', 'storage_reset' ),
+		);
+		foreach ( $lifecycle_rows as [$op, $reason] ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => str_starts_with( $op, 'storage.' ) ? 'site' : 'plugin',
+				'subject_identity' => str_starts_with( $op, 'storage.' ) ? 'site' : 'demo/demo.php',
+				'provider'         => str_starts_with( $op, 'storage.' ) ? '' : 'gh',
+				'operation'        => $op,
+				'status'           => 'succeeded',
+				'reason'           => $reason,
+			);
+		}
 
 		$connection                              = new ActivityConnection();
 		$connection->read_results                = array( $rows );
@@ -1112,7 +1136,33 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( $release_reasons, array_column( array_slice( $records, $offset, count( $release_reasons ) ), 'reason' ) );
 		$offset += count( $release_reasons );
 		self::assertSame( 'Unknown', $records[ $offset ]['reason'] );
+		++$offset;
+		self::assertSame( array_column( $lifecycle_rows, 0 ), array_column( array_slice( $records, $offset, count( $lifecycle_rows ) ), 'operation' ) );
+		self::assertSame( array_column( $lifecycle_rows, 1 ), array_column( array_slice( $records, $offset, count( $lifecycle_rows ) ), 'reason' ) );
 		self::assertStringNotContainsString( 'private_unbounded_canary_reason', $text );
+
+		foreach ( array(
+			'authority_changed',
+			'unsupported_context',
+			'upgrader_failed',
+			'stale',
+			'unsafe_path',
+			'shared_plugin_directory',
+			'active_dependents',
+			'deactivation_failed',
+			'files_still_present',
+			'deletion_failed',
+			'theme_active',
+			'theme_has_children',
+			'theme_parent_in_use',
+			'package_unlink_failed',
+			'package_recovery_failed',
+			'storage_recovery_failed',
+		) as $reason ) {
+			$copy = \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', $reason );
+			self::assertNotSame( 'Check could not complete.', $copy, $reason );
+			self::assertNotSame( 'Check rejected.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', $reason ), $reason );
+		}
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

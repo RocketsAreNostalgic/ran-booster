@@ -250,14 +250,47 @@ final class ExtensionUpdatesTest extends TestCase {
 			$suppress_updates->register();
 			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => (object) array( 'new_version' => '1.2.4' ) ) ) );
 
-			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			$lines           = array_column( $capture->snapshot()['entries'], 'line' );
+			$exception_lines = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, '"exception_class":"RuntimeException"' ) ) );
+			// Routine eligible ('registered') and ineligible boot calls emit zero log lines.
 			self::assertCount( 3, $lines );
-			self::assertStringContainsString( '"operation":"register_extension_updates"', $lines[0] );
-			self::assertStringContainsString( '"operation":"admit_extension_update"', $lines[1] );
-			self::assertStringContainsString( '"operation":"check_extension_ownership"', $lines[2] );
-			foreach ( $lines as $line ) {
+			self::assertCount( 3, $exception_lines );
+			self::assertStringContainsString( '"operation":"register_extension_updates"', $exception_lines[0] );
+			self::assertStringContainsString( '"operation":"admit_extension_update"', $exception_lines[1] );
+			self::assertStringContainsString( '"operation":"check_extension_ownership"', $exception_lines[2] );
+
+			// Abnormal boot failures (registrar_unavailable, not_registered) still log.
+			( new ExtensionUpdates(
+				new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
+				static fn ( string $plugin ): bool => '' === $plugin && false,
+				fn (): array => array( $this->extension( 'Active' ) )
+			) )->register();
+			$failing_target_runtime = new class() {
+				public function with_descriptor_admission( callable $admission ): object {
+					unset( $admission );
+					return new class() {
+						public function plugin( mixed ...$arguments ): object {
+							unset( $arguments );
+							return new class() {
+								public function register(): bool {
+									return false;
+								}
+							};
+						}
+					};
+				}
+			};
+			( new ExtensionUpdates(
+				new ManagedReleaseUpdaterRegistrar( $failing_target_runtime ),
+				static fn ( string $plugin ): bool => '' === $plugin && false,
+				fn (): array => array( $this->extension( 'Active' ) )
+			) )->register();
+			$all_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 5, $all_lines );
+			self::assertStringContainsString( '"outcome_code":"registrar_unavailable"', $all_lines[3] );
+			self::assertStringContainsString( '"outcome_code":"not_registered"', $all_lines[4] );
+			foreach ( $all_lines as $line ) {
 				self::assertStringContainsString( '"step":"extension_updates"', $line );
-				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
 				self::assertStringNotContainsString( 'ghp_secret_', $line );
 			}
 		} finally {

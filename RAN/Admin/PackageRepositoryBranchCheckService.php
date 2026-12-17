@@ -295,7 +295,7 @@ final readonly class PackageRepositoryBranchCheckService {
 	}
 
 	private function log_exception( string $message, Throwable $failure, Package $package, string $step ): void {
-		BoosterLogger::log_exception(
+		BoosterLogger::log_provider_failure(
 			$message,
 			$failure,
 			array_filter(

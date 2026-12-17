@@ -191,7 +191,7 @@ final class TroubleshootingService {
 				$groups[ $metadata->code->value ] = array();
 				$states[ $metadata->code->value ] = ProviderDiagnosticBudgetExceeded::DEADLINE === $failure->get_reason() ? 'deadline_exhausted' : 'remote_calls_exhausted';
 			} catch ( \Throwable $exception ) {
-				BoosterLogger::log_exception(
+				BoosterLogger::log_provider_failure(
 					'provider diagnostic operation failed',
 					$exception,
 					array(
@@ -503,7 +503,7 @@ final class TroubleshootingService {
 
 			return $this->payload( $provider_code->value, $credential_id, $repository, $results, $reason, true, $options );
 		} catch ( \Throwable $exception ) {
-			BoosterLogger::log_exception(
+			BoosterLogger::log_provider_failure(
 				'provider diagnostic operation failed',
 				$exception,
 				array(
@@ -566,7 +566,7 @@ final class TroubleshootingService {
 						$partial = $this->higher_priority( $partial, 'provider_results_invalid' );
 					}
 				} catch ( \Throwable $exception ) {
-					BoosterLogger::log_exception(
+					BoosterLogger::log_provider_failure(
 						'provider diagnostic operation failed',
 						$exception,
 						array(
@@ -599,7 +599,7 @@ final class TroubleshootingService {
 			return;
 		}
 
-		BoosterLogger::log_exception(
+		BoosterLogger::log_provider_failure(
 			'provider diagnostic operation failed',
 			$result->failure,
 			array(

@@ -538,6 +538,10 @@ final class ActivityStore {
 		if ( is_string( $existing['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $existing['branch_reason'] ) ) {
 			$preserved['branch_reason'] = $existing['branch_reason'];
 		}
+		$branch_detail = BoosterLogger::screened_branch_detail( $existing['branch_detail'] ?? null );
+		if ( null !== $branch_detail ) {
+			$preserved['branch_detail'] = $branch_detail;
+		}
 		if ( is_string( $existing['replaced_outcome'] ?? null ) && DeploymentOutcome::is_valid_code( $existing['replaced_outcome'] ) ) {
 			$preserved['replaced_outcome'] = $existing['replaced_outcome'];
 		}
@@ -1704,6 +1708,7 @@ final class ActivityStore {
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),
 				'deployment_settled_by' => 'runner_throw' === $value,
 				'branch_refusal' => 'target_is_working_copy' === $value,
+				'branch_detail' => is_string( $value ) && null !== BoosterLogger::screened_branch_detail( $value ),
 				'branch_reason' => is_string( $value ) && null !== FailureReason::tryFrom( $value ),
 				'replaced_outcome' => is_string( $value ) && DeploymentOutcome::is_valid_code( $value ),
 				'retry_at' => is_int( $value ) && $value > 0 && $value <= 253402300799,

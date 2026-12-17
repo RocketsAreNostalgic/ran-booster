@@ -613,9 +613,41 @@ final class BoosterLoggerTest extends TestCase {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );
 		self::assertSame(
-			array( 'attempt_id', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
+			array( 'attempt_id', 'branch_detail', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
 			array_keys( $keys )
 		);
+	}
+
+	/** @return iterable<string, array{mixed, ?string}> */
+	public static function branch_detail_cases(): iterable {
+		yield 'snake_case code' => array( 'path_dot_segment', 'path_dot_segment' );
+		yield 'header name with space' => array( 'Requires PHP', 'Requires PHP' );
+		yield 'http code' => array( 'http_404', 'http_404' );
+		yield 'max length 64' => array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy', 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy' );
+		yield 'over 64 chars' => array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xyz', null );
+		yield 'github token' => array( 'ghp_secret123456789012345678901234', null );
+		yield 'authorization header' => array( 'Authorization: Bearer secret-canary', null );
+		yield 'url' => array( 'https://example.test/archive.zip', null );
+		yield 'file path' => array( '/etc/passwd', null );
+		yield 'newline control' => array( "path_dot_segment\nextra", null );
+		yield 'leading space' => array( ' Requires PHP', null );
+		yield 'trailing space' => array( 'Requires PHP ', null );
+		yield '32-hex digest' => array( str_repeat( 'a', 32 ), null );
+		yield 'non-string' => array( 404, null );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'branch_detail_cases' )]
+	public function test_branch_detail_validates_screened_codes_and_drops_unsafe_values( mixed $input, ?string $expected ): void {
+		self::assertSame( $expected, BoosterLogger::screened_branch_detail( $input ) );
+		BoosterLogger::log( 'attempt finished', array( 'branch_detail' => $input ) );
+		if ( null === $expected ) {
+			self::assertStringNotContainsString( 'branch_detail', $this->last_line() );
+			if ( is_string( $input ) && '' !== trim( $input ) ) {
+				self::assertStringNotContainsString( trim( $input ), $this->last_line() );
+			}
+		} else {
+			self::assertSame( '[ran-booster] attempt finished {"branch_detail":"' . $expected . '"}', $this->last_line() );
+		}
 	}
 
 	public function test_branch_reason_accepts_only_closed_failure_reasons_and_drops_unsafe_values(): void {

@@ -118,4 +118,21 @@ final class OnboardingPresenterTest extends TestCase {
 			),
 		);
 	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function new_operation_labels(): iterable {
+		yield 'package.update' => array( 'package.update', 'Update' );
+		yield 'package.switch' => array( 'package.switch', 'Switch to releases' );
+		yield 'package.unlink' => array( 'package.unlink', 'Untrack package' );
+		yield 'package.delete' => array( 'package.delete', 'Delete package' );
+		yield 'credential.delete' => array( 'credential.delete', 'Delete credential' );
+		yield 'storage.provision' => array( 'storage.provision', 'Create secure storage' );
+		yield 'storage.adopt' => array( 'storage.adopt', 'Recover secure storage' );
+		yield 'storage.reset' => array( 'storage.reset', 'Reset secure storage' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'new_operation_labels' )]
+	public function test_operation_label_maps_native_update_removal_credential_and_storage_operations( string $operation, string $expected ): void {
+		self::assertSame( $expected, OnboardingPresenter::operation_label( $operation ) );
+	}
 }

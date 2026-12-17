@@ -1949,4 +1949,70 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			);
 		}
 	}
+
+	/** @return iterable<string, array{mixed, bool}> */
+	public static function branch_detail_fact_cases(): iterable {
+		yield 'snake_case code' => array( 'path_dot_segment', true );
+		yield 'header name' => array( 'Requires PHP', true );
+		yield 'http code' => array( 'http_404', true );
+		yield 'secret header' => array( 'Authorization: Bearer secret-canary', false );
+		yield 'path traversal' => array( '/var/www/secret', false );
+		yield 'overlong' => array( str_repeat( 'a', 65 ), false );
+		yield 'non-string' => array( 404, false );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'branch_detail_fact_cases' )]
+	public function test_branch_detail_fact_enforces_screening_preservation_and_display_projection( mixed $detail, bool $accepted ): void {
+		$id = $this->store->begin( 'gh', self::request(), self::capture() );
+		self::assertNotNull( $id );
+		self::assertSame(
+			$accepted,
+			$this->store->complete(
+				$id,
+				'failed',
+				'upgrader_failed',
+				facts: array(
+					'branch_reason' => 'core_wordpress_failed',
+					'branch_detail' => $detail,
+				)
+			)
+		);
+		$facts_json = (string) wp_json_encode( array( 'branch_detail' => $detail ) );
+		$projected  = \RAN\Admin\DeploymentOutcomeMessage::activity_facts( $facts_json );
+		self::assertSame( $accepted ? array( 'Branch detail' => (string) $detail ) : array(), $projected );
+
+		if ( $accepted ) {
+			$correlation                    = str_repeat( 'c', 32 );
+			$this->connection->read_results = array(
+				array(),
+				array(
+					array(
+						'facts' => (string) wp_json_encode(
+							array(
+								'branch_reason' => 'adopt_failed',
+								'branch_detail' => $detail,
+							)
+						),
+					),
+				),
+			);
+			self::assertTrue(
+				$this->store->progress_by_correlation(
+					$correlation,
+					'deployment.operator_reviewed',
+					facts: array(
+						'deployment_attempt_id'  => 99,
+						'deployment_state'       => 'needs_attention',
+						'deployment_resolved_at' => '2026-12-16 10:00:00',
+						'deployment_resolved_by' => 7,
+					)
+				)
+			);
+			$update = end( $this->connection->prepared );
+			self::assertIsArray( $update );
+			$written_facts = json_decode( (string) $update['args'][2], true );
+			self::assertIsArray( $written_facts );
+			self::assertSame( $detail, $written_facts['branch_detail'] ?? null );
+		}
+	}
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -580,6 +581,87 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			);
 
 		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
+	}
+
+	/** @return iterable<string, array{string, array<string, string>, string, bool, string, string, string}> */
+	public static function storage_telemetry_cases(): iterable {
+		yield 'create succeeded' => array( 'create-secure-storage', array(), 'pending_verification', true, 'storage.provision', 'storage_configured', 'storage_configured' );
+		yield 'adopt write failed' => array( 'adopt-secure-storage', array( 'recovery_token' => 'tok' ), 'recovery_write_failed', false, 'storage.adopt', 'recovery_write_failed', 'recovery_write_failed' );
+		yield 'adopt uncatalogued refusal' => array( 'adopt-secure-storage', array( 'recovery_token' => 'tok' ), 'recovery_token_invalid', false, 'storage.adopt', 'recovery_token_invalid', 'storage_recovery_failed' );
+		yield 'reset refused' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused', 'storage_reset_refused' );
+		yield 'reset invalid request' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'WRONG' ), 'storage_reset_request_invalid', false, 'storage.reset', 'storage_reset_request_invalid', 'storage_reset_failed' );
+		yield 'reset succeeded' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
+	}
+
+	/** @param array<string, string> $extra_post */
+	#[DataProvider( 'storage_telemetry_cases' )]
+	public function test_secure_storage_actions_emit_secret_free_logs_and_activity(
+		string $action,
+		array $extra_post,
+		string $result_kind,
+		bool $expects_redirect,
+		string $expected_operation,
+		string $expected_log_code,
+		string $expected_activity_code
+	): void {
+		$result = match ( $result_kind ) {
+			'pending_verification' => SecretsStorageProvisioningResult::pending_verification( '/private/canary/secrets.json' ),
+			'storage_reset' => SecretsStorageProvisioningResult::storage_reset( '/private/canary/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ),
+			default => SecretsStorageProvisioningResult::manual_required( $result_kind, 'Storage action refused.' ),
+		};
+		$request                                 = array( 'action' => $action ) + $extra_post;
+		$_POST['ran_booster']                    = $request;
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$directory                               = sys_get_temp_dir() . '/ran-storage-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$dashboard  = $this->createMock( Dashboard::class );
+			$controller = new \RAN\Admin\SettingsAdminController(
+				$dashboard,
+				new SetupActionProvisioner( $result ),
+				static function (): never {
+					throw new SetupActionRedirect( 'redirected' );
+				},
+				static function (): void {},
+				static function (): never {
+					throw new \LogicException( 'Unexpected HTMX response.' );
+				},
+				$activity
+			);
+			try {
+				$controller->handle( $action, $request, true, false );
+				self::assertFalse( $expects_redirect );
+			} catch ( SetupActionRedirect ) {
+				self::assertTrue( $expects_redirect );
+			}
+
+			self::assertCount( 1, $connection->inserted );
+			self::assertSame( $expected_operation, $connection->inserted[0]['operation'] );
+			$update = end( $connection->prepared );
+			self::assertIsArray( $update );
+			self::assertSame( $expects_redirect ? 'succeeded' : 'failed', $update['args'][0] );
+			self::assertSame( $expected_activity_code, $update['args'][1] );
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 1, $lines );
+			self::assertStringContainsString( '"outcome_code":"' . $expected_log_code . '"', $lines[0] );
+			self::assertStringNotContainsString( '/private/canary', $lines[0] );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 
 	private function dispatcher( Dashboard $dashboard, ?SecretsStorageProvisioner $provisioner ): Dispatcher {

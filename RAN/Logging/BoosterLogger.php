@@ -51,6 +51,7 @@ final class BoosterLogger {
 	/** @var array<string, true> */
 	private const SAFE_CONTEXT_KEYS = array(
 		'attempt_id'       => true,
+		'branch_detail'    => true,
 		'branch_reason'    => true,
 		'branch_refusal'   => true,
 		'correlation_id'   => true,
@@ -84,12 +85,11 @@ final class BoosterLogger {
 			return false;
 		}
 
-		$line            = self::PREFIX . ' ' . self::screened_message( $message );
-		$sanitized       = self::sanitize_context( $context );
-		$encoded_context = wp_json_encode(
-			$sanitized,
-			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-		);
+		$line       = self::PREFIX . ' ' . self::screened_message( $message );
+		$sanitized  = self::sanitize_context( $context );
+		$json_flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Fallback when logging runs outside WordPress bootstrap before wp_json_encode() is loaded.
+		$encoded_context = function_exists( 'wp_json_encode' ) ? wp_json_encode( $sanitized, $json_flags ) : json_encode( $sanitized, $json_flags );
 
 		if ( is_string( $encoded_context ) && '{}' !== $encoded_context ) {
 			$line .= ' ' . $encoded_context;
@@ -281,6 +281,14 @@ final class BoosterLogger {
 				continue;
 			}
 
+			if ( 'branch_detail' === $key ) {
+				$detail = self::screened_branch_detail( $value );
+				if ( null !== $detail ) {
+					$safe[ $key ] = $detail;
+				}
+				continue;
+			}
+
 			if ( 'branch_reason' === $key ) {
 				if ( is_string( $value ) && null !== FailureReason::tryFrom( $value ) ) {
 					$safe[ $key ] = $value;
@@ -304,6 +312,17 @@ final class BoosterLogger {
 		}
 
 		return $safe;
+	}
+
+	/**
+	 * Validate a bounded, screened secondary branch failure detail code (<= 64 ASCII chars, drop-never-redact).
+	 */
+	public static function screened_branch_detail( mixed $value ): ?string {
+		if ( ! is_string( $value ) || 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._: -]{0,63}\z/D', $value ) ) {
+			return null;
+		}
+
+		return FailureText::strict( $value, 64 ) === $value ? $value : null;
 	}
 
 	/** The log message is Core's own fixed text: shape-screened and never truncated; a rejected message is replaced, not redacted. */

@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
@@ -837,5 +840,207 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		self::assertSame( 'rejected', $one_arg_last['status'] );
 		self::assertArrayNotHasKey( 'rejections', $one_arg_last );
 		unset( $package );
+	}
+
+	public function test_native_release_updates_and_switches_record_activity_and_secret_free_boundary_logs(): void {
+		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
+		$directory                                   = sys_get_temp_dir() . '/ran-native-release-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$hook_extra = self::NATIVE_EXTRA + array(
+				'temp_backup' => array( 'slug' => 'example' ),
+			);
+			$upgrader   = (object) array(
+				'bulk'   => false,
+				'skin'   => (object) array( 'result' => null ),
+				'result' => null,
+			);
+
+			// 1. Authorized download -> fenced mutation -> verified GitHub provider completion records package.update succeeded.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+
+			// 2. Uncertain GitHub completion keeps package.update incomplete with release_update.unconfirmed.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
+
+			// 3. WP_Error upgrader failure with temp_backup schedules deferred restore and never logs raw error text.
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
+			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+			$failed_upgrader = (object) array(
+				'bulk'   => false,
+				'skin'   => (object) array( 'result' => new \WP_Error( 'copy_failed', 'ghp_secret_upgrader_canary_1234567890' ) ),
+				'result' => null,
+			);
+			$registrar->complete_native_mutation( $failed_upgrader, $hook_extra );
+
+			self::assertCount( 3, $connection->inserted );
+			self::assertSame( array( 'package.update', 'package.update', 'package.update' ), array_column( $connection->inserted, 'operation' ) );
+			$lines  = array_column( $capture->snapshot()['entries'], 'line' );
+			$joined = implode( "\n", $lines );
+			self::assertStringContainsString( 'native release download authorized', $joined );
+			self::assertStringContainsString( 'native release mutation handoff', $joined );
+			self::assertStringContainsString( '"outcome_code":"update_completed"', $joined );
+			self::assertStringContainsString( '"outcome_code":"outcome_uncertain"', $joined );
+			self::assertStringContainsString( '"outcome_code":"shutdown_restore_deferred"', $joined );
+			self::assertStringContainsString( '"package_slug":"example"', $joined );
+			self::assertStringContainsString( '"provider":"gh"', $joined );
+			self::assertStringNotContainsString( 'ghp_secret_upgrader_canary', $joined );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
+
+	/** @return iterable<string, array{string, string, bool, mixed, string}> */
+	public static function native_release_failure_recording_cases(): iterable {
+		yield 'single upgrade pre-download shutdown fallback' => array( 'gh', 'shutdown', false, null, 'upgrader_failed' );
+		yield 'automatic upgrade pre-download shutdown fallback' => array( 'gh', 'shutdown', true, null, 'upgrader_failed' );
+		yield 'single-target bulk pre-download skin errors' => array( 'gh', 'bulk_skin_error', false, null, 'upgrader_failed' );
+		yield 'non-github false result fails' => array( 'xp', 'fenced_complete', false, false, 'upgrader_failed' );
+		yield 'non-github null result fails' => array( 'xp', 'fenced_complete', false, null, 'upgrader_failed' );
+	}
+
+	#[DataProvider( 'native_release_failure_recording_cases' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_native_download_unpack_and_non_array_upgrader_failures_record_failed_activity(
+		string $provider,
+		string $mode,
+		bool $automatic,
+		mixed $result,
+		string $expected_reason
+	): void {
+		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', $automatic ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::MANUAL, provider: $provider );
+		$connection                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		[$registrar, $lock]                          = $this->native_plugin_registrar( $package, activity: $activity, provider: $provider );
+		try {
+			if ( $automatic ) {
+				$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
+			}
+			$skin = 'bulk_skin_error' === $mode
+				? new class() {
+					public mixed $result = null;
+
+					public function get_errors(): \WP_Error {
+						return new \WP_Error( 'download_failed', 'ghp_secret_skin_error_canary_1234567890' );
+					}
+				}
+				: ( $automatic ? new \Automatic_Upgrader_Skin() : (object) array( 'result' => null ) );
+
+			$upgrader = (object) array(
+				'bulk'           => 'bulk_skin_error' === $mode,
+				'update_count'   => 1,
+				'update_current' => 1,
+				'skin'           => $skin,
+				'result'         => $result,
+			);
+			$extra    = 'bulk_skin_error' === $mode
+				? array( 'plugin' => self::NATIVE_PLUGIN )
+				: self::NATIVE_EXTRA;
+
+			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $extra ) );
+			if ( 'fenced_complete' === $mode ) {
+				self::assertFalse( $registrar->fence_native_mutation( false, $extra ) );
+				$registrar->complete_native_mutation( $upgrader, $extra );
+				self::assertSame( array( '1700000002' ), $lock->releases );
+			} elseif ( 'bulk_skin_error' === $mode ) {
+				$registrar->complete_native_mutation(
+					$upgrader,
+					array(
+						'action'  => 'update',
+						'type'    => 'plugin',
+						'bulk'    => true,
+						'plugins' => array( self::NATIVE_PLUGIN ),
+					)
+				);
+			}
+
+			foreach ( $this->shutdown_rechecks() as $action ) {
+				( $action['callback'] )();
+			}
+
+			self::assertCount( 1, $connection->rows );
+			self::assertSame( 'package.update', $connection->rows[0]['operation'] );
+			self::assertSame( 'failed', $connection->rows[0]['status'] );
+			self::assertSame( $expected_reason, $connection->rows[0]['reason'] );
+			self::assertStringNotContainsString( 'ghp_secret_skin_error_canary', implode( "\n", $this->captured_log_lines() ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_runtime_action'] );
+		}
+	}
+
+	/** @return iterable<string, array{bool, string, string, string, string, string}> */
+	public static function pre_upgrader_install_cases(): iterable {
+		yield 'chosen release pre-upgrader failure' => array( false, 'failed', 'acquisition_failed', 'package.update', 'failed', 'install_failed' );
+		yield 'switch pre-upgrader refusal' => array( true, 'refused', 'confirmation_changed', 'package.switch', 'rejected', 'release_switch_refused' );
+		yield 'switch withdrawn before install' => array( true, 'withdraw_only', '', 'package.switch', 'rejected', 'release_switch_refused' );
+	}
+
+	#[DataProvider( 'pre_upgrader_install_cases' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_pre_upgrader_install_release_and_withdraw_switch_record_activity_once(
+		bool $switching,
+		string $report_status,
+		string $report_code,
+		string $expected_operation,
+		string $expected_status,
+		string $expected_reason
+	): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
+		$connection                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
+		if ( $switching ) {
+			self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
+		}
+		if ( 'withdraw_only' === $report_status ) {
+			$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
+		} else {
+			$GLOBALS['ran_booster_read_only_check'] = array(
+				'calls'  => array(),
+				'answer' => array(
+					'status'               => $report_status,
+					'code'                 => $report_code,
+					'finalization_pending' => false,
+				),
+			);
+			ManagedReleaseTargetRegistrar::install_release( 'plugin', self::NATIVE_PLUGIN, '101', 'v2.0.0', false, '2.0.0' );
+			if ( $switching ) {
+				// Subsequent withdraw_switch() must not double-record the same switch failure.
+				$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
+			}
+		}
+
+		self::assertCount( 1, $connection->rows );
+		self::assertSame( $expected_operation, $connection->rows[0]['operation'] );
+		self::assertSame( $expected_status, $connection->rows[0]['status'] );
+		self::assertSame( $expected_reason, $connection->rows[0]['reason'] );
 	}
 }

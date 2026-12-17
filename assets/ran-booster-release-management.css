@@ -501,10 +501,6 @@
 	font-size: var(--ran-booster-font-size-sm);
 }
 
-.ran-booster-admin .ran-booster-release-check-failure {
-	margin-block-start: var(--ran-booster-space-8);
-}
-
 .ran-booster-admin .ran-booster-release-check-failure__actions {
 	display: flex;
 	flex-wrap: wrap;

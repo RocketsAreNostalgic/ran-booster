@@ -552,6 +552,8 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringContainsString( 'value="ran-booster-reset-database-key"', $html );
 		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
 		self::assertStringNotContainsString( 'Adopt existing storage', $html );
+		self::assertStringNotContainsString( 'do not copy or reset only one half', $html );
+		self::assertStringContainsString( 'use Reset database key above to start fresh with isolated storage', $html );
 
 		$invalid_html  = $this->render_storage(
 			$service->storage_setup_payload(
@@ -564,6 +566,18 @@ final class SettingsStorageViewTest extends TestCase {
 		$invalid_xpath = $this->xpath( $invalid_html );
 		self::assertSame( 1.0, $invalid_xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true" and @autofocus and @aria-describedby="ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help"])' ) );
 		self::assertStringContainsString( 'Type ' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . ' exactly to confirm resetting the database key.', $invalid_html );
+
+		$failed_html  = $this->render_storage(
+			$service->storage_setup_payload(
+				SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'The database encryption key could not be reset safely.' ),
+				self::ACTION_URL,
+				$root,
+				true
+			)
+		);
+		$failed_xpath = $this->xpath( $failed_html );
+		self::assertSame( 1.0, $failed_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="reset-database-key"]]/button[@type="submit" and .="Reset database key"])' ) );
+		self::assertSame( 0.0, $failed_xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true"])' ) );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$disabled_html  = $this->render_storage( $service->storage_setup_payload( $status, self::ACTION_URL, $root, true ) );

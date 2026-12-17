@@ -113,7 +113,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		if ( $key_present ) {
 			self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $status->message() );
 			self::assertStringContainsString( "this site's own copy of the encrypted file", $status->message() );
-			self::assertStringContainsString( 'reset the database key', $status->message() );
+			self::assertStringContainsString( 'reset the database key in Settings → Secure credential storage', $status->message() );
+			self::assertStringNotContainsString( 'reset the database key below', $status->message() );
 			self::assertStringNotContainsString( 'source site', $status->message() );
 			$auto_failure = SecretsStorageProvisioner::auto_provision_failure_message( $expected_code );
 			self::assertLessThanOrEqual( 255, strlen( $auto_failure ) );
@@ -213,6 +214,106 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			self::assertFileExists( $configured_file );
 		} finally {
 			InMemorySiteKeyStore::reset( 'configured-path-refuses-db-key-reset' );
+		}
+	}
+
+	public function test_unconfigured_database_key_reset_default_wiring_handles_zero_row_race_and_succeeds_without_injected_key_store(): void {
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$fake_wpdb     = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			/** @var list<object> */
+			public array $last_result = array();
+			/** @var array{option_value: string, autoload: string}|null */
+			public ?array $row       = null;
+			public bool $fail_delete = false;
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				foreach ( $arguments as $argument ) {
+					$placeholder = substr( $query, (int) strpos( $query, '%' ), 2 );
+					$replacement = '%i' === $placeholder
+						? '`' . str_replace( '`', '``', (string) $argument ) . '`'
+						: "'" . addslashes( (string) $argument ) . "'";
+					$query       = (string) preg_replace( '/%[is]/', $replacement, $query, 1 );
+				}
+
+				return $query;
+			}
+
+			public function query( string $query ): int {
+				$this->last_error  = '';
+				$this->last_result = array();
+				if ( 1 === preg_match( '/^SELECT (option_value|autoload) FROM `wp_options` WHERE option_name = \'([^\']+)\'$/', $query, $matches )
+					&& \RAN\Secrets\SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
+				) {
+					if ( null === $this->row ) {
+						return 0;
+					}
+					$this->last_result = array( (object) array( $matches[1] => $this->row[ $matches[1] ] ) );
+
+					return 1;
+				}
+				if ( 1 === preg_match( '/^INSERT IGNORE INTO `wp_options` \(option_name, option_value, autoload\) VALUES \(\'([^\']+)\', \'((?:\\\\.|[^\'])*)\', \'([^\']+)\'\)$/', $query, $matches )
+					&& \RAN\Secrets\SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
+				) {
+					if ( null !== $this->row ) {
+						return 0;
+					}
+					$this->row = array(
+						'option_value' => stripslashes( $matches[2] ),
+						'autoload'     => stripslashes( $matches[3] ),
+					);
+
+					return 1;
+				}
+				if ( str_starts_with( $query, 'DELETE FROM `wp_options` WHERE option_name = \'' . \RAN\Secrets\SiteKeyStore::OPTION_NAME . '\'' ) ) {
+					if ( $this->fail_delete || null === $this->row ) {
+						return 0;
+					}
+					$this->row = null;
+
+					return 1;
+				}
+
+				return 0;
+			}
+		};
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Bind a disposable wpdb double to verify default SiteKeyStore wiring without injecting $key_store.
+		$GLOBALS['wpdb'] = $fake_wpdb;
+		try {
+			( new \RAN\Secrets\SiteKeyStore() )->load_or_create();
+			$secrets                = new SecretsFile( null, array() );
+			$provisioner            = new TestSecretsStorageProvisioner( $this->temporary_boundary, $secrets );
+			$provisioner->root      = $this->wordpress_root;
+			$provisioner->included  = array( $this->config_path );
+			$provisioner->candidate = $this->candidate;
+
+			self::assertSame( 'storage_key_present_without_path', $provisioner->status()->code() );
+
+			// A zero-row DELETE race fails closed and preserves the retry offer without requiring reload.
+			$fake_wpdb->fail_delete = true;
+			$failed                 = $provisioner->reset_unconfigured_database_key( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION );
+			self::assertSame( 'storage_reset_failed', $failed->code() );
+			self::assertNotNull( $fake_wpdb->row );
+			$retry_offer = $provisioner->recovery_state( $failed );
+			self::assertIsArray( $retry_offer );
+			self::assertSame( 'reset_available', $retry_offer['state'] );
+			self::assertSame( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION, $retry_offer['confirmation'] );
+
+			// Retry succeeds via default SiteKeyStore wiring and leaves storage ready to provision.
+			$fake_wpdb->fail_delete = false;
+			$reset                  = $provisioner->reset_unconfigured_database_key( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION );
+			self::assertSame( 'storage_reset', $reset->code() );
+			self::assertNull( $fake_wpdb->row );
+			self::assertSame( SecretsStorageProvisioningResult::SETUP_AVAILABLE, $provisioner->status()->status() );
+		} finally {
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior wpdb test global after verifying default SiteKeyStore wiring.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
 		}
 	}
 

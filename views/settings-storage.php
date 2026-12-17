@@ -268,7 +268,11 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
 							<p><?php esc_html_e( 'If you are replacing a Booster-written setting, remove the existing definition and its “RAN Booster encrypted secrets storage.” comment before adding your own verified path.', 'ran-booster' ); ?></p>
-							<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
+							<?php if ( $storage_is_key_reset ) { ?>
+								<p><?php esc_html_e( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching ran-booster-store.json and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ); ?></p>
+							<?php } else { ?>
+								<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
+							<?php } ?>
 					</div>
 				</details>
 				</div>

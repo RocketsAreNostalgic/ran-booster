@@ -133,7 +133,7 @@ class SecretsStorageProvisioner {
 			if ( $this->has_database_site_key() ) {
 				return SecretsStorageProvisioningResult::manual_required(
 					'storage_key_present_without_path',
-					__( 'An existing database encryption key is present, but no encrypted storage path constant is configured. Point RAN_BOOSTER_ENCRYPTED_SECRETS_DIR at this site\'s own copy of the encrypted file, or reset the database key below to start fresh with isolated storage.', 'ran-booster' )
+					__( 'An existing database encryption key is present, but no encrypted storage path constant is configured. Point RAN_BOOSTER_ENCRYPTED_SECRETS_DIR at this site\'s own copy of the encrypted file, or reset the database key in Settings → Secure credential storage to start fresh with isolated storage.', 'ran-booster' )
 				);
 			}
 		} catch ( Throwable ) {
@@ -919,7 +919,7 @@ class SecretsStorageProvisioner {
 	 * }|null
 	 */
 	private function unconfigured_database_key_recovery_state( SecretsStorageProvisioningResult $status ): ?array {
-		if ( ! in_array( $status->code(), array( 'storage_key_present_without_path', 'storage_reset_request_invalid' ), true )
+		if ( ! in_array( $status->code(), array( 'storage_key_present_without_path', 'storage_reset_request_invalid', 'storage_reset_failed' ), true )
 			|| null !== $this->configured_path()
 		) {
 			return null;

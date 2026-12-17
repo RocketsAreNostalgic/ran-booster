@@ -1535,6 +1535,14 @@ final class SupportReportTest extends TestCase {
 								'deployment_policy' => 'manual',
 								'source'            => 'branch',
 							),
+							array(
+								'package'           => '2024',
+								'repository'        => 'private-org/theme-2024',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'release_asset',
+							),
 						),
 						0,
 						$limit
@@ -1759,6 +1767,17 @@ final class SupportReportTest extends TestCase {
 						'step'         => 'repository_confirm',
 					),
 				),
+				array(
+					'return to branch refused',
+					array(
+						'event'        => 'return_to_branch',
+						'operation'    => 'return_to_branch',
+						'outcome_code' => 'version_comparison_unavailable',
+						'package_slug' => '2024',
+						'provider'     => 'gh',
+						'step'         => 'return_to_branch_preflight',
+					),
+				),
 			);
 			foreach ( $lines as list( $message, $context ) ) {
 				self::assertTrue( BoosterLogger::log( $message, $context ) );
@@ -1790,6 +1809,7 @@ final class SupportReportTest extends TestCase {
 			self::assertSame( array( 'release_enabled', 'installed_but_unmanaged', 'installation_cleanup_failed', 'branch_restored' ), array_column( $activity, 'reason' ) );
 			self::assertSame( array( 'Package 1', 'Package 1', 'Package 6', 'Package 2' ), array_column( $activity, 'subject' ) );
 
+			self::assertSame( 'Included', $data['sections']['logging']['state'] );
 			$entries = $data['sections']['logging']['data']['entries'];
 			self::assertSame( 0, $data['sections']['logging']['data']['omitted_by_sharing_policy'] );
 			self::assertCount( count( $lines ) + 1, $entries );
@@ -1817,18 +1837,20 @@ final class SupportReportTest extends TestCase {
 			self::assertSame( 'archive_header_missing', $entries[10]['event'] ?? null );
 			self::assertSame( 'Package 6', $entries[10]['package'] ?? null );
 			self::assertSame( 'installed_but_unmanaged', $entries[11]['outcome'] ?? null );
-			self::assertSame( 'Package 8', $entries[11]['package'] ?? null );
+			self::assertSame( 'Package 9', $entries[11]['package'] ?? null );
 			self::assertSame( 'PackageSlug 1', $entries[12]['package'] ?? null );
 			self::assertSame( 'PackageSlug 2', $entries[13]['package'] ?? null );
 			self::assertSame( 'verified', $entries[13]['outcome'] ?? null );
 			self::assertSame( 'release_current', $entries[14]['outcome'] ?? null );
 			self::assertSame( 'renamed', $entries[15]['outcome'] ?? null );
-			self::assertSame( 'uncertain', $entries[16]['outcome'] );
+			self::assertSame( 'Package 8', $entries[16]['package'] ?? null );
+			self::assertSame( 'version_comparison_unavailable', $entries[16]['outcome'] ?? null );
+			self::assertSame( 'uncertain', $entries[17]['outcome'] );
 			foreach ( array( 'operation', 'event', 'transition', 'provider', 'package', 'branch_reason' ) as $dropped ) {
-				self::assertArrayNotHasKey( $dropped, $entries[16] );
+				self::assertArrayNotHasKey( $dropped, $entries[17] );
 			}
 
-			foreach ( array( 'alpha-plugin', 'beta-plugin', 'gamma-theme', 'shared-dir', 'acme', 'unmanaged-prospective-canary', 'private-org', 'GitLab', $lock_token, 'ghp_secretcanary', 'v9.9.9-secret-tag', 'PrivateCanaryException', '/var/www/wp-config.php' ) as $forbidden ) {
+			foreach ( array( 'alpha-plugin', 'beta-plugin', 'gamma-theme', 'shared-dir', 'acme', 'theme-2024', 'unmanaged-prospective-canary', 'private-org', 'GitLab', $lock_token, 'ghp_secretcanary', 'v9.9.9-secret-tag', 'PrivateCanaryException', '/var/www/wp-config.php' ) as $forbidden ) {
 				self::assertStringNotContainsString( $forbidden, $text );
 			}
 		} finally {

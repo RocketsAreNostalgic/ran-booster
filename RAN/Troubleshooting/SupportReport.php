@@ -135,6 +135,7 @@ final class SupportReport {
 		'branch_switch_unavailable',
 		'branch_selection_changed',
 		'invalid_branch',
+		'version_comparison_unavailable',
 		'subdirectory_not_supported',
 		'installed_but_unmanaged',
 		'installation_cleanup_failed',
@@ -719,7 +720,7 @@ final class SupportReport {
 		'wp_http.http_request_failed',
 		'wp_http.http_request_not_executed',
 	);
-	/** @var array<string,array<string,string>> */
+	/** @var array<string,array<int|string,string>> */
 	private array $identities = array();
 
 	public function __construct(
@@ -1321,7 +1322,7 @@ final class SupportReport {
 		$known   = $this->identities['Package'] ?? array();
 		$matches = array();
 		foreach ( $known as $identifier => $alias ) {
-			if ( explode( '/', $identifier, 2 )[0] === $slug ) {
+			if ( explode( '/', (string) $identifier, 2 )[0] === $slug ) {
 				$matches[] = $alias;
 			}
 		}

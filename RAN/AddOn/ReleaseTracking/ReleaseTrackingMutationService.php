@@ -532,6 +532,8 @@ final readonly class ReleaseTrackingMutationService {
 	): ReleaseTrackingResult {
 		$package = $this->reader->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
 		if ( null === $package ) {
+			$this->log_return_to_branch( 'return to branch refused', $authorized_package, 'return_to_branch_preflight', 'source_changed' );
+
 			return self::failure_result( 'source_changed' );
 		}
 		$blocker = $this->reader->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package, include_expired_lock: false );

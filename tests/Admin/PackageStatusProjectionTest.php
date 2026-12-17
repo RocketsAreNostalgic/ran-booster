@@ -2556,6 +2556,10 @@ final class PackageStatusProjectionTest extends TestCase {
 		$index       = $this->run_filtered_plugin_index(
 			array( $release_pkg, $branch_pkg ),
 			array(
+				static function ( array $rows ): array {
+					$rows['rel/rel.php'] = 'corrupted-scalar';
+					return $rows;
+				},
 				array( $controls, 'filter_management_rows' ),
 				static function ( array $rows ): array {
 					$rows['rel/rel.php']['badges'][] = array(

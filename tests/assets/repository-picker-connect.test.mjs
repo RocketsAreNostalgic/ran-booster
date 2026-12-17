@@ -2044,4 +2044,20 @@ test('initConnectSelect keeps subfolder install discoverable when root package i
 	);
 	assert.equal(dom.status.children.length, noticesBeforeChange);
 	assert.equal(dom.announcements.length, announcesBeforeChange);
+
+	// Repeat lookup that overwrites status contents restores the managed notice, #1812 subfolder cue, and announcement.
+	dom.status.replaceChildren();
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:repository-context-changed', {
+			bubbles: true,
+			detail: { reason: 'lookup', found: true, repository: rootRepo },
+		})
+	);
+	assert.ok(
+		dom.status.querySelector('.ran-booster-repository-lookup__match')
+	);
+	assert.ok(
+		dom.status.querySelector('[data-ran-booster-managed-match-subfolder]')
+	);
+	assert.equal(dom.announcements.length, announcesBeforeChange + 1);
 });

@@ -226,9 +226,9 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * @param array<string, array<string, mixed>> $rows
-	 * @param list<object>                        $packages
-	 * @return array<string, array<string, mixed>>
+	 * @param array<string, mixed> $rows
+	 * @param list<object>         $packages
+	 * @return array<string, mixed>
 	 */
 	public function filter_management_rows( array $rows, string $surface, array $packages ): array {
 		$coordinates = ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->management_coordinates( $surface, $rows, $packages ), array() );
@@ -259,27 +259,28 @@ final class ReleaseManagementControls {
 			if ( array() === $core_badges && '' === $core_status && null === $channel ) {
 				continue;
 			}
-			$entry                   = array(
+			$snapshot[ $identifier ] = array(
 				'badges'             => $core_badges,
 				'status'             => $core_status,
 				'core_release_error' => in_array( 'error', array_column( $core_badges, 'tone' ), true ),
 			) + ( null !== $channel ? array( 'channel' => $channel ) : array() );
-			$snapshot[ $identifier ] = $entry;
-			$merged                  = $rows[ $identifier ] ?? array();
-			if ( null !== $channel ) {
-				$merged['channel'] = $channel;
-			}
-			if ( '' !== $core_status ) {
-				$merged['status'] = $core_status;
-			}
-			$existing = is_array( $merged['badges'] ?? null ) ? $merged['badges'] : array();
-			if ( array() !== $core_badges || array() !== $existing ) {
-				$merged['badges'] = array_merge( $core_badges, $existing );
-			}
-			$rows[ $identifier ] = $merged;
 		}
 		if ( array() !== $snapshot ) {
 			self::$core_management_rows[ $surface ] = $snapshot;
+		}
+		foreach ( $snapshot as $identifier => $entry ) {
+			$merged = is_array( $rows[ $identifier ] ?? null ) ? $rows[ $identifier ] : array();
+			if ( isset( $entry['channel'] ) ) {
+				$merged['channel'] = $entry['channel'];
+			}
+			if ( '' !== $entry['status'] ) {
+				$merged['status'] = $entry['status'];
+			}
+			$existing = is_array( $merged['badges'] ?? null ) ? $merged['badges'] : array();
+			if ( array() !== $entry['badges'] || array() !== $existing ) {
+				$merged['badges'] = array_merge( $entry['badges'], $existing );
+			}
+			$rows[ $identifier ] = $merged;
 		}
 
 		return $rows;
@@ -2355,8 +2356,8 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * @param array<string,array<string,mixed>> $rows
-	 * @param list<object> $packages
+	 * @param array<string, mixed> $rows
+	 * @param list<object>         $packages
 	 * @return array{identifiers:list<string>,revisions:array<string,int>}|array{}
 	 */
 	private function management_coordinates( string $surface, array $rows, array $packages ): array {

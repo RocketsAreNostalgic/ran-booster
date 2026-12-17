@@ -2650,7 +2650,10 @@
 		const managedMatchKey = (match) => `${match.name}\0${match.url}`;
 		const hasMatchingManagedDom = (key) =>
 			activeManagedMatchKey === key &&
-			form.getAttribute?.('data-ran-booster-managed-match') === '1';
+			form.getAttribute?.('data-ran-booster-managed-match') === '1' &&
+			Boolean(
+				form.querySelector?.('.ran-booster-repository-lookup__match')
+			);
 
 		const renderManagedMatch = (match) => {
 			const nextKey = managedMatchKey(match);

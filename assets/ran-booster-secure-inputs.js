@@ -1214,6 +1214,18 @@
 							'ran-booster'
 						),
 					});
+				} else if (selfDestruct?.checked) {
+					const minDate = currentUtcDate(expiry);
+					expiry.min = minDate;
+					if (expiryValue < minDate) {
+						errors.push({
+							control: expiry,
+							message: __(
+								'The automatic removal date must be today or a future date (UTC).',
+								'ran-booster'
+							),
+						});
+					}
 				}
 			}
 		}
@@ -2839,6 +2851,21 @@
 		group.appendChild(option);
 	}
 
+	/**
+	 * Resolve the minimum UTC calendar date (YYYY-MM-DD) enforced for automatic credential removal.
+	 *
+	 * @param {HTMLInputElement | null | undefined} input Expiry input carrying optional server UTC floor.
+	 * @return {string} Current UTC date (never earlier than the server-rendered UTC date).
+	 */
+	function currentUtcDate(input) {
+		const nowUtc = new Date().toISOString().slice(0, 10);
+		const serverMin = input?.dataset?.selfDestructMin || '';
+		if (/^\d{4}-\d{2}-\d{2}$/.test(serverMin) && serverMin > nowUtc) {
+			return serverMin;
+		}
+		return nowUtc;
+	}
+
 	function updateCredentialSelfDestructFields(modal) {
 		const form = modal.matches('form')
 			? modal
@@ -2850,6 +2877,12 @@
 		}
 
 		input.required = checkbox.checked;
+		if (checkbox.checked) {
+			input.min = currentUtcDate(input);
+		} else {
+			input.min = '';
+			input.removeAttribute?.('min');
+		}
 	}
 
 	function updateCredentialFields(modal) {

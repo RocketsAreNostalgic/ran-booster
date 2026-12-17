@@ -114,6 +114,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 		: ( $access_require_secret
 			? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
 			: __( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ) );
+	$access_expires_utc_min        = gmdate( 'Y-m-d' );
 	$access_expires_describedby    = '' !== $access_expires_error
 		? 'ran-booster-access-expires-on-error ran-booster-expiry-removal-help'
 		: 'ran-booster-expiry-removal-help';
@@ -193,7 +194,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 						<?php $render_validity_indicator( 'ran-booster-access-kind-error', 'kind', $access_kind_error ); ?>
 					</div>
 					<div class="ran-booster-credential-modal__field">
-						<label for="ran-booster-access-expires-on"><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error" aria-describedby="<?php echo esc_attr( $access_expires_describedby ); ?>"<?php echo '' !== $access_expires_error ? ' aria-invalid="true"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+						<label for="ran-booster-access-expires-on"><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" data-self-destruct-min="<?php echo esc_attr( $access_expires_utc_min ); ?>"<?php echo ! empty( $credential_form['self_destruct'] ) ? ' min="' . esc_attr( $access_expires_utc_min ) . '" required' : ''; ?> class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error" aria-describedby="<?php echo esc_attr( $access_expires_describedby ); ?>"<?php echo '' !== $access_expires_error ? ' aria-invalid="true"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php $render_validity_indicator( 'ran-booster-access-expires-on-error', 'expires_on', $access_expires_error ); ?>
 					</div>
 				</div>

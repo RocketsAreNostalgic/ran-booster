@@ -164,6 +164,10 @@ final readonly class CredentialProfileService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Enter an expiry / removal date before enabling automatic removal.', 'ran-booster' ), field: 'expires_on' );
 		}
+		if ( $self_destruct && $manual_expiry < gmdate( 'Y-m-d' ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'The automatic removal date must be today or a future date (UTC).', 'ran-booster' ), field: 'expires_on' );
+		}
 		$manual_expiry_is_provider_fallback = '' === $secret
 			&& null === $existing_manual_expiry
 			&& null !== $provider_expiry

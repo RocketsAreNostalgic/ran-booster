@@ -189,23 +189,60 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( array( 'expired', 'urgent', 'warning' ), array_column( $reminders->affected(), 'stage' ) );
 	}
 
-	public function test_provider_expiry_precedes_manual_date_and_missing_metadata_is_unknown(): void {
-		$this->credential( 'precedence', 'Precedence' );
-		$this->credential( 'unknown', 'Unknown' );
-		$this->credential( 'manual', 'Manual' );
-		$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'manual', expires_on: '2026-07-24' );
-		$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'precedence', expires_on: '2026-07-24' );
-		$this->provider_expiry( 'precedence', $this->now->modify( '+40 days' ) );
+	/** @return array<string, array{0: ?string, 1: ?int, 2: ?string, 3: ?string, 4: ?string, 5: ?string, 6: ?string, 7: string, 8: ?int, 9: ?string}> */
+	public static function expiry_precedence_and_cutoff_cases(): array {
+		return array(
+			'earlier manual'       => array( null, 40, '2026-07-24', null, 'manual', '2026-07-24T23:59:59Z', null, 'urgent', 2, null ),
+			'earlier removal'      => array( null, 40, null, '2026-07-24', 'manual', '2026-07-24T23:59:59Z', null, 'urgent', 2, null ),
+			'earlier provider'     => array( null, 5, '2026-09-15', null, 'provider', '2026-07-28T12:00:00Z', '2026-07-23T12:00:00Z', 'urgent', 5, null ),
+			'manual only'          => array( null, null, '2026-07-24', null, 'manual', '2026-07-24T23:59:59Z', null, 'urgent', 2, null ),
+			'unknown'              => array( null, null, null, null, null, null, null, 'unknown', null, 'Expiry unknown' ),
+			'manual start of day'  => array( '2026-07-23T00:00:00Z', null, '2026-07-23', null, 'manual', '2026-07-23T23:59:59Z', null, 'urgent', 1, null ),
+			'manual end of day'    => array( '2026-07-23T23:59:59Z', null, '2026-07-23', null, 'manual', '2026-07-23T23:59:59Z', null, 'urgent', 1, null ),
+			'manual next day'      => array( '2026-07-24T00:00:00Z', null, '2026-07-23', null, 'manual', '2026-07-23T23:59:59Z', null, 'expired', 0, 'Expired July 23, 2026' ),
+			'removal start of day' => array( '2026-07-23T00:00:00Z', null, null, '2026-07-23', 'manual', '2026-07-23T23:59:59Z', null, 'urgent', 1, null ),
+			'removal end of day'   => array( '2026-07-23T23:59:59Z', null, null, '2026-07-23', 'manual', '2026-07-23T23:59:59Z', null, 'urgent', 1, null ),
+			'removal next day'     => array( '2026-07-24T00:00:00Z', null, null, '2026-07-23', 'manual', '2026-07-23T23:59:59Z', null, 'expired', 0, 'Expired July 23, 2026' ),
+		);
+	}
 
-		$status = $this->reminders()->status( 'gh', $this->profile( 'precedence' ) );
+	#[DataProvider( 'expiry_precedence_and_cutoff_cases' )]
+	public function test_earliest_expiry_and_end_of_day_utc_cutoff(
+		?string $clock_iso,
+		?int $provider_days,
+		?string $manual_date,
+		?string $destroy_on,
+		?string $expected_source,
+		?string $expected_effective,
+		?string $expected_observed_at,
+		string $expected_stage,
+		?int $expected_days,
+		?string $expected_badge
+	): void {
+		$this->credential( 'case', 'Case' );
+		if ( null !== $provider_days ) {
+			$this->provider_expiry( 'case', $this->now->modify( '+' . $provider_days . ' days' ) );
+		}
+		if ( null !== $manual_date ) {
+			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'case', expires_on: $manual_date );
+		}
+		$profile = $this->profile( 'case' );
+		if ( null !== $destroy_on ) {
+			$profile['self_destruct'] = true;
+			$profile['destroy_on']    = $destroy_on;
+		}
+		if ( null !== $clock_iso ) {
+			$this->now = new DateTimeImmutable( $clock_iso, new DateTimeZone( 'UTC' ) );
+		}
 
-		self::assertSame( 'provider', $status['source'] );
-		self::assertSame( '2026-07-23T12:00:00Z', $status['observed_at'] );
-		self::assertSame( 'future', $status['stage'] );
-		$manual = $this->reminders()->status( 'gh', $this->profile( 'manual' ) );
-		self::assertSame( 'manual', $manual['source'] );
-		self::assertNull( $manual['observed_at'] );
-		self::assertSame( 'Expiry unknown', $this->reminders()->status( 'gh', $this->profile( 'unknown' ) )['badge_label'] );
+		$status = $this->reminders()->status( 'gh', $profile );
+		self::assertSame(
+			array( $expected_source, $expected_effective, $expected_observed_at, $expected_stage, $expected_days ),
+			array( $status['source'], $status['effective_expires_at'], $status['observed_at'], $status['stage'], $status['days'] )
+		);
+		if ( null !== $expected_badge ) {
+			self::assertSame( $expected_badge, $status['badge_label'] );
+		}
 	}
 
 	public function test_reminder_and_notice_render_translated_administrator_copy(): void {
@@ -1113,7 +1150,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( 'Immutable A (GitHub): Expired July 22, 2026.', $matches[1][0] );
 		self::assertStringContainsString( 'managed by deployment configuration', $matches[1][0] );
 		self::assertStringNotContainsString( 'replace_credential=', $matches[1][0] );
-		self::assertStringContainsString( 'Editable B (GitHub): Expires in 2 days.', $matches[1][1] );
+		self::assertStringContainsString( 'Editable B (GitHub): Expires in 3 days.', $matches[1][1] );
 		self::assertStringContainsString( 'replace_credential=editable', $matches[1][1] );
 		self::assertStringContainsString( 'Replace Editable B', $matches[1][1] );
 		self::assertStringContainsString( '&lt;script&gt;Other C&lt;/script&gt; (Other &lt;provider&gt;)', $matches[1][2] );

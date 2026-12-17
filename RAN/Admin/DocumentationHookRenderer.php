@@ -28,8 +28,22 @@ final class DocumentationHookRenderer {
 		?string $provider_code = null,
 		?ProviderMetadata $provider_metadata = null
 	): array {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Filter is a validated Core-owned documentation extension point. Public named parameters are retained.
-		$sections = apply_filters( $filter_hook, array(), $documentation_url, $scope, $provider_metadata );
+		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Filter is a validated Core-owned documentation extension point. Public named parameters are retained.
+			$sections = apply_filters( $filter_hook, array(), $documentation_url, $scope, $provider_metadata );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'documentation section filter failed',
+				$failure,
+				array(
+					'source'   => 'admin',
+					'step'     => 'documentation_section_filter',
+					'event'    => $filter_hook,
+					'provider' => $provider_code ?? '',
+				)
+			);
+			return array();
+		}
 		$prepared = array();
 
 		if ( is_array( $sections ) ) {
@@ -88,7 +102,8 @@ final class DocumentationHookRenderer {
 		$buffer_level = ob_get_level();
 
 		try {
-			if ( is_callable( $content ) ) {
+			// Disallow string callables so plain documentation text matching a global PHP function name is never invoked.
+			if ( ! is_string( $content ) ) {
 				ob_start();
 				$content();
 				$content = (string) ob_get_clean();

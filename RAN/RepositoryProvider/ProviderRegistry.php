@@ -39,6 +39,7 @@ final class ProviderRegistry {
 	private array $provider_metadata       = array();
 	private bool $sealed                   = false;
 	private bool $registration_in_progress = false;
+	private ?object $seal_guard            = null;
 	private ProviderSecretPolicyCatalog $secret_policies;
 	private ?\Closure $credential_store_factory;
 	private ?\Closure $delivery_evidence_reader_factory;
@@ -285,10 +286,46 @@ final class ProviderRegistry {
 	}
 
 	/**
+	 * Issue a one-request guard that prevents external registration listeners from
+	 * sealing this registry prematurely. Returns a closure that releases the guard
+	 * so Core can seal after `ran_booster_register_providers` finishes.
+	 *
+	 * @return \Closure(): void
+	 * @throws LogicException When registration is in progress, sealed, or already guarded.
+	 */
+	public function guard_registration_seal(): \Closure {
+		$this->assert_not_registering();
+		$this->assert_not_sealed();
+		if ( null !== $this->seal_guard ) {
+			throw new LogicException( 'Repository provider seal guard is already active.' );
+		}
+		$guard            = new \stdClass();
+		$this->seal_guard = $guard;
+
+		return function () use ( $guard ): void {
+			if ( $this->seal_guard === $guard ) {
+				$this->seal_guard = null;
+			}
+		};
+	}
+
+	/**
 	 * Finalise provider claims and close the registry for the remainder of the request.
+	 *
+	 * Refuses (leaves the registry unsealed) while a registration guard from guard_registration_seal() is held.
 	 */
 	public function seal(): void {
 		$this->assert_not_registering();
+		if ( null !== $this->seal_guard ) {
+			BoosterLogger::log(
+				'Repository provider premature seal refused.',
+				array(
+					'step'         => 'provider_registration',
+					'outcome_code' => 'premature_seal_refused',
+				)
+			);
+			return;
+		}
 		if ( $this->sealed ) {
 			return;
 		}

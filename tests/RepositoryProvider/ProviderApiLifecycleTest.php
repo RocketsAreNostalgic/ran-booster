@@ -9,12 +9,28 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\PreparedArchive;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderDiagnosticRequest;
+use RAN\RepositoryProvider\ProviderDiagnostics;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Tests\Support\CapturesBoosterLog;
 use ReflectionClass;
 use ReflectionNamedType;
 
 final class ProviderApiLifecycleTest extends TestCase {
+	use CapturesBoosterLog;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		$this->stop_log_capture();
+	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
@@ -118,5 +134,130 @@ final class ProviderApiLifecycleTest extends TestCase {
 		self::assertStringNotContainsString( 'RAN_BOOSTER_PROSPECTIVE_RELEASE_API_VERSION', $bootstrap );
 		self::assertStringNotContainsString( 'ran_booster_release_tracking_ready', $bootstrap );
 		self::assertStringNotContainsString( 'ran_booster_prospective_release_ready', $bootstrap );
+		self::assertStringContainsString( '$release_seal      = $provider_registry->guard_registration_seal();', $bootstrap );
+		self::assertStringContainsString( "'provider registration listener failed'", $bootstrap );
+		self::assertStringContainsString( '$release_seal();', $bootstrap );
+	}
+
+	public function test_registration_seal_guard_blocks_premature_sealing_and_allows_subsequent_providers(): void {
+		$this->start_log_capture();
+		$registry     = new ProviderRegistry();
+		$release_seal = $registry->guard_registration_seal();
+
+		// A second guard cannot be acquired while registration is active.
+		try {
+			$registry->guard_registration_seal();
+			self::fail( 'Expected active seal guard to reject a nested guard request.' );
+		} catch ( LogicException $failure ) {
+			self::assertSame( 'Repository provider seal guard is already active.', $failure->getMessage() );
+		}
+
+		// A misbehaving listener calling seal() prematurely cannot close the registry.
+		$registry->seal();
+		self::assertFalse( $registry->is_sealed() );
+		self::assertSame(
+			array( '[ran-booster] Repository provider premature seal refused. {"step":"provider_registration","outcome_code":"premature_seal_refused"}' ),
+			$this->captured_log_lines()
+		);
+
+		// Subsequent listeners can still register providers before Core releases the guard and seals.
+		$provider = $this->minimal_provider( 'fx', 'Fixture' );
+		$registry->register( $provider );
+		self::assertSame( $provider, $registry->get( 'fx' ) );
+
+		$release_seal();
+		// Releasing twice is idempotent.
+		$release_seal();
+		$registry->seal();
+		self::assertTrue( $registry->is_sealed() );
+		self::assertSame( $provider, $registry->get( 'fx' ) );
+
+		$this->expectException( LogicException::class );
+		$registry->guard_registration_seal();
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_throwing_provider_registration_listener_is_isolated_logged_and_still_seals_registry(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		$this->start_log_capture();
+
+		$registry   = new ProviderRegistry();
+		$registered = $this->minimal_provider( 'fx', 'Fixture' );
+
+		add_action(
+			'ran_booster_register_providers',
+			static function ( ProviderRegistry $providers ) use ( $registered ): void {
+				$providers->seal();
+				$providers->register( $registered );
+			},
+			10
+		);
+		add_action(
+			'ran_booster_register_providers',
+			static function (): never {
+				throw new \RuntimeException( 'third-party-provider-failure' );
+			},
+			20
+		);
+
+		$release_seal = $registry->guard_registration_seal();
+		try {
+			do_action( 'ran_booster_register_providers', $registry );
+		} catch ( \Throwable $exception ) {
+			\RAN\Logging\BoosterLogger::log_exception(
+				'provider registration listener failed',
+				$exception,
+				array(
+					'step'  => 'provider_registration',
+					'event' => 'ran_booster_register_providers',
+				)
+			);
+		} finally {
+			$release_seal();
+			$registry->seal();
+		}
+
+		self::assertTrue( $registry->is_sealed() );
+		self::assertSame( $registered, $registry->get( 'fx' ) );
+		self::assertSame(
+			array(
+				'[ran-booster] Repository provider premature seal refused. {"step":"provider_registration","outcome_code":"premature_seal_refused"}',
+				'[ran-booster] provider registration listener failed {"step":"provider_registration","event":"ran_booster_register_providers","exception_class":"RuntimeException","exception_code":"0"}',
+			),
+			$this->captured_log_lines()
+		);
+	}
+
+	private function minimal_provider( string $code, string $label ): RepositoryProvider {
+		$metadata = new ProviderMetadata( ProviderCode::parse( $code ), $label, 'https://example.test/', 'Owner' );
+
+		return new class( $metadata ) implements RepositoryProvider {
+			public function __construct( private ProviderMetadata $metadata ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return $this->metadata;
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return new class() implements ProviderDiagnostics {
+					public function diagnose( ProviderDiagnosticRequest $request ): array {
+						unset( $request );
+						return array();
+					}
+				};
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new LogicException( 'Not used in registration isolation test.' );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new LogicException( 'Not used in registration isolation test.' );
+			}
+		};
 	}
 }

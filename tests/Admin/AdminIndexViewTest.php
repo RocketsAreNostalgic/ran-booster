@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\AdminAddOnContext;
+use RAN\Admin\AdminAddOnTab;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
 
 final class AdminIndexViewTest extends TestCase {
+	use CapturesBoosterLog;
 
 	public function test_nozzle_artwork_is_the_expected_release_asset(): void {
 		$root  = dirname( __DIR__, 2 );
@@ -23,6 +27,7 @@ final class AdminIndexViewTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		unset(
 			$GLOBALS['ran_booster_admin_view_year'],
 			$GLOBALS['ran_booster_admin_view_plugin_headers'],
@@ -506,5 +511,64 @@ final class AdminIndexViewTest extends TestCase {
 			self::assertStringNotContainsString( 'Back to Managed', $html, $type );
 			self::assertStringNotContainsString( 'ran-booster-package-settings__back', $html, $type );
 		}
+	}
+
+	public function test_throwing_add_on_tab_discards_partial_output_before_rendering_error_notice(): void {
+		$this->start_log_capture();
+		$add_on_tab     = new AdminAddOnTab(
+			'ran-booster-fixture',
+			'fixture',
+			'Fixture',
+			static function (): never {
+				echo '<div class="partial-leak">Partial markup before throw';
+				ob_start();
+				echo '<span>Nested leaked buffer</span>';
+				throw new \RuntimeException( 'add-on-render-boom' );
+			},
+			18,
+			18
+		);
+		$add_on_context = AdminAddOnContext::for_current_administrator(
+			'fixture',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture',
+			'site',
+			18
+		);
+
+		$buffer_level = ob_get_level();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertSame( $buffer_level, ob_get_level() );
+		self::assertStringNotContainsString( 'partial-leak', $html );
+		self::assertStringNotContainsString( 'Partial markup before throw', $html );
+		self::assertStringNotContainsString( 'Nested leaked buffer', $html );
+		self::assertStringContainsString( 'This Booster add-on could not render its tab. Check the plugin compatibility and error log.', $html );
+		self::assertSame(
+			array(
+				'[ran-booster] add-on tab rendering failed {"step":"admin_add_on_render","exception_class":"RuntimeException","exception_code":"0"}',
+			),
+			$this->captured_log_lines()
+		);
+
+		// A healthy add-on tab flushes its rendered markup cleanly.
+		$add_on_tab = new AdminAddOnTab(
+			'ran-booster-fixture',
+			'fixture',
+			'Fixture',
+			static function (): void {
+				echo '<section class="fixture-tab">Healthy add-on tab</section>';
+			},
+			18,
+			18
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/index.php';
+		$healthy_html = (string) ob_get_clean();
+
+		self::assertSame( $buffer_level, ob_get_level() );
+		self::assertStringContainsString( '<section class="fixture-tab">Healthy add-on tab</section>', $healthy_html );
+		self::assertStringNotContainsString( 'This Booster add-on could not render its tab.', $healthy_html );
 	}
 }

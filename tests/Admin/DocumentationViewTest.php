@@ -7,10 +7,12 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\Tests\Support\CapturesBoosterLog;
 
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/DocumentationHookRenderer.php';
 
 final class DocumentationViewTest extends TestCase {
+	use CapturesBoosterLog;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -22,6 +24,7 @@ final class DocumentationViewTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		unset( $GLOBALS['ran_booster_documentation_test_actions'], $GLOBALS['ran_booster_documentation_test_filters'], $GLOBALS['ran_booster_admin_view_filters'] );
 	}
 
@@ -1155,6 +1158,25 @@ final class DocumentationViewTest extends TestCase {
 
 		self::assertStringContainsString( 'Booster never overwrites a package folder that holds <code>.git</code>, <code>.svn</code>, <code>.hg</code> or <code>.bzr</code>. The check covers the package folder itself, not parent folders. Such a package shows a Working copy badge, and its updates and reinstalls are unavailable.', $html );
 		self::assertStringContainsString( 'To let Booster manage the files again, push or back up your local work first, then move the version-control folder out of the package folder — do not delete it, or unpushed commits and local history are lost. Protection stays active until the version-control marker leaves the package folder; once it is gone, the next update or reinstall replaces the files with no need to stop managing or re-adopt. Folders without version control have no such protection: set Updates to Disabled while you edit them.', $html );
+	}
+
+	public function test_throwing_documentation_chapters_filter_is_isolated_and_preserves_core_chapters(): void {
+		$this->start_log_capture();
+		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_documentation_chapters'][] = static function (): never {
+			throw new \RuntimeException( 'chapter-filter-boom' );
+		};
+
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Booster Core concepts', $html );
+		self::assertStringContainsString( 'id="ran-booster-quick-start"', $html );
+		self::assertStringContainsString( 'id="ran-booster-about"', $html );
+		self::assertSame(
+			array(
+				'[ran-booster] documentation chapter filter failed {"source":"admin","step":"documentation_chapter_filter","event":"ran_booster_documentation_chapters","exception_class":"RuntimeException","exception_code":"0"}',
+			),
+			$this->captured_log_lines()
+		);
 	}
 
 	/**

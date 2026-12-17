@@ -137,8 +137,22 @@ $ran_booster_core_development_notice->register();
 			// registration callback. No provider consumer is resolved before this
 			// extension seam closes and the registry is sealed.
 			$provider_registry = $ran_booster_container->make( ProviderRegistry::class );
-			do_action( 'ran_booster_register_providers', $provider_registry );
-			$provider_registry->seal();
+			$release_seal      = $provider_registry->guard_registration_seal();
+			try {
+				do_action( 'ran_booster_register_providers', $provider_registry );
+			} catch ( Throwable $exception ) {
+				\RAN\Logging\BoosterLogger::log_exception(
+					'provider registration listener failed',
+					$exception,
+					array(
+						'step'  => 'provider_registration',
+						'event' => 'ran_booster_register_providers',
+					)
+				);
+			} finally {
+				$release_seal();
+				$provider_registry->seal();
+			}
 
 			$core_channel        = str_contains( $ran_booster_version, '-' ) ? 'prerelease' : 'stable';
 			$core_version        = static fn (): string => (string) ( get_file_data( __FILE__, array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );

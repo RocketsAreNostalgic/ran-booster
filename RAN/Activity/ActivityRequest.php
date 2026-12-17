@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace RAN\Activity;
 
 use InvalidArgumentException;
-use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Deployment\CredentialShapedRef;
+use RAN\RepositoryProvider\RepositoryReference;
 
 /** Identifies work; Core resolves its current managed lifetime before execution. */
 final readonly class ActivityRequest {

@@ -12,10 +12,12 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\DocumentationHookRenderer;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\Tests\Support\CapturesBoosterLog;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DocumentationHookRendererTest extends TestCase {
+	use CapturesBoosterLog;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -25,6 +27,7 @@ final class DocumentationHookRendererTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		unset( $GLOBALS['ran_booster_documentation_test_actions'], $GLOBALS['ran_booster_documentation_test_filters'] );
 	}
 
@@ -226,5 +229,67 @@ final class DocumentationHookRendererTest extends TestCase {
 		self::assertSame( array( 'failed-guide' ), array_column( $sections, 'id' ) );
 		self::assertStringContainsString( '<summary>Failed &lt;guide&gt;</summary>', $html );
 		self::assertStringContainsString( 'An add-on guide is temporarily unavailable. Check plugin compatibility and the error log.', $html );
+	}
+
+	public function test_string_content_matching_php_function_names_is_rendered_as_text_not_invoked(): void {
+		$invokable = new class() {
+			public function __invoke(): void {
+				echo '<p>Invokable object rendered.</p>';
+			}
+		};
+
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] =
+			static function ( array $sections ) use ( $invokable ): array {
+				$sections[] = array(
+					'id'      => 'string-time',
+					'summary' => 'Time literal',
+					'content' => 'time',
+				);
+				$sections[] = array(
+					'id'      => 'string-date',
+					'summary' => 'Date literal',
+					'content' => 'date',
+				);
+				$sections[] = array(
+					'id'      => 'invokable-object',
+					'summary' => 'Invokable guide',
+					'content' => $invokable,
+				);
+
+				return $sections;
+			};
+
+		$sections = ( new DocumentationHookRenderer() )->prepare_sections(
+			'ran_booster_documentation_sections_before_about',
+			'https://example.test/documentation',
+			'site'
+		);
+
+		self::assertCount( 3, $sections );
+		self::assertSame( 'time', $sections[0]['content'] );
+		self::assertSame( 'date', $sections[1]['content'] );
+		self::assertSame( '<p>Invokable object rendered.</p>', $sections[2]['content'] );
+	}
+
+	public function test_throwing_section_filter_is_isolated_logged_and_returns_empty(): void {
+		$this->start_log_capture();
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] =
+			static function (): never {
+				throw new \RuntimeException( 'section-filter-boom' );
+			};
+
+		$sections = ( new DocumentationHookRenderer() )->prepare_sections(
+			'ran_booster_documentation_sections_before_about',
+			'https://example.test/documentation',
+			'site'
+		);
+
+		self::assertSame( array(), $sections );
+		self::assertSame(
+			array(
+				'[ran-booster] documentation section filter failed {"source":"admin","step":"documentation_section_filter","event":"ran_booster_documentation_sections_before_about","provider":"","exception_class":"RuntimeException","exception_code":"0"}',
+			),
+			$this->captured_log_lines()
+		);
 	}
 }

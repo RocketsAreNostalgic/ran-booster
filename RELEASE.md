@@ -33,7 +33,7 @@ Before a release proposal is merged:
    bash scripts/build-release.sh HEAD "$version"
    bash scripts/verify-release.sh "build/ran-booster-${version}.zip" "$version" HEAD
    ```
-4. before tagging a release candidate, minor, or major release, confirm that `tests/e2e/degraded-screens/catalog.mjs` covers any newly added degraded, locked, or conflict admin surfaces, run `pnpm e2e:degraded-screens`, and review the generated git-ignored desktop and mobile contact sheet at `build/degraded-screens/index.html` (move aside or clean `build/` before running repository gates);
+4. before tagging a release candidate, minor, or major release, confirm that `tests/e2e/degraded-screens/catalog.mjs` covers any newly added degraded, locked, or conflict admin surfaces, run `pnpm e2e:degraded-screens`, and review the generated git-ignored desktop and mobile contact sheet at `build/degraded-screens/index.html` (move aside `build/` before running repository gates);
 5. preserve the committed runtime dependency/packaging policy and the existing WordPress/database/install evidence; and
 6. do not manually create, publish, replace, or clobber a release asset.
 

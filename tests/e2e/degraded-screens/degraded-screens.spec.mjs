@@ -114,7 +114,7 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		}
 	});
 
-	test('Category 2: storage_key_present_without_path recovery, invalid-phrase roundtrip, and zero Adopt button', async ({
+	test('Category 2: storage_key_present_without_path recovery, invalid-phrase client-side validation, and zero Adopt button', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -167,9 +167,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 
-		// Exercise invalid-confirmation roundtrip (aria-invalid="true" + error copy) without deleting the key.
+		// Exercise client-side invalid-confirmation validation (ran-booster-settings.js prevents submission on mismatch) without deleting the key.
 		await confirmationInput.fill('WRONG PHRASE');
 		await storageCard
 			.getByRole('button', { name: 'Reset database key', exact: true })
@@ -194,6 +193,7 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: storage_key_present_without_path with DISALLOW_FILE_MODS disabled fallback', async ({
@@ -260,8 +260,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: missing storage setup_available with expanded manual setup instructions', async ({
@@ -308,8 +308,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: non-HTTPS admin warning on Provider credentials', async ({
@@ -342,8 +342,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: Troubleshooting unified Secure storage & database worst-case attention state', async ({
@@ -392,8 +392,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 4: DISALLOW_FILE_MODS locked Settings and Provider surfaces', async ({
@@ -448,7 +448,6 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 
 		// Also verify Provider credentials shows the read-only file-mods notice cleanly.
 		await navigateToBoosterSection(page, 'GitHub');
@@ -468,6 +467,7 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 4: WP Pusher active coexistence conflict notice', async ({
@@ -516,8 +516,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 9: restricted custom role gates Allow branch sources on General Settings', async ({
@@ -570,8 +570,8 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 
 	test('Category 9: restricted custom role refuses Transporter adopt while allowing fresh install', async ({
@@ -710,7 +710,7 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			phpLogOffset,
 			runtime,
 		});
-		recordedScenarios.push(recorded);
 		assertZeroBlockedOutbound(runtime);
+		recordedScenarios.push(recorded);
 	});
 });

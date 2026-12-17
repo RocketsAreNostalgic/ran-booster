@@ -30,10 +30,26 @@ test('catalog defines all 9 categories and valid unique Phase 1 scenarios', () =
 	);
 
 	const coverage = summarizeCatalogCoverage();
-	assert.deepEqual(coverage.coveredCategories, [2, 4, 9]);
+	assert.deepEqual(coverage.coveredCategories, []);
+	assert.deepEqual(coverage.partialCategories, [2, 4, 9]);
 	assert.deepEqual(coverage.plannedCategories, [1, 3, 5, 6, 7, 8]);
 	assert.equal(coverage.totalScenarios, PHASE1_SCENARIOS.length);
 
+	for (const categoryId of coverage.partialCategories) {
+		const category = DEGRADED_SCREEN_CATEGORIES.find(
+			(item) => item.id === categoryId
+		);
+		assert.equal(category?.status, 'partial');
+		assert.ok(
+			Array.isArray(category?.remaining) && category.remaining.length > 0,
+			`Partial category ${categoryId} must list remaining uncovered states`
+		);
+	}
+
+	const activeCategories = [
+		...coverage.coveredCategories,
+		...coverage.partialCategories,
+	];
 	const seenIds = new Set();
 	for (const scenario of PHASE1_SCENARIOS) {
 		assert.equal(
@@ -45,9 +61,9 @@ test('catalog defines all 9 categories and valid unique Phase 1 scenarios', () =
 		assert.equal(assertSafeScenarioId(scenario.id), scenario.id);
 		assert.equal(getScenarioDefinition(scenario.id).id, scenario.id);
 		assert.equal(
-			coverage.coveredCategories.includes(scenario.categoryId),
+			activeCategories.includes(scenario.categoryId),
 			true,
-			`Scenario ${scenario.id} must belong to a Phase 1 covered category`
+			`Scenario ${scenario.id} must belong to an active Phase 1 category`
 		);
 		assert.ok(scenario.expectedSignals.length > 0);
 	}
@@ -119,9 +135,33 @@ test('writeContactSheet escapes untrusted content and renders desktop + mobile c
 			html,
 			/screenshots\/cat2-storage-key-without-path-mobile\.png/
 		);
+		assert.match(
+			html,
+			/aria-label="Open full desktop PNG for Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)"/
+		);
+		assert.match(
+			html,
+			/aria-label="Open full mobile PNG for Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)"/
+		);
+		assert.match(html, /Partial \(Phase 1\): 2, 4, 9/);
+		assert.match(html, /Planned \(Phase 2\): 1, 3, 5, 6, 7, 8/);
+		assert.match(html, /1 scenario captured · partial/);
+		assert.match(html, /Remaining uncovered states \(5\)/);
+		assert.match(html, /Staging-copy origin mismatch/);
+		assert.match(html, /PHP &lt; 8\.3 bootstrap guard notice/);
+		assert.match(
+			html,
+			/Invalid \/ &gt; 100 managed-package inventory diagnostic warning/
+		);
+		assert.match(
+			html,
+			/Branch &amp; Releases connect without update capabilities/
+		);
+		assert.doesNotMatch(html, /figure\s*\{[^}]*overflow:\s*hidden/);
 		assert.match(html, /Phase 2 \(planned\)/);
 		assert.equal(manifest.scenarios.length, 1);
 		assert.equal(manifest.axeMode, 'enforce');
+		assert.deepEqual(manifest.coverage.partialCategories, [2, 4, 9]);
 		assert.equal(
 			renderContactSheetHtml({
 				generatedAt: '2026-12-17T00:00:00.000Z',

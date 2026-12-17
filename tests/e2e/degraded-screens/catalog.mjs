@@ -21,9 +21,16 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'credential-storage-secret-failures',
 		title: 'Credential storage & secret failures',
 		phase: 1,
-		status: 'covered',
+		status: 'partial',
 		summary:
 			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
+		remaining: Object.freeze([
+			'Unreadable storage / orphaned reset',
+			'Staging-copy origin mismatch',
+			'Adopt-existing-storage warning',
+			'Healthy-storage reset',
+			'Non-POSIX / unsupported host',
+		]),
 	}),
 	Object.freeze({
 		id: 3,
@@ -39,9 +46,15 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'environment-coexistence-locks',
 		title: 'Environment & coexistence locks',
 		phase: 1,
-		status: 'covered',
+		status: 'partial',
 		summary:
 			'DISALLOW_FILE_MODS locked Settings and Provider surfaces, plus WP Pusher active coexistence conflict notice.',
+		remaining: Object.freeze([
+			'Multisite refusal',
+			'PHP < 8.3 bootstrap guard notice',
+			'Self-update blocked / recovery states',
+			'Invalid / > 100 managed-package inventory diagnostic warning',
+		]),
 	}),
 	Object.freeze({
 		id: 5,
@@ -84,9 +97,14 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'custom-role-restricted-capabilities',
 		title: 'Custom-role & restricted-capability states',
 		phase: 1,
-		status: 'covered',
+		status: 'partial',
 		summary:
 			'Custom roles with partial capabilities (manage_options + install_plugins without update_plugins): gated Allow branch sources toggle and Transporter adopt refusal vs. fresh install allowed.',
+		remaining: Object.freeze([
+			'Branch & Releases connect without update capabilities',
+			'Package Danger Zone without delete capabilities',
+			'Install / Extensions without install or activate capabilities',
+		]),
 	}),
 ]);
 
@@ -97,7 +115,7 @@ export const PHASE1_SCENARIOS = Object.freeze([
 		title: 'Database key present without storage path',
 		screen: 'Settings -> Secure credential storage',
 		description:
-			'Seeds ran_booster_secrets_key_v1 with no storage path constant configured. Verifies open recovery heading ("Reset database encryption key"), typed RESET DATABASE KEY confirmation, invalid-phrase aria-invalid="true" roundtrip, and zero Adopt button.',
+			'Seeds ran_booster_secrets_key_v1 with no storage path constant configured. Verifies open recovery heading ("Reset database encryption key"), typed RESET DATABASE KEY confirmation, invalid-phrase client-side validation (aria-invalid="true"), and zero Adopt button.',
 		expectedSignals: Object.freeze([
 			'Diagnostic code: storage_key_present_without_path',
 			'Heading h4: Reset database encryption key',
@@ -230,19 +248,23 @@ export function getScenarioDefinition(scenarioId) {
 /**
  * Summarize category coverage across the catalog for reporting and contact-sheet headers.
  *
- * @return {{ totalCategories: number, coveredCategories: number[], plannedCategories: number[], totalScenarios: number }} Coverage summary.
+ * @return {{ totalCategories: number, coveredCategories: number[], partialCategories: number[], plannedCategories: number[], totalScenarios: number }} Coverage summary.
  */
 export function summarizeCatalogCoverage() {
 	const coveredCategories = DEGRADED_SCREEN_CATEGORIES.filter(
 		(category) => category.status === 'covered'
 	).map((category) => category.id);
+	const partialCategories = DEGRADED_SCREEN_CATEGORIES.filter(
+		(category) => category.status === 'partial'
+	).map((category) => category.id);
 	const plannedCategories = DEGRADED_SCREEN_CATEGORIES.filter(
-		(category) => category.status !== 'covered'
+		(category) => category.status === 'planned'
 	).map((category) => category.id);
 
 	return {
 		totalCategories: DEGRADED_SCREEN_CATEGORIES.length,
 		coveredCategories,
+		partialCategories,
 		plannedCategories,
 		totalScenarios: PHASE1_SCENARIOS.length,
 	};

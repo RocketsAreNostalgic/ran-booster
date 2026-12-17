@@ -121,17 +121,36 @@ export function renderContactSheetHtml({
 
 	const categorySections = DEGRADED_SCREEN_CATEGORIES.map((category) => {
 		const items = resultsByCategory.get(category.id) || [];
-		const statusLabel =
-			items.length > 0
-				? `${items.length} scenario${items.length === 1 ? '' : 's'} captured`
-				: `Phase ${category.phase} (${category.status})`;
-		const badgeClass =
-			items.length > 0 ? 'badge badge--ok' : 'badge badge--muted';
+		const remaining = Array.isArray(category.remaining)
+			? category.remaining
+			: [];
+		let statusLabel = `Phase ${category.phase} (${category.status})`;
+		let badgeClass = 'badge badge--muted';
+		if (items.length > 0 && category.status === 'covered') {
+			statusLabel = `${items.length} scenario${items.length === 1 ? '' : 's'} captured`;
+			badgeClass = 'badge badge--ok';
+		} else if (items.length > 0 && category.status === 'partial') {
+			statusLabel = `${items.length} scenario${items.length === 1 ? '' : 's'} captured · partial`;
+			badgeClass = 'badge badge--partial';
+		} else if (category.status === 'partial') {
+			statusLabel = `Phase ${category.phase} (partial)`;
+			badgeClass = 'badge badge--partial';
+		}
 
 		const cardsHtml =
 			items.length > 0
 				? items.map((item) => renderScenarioCard(item)).join('\n')
 				: `<p class="empty-note">Scheduled for Phase ${escapeHtml(category.phase)} — ${escapeHtml(category.summary)}</p>`;
+
+		const remainingHtml =
+			remaining.length > 0
+				? `<div class="remaining-states">
+					<h3>Remaining uncovered states (${escapeHtml(remaining.length)})</h3>
+					<ul>
+						${remaining.map((state) => `<li>${escapeHtml(state)}</li>`).join('\n\t\t\t\t\t\t')}
+					</ul>
+				</div>`
+				: '';
 
 		return `
 		<section class="category" id="category-${escapeHtml(category.id)}" aria-labelledby="category-heading-${escapeHtml(category.id)}">
@@ -144,9 +163,28 @@ export function renderContactSheetHtml({
 			</header>
 			<div class="category__grid">
 				${cardsHtml}
+				${remainingHtml}
 			</div>
 		</section>`;
 	}).join('\n');
+
+	const coverageSummaryParts = [
+		`Complete categories: ${
+			coverage.coveredCategories.length > 0
+				? coverage.coveredCategories.join(', ')
+				: 'none'
+		} of ${coverage.totalCategories}`,
+	];
+	if (coverage.partialCategories.length > 0) {
+		coverageSummaryParts.push(
+			`Partial (Phase 1): ${coverage.partialCategories.join(', ')}`
+		);
+	}
+	if (coverage.plannedCategories.length > 0) {
+		coverageSummaryParts.push(
+			`Planned (Phase 2): ${coverage.plannedCategories.join(', ')}`
+		);
+	}
 
 	return `<!DOCTYPE html>
 <html lang="en">
@@ -164,6 +202,8 @@ export function renderContactSheetHtml({
 			--muted: #50575e;
 			--ok-bg: #edfaef;
 			--ok-fg: #005c12;
+			--partial-bg: #fcf9e8;
+			--partial-fg: #6b4e00;
 			--warn-bg: #fcf0f1;
 			--warn-fg: #8a2424;
 			--muted-bg: #f0f0f1;
@@ -270,8 +310,26 @@ export function renderContactSheetHtml({
 			font-weight: 600;
 		}
 		.badge--ok { background: var(--ok-bg); color: var(--ok-fg); }
+		.badge--partial { background: var(--partial-bg); color: var(--partial-fg); }
 		.badge--fail { background: var(--warn-bg); color: var(--warn-fg); }
 		.badge--muted { background: var(--muted-bg); color: var(--muted-fg); }
+		.remaining-states {
+			background: var(--surface);
+			border: 1px dashed var(--border);
+			border-radius: 6px;
+			padding: 14px 18px;
+		}
+		.remaining-states h3 {
+			margin: 0 0 8px;
+			font-size: 0.95rem;
+			color: var(--partial-fg);
+		}
+		.remaining-states ul {
+			margin: 0;
+			padding-left: 20px;
+			font-size: 0.9rem;
+			color: var(--muted);
+		}
 		.signals {
 			margin: 0 0 16px;
 			padding-left: 20px;
@@ -290,13 +348,13 @@ export function renderContactSheetHtml({
 			margin: 0;
 			border: 1px solid var(--border);
 			border-radius: 4px;
-			overflow: hidden;
 			background: #fff;
 		}
 		figcaption {
 			padding: 8px 12px;
 			font-size: 0.85rem;
 			border-bottom: 1px solid var(--border);
+			border-radius: 3px 3px 0 0;
 			background: var(--muted-bg);
 			display: flex;
 			justify-content: space-between;
@@ -310,10 +368,19 @@ export function renderContactSheetHtml({
 		figcaption a:focus {
 			text-decoration: underline;
 		}
+		figure a:focus-visible {
+			outline: 2px solid var(--accent);
+			outline-offset: 2px;
+			border-radius: 2px;
+		}
+		.shot-link {
+			display: block;
+		}
 		figure img {
 			display: block;
 			width: 100%;
 			height: auto;
+			border-radius: 0 0 3px 3px;
 		}
 		.empty-note {
 			margin: 0;
@@ -328,7 +395,7 @@ export function renderContactSheetHtml({
 <body>
 	<header class="page-header">
 		<h1>RAN Booster — Degraded Screens Visual Contact Sheet</h1>
-		<p>Generated ${escapeHtml(generatedAt)} &middot; Axe WCAG 2.2 AA mode: <strong>${escapeHtml(axeMode)}</strong> &middot; Categories covered: ${escapeHtml(coverage.coveredCategories.join(', '))} of ${escapeHtml(coverage.totalCategories)} (Phase 2 remaining: ${escapeHtml(coverage.plannedCategories.join(', '))})</p>
+		<p>Generated ${escapeHtml(generatedAt)} &middot; Axe WCAG 2.2 AA mode: <strong>${escapeHtml(axeMode)}</strong> &middot; ${escapeHtml(coverageSummaryParts.join(' · '))}</p>
 		<ul class="stats">
 			<li><strong>Scenarios captured:</strong> ${escapeHtml(scenarios.length)} / ${escapeHtml(coverage.totalScenarios)}</li>
 			<li><strong>Console / page errors:</strong> ${escapeHtml(totals.consoleErrors + totals.pageErrors)}</li>
@@ -369,22 +436,23 @@ function renderScenarioCard(item) {
 		</div>
 		${signals ? `<ul class="signals">${signals}</ul>` : ''}
 		<div class="shots">
-			${renderScreenshotFigure('Desktop (1280×800)', item.desktop, item.title)}
-			${renderScreenshotFigure('Mobile (390×844)', item.mobile, item.title)}
+			${renderScreenshotFigure('desktop', 'Desktop (1280×800)', item.desktop, item.title)}
+			${renderScreenshotFigure('mobile', 'Mobile (390×844)', item.mobile, item.title)}
 		</div>
 	</article>`;
 }
 
-function renderScreenshotFigure(label, capture, title) {
+function renderScreenshotFigure(viewportName, label, capture, title) {
 	const relPath = capture?.screenshot || '';
 	const safeSrc = escapeHtml(relPath);
+	const linkLabel = `Open full ${viewportName} PNG for ${title} (opens in new tab)`;
 	return `
 	<figure>
 		<figcaption>
 			<span>${escapeHtml(label)}</span>
-			<a href="${safeSrc}" target="_blank" rel="noopener noreferrer">Open full PNG</a>
+			<a href="${safeSrc}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(linkLabel)}">Open full PNG</a>
 		</figcaption>
-		<a href="${safeSrc}" target="_blank" rel="noopener noreferrer">
+		<a class="shot-link" href="${safeSrc}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(linkLabel)}">
 			<img src="${safeSrc}" alt="${escapeHtml(`${title} — ${label}`)}" loading="lazy">
 		</a>
 	</figure>`;

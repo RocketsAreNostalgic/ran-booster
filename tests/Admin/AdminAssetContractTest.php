@@ -503,8 +503,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		self::assertStringContainsString( "--ran-booster-sticky-top: calc(\n\t\tvar(--ran-booster-shell-offset, 176px) + var(--ran-booster-space-16)\n\t);", $primitives );
 		self::assertStringContainsString( '--ran-admin-shell-scroll-margin: var(--ran-booster-sticky-top);', $primitives );
-		self::assertStringContainsString( "html:has(.ran-booster-admin) {\n\tscroll-padding-block-start: var(--ran-booster-sticky-top);\n}", $primitives );
-		self::assertStringContainsString( ".ran-admin-shell ~ .ran-booster-admin :focus {\n\tscroll-margin-block-start: calc(var(--ran-booster-space-24) * 3);\n}", $primitives );
+		self::assertStringContainsString( ".ran-admin-shell ~ .ran-booster-admin :focus {\n\tscroll-margin-block-start: calc(\n\t\tvar(--ran-booster-sticky-top) + var(--ran-booster-space-24) * 3\n\t);\n}", $primitives );
+		self::assertStringNotContainsString( 'scroll-padding-block-start', $primitives );
 		foreach ( array(
 			'65-package-settings.css' => 'package-summary',
 			'30-provider-cards.css'   => 'repository-detail__sidebar',

@@ -5426,21 +5426,21 @@ PHP;
 		self::assertStringContainsString( 'not selected for adoption', $result['data']['message'] );
 	}
 
+	/** @param array<string, bool> $capabilities */
 	#[DataProvider( 'package_type_provider' )]
-	public function test_package_type_capability_is_required_before_mutation( string $type, string $identifier ): void {
+	public function test_package_type_capability_is_required_before_mutation( string $type, string $identifier, bool $installed, string $action, array $capabilities, bool $allowed ): void {
 		$blueprint              = new PackageBlueprint( array( $this->blueprint_package( $type, $identifier ) ) );
 		$file                   = $this->blueprint_archive( $blueprint );
 		$_POST['row']           = '0';
-		$_POST['review_action'] = 'install';
-		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
-			'manage_options'  => true,
-			'install_plugins' => 'theme' === $type,
-			'install_themes'  => 'plugin' === $type,
-		);
+		$_POST['review_action'] = $action;
+		if ( 'adopt' === $action ) {
+			$_POST['adopt'] = '1';
+		}
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = $capabilities;
 		$this->set_uploaded_blueprint( $file );
 
 		try {
-			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider );
+			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), $installed, $type, $provider );
 			$this->sign_row_review( $controller, $blueprint );
 			$result = $controller->handle_apply();
 		} finally {
@@ -5449,14 +5449,85 @@ PHP;
 		}
 
 		self::assertTrue( $result['success'] );
+		if ( $allowed ) {
+			self::assertCount( 1, $provider->credential_ids );
+			self::assertStringNotContainsString( 'permission to apply this package type', $result['data']['message'] );
+			return;
+		}
 		self::assertSame( 'failed', $result['data']['status'] );
 		self::assertStringContainsString( 'permission to apply this package type', $result['data']['message'] );
+		self::assertSame( array(), $provider->credential_ids );
 	}
 
-	/** @return iterable<string, array{string, string}> */
+	/** @return iterable<string, array{string, string, bool, string, array<string, bool>, bool}> */
 	public static function package_type_provider(): iterable {
-		yield 'plugin' => array( 'plugin', 'example/example.php' );
-		yield 'theme' => array( 'theme', 'example-theme' );
+		foreach ( array(
+			array( 'plugin', 'example/example.php', 'install_plugins', 'update_plugins', 'install_themes', 'update_themes' ),
+			array( 'theme', 'example-theme', 'install_themes', 'update_themes', 'install_plugins', 'update_plugins' ),
+		) as [ $type, $identifier, $install_cap, $update_cap, $other_install_cap, $other_update_cap ] ) {
+			yield $type . ' install without install capability' => array(
+				$type,
+				$identifier,
+				false,
+				'install',
+				array(
+					'manage_options'   => true,
+					$install_cap       => false,
+					$update_cap        => true,
+					$other_install_cap => true,
+					$other_update_cap  => true,
+				),
+				false,
+			);
+			yield $type . ' install with install capability only' => array(
+				$type,
+				$identifier,
+				false,
+				'install',
+				array(
+					'manage_options' => true,
+					$install_cap     => true,
+					$update_cap      => false,
+				),
+				true,
+			);
+			yield $type . ' adopt with install capability without update capability' => array(
+				$type,
+				$identifier,
+				true,
+				'adopt',
+				array(
+					'manage_options' => true,
+					$install_cap     => true,
+					$update_cap      => false,
+				),
+				false,
+			);
+			yield $type . ' adopt with update capability without install capability' => array(
+				$type,
+				$identifier,
+				true,
+				'adopt',
+				array(
+					'manage_options' => true,
+					$install_cap     => false,
+					$update_cap      => true,
+				),
+				false,
+			);
+			yield $type . ' adopt with both install and update capabilities' => array(
+				$type,
+				$identifier,
+				true,
+				'adopt',
+				array(
+					'manage_options' => true,
+					$install_cap     => true,
+					$update_cap      => true,
+				),
+				true,
+			);
+		}
 	}
 
 	#[DataProvider( 'repository_privacy_and_presence' )]

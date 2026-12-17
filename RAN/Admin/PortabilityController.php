@@ -944,7 +944,8 @@ final readonly class PortabilityController {
 			$release_review = $verified;
 		}
 		$can_install = $package instanceof BlueprintPackage && current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
-		$result      = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected_rows, $release_review );
+		$can_adopt   = $can_install && current_user_can( 'plugin' === $package->type ? 'update_plugins' : 'update_themes' );
+		$result      = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected_rows, $release_review, $can_adopt );
 		$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
 
 		return array( 'result' => $result );

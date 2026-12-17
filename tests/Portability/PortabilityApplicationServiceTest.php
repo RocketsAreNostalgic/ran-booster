@@ -1215,26 +1215,41 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	#[DataProvider( 'early_refusals' )]
-	public function test_capability_and_consent_refusals_precede_provider_access( bool $installed, bool $adopt, bool $can_install, string $status ): void {
+	public function test_capability_and_consent_refusals_precede_provider_access( bool $installed, bool $adopt, bool $can_install, string $status, ?bool $can_adopt = null ): void {
 		$plugins  = $this->createStub( PluginRepository::class );
 		$provider = $this->provider();
 		$plugins->method( 'is_installed' )->willReturn( $installed );
 		$plugins->method( 'has_management_record' )->willReturn( false );
 		$provider->expects( self::never() )->method( 'resolve_repository' );
 
-		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider )->apply( new PackageBlueprint( array( $this->package() ) ), 0, $installed ? 'adopt' : 'install', array(), null, $adopt, $can_install, null );
+		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider )->apply( new PackageBlueprint( array( $this->package() ) ), 0, $installed ? 'adopt' : 'install', array(), null, $adopt, $can_install, null, null, $can_adopt );
 
 		self::assertSame( $status, $result['status'] );
 		self::assertSame( 'none', $result['credential_state'] );
 	}
 
-	/** @return iterable<string, array{bool,bool,bool,string}> */
+	/** @return iterable<string, array{bool,bool,bool,string,?bool}> */
 	public static function early_refusals(): iterable {
-		yield 'install without capability or adoption consent' => array( false, false, false, 'failed' );
-		yield 'install without capability with adoption consent' => array( false, true, false, 'failed' );
-		yield 'adopt without capability or consent' => array( true, false, false, 'failed' );
-		yield 'adopt without capability with consent' => array( true, true, false, 'failed' );
-		yield 'adopt without consent' => array( true, false, true, 'skipped' );
+		yield 'install without capability or adoption consent' => array( false, false, false, 'failed', null );
+		yield 'install without capability with adoption consent' => array( false, true, false, 'failed', null );
+		yield 'adopt without capability or consent' => array( true, false, false, 'failed', null );
+		yield 'adopt without capability with consent' => array( true, true, false, 'failed', null );
+		yield 'adopt without consent' => array( true, false, true, 'skipped', null );
+		yield 'adopt with install capability only' => array( true, true, true, 'failed', false );
+		yield 'adopt without install capability even with adopt flag' => array( true, true, false, 'failed', true );
+		yield 'adopt with both capabilities without consent' => array( true, false, true, 'skipped', true );
+	}
+
+	public function test_install_proceeds_without_adopt_capability_while_adopt_requires_both(): void {
+		$plugins  = $this->createStub( PluginRepository::class );
+		$provider = $this->provider();
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor( 'different-id' ) );
+
+		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider )->apply( new PackageBlueprint( array( $this->package() ) ), 0, 'install', array(), null, false, true, null, null, false );
+
+		self::assertSame( 'skipped', $result['status'] );
 	}
 
 	public function test_failed_provider_identity_cannot_reach_package_mutation(): void {

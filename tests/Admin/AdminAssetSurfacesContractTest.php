@@ -637,7 +637,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringNotContainsString( 'ran-booster-package-row__content', $css );
 		self::assertStringNotContainsString( 'ran-booster-package-row__secondary', $css );
 		self::assertMatchesRegularExpression(
-			'/@media screen and \\(max-width: 782px\\)[\\s\\S]+\\.ran-booster-provider\\s+:is\\(\\.button, \\.ran-wp-ui-button\\):not\\(\\.screen-reader-text\\) \\{\\s+inline-size: auto;\\s+align-self: flex-start;\\s+text-align: center;\\s+\\}/',
+			'/@media screen and \\(max-width: 782px\\)[\\s\\S]+\\.ran-booster-provider\\s+:is\\(\\.button, \\.ran-wp-ui-button\\):not\\(:where\\(\\.screen-reader-text\\)\\) \\{\\s+inline-size: auto;\\s+align-self: flex-start;\\s+text-align: center;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(

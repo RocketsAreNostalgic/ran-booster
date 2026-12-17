@@ -288,10 +288,10 @@
 		align-items: flex-start;
 	}
 
-	/* Preserve WordPress Core's 1px .screen-reader-text box on visually hidden buttons (e.g. pagination Apply). */
+	/* Preserve WordPress Core's 1px .screen-reader-text box without raising specificity past (0,3,0). */
 	.ran-booster-admin
 		.ran-booster-provider
-		:is(.button, .ran-wp-ui-button):not(.screen-reader-text) {
+		:is(.button, .ran-wp-ui-button):not(:where(.screen-reader-text)) {
 		inline-size: auto;
 		align-self: flex-start;
 		text-align: center;

@@ -28,6 +28,7 @@ import {
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
+	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
 	assertNoPhpErrors,
@@ -473,11 +474,15 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 				'.ran-booster-provider-management-table--access [data-copy-value-button]'
 			)
 			.first();
+		const applyRowsButton = page
+			.locator('.ran-booster-provider-table-navigation')
+			.getByRole('button', { name: 'Apply', exact: true });
 		for (const mobileViewport of [
 			VIEWPORTS.mobile,
 			{ width: 320, height: 844 },
 		]) {
 			await page.setViewportSize(mobileViewport);
+			await waitForPaintSettle(page);
 			await assertNoHorizontalOverflow(
 				page,
 				`cat3-expiry-credentials (${mobileViewport.width}px)`
@@ -492,11 +497,52 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 				`cat3-expiry-credentials copy button (${mobileViewport.width}px)`,
 				32
 			);
+
+			// Focusing the visually hidden pagination Apply button must reveal it in flow with 0px overflow and 0 Axe violations.
+			await applyRowsButton.focus();
+			await expect(applyRowsButton).toBeVisible();
+			const focusedStyles = await applyRowsButton.evaluate((el) => {
+				const style = el.ownerDocument.defaultView.getComputedStyle(el);
+				return {
+					position: style.position,
+					clipPath: style.clipPath,
+					overflow: style.overflow,
+					opacity: Number.parseFloat(style.opacity),
+				};
+			});
+			expect(focusedStyles.position).toBe('static');
+			expect(focusedStyles.clipPath).toBe('none');
+			expect(focusedStyles.overflow).toBe('visible');
+			expect(focusedStyles.opacity).toBeGreaterThan(0);
+			await assertInsideContainer(
+				applyRowsButton,
+				credentialsCollection,
+				`cat3-expiry-credentials focused Apply button (${mobileViewport.width}px)`
+			);
+			await assertMinimumTargetSize(
+				applyRowsButton,
+				`cat3-expiry-credentials focused Apply button (${mobileViewport.width}px)`,
+				32
+			);
+			await assertNoHorizontalOverflow(
+				page,
+				`cat3-expiry-credentials focused Apply (${mobileViewport.width}px)`
+			);
+			const focusedApplyAxe = await scanBoosterAccessibility(page, {
+				journey: 'DEGRADED',
+				state: `cat3-expiry-credentials-apply-focus-${mobileViewport.width}px`,
+				media: 'default',
+			});
+			expect(focusedApplyAxe.violationCount).toBe(0);
+			await applyRowsButton.blur();
 		}
 		await page.setViewportSize(VIEWPORTS.desktop);
 
 		// Capture global Credential expiry reminder banner on Managed Plugins across desktop & mobile.
-		await navigateToBoosterSection(page, 'Plugins');
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins`,
+			{ waitUntil: 'domcontentloaded' }
+		);
 		const expiryBanner = page.locator(
 			'[data-ran-booster-credential-expiry-notice]'
 		);

@@ -790,4 +790,136 @@ final readonly class ReleaseDiagnosticPresenter {
 			? mb_strcut( $value, 0, $maximum_bytes, 'UTF-8' )
 			: substr( $value, 0, $maximum_bytes );
 	}
+
+	/** Format a closed ProviderFailure reason code using Core's canonical ProviderFailure vocabulary. */
+	public function provider_failure_message( string $reason ): string {
+		if ( '' === $reason || ! in_array( $reason, ProviderFailure::REASONS, true ) ) {
+			return '';
+		}
+
+		return ( new ProviderFailure( $reason ) )->message();
+	}
+
+	/** Render escaped HTML for an optional Core-generated lookup-credential hint sentence. */
+	public static function lookup_hint_html( mixed $hint ): string {
+		if ( ! is_array( $hint ) || ! is_string( $hint['url'] ?? null ) || '' === $hint['url'] ) {
+			return '';
+		}
+		$link = '<a href="' . esc_url( $hint['url'] ) . '">' . esc_html__( 'provider settings', 'ran-booster' ) . '</a>';
+
+		/* translators: %s: link to provider settings. */
+		return ' ' . sprintf( esc_html__( 'Or choose a dedicated lookup credential in %s.', 'ran-booster' ), $link );
+	}
+
+	/** Closed operator-facing copy for managed release inspection rejections. */
+	public function managed_inspection_rejection_message( string $reason, string $code = '' ): string {
+		if ( 'repository_identity_changed' === $reason || 'provider_repository_changed' === $code ) {
+			return __( 'The live repository no longer matches the saved repository identity. No files were changed.', 'ran-booster' );
+		}
+
+		return match ( $reason ) {
+			'digest_missing' => __( 'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.', 'ran-booster' ),
+			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.', 'ran-booster' ),
+			'package_asset_missing' => __( 'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.', 'ran-booster' ),
+			'package_asset_ambiguous' => __( 'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.', 'ran-booster' ),
+			'package_type_mismatch' => __( 'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.', 'ran-booster' ),
+			'package_header_missing' => __( 'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_header_invalid' => __( 'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_header_ambiguous' => __( 'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, republish the ZIP, then check again.', 'ran-booster' ),
+			'release_version_mismatch' => __( 'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.', 'ran-booster' ),
+			'release_version_invalid' => __( 'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.', 'ran-booster' ),
+			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.', 'ran-booster' ),
+			'archive_php_requirement_incompatible' => __( 'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.', 'ran-booster' ),
+			'archive_wordpress_requirement_incompatible' => __( 'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.', 'ran-booster' ),
+			'package_archive_unreadable' => __( 'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.', 'ran-booster' ),
+			'package_archive_size_invalid' => __( 'The downloaded release ZIP size does not match the size reported by the release. Verify the published release asset is intact or re-upload the ZIP if truncated or corrupted, then check again.', 'ran-booster' ),
+			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.', 'ran-booster' ),
+			'package_archive_path_unsafe' => __( 'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.', 'ran-booster' ),
+			'package_archive_path_duplicate' => __( 'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.', 'ran-booster' ),
+			'package_archive_root_invalid' => __( 'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.', 'ran-booster' ),
+			'package_archive_entry_limit' => __( 'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.', 'ran-booster' ),
+			default => '',
+		};
+	}
+
+	/** Closed operator-facing copy for prospective Create/Connect release field rejections. */
+	public function prospective_field_error_message( string $reason, string $type, string $version_label, bool $branch_paused ): string {
+		$is_theme = 'theme' === $type;
+		if ( 'package_type_mismatch' === $reason ) {
+			return $is_theme
+				? __( 'This repository holds a plugin.', 'ran-booster' )
+				: __( 'This repository holds a theme.', 'ran-booster' );
+		}
+		if ( 'connect_folder_mismatch' === $reason ) {
+			$base = $is_theme
+				? __( 'This release installs into a different folder than the installed theme. No files were changed.', 'ran-booster' )
+				: __( 'This release installs into a different folder or main file than the installed plugin. No files were changed.', 'ran-booster' );
+
+			return $branch_paused ? $base : $base . ' ' . __( 'Use Branch to connect it.', 'ran-booster' );
+		}
+		if ( 'installed_update_uri_missing' === $reason ) {
+			$base = __( "This working copy's installed header has no Update URI for this repository, so Releases can't connect without changing files. No files were changed.", 'ran-booster' );
+
+			return $branch_paused ? $base : $base . ' ' . __( 'Use Branch to connect it.', 'ran-booster' );
+		}
+		if ( 'installed_update_uri_mismatch' === $reason ) {
+			$base = __( "This working copy's installed Update URI doesn't match this repository, so Releases can't connect without changing files. No files were changed.", 'ran-booster' );
+
+			return $branch_paused ? $base : $base . ' ' . __( 'Use Branch to connect it.', 'ran-booster' );
+		}
+
+		$next_step = $branch_paused
+			? __( 'Choose a different release.', 'ran-booster' )
+			: __( 'Choose a different release, or use Branch.', 'ran-booster' );
+		$detail    = match ( $reason ) {
+			'digest_missing' => __( 'It has no published ZIP checksum, so Booster cannot verify it.', 'ran-booster' ),
+			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
+			'package_asset_missing' => __( 'It has no installable ZIP asset.', 'ran-booster' ),
+			'package_asset_ambiguous' => __( 'It has more than one ZIP asset, so Booster cannot tell which to install.', 'ran-booster' ),
+			'package_header_missing' => $is_theme
+				? __( 'The release ZIP is missing a required theme header.', 'ran-booster' )
+				: __( 'The release ZIP is missing a required plugin header.', 'ran-booster' ),
+			'package_header_invalid' => $is_theme
+				? __( 'The release ZIP has an invalid theme header.', 'ran-booster' )
+				: __( 'The release ZIP has an invalid plugin header.', 'ran-booster' ),
+			'package_header_ambiguous' => $is_theme
+				? __( 'The release ZIP contains multiple or duplicate theme headers.', 'ran-booster' )
+				: __( 'The release ZIP contains multiple or duplicate plugin headers.', 'ran-booster' ),
+			'release_version_mismatch' => __( 'The release ZIP version does not match the release tag.', 'ran-booster' ),
+			'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
+			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository.', 'ran-booster' ),
+			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site.', 'ran-booster' ),
+			'package_archive_unreadable' => __( 'The published release archive could not be inspected.', 'ran-booster' ),
+			'package_archive_size_invalid' => __( 'The downloaded release ZIP size does not match the size reported by the release.', 'ran-booster' ),
+			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size.', 'ran-booster' ),
+			'package_archive_path_unsafe' => __( 'The published ZIP contains an unsafe file path.', 'ran-booster' ),
+			'package_archive_path_duplicate' => __( 'The published ZIP contains duplicate file paths.', 'ran-booster' ),
+			'package_archive_root_invalid' => __( 'The published ZIP does not have a single top-level package folder.', 'ran-booster' ),
+			'package_archive_entry_limit' => __( 'The published ZIP exceeds the maximum allowed number of files.', 'ran-booster' ),
+			'package_identity_mismatch' => $is_theme
+				? __( 'The release folder does not match an installable theme layout.', 'ran-booster' )
+				: __( 'The release folder does not match an installable plugin layout.', 'ran-booster' ),
+			'release_identity_mismatch' => __( 'The release changed on the Git provider while checking.', 'ran-booster' ),
+			default => '',
+		};
+
+		if ( '' !== $version_label && '' !== $detail ) {
+			/* translators: 1: release version such as v0.3.0; 2: specific check failure reason; 3: next-step guidance. */
+			return sprintf( __( "Version %1\$s didn't pass its checks. %2\$s No files were changed. %3\$s", 'ran-booster' ), $version_label, $detail, $next_step );
+		}
+		if ( '' !== $version_label ) {
+			/* translators: 1: release version such as v0.3.0; 2: next-step guidance. */
+			return sprintf( __( "Version %1\$s didn't pass its checks. No files were changed. %2\$s", 'ran-booster' ), $version_label, $next_step );
+		}
+		if ( '' !== $detail ) {
+			/* translators: 1: specific check failure reason; 2: next-step guidance. */
+			return sprintf( __( "The selected release didn't pass its checks. %1\$s No files were changed. %2\$s", 'ran-booster' ), $detail, $next_step );
+		}
+
+		/* translators: %s: next-step guidance. */
+		return sprintf( __( "The selected release didn't pass its checks. No files were changed. %s", 'ran-booster' ), $next_step );
+	}
 }

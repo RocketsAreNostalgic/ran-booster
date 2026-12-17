@@ -27,23 +27,12 @@ final class ReleaseManagementFixture {
 				if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 					\PHPUnit\Framework\Assert::fail( 'Release operations must validate the channel before invoking the reader.' );
 				}
-				return $prospective->list_candidates( $type, $repository, $channel, '' );
+				return $prospective->list_candidates( $type, $repository, $channel );
 			},
-			$tracking,
 			$source_guard,
 			$links,
 			$updates_forced_off,
-			array( $tracking, 'enable' ),
-			array( $tracking, 'last_check' ),
-			array( $tracking, 'return_to_branch' ),
-			array( $tracking, 'preview_return_to_branch' ),
-			array( $tracking, 'return_provider_available' ),
-			array( $tracking, 'has_unresolved_attempt' ),
-			array( $tracking, 'lookup_return_branch' ),
-			array( $tracking, 'read_switch_check' ),
-			array( $tracking, 'save_switch_check' ),
-			array( $tracking, 'check_switch_readiness' ),
-			array( $tracking, 'set_deployment_policy_manual' )
+			array( $tracking, 'last_check' )
 		);
 	}
 

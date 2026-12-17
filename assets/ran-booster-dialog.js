@@ -380,10 +380,14 @@
 		function tabStops() {
 			return Array.from(
 				portal.querySelectorAll(
-					'a[href], button, input, select, textarea, summary, [tabindex]'
+					'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]'
 				)
 			).filter(
 				(node) =>
+					!(
+						node.tagName === 'INPUT' &&
+						String(node.type || '').toLowerCase() === 'hidden'
+					) &&
 					!node.disabled &&
 					node.getAttribute('tabindex') !== '-1' &&
 					node.getAttribute('aria-hidden') !== 'true' &&

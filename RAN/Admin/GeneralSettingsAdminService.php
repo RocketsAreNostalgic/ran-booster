@@ -53,10 +53,12 @@ final readonly class GeneralSettingsAdminService {
 	 *
 	 * @param array{
 	 *   feedback: ?string,
+	 *   feedback_warning?: bool,
 	 *   errors: array<string, string>,
 	 *   attempted: array<string, string>,
 	 *   failed_scope: ?string,
-	 *   save_level_error: bool
+	 *   save_level_error: bool,
+	 *   core_update_check_error?: ?string
 	 * } $state
 	 * @return array<string, mixed>
 	 */
@@ -104,12 +106,14 @@ final readonly class GeneralSettingsAdminService {
 			'general_token'            => $token,
 			'general_tokens'           => $tokens,
 			'general_feedback'         => $feedback,
+			'general_feedback_warning' => (bool) ( $state['feedback_warning'] ?? false ),
 			'general_errors'           => $state['errors'],
 			'general_attempted'        => $state['attempted'],
 			'general_failed_scope'     => $state['failed_scope'],
 			'general_save_level_error' => $state['save_level_error'],
 			'github_visibility'        => $visibility,
 			'core_update_status'       => $status,
+			'core_update_check_error'  => $state['core_update_check_error'] ?? null,
 			'check_available'          => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
 			'native_update_url'        => $url,
 			'development_site'         => PackageSourceGate::is_development_site(),
@@ -159,7 +163,8 @@ final readonly class GeneralSettingsAdminService {
 	 *   errors: array<string, string>,
 	 *   failed_scope: ?string,
 	 *   save_level_error: bool,
-	 *   feedback: ?string
+	 *   feedback: ?string,
+	 *   warning: bool
 	 * }
 	 */
 	public function save( array $request, string $plugin_file, string $plugin_version ): array {
@@ -217,7 +222,8 @@ final readonly class GeneralSettingsAdminService {
 						true,
 						$paused
 							? __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' )
-							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' )
+							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' ),
+						true
 					);
 				}
 			}
@@ -243,9 +249,9 @@ final readonly class GeneralSettingsAdminService {
 	/**
 	 * @param array<string, string> $attempted
 	 * @param array<string, string> $errors
-	 * @return array{saved: bool, attempted: array<string, string>, errors: array<string, string>, failed_scope: ?string, save_level_error: bool, feedback: ?string}
+	 * @return array{saved: bool, attempted: array<string, string>, errors: array<string, string>, failed_scope: ?string, save_level_error: bool, feedback: ?string, warning: bool}
 	 */
-	private function save_outcome( bool $saved, array $attempted, array $errors, ?string $failed_scope, bool $save_level_error, ?string $feedback ): array {
+	private function save_outcome( bool $saved, array $attempted, array $errors, ?string $failed_scope, bool $save_level_error, ?string $feedback, bool $warning = false ): array {
 		return array(
 			'saved'            => $saved,
 			'attempted'        => $attempted,
@@ -253,19 +259,18 @@ final readonly class GeneralSettingsAdminService {
 			'failed_scope'     => $failed_scope,
 			'save_level_error' => $save_level_error,
 			'feedback'         => $feedback,
+			'warning'          => $warning,
 		);
 	}
 
-	/** Run a Core self-update check and return the operator-facing status sentence. */
-	public function check_core_updates(): string {
+	/** Run a Core self-update check and report whether it succeeded. */
+	public function check_core_updates(): bool {
 		$result = $this->core_updates?->check() ?? array(
 			'outcome' => 'failed',
 			'code'    => 'unavailable',
 		);
 
-		return 'success' === $result['outcome']
-			? __( 'The Core updates check completed.', 'ran-booster' )
-			: __( 'The Core updates check did not complete successfully. Review the check status below.', 'ran-booster' );
+		return 'success' === $result['outcome'];
 	}
 
 	/** Render the OOB Core self-update development notice slot HTML, or null when fresh policy detection fails. */

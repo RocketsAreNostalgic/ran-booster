@@ -1749,43 +1749,53 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   for example `7 of 8 ready · checked Dec 2, 2026`.
 - **Opening the panel & Step 1 (check and release selection):** Opening with no
   valid kept result runs the switch-to-releases readiness check automatically
-  via AJAX (`ran_booster_release_switch_check`, or via plain `Check` form submit
-  without JavaScript). Opening with a valid kept result renders it immediately
-  with zero readiness-check requests alongside a `Recheck` button respecting the
-  per-package cooldown. Step 1 includes the `"Include preview releases"` toggle
-  with its inline `On`/`Off` `StatusBadge` pill aligned below the heading
-  (`#1638` / `#1637`, `#1699`). With JavaScript (`hide-if-no-js`), Step 1 also
-  renders a native **Release** `<select>` (`#ran-booster-switch-release-select`,
-  `#1663` / `#1658`) populated live via
-  `ran_booster_managed_release_list_candidates` (`view_source=branch`) when the
-  panel first opens, whenever `"Include preview releases"` toggles (which also
-  resets and reruns the readiness check live), and on `Recheck`. The select
-  filters to single-ZIP candidates with a valid SHA-256 on the selected track
-  and preselects the release matching the installed version
-  (`version_relationship === 'same'`) when present (`#1670` / `#1661`), falling
-  back to the latest eligible release (`latest_eligible === true`) or first
-  listed release while keeping an existing same-channel choice across refreshes;
-  without JavaScript, the `<select>` is hidden and `Use releases` evaluates the
-  latest eligible release. The panel footer band places `Use releases` (primary)
-  and `Cancel` (`outline` neutral) at the start and the secondary `Release setup
-  guide` dialog button at the end (`.ran-booster-switch-panel__footer-end`,
-  with a native `<details>` fallback when JavaScript is off).
-- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
-  With JavaScript, submitting `Use releases` runs switch preflight
-  (`ran_booster_release_switch_preflight`, passing the chosen `release_id` and
-  `release_tag` when selected) and opens the `"Switch to releases?"` modal in
+  via HTMX (`admin_post_ran_booster_release_switch_check`, swapping
+  `#ran-booster-switch-to-releases-panel` plus the OOB
+  `#ran-booster-switch-to-releases-status` meta, or via plain `Check` form
+  submit without JavaScript). Opening with a valid kept result renders the kept
+  readiness gates immediately with zero readiness-check requests alongside a
+  `Recheck` button respecting the per-package cooldown. Step 1 includes the
+  `"Include preview releases"` toggle with its inline `On`/`Off` `StatusBadge`
+  pill aligned below the heading (`#1638` / `#1637`, `#1699`). With JavaScript
+  (`hide-if-no-js`), Step 1 also renders a native **Release** `<select>`
+  (`#ran-booster-switch-release-select`, `#1663` / `#1658`) directly in the PHP
+  HTMX fragment — populated on first open of a kept check via a lightweight
+  `kept_only=1` request on `admin_post_ran_booster_release_switch_check`
+  (without re-running the readiness probe), whenever `"Include preview
+  releases"` toggles (which locks `Use releases`, marks readiness stale, clears
+  any prior release choice, and reruns the HTMX check), and on `Recheck` (which
+  forwards same-track `selected_release_id`). Failed HTMX requests (`400`/`403`/
+  `409`/`500`, network/timeout/swap errors, or unexpected `200` payloads) leave
+  the panel intact (`HX-Reswap: none` / cancelled swap) and display a visible
+  localized inline `role="alert"` error. The select filters to single-ZIP
+  candidates with a valid SHA-256 on the selected track and preselects the
+  release matching the installed version (`version_relationship === 'same'`)
+  when present (`#1670` / `#1661`), falling back to the latest eligible release
+  (`latest_eligible === true`) or first listed release while keeping an existing
+  same-channel choice across refreshes; without JavaScript, the `<select>` is
+  hidden and `Use releases` evaluates the latest eligible release. The panel
+  footer band places `Use releases` (primary) and `Cancel` (`outline` neutral)
+  at the start and the secondary `Release setup guide` dialog button at the end
+  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
+  when JavaScript is off).
+- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback):**
+  With JavaScript, submitting `Use releases` posts an HTMX fragment request to
+  `admin-post.php` (`admin_post_ran_booster_release_switch_preflight`, passing
+  the chosen `release_id`, `release_tag`, and `is_latest_eligible` when
+  selected) and opens the PHP-rendered `"Switch to releases?"` fragment inside
   the shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `size: 'medium'`, `.ran-booster-switch-confirmation-dialog`,
-  `disablePointerDismissal: true`, non-closable while submitting). The dialog
-  shows installed-to-release versions (selected release or latest eligible
-  release), `What changes`, any skipped-release fallback or same-version /
-  downgrade notice, a required consent checkbox (`data-ran-booster-switch-consent`)
-  that keeps the primary confirm button disabled until checked (enforcing
-  `confirm_older_release` server-side on downgrades), any optional matching
-  release target with its own consent checkbox and button when switching to
-  latest, and a standard end-aligned dialog footer (`[Cancel] [Confirm]`).
-  Without JavaScript (or if the shared dialog runtime fails to open after
-  selecting a release), submitting `Use releases` falls back to the
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting). The server-rendered dialog shows installed-to-release
+  versions (selected release or latest eligible release), `What changes`, any
+  skipped-release fallback or same-version / downgrade notice, a required
+  consent checkbox (`data-ran-booster-switch-consent`) that keeps the primary
+  confirm button disabled until checked (enforcing `confirm_older_release`
+  server-side on downgrades), any optional matching release target with its own
+  consent checkbox and button when switching to latest, and a standard
+  end-aligned dialog footer (`[Cancel] [Confirm]`). Failed HTMX preflight
+  requests (`400`/`403`/`409`) fail closed with empty responses (`HX-Reswap:
+  none`). Without JavaScript (or if the shared dialog runtime fails to open
+  after selecting a release), submitting `Use releases` falls back to the
   server-rendered inline Step 2 confirmation inside
   `[data-ran-booster-switch-releases-step="confirm"]`, which recomputes the
   latest eligible release (plus any matching-release target) and still requires
@@ -1800,18 +1810,21 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   Branch package is in the changed-repository state, the `Switch to releases`
   disclosure trigger carries `aria-disabled="true"`, cannot open, and points
   `aria-describedby` at the repository-changed notice ID.
-- **Direct branch-to-branch switching (`#1680` / `#1651`):** On Branch-managed
+- **Direct branch-to-branch switching:** On Branch-managed
   package edit screens (`views/packages/fields/branch.php`), changing the
   tracked branch (directly or through the inline **List branches** picker when
   `RepositoryBranchLister` is available) reveals inline `Switch branch` and
-  `Cancel` actions. With JavaScript, submitting `Switch branch` verifies the
-  target branch and opens a `"Switch branch?"` confirmation in the shared
-  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
-  `.ran-booster-switch-confirmation-dialog`, failing closed if the dialog cannot
-  open) gated by the required consent checkbox (`data-ran-booster-switch-consent`).
-  Without JavaScript, submitting `Switch branch` renders an inline confirmation
-  region inside `views/packages/fields/branch.php` with the same summary, native
-  `required` consent checkbox, `Switch branch` submit, and `Cancel`.
+  `Cancel` actions. With JavaScript, submitting `Switch branch` posts an HTMX
+  fragment request (`HX-Request: true` on `ran_booster_branch_switch_preflight`)
+  that verifies the target branch and returns a PHP-rendered `"Switch branch?"`
+  confirmation fragment for the shared `@wordpress/ui` `Dialog`
+  (`window.ranBoosterOpenDialog`, `disablePointerDismissal: true`,
+  non-closable while submitting, failing closed if the dialog cannot open or on
+  `403`/`409`) gated by the required consent checkbox
+  (`data-ran-booster-switch-consent`). Without JavaScript, submitting `Switch
+  branch` renders an inline confirmation region inside
+  `views/packages/fields/branch.php` with the same summary, native `required`
+  consent checkbox, `Switch branch` submit, and `Cancel`.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
 and old standalone Return-to-Branch modal dialog are removed (#894). Step 1
@@ -1824,34 +1837,45 @@ source footer), while the final confirmation opens in the shared
 `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Step 1 (choose):** `Target branch` input (blank resolves the repository's
-  default branch), **Look up** button using the existing branch-verification
-  endpoint with inline status/error feedback, an optional **List branches**
-  button opening the inline filterable branch picker (`.ran-booster-branch-picker`,
-  AJAX with native POST fallback) when the provider implements
-  `RepositoryBranchLister` (`#1680` / `#1651`), and a start-aligned panel footer
-  band with **Use branch** (primary) and **Cancel** (`outline` neutral).
-- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
-  With JavaScript, submitting **Use branch** runs preflight
-  (`ran_booster_branch_return_preflight`) and replaces Step 1 inline with the
-  **Branch readiness** list (`Branch`, `Package build`, and the retained webhook
-  readiness rows injected from `<template data-ran-booster-return-webhook-readiness>` —
-  `Webhook secret`, `Webhook receiver`, `"Pushes are ignored while Releases is
-  active."`, `Manage webhooks`) plus a footer band with **Review switch**
-  (primary), **Change branch**, and **Cancel** (`outline` neutral). Clicking
-  **Review switch** opens the final `"Switch to Branch?"` modal in the shared
-  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`, `size: 'medium'`,
-  `.ran-booster-switch-confirmation-dialog`, `disablePointerDismissal: true`,
-  non-closable while submitting), showing the installed-to-branch version and
-  commit line, `What changes` (including `"New releases are no longer offered as
-  updates on this site."`), the webhook/downgrade notice, the required consent
-  checkbox (`data-ran-booster-switch-consent`, keeping the primary confirm
-  button disabled until checked and enforcing `confirm_older_branch` server-side
-  on downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
+  default branch), **Look up** button posting an HTMX fragment request to
+  `admin_post_ran_booster_branch_return_lookup` with inline status/error
+  feedback, an optional **List branches** button posting to
+  `admin_post_ran_booster_branch_return_list` to render the inline filterable
+  branch picker (`.ran-booster-branch-picker`, with native POST fallback) when
+  the provider implements `RepositoryBranchLister`, and a start-aligned panel
+  footer band with **Use branch** (primary) and **Cancel** (`outline` neutral).
+- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback):**
+  With JavaScript, submitting **Use branch** posts an HTMX fragment request to
+  `admin_post_ran_booster_branch_return_preflight` and replaces Step 1 inline
+  with the PHP-rendered **Branch readiness** list (`Branch`, `Package build`,
+  and the retained webhook readiness rows injected from
+  `<template data-ran-booster-return-webhook-readiness>` — `Webhook secret`,
+  `Webhook receiver`, `"Pushes are ignored while Releases is active."`, `Manage
+  webhooks`) plus a footer band with **Use branch** (primary), **Choose another
+  branch**, and **Cancel** (`outline` neutral). Clicking **Use branch** clones
+  the PHP-rendered `<template data-ran-booster-return-dialog-template>` into the
+  shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `size: 'medium'`, `disablePointerDismissal: true`, non-closable while
+  submitting), showing the installed-to-branch version and commit line,
+  `What changes` (including `"New releases are no longer offered as updates on
+  this site."`), the webhook/downgrade notice, the required consent checkbox
+  (`data-ran-booster-switch-consent`, keeping the primary confirm button
+  disabled until checked and enforcing `confirm_older_branch` server-side on
+  downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
   update/reinstall/downgrade to %s]`). Without JavaScript (or if the shared
   dialog runtime is unavailable), Step 2 renders the full confirmation inline
   inside `[data-ran-booster-return-step="confirm"]` beneath the **Branch
   readiness** rows with the same summary, notice, native `required` consent
-  checkbox, primary switch submit button, **Change branch**, and **Cancel**.
+  checkbox, primary switch submit button, **Choose another branch**, and
+  **Cancel**.
+- **Managed release browser & prospective create/connect HTMX fragments:** The
+  Managed Release Browser (`admin_post_ran_booster_managed_release_list`,
+  `admin_post_ran_booster_managed_release_inspect`) and Create/Connect
+  prospective release flows (`admin_post_ran_booster_release_list_candidates`,
+  `admin_post_ran_booster_release_inspect`) serve PHP-rendered HTMX fragments
+  via `AdminHttpTransport::send_htmx_fragment()` with fail-closed `400`/`403`/
+  `409` empty responses (`HX-Reswap: none`) and retire the legacy `wp_ajax_*`
+  JSON builders while preserving 100% no-JS PRG fallbacks.
 - **Open-panel disabling:** while **Switch to branch** is open, the Update
   source footer actions (`Review <version>`, `Update to %s`) and **Release
   readiness** `Check now` stay visible and disabled with a reason tooltip
@@ -2008,60 +2032,49 @@ pair survives, Core shows its own link to Extensions in place of the add-on
 tiles.
 
 Core's release-management controls obtain each mutation's purpose-specific
-nonce action from the internal `ReleaseTrackingFacade`. The action is bound to
-the operation, package type, exact identifier and current source revision. The
-controls create the WordPress nonce, render it only in the matching form and
-verify the protected `admin_post_*` request before passing the same nonce to the
-coordinator. Core independently derives the action again and rechecks the
-administrator capability and nonce before it considers package identity,
-eligibility or a source transition. Obtaining an action string or rendering a
-nonce authorizes nothing.
+nonce action from the internal `NativeReleaseTrackingFacade`. The action is
+bound to the operation, package type, exact identifier, adoption identity and
+current source revision. The controls create the WordPress nonce, render it only
+in the matching form and verify the protected `admin_post_*` or AJAX request
+once at the HTTP boundary before invoking the internal service. The internal
+service still rechecks the administrator capability, runtime support, package
+identity, eligibility and source revision before performing any read or source
+transition. Obtaining an action string or rendering a nonce authorizes nothing.
 
 Release tracking uses explicit channels:
 
 ```php
-$preflight_nonce = wp_create_nonce(
-	$release_tracking->nonce_action(
-		'preflight',
-		$type,
-		$identifier,
-		$expected_source_revision,
-		$channel
-	)
-);
 $preflight = $release_tracking->preflight(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$preflight_nonce
+	$channel
 );
 $release_tracking->enable(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$nonce
+	$channel
 );
 $release_tracking->change_channel(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$nonce
+	$channel
 );
 ```
 
-`preflight()` is the read-only counterpart to enablement's exact verifier. It
-requires the current administrator capability and a nonce bound to the package
-type, identifier, source revision and channel. It accepts only an eligible
-branch-managed plugin or theme at that exact revision, performs no source
-transition, cache invalidation or package mutation, and returns `null` when
-authorization or binding cannot be proved. A non-null bounded result reports
-the existing verifier outcome; it does not authorize later enablement.
+`preflight()` is the read-only counterpart to enablement's exact verifier. The
+HTTP boundary verifies the nonce derived from `nonce_action()` for the package
+type, identifier, adoption identity, source revision and channel, and the
+internal service rechecks the current administrator capability. It accepts only
+an eligible branch-managed plugin or theme at that exact revision, performs no
+source transition, cache invalidation or package mutation, and returns `null`
+when authorization or binding cannot be proved. A non-null bounded result
+reports the existing verifier outcome; it does not authorize later enablement.
 
-The internal typed contract is
-[`ReleaseTrackingFacade`](../RAN/AddOn/ReleaseTracking/ReleaseTrackingFacade.php),
+The internal Core-owned service is
+[`NativeReleaseTrackingFacade`](../RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php),
 whose `preflight()` return type is `?ReleaseTrackingPreflight`, together with
 the immutable
 [`ReleaseTrackingPreflight`](../RAN/AddOn/ReleaseTracking/ReleaseTrackingPreflight.php)
@@ -2090,24 +2103,23 @@ one registered provider aggregate supplies the complete release capability set
 required by the operation. It does not publish a prospective-release marker or
 deliver the internal facade to another plugin.
 
-The internal `ProspectiveReleaseFacade` does not carry a separate provider-expectation
+The internal `NativeProspectiveReleaseFacade` does not carry a separate provider-expectation
 argument: inspection returns no `provider_expectation`, the install nonce binds none,
 and installation does not refuse with `provider_selection_changed`.
 
-The facade accepts exactly:
+The internal service accepts:
 
 ```php
 $provider_codes = $prospective->supported_provider_codes( $type );
-$prospective->list_candidates( $type, $repository, $channel, $nonce );
-$prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce );
+$prospective->list_candidates( $type, $repository, $channel );
+$prospective->inspect( $type, $repository, $release_id, $tag, $channel );
 $prospective->install(
 	$type,
 	$repository,
 	$release_id,
 	$tag,
 	$expected_fingerprint,
-	$channel,
-	$nonce
+	$channel
 );
 ```
 
@@ -2145,8 +2157,11 @@ registration. `stable` accepts stable releases only. `prerelease` accepts
 prereleases and a later stable promotion. Stable remains the default for
 existing saved configuration.
 
-All three operations recheck `manage_options`, the applicable WordPress install
-capability and the operation/type nonce derived from `nonce_action()`.
+The HTTP controller verifies the operation/type nonce derived from
+`nonce_action()` once at the HTTP boundary; all three internal service
+operations still recheck `manage_options`, the applicable WordPress install
+capability, runtime support and secret authority (`CredentialAuthority::held()`
+when credentials are used).
 Candidate listing returns at most eight display-safe summaries without
 downloading a ZIP. Inspection downloads, validates and discards the exact ZIP,
 then returns bounded metadata and an opaque `v2:` continuity fingerprint.

@@ -231,6 +231,41 @@ return ( static function (): bool {
 		return $copy;
 	};
 
+	if ( 1 === preg_match( '#\A/users/([^/]+)\z#', $path, $user_match ) ) {
+		$owner = rawurldecode( $user_match[1] );
+		foreach ( $repositories as $repo ) {
+			if ( is_array( $repo ) && 0 === strcasecmp( (string) ( $repo['owner']['login'] ?? '' ), $owner ) ) {
+				return $send_json(
+					200,
+					array(
+						'login' => (string) ( $repo['owner']['login'] ?? $owner ),
+						'type'  => 'User',
+					),
+					'user_account',
+					$owner
+				);
+			}
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'user_account_not_found' );
+	}
+
+	if ( 1 === preg_match( '#\A/users/([^/]+)/repos\z#', $path, $user_repos_match ) ) {
+		$owner = rawurldecode( $user_repos_match[1] );
+		$page  = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
+		if ( $page > 1 ) {
+			return $send_json( 200, array(), 'user_repos_page', $owner );
+		}
+		$items = array();
+		foreach ( $repositories as $repo ) {
+			if ( is_array( $repo )
+				&& empty( $repo['private'] )
+				&& 0 === strcasecmp( (string) ( $repo['owner']['login'] ?? '' ), $owner ) ) {
+				$items[] = $public_repo_payload( $repo );
+			}
+		}
+		return $send_json( 200, $items, 'user_repos', $owner );
+	}
+
 	if ( 1 === preg_match( '#\A/repositories/([0-9]+)\z#', $path, $id_match ) ) {
 		$target_id = (int) $id_match[1];
 		foreach ( $repositories as $repo_key => $repo ) {

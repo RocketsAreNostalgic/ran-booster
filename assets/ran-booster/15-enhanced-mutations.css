@@ -1,4 +1,9 @@
-/* Explicit HTMX mutation feedback. No generic form interception lives here. */
+/*
+ * Enhanced mutation busy state and shared snackbar feedback host styles for Booster admin screens.
+ * Loaded after 10-buttons.css and wp-components; overrides WordPress .components-snackbar styling
+ * strictly inside .ran-booster-snackbar-host using --wpds-* tokens.
+ */
+
 .ran-booster-admin [data-ran-booster-enhanced-mutation] {
 	cursor: default;
 }
@@ -13,7 +18,9 @@
 		[data-ran-booster-enhanced-mutation],
 		[data-ran-booster-submit-busy]
 	).ran-booster-enhanced-mutation-is-busy
-	[type="submit"] {
+	[type="submit"],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-enhanced-mutation__submitter--busy {
 	cursor: progress;
 	pointer-events: none;
 }

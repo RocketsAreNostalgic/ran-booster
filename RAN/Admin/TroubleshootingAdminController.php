@@ -11,6 +11,7 @@ namespace RAN\Admin;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Dashboard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
@@ -110,7 +111,11 @@ final readonly class TroubleshootingAdminController {
 			}
 
 			$this->dashboard->add_failure_message(
-				new WP_Error( 'ran_booster_debug_capture_unavailable', $error_message ),
+				new WP_Error(
+					'ran_booster_debug_capture_unavailable',
+					$error_message,
+					array( 'feedback' => 'debug_capture_failed' )
+				),
 				$failure,
 				array(
 					'operation' => $operation,
@@ -128,6 +133,13 @@ final readonly class TroubleshootingAdminController {
 			( $this->respond_debug_capture )( $message, null, 200 );
 		}
 
+		FeedbackFlash::enqueue(
+			match ( $operation ) {
+				'start' => 'debug_capture_started',
+				'stop'  => 'debug_capture_stopped',
+				default => 'debug_capture_deleted',
+			}
+		);
 		$base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		( $this->redirect )( $base . '?page=ran-booster&tab=troubleshooting&panel=logging' );
 	}

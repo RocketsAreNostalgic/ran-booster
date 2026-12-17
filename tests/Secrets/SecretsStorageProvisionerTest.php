@@ -99,6 +99,48 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertDirectoryDoesNotExist( dirname( $this->candidate ) );
 	}
 
+	#[DataProvider( 'unconfigured_database_key_cases' )]
+	public function test_unconfigured_path_with_existing_or_unreadable_database_key_refuses_setup_available( bool $key_present, bool $key_throws, string $expected_code ): void {
+		$provisioner                     = $this->provisioner();
+		$provisioner->database_key_state = $key_throws ? 'throw' : ( $key_present ? 'present' : 'absent' );
+
+		$status = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $status->status() );
+		self::assertSame( $expected_code, $status->code() );
+		self::assertNull( $status->candidate_path() );
+		self::assertFalse( $status->can_provision_automatically() );
+		self::assertFalse( $provisioner->resolver_called );
+		if ( $key_present ) {
+			self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $status->message() );
+			self::assertLessThanOrEqual( 255, strlen( SecretsStorageProvisioner::auto_provision_failure_message( $expected_code ) ) );
+		}
+
+		$provision = $provisioner->provision();
+		self::assertSame( $expected_code, $provision->code() );
+		self::assertFalse( $provisioner->probe_called );
+		self::assertFalse( $provisioner->writer_called );
+	}
+
+	/** @return iterable<string, array{bool, bool, string}> */
+	public static function unconfigured_database_key_cases(): iterable {
+		yield 'existing database key' => array( true, false, 'storage_key_present_without_path' );
+		yield 'unreadable database key' => array( false, true, 'storage_key_unavailable' );
+	}
+
+	public function test_unconfigured_path_detects_real_site_key_through_secrets_file_without_path_constant(): void {
+		$key_store = new InMemorySiteKeyStore( 'unconfigured-db-key-test' );
+		$key_store->load_or_create();
+		try {
+			$secrets               = new SecretsFile( null, array(), null, $key_store );
+			$provisioner           = new TestSecretsStorageProvisioner( $this->temporary_boundary, $secrets );
+			$provisioner->root     = $this->wordpress_root;
+			$provisioner->included = array( $this->config_path );
+			self::assertSame( 'storage_key_present_without_path', $provisioner->status()->code() );
+		} finally {
+			InMemorySiteKeyStore::reset( 'unconfigured-db-key-test' );
+		}
+	}
+
 	public function test_localizes_factory_status_and_pending_messages_without_changing_codes_or_paths(): void {
 		$GLOBALS['ran_booster_secrets_test_translations']['ran-booster'] = array(
 			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.' => 'Stockage sécurisé prêt.',
@@ -2080,6 +2122,7 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	public ?string $writer_failure_code              = null;
 	public string $writer_failure_message            = 'Raw writer failure.';
 	public bool $healthy                             = false;
+	public ?string $database_key_state               = null;
 	public bool $health_failure                      = false;
 	public string $health_failure_message            = 'Fixture storage failure.';
 	public string $health_failure_reason             = \RAN\Secrets\SecretsStorageUnavailable::REASON_GENERIC;
@@ -2104,11 +2147,12 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	/** @var list<array{directory:string,code:string,reason:string,component:string|null}> */
 	public array $discarded_candidates = array();
 
-	public function __construct( string $temporary_boundary ) {
+	public function __construct( string $temporary_boundary, ?SecretsFile $secrets = null ) {
 		parent::__construct(
 			new PrivateLocationCandidateResolver( $temporary_boundary ),
 			new PosixFilesystemProbe(),
-			new WpConfigSecretsPathWriter()
+			new WpConfigSecretsPathWriter(),
+			$secrets
 		);
 	}
 
@@ -2273,5 +2317,15 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 		}
 
 		return $this->healthy;
+	}
+
+	#[\Override]
+	protected function has_database_site_key(): bool {
+		return match ( $this->database_key_state ) {
+			'present' => true,
+			'absent'  => false,
+			'throw'   => throw new \RuntimeException( 'Database key read failed.' ),
+			default   => parent::has_database_site_key(),
+		};
 	}
 }

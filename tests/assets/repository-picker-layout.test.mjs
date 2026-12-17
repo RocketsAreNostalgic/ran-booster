@@ -80,7 +80,7 @@ test('repository filter stays in flow and disables while results are unavailable
 	);
 	assert.doesNotMatch(source, /filter\.removeAttribute\(['"]hidden['"]\)/);
 	assert.match(source, /els\.search\.disabled\s*=\s*true/);
-	assert.match(source, /els\.search\.disabled\s*=\s*false/);
+	assert.match(source, /els\.search\.disabled\s*=\s*count === 0/);
 });
 
 test('repository picker keeps its striped loading indicator in the layout', () => {
@@ -132,7 +132,7 @@ test('repository picker loading state toggles the stable host and busy state', (
 	assert.equal(attributes.get('aria-busy'), 'false');
 	assert.match(
 		source,
-		/setRepositoryPickerLoading\(els\.list,\s*true\);[\s\S]*requestRepositoryList\(/
+		/setRepositoryPickerLoading\(els\.list,\s*true\);[\s\S]*postHtmxFragment\(/
 	);
 });
 

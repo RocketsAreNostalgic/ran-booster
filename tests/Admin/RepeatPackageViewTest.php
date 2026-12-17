@@ -3429,7 +3429,6 @@ final class RepeatPackageViewTest extends TestCase {
 			);
 			self::assertStringContainsString( 'data-ran-booster-connect ', $repository_section );
 			self::assertStringContainsString( 'data-ran-booster-connect-type="' . $package_view->get_type() . '"', $repository_section );
-			self::assertStringContainsString( 'data-ran-booster-connect-docs-url=', $repository_section );
 			self::assertStringContainsString( 'data-ran-booster-connect-managed=', $repository_section );
 			self::assertStringContainsString( 'id="ran-booster-connect"', $repository_section );
 			self::assertStringContainsString( 'id="ran-booster-connect-help"', $repository_section );

@@ -36,6 +36,22 @@ final class AdminNotice {
 	private const array TITLE_TAGS = array( 'div', 'h2', 'h3', 'h4' );
 
 	/**
+	 * Map a WordPress notice-* class name (or bare intent) to a supported AdminNotice intent.
+	 *
+	 * @return 'info'|'warning'|'success'|'error'|'neutral'
+	 */
+	public static function intent_from_class( string $notice_class ): string {
+		return match ( strtolower( trim( $notice_class ) ) ) {
+			'notice-info', 'info'       => 'info',
+			'notice-warning', 'warning' => 'warning',
+			'notice-success', 'success' => 'success',
+			'notice-error', 'error'     => 'error',
+			'notice-neutral', 'neutral' => 'neutral',
+			default                     => 'info',
+		};
+	}
+
+	/**
 	 * Build static Notice HTML with separate title, description, and actions parts.
 	 *
 	 * @param AdminNoticeArgs $args Optional parts and outer notice attributes.

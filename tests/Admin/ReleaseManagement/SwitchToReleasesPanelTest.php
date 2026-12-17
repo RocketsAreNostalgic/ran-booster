@@ -231,6 +231,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$branch_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', $branch_html );
 		self::assertMatchesRegularExpression( '/id="ran-booster-switch-to-releases-status"[^>]*hidden[^>]*><\/small>/', $branch_html );
 		self::assertStringContainsString( '>Check</button>', $branch_html );
 		self::assertStringContainsString( 'ran-booster-switch-panel__footer-end', $branch_html );
@@ -282,7 +283,8 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-repository-changed="1"', $html );
 	}
 
-	public function test_ajax_switch_check_enforces_authority_and_returns_kept_record_and_cooldown_state(): void {
+	public function test_htmx_switch_check_enforces_authority_ticks_and_returns_panel_fragment_oob_summary_and_cooldown_state(): void {
+		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$checked_at = gmmktime( 10, 0, 0, 12, 7, 2026 );
 		self::assertIsInt( $checked_at );
 		$record = SwitchToReleasesCheckStore::normalize_record(
@@ -306,66 +308,102 @@ final class SwitchToReleasesPanelTest extends TestCase {
 			'release_tag'     => 'v2.0.0',
 			'release_version' => '2.0.0',
 			'provider_code'   => 'gh',
+			'branch'          => 'main',
+		);
+		$tracking->candidate_list      = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-12-01T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-0.9.0', 'v0.9.0', '0.9.0', false, '2026-11-01T00:00:00Z', array( 'example-0.9.0.zip' ), 'asset-0.9.0', str_repeat( 'b', 64 ) ),
+			)
 		);
 		$controls                      = ReleaseManagementFixture::controls( $tracking );
 		$nonce                         = 'nonce-for-' . $tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
-
-		// Bad nonce fails closed without calling facade.
-		$denied = $controls->process_switch_check_request(
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'release_channel'          => 'stable',
-				'_wpnonce'                 => 'wrong',
-			)
+		$valid_request                 = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'release_channel'          => 'stable',
+			'_wpnonce'                 => $nonce,
 		);
-		self::assertFalse( $denied['successful'] );
+
+		// Bad nonce fails closed (400, empty fragment) without calling facade.
+		$denied = $controls->process_switch_check_htmx_request( array_merge( $valid_request, array( '_wpnonce' => 'wrong' ) ) );
+		self::assertSame(
+			array(
+				'status' => 400,
+				'html'   => '',
+			),
+			$denied
+		);
 		self::assertSame( array(), $tracking->calls );
 
-		// Valid AJAX request persists kept check and returns all 8 gates, formatted summary, release line, and can_switch=true.
-		$response = $controls->process_switch_check_request(
+		// Missing capability fails closed (403, empty fragment) without calling facade.
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
+		$forbidden = $controls->process_switch_check_htmx_request( $valid_request );
+		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
+		self::assertSame(
 			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'release_channel'          => 'stable',
-				'_wpnonce'                 => $nonce,
-			)
+				'status' => 403,
+				'html'   => '',
+			),
+			$forbidden
 		);
-		self::assertTrue( $response['successful'] );
-		self::assertSame( '8 of 8 ready · checked 2026-12-07', $response['data']['summary_text'] );
-		self::assertSame( 'Checked release v2.0.0', $response['data']['release_line'] );
-		self::assertTrue( $response['data']['can_switch'] );
-		self::assertFalse( $response['data']['cooldown_active'] );
-		self::assertCount( 8, $response['data']['gates'] );
-		self::assertArrayNotHasKey( 'summary_html', $response['data'] );
-		self::assertArrayNotHasKey( 'checked_html', $response['data'] );
-		self::assertArrayNotHasKey( 'passed_count', $response['data'] );
-		self::assertArrayNotHasKey( 'total_count', $response['data'] );
-		self::assertArrayNotHasKey( 'is_ready', $response['data'] );
-		self::assertArrayNotHasKey( 'checked_at', $response['data'] );
-		self::assertSame( array( 'check_switch_readiness', 'save_switch_check' ), array_column( $tracking->calls, 0 ) );
+		self::assertSame( array(), $tracking->calls );
 
-		// Cooldown response replays the kept check when the stored channel matches the requested channel.
+		// Nonce tick 2 is accepted (AdminHttpTransport::verify_nonce) and returns inner panel + OOB summary + PHP release picker.
+		$GLOBALS['ran_booster_release_management_test_nonce_age'] = 2;
+		$response = $controls->process_switch_check_htmx_request( $valid_request );
+		unset( $GLOBALS['ran_booster_release_management_test_nonce_age'] );
+		self::assertSame( 200, $response['status'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-to-releases-panel"', $response['html'] );
+		self::assertStringContainsString( 'hx-post="/wp-admin/admin-post.php" hx-target="#ran-booster-switch-to-releases-panel" hx-swap="outerHTML show:none" hx-sync="this:replace"', $response['html'] );
+		self::assertStringContainsString( 'data-ran-booster-switch-announce="8 of 8 ready · checked 2026-12-07"', $response['html'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-to-releases-status"', $response['html'] );
+		self::assertStringContainsString( 'hx-swap-oob="outerHTML">8 of 8 ready · checked 2026-12-07</small>', $response['html'] );
+		self::assertStringContainsString( 'Checked release v2.0.0', $response['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', $response['html'] );
+		self::assertStringContainsString( '<option value="rel-2.0.0" data-ran-booster-release-tag="v2.0.0" data-ran-booster-release-latest="1" selected="selected">2.0.0 · Latest stable · Newer than installed</option>', $response['html'] );
+		self::assertSame( 8, substr_count( $response['html'], 'data-ran-booster-readiness-gate="' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-check-status', $response['html'] );
+		self::assertStringNotContainsString( '<details', $response['html'], 'HTMX fragment swaps only the inner panel and leaves the outer CollapsibleCard intact.' );
+		self::assertSame( array( 'check_switch_readiness', 'save_switch_check', 'list_candidates' ), array_column( $tracking->calls, 0 ) );
+
+		// Selected release survives Recheck and kept_only loads the picker without re-running readiness.
+		$recheck_selected = $controls->process_switch_check_htmx_request( $valid_request + array( 'selected_release_id' => 'rel-0.9.0' ) );
+		self::assertSame( 200, $recheck_selected['status'] );
+		self::assertStringContainsString( '<option value="rel-0.9.0" data-ran-booster-release-tag="v0.9.0" selected="selected">', $recheck_selected['html'] );
+		self::assertStringContainsString( 'name="selected_release_id" value="rel-0.9.0"', $recheck_selected['html'] );
+
+		$tracking->kept_switch_check = $record;
+		$calls_before_kept           = count( $tracking->calls );
+		$kept_picker                 = $controls->process_switch_check_htmx_request( $valid_request + array( 'kept_only' => '1' ) );
+		self::assertSame( 200, $kept_picker['status'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-release-picker"', $kept_picker['html'] );
+		self::assertStringContainsString( 'id="ran-booster-switch-release-select"', $kept_picker['html'] );
+		self::assertStringNotContainsString( 'ran-booster-switch-to-releases-panel', $kept_picker['html'] );
+		self::assertSame( array( 'list_candidates' ), array_column( array_slice( $tracking->calls, $calls_before_kept ), 0 ) );
+
+		$tracking->kept_switch_check = null;
+		self::assertSame(
+			array(
+				'status' => 409,
+				'html'   => '',
+			),
+			$controls->process_switch_check_htmx_request( $valid_request + array( 'kept_only' => '1' ) )
+		);
+
+		// Cooldown response replays the kept check + OOB summary when the stored channel matches.
 		$tracking->kept_switch_check   = $record;
 		$tracking->switch_check_result = array(
 			'successful'      => true,
 			'code'            => 'cooldown_active',
 			'cooldown_active' => true,
 		);
-		$cooldown                      = $controls->process_switch_check_request(
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'release_channel'          => 'stable',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		self::assertTrue( $cooldown['successful'] );
-		self::assertTrue( $cooldown['data']['cooldown_active'] );
-		self::assertSame( 'Checked just now. Showing the last check result.', $cooldown['data']['message'] );
+		$cooldown                      = $controls->process_switch_check_htmx_request( $valid_request );
+		self::assertSame( 200, $cooldown['status'] );
+		self::assertStringContainsString( 'Checked just now. Showing the last check result.', $cooldown['html'] );
+		self::assertStringContainsString( 'hx-swap-oob="outerHTML">8 of 8 ready · checked 2026-12-07</small>', $cooldown['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true" aria-disabled="false"', $cooldown['html'] );
 
 		// Stable -> Preview -> Stable within cooldown must NOT replay Preview's kept observation for Stable.
 		$preview_record = SwitchToReleasesCheckStore::normalize_record(
@@ -379,20 +417,24 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		);
 		self::assertNotNull( $preview_record );
 		$tracking->kept_switch_check = $preview_record;
-		$mismatched_cooldown         = $controls->process_switch_check_request(
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'release_channel'          => 'stable',
-				'_wpnonce'                 => $nonce,
-			)
+		$mismatched_cooldown         = $controls->process_switch_check_htmx_request( $valid_request );
+		self::assertSame( 200, $mismatched_cooldown['status'] );
+		self::assertStringContainsString( 'Checked just now. Try again in a minute.', $mismatched_cooldown['html'] );
+		self::assertStringNotContainsString( 'v2.1.0-beta.1', $mismatched_cooldown['html'] );
+		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $mismatched_cooldown['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $mismatched_cooldown['html'] );
+		self::assertStringContainsString( 'hx-swap-oob="outerHTML" hidden></small>', $mismatched_cooldown['html'] );
+
+		// Failed HTMX check (successful: false, has-kept="0") also keeps Use releases locked.
+		$tracking->kept_switch_check   = null;
+		$tracking->switch_check_result = array(
+			'successful' => false,
+			'code'       => 'unable_to_check',
 		);
-		self::assertFalse( $mismatched_cooldown['successful'] );
-		self::assertSame( 'cooldown_active', $mismatched_cooldown['code'] );
-		self::assertSame( 'Checked just now. Try again in a minute.', $mismatched_cooldown['data']['message'] );
-		self::assertArrayNotHasKey( 'gates', $mismatched_cooldown['data'] );
-		self::assertArrayNotHasKey( 'can_switch', $mismatched_cooldown['data'] );
+		$failed_check                  = $controls->process_switch_check_htmx_request( $valid_request );
+		self::assertSame( 200, $failed_check['status'] );
+		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="0"', $failed_check['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $failed_check['html'] );
 	}
 
 	public function test_switch_check_controller_fails_closed_when_facade_returns_non_ready_without_failure_facts(): void {
@@ -410,7 +452,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$controls                      = ReleaseManagementFixture::controls( $tracking );
 		$nonce                         = 'nonce-for-' . $tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
 
-		$response = $controls->process_switch_check_request(
+		$response = $controls->process_switch_check_htmx_request(
 			array(
 				'expected_type'            => 'plugin',
 				'expected_identifier'      => 'example/example.php',
@@ -419,10 +461,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
-		self::assertTrue( $response['successful'] );
-		self::assertSame( 'checked', $response['code'] );
-		self::assertFalse( $response['data']['can_switch'] );
-		self::assertStringStartsWith( '1 of 8 ready', $response['data']['summary_text'] );
+		self::assertSame( 200, $response['status'] );
+		self::assertStringContainsString( '1 of 8 ready', $response['html'] );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $response['html'] );
+		self::assertStringNotContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $response['html'], 'HTMX fragment avoids duplicate alert announcement alongside ranBoosterAnnounce.' );
 		self::assertNotNull( $tracking->kept_switch_check );
 		self::assertFalse( $tracking->kept_switch_check['is_ready'] );
 	}
@@ -623,10 +665,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_upgrade + 1, $tracking->calls );
 		$upgrade_call = $tracking->calls[ $before_upgrade ];
 		self::assertSame( 'enable', $upgrade_call[0] );
-		self::assertSame( '', $upgrade_call[6], 'Upgrade must not pass confirmed_older_release_identity.' );
-		self::assertSame( '', $upgrade_call[7], 'Upgrade must not pass confirmed_older_release_tag.' );
-		self::assertIsArray( $upgrade_call[8] );
-		self::assertSame( 'rel-2.0.0', $upgrade_call[8]['identity'] );
+		self::assertSame( '', $upgrade_call[5], 'Upgrade must not pass confirmed_older_release_identity.' );
+		self::assertSame( '', $upgrade_call[6], 'Upgrade must not pass confirmed_older_release_tag.' );
+		self::assertIsArray( $upgrade_call[7] );
+		self::assertSame( 'rel-2.0.0', $upgrade_call[7]['identity'] );
 
 		// Older form requires confirm_older_release and passes confirmed older identity/tag when checked.
 		$older_checks = $xpath->query( './/input[@type="checkbox" and @name="confirm_older_release" and @required]', $older_el );
@@ -645,10 +687,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_older + 1, $tracking->calls );
 		$older_call = $tracking->calls[ $before_older ];
 		self::assertSame( 'enable', $older_call[0] );
-		self::assertSame( 'rel-1.3.0', $older_call[6] );
-		self::assertSame( 'v1.3.0', $older_call[7] );
-		self::assertIsArray( $older_call[8] );
-		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+		self::assertSame( 'rel-1.3.0', $older_call[5] );
+		self::assertSame( 'v1.3.0', $older_call[6] );
+		self::assertIsArray( $older_call[7] );
+		self::assertSame( 'rel-1.3.0', $older_call[7]['identity'] );
 	}
 
 	/** @return array<string, string> */
@@ -753,44 +795,90 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		}
 	}
 
-	public function test_switch_panel_renders_script_only_release_select_with_branch_list_nonces_when_switchable(): void {
-		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
-		$nonces  = array(
-			'enable'                 => 'nonce-enable',
-			'preflight_stable'       => 'nonce-pf-stable',
-			'preflight_prerelease'   => 'nonce-pf-preview',
-			'branch_list_stable'     => 'nonce-list-stable',
-			'branch_list_prerelease' => 'nonce-list-preview',
+	public function test_switch_panel_renders_php_release_select_in_htmx_fragment_and_omits_when_blocked_or_empty(): void {
+		$package    = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+		$nonces     = array(
+			'enable'               => 'nonce-enable',
+			'preflight_stable'     => 'nonce-pf-stable',
+			'preflight_prerelease' => 'nonce-pf-preview',
 		);
-		$render  = static function ( string $policy, array $nonce_actions ) use ( $package ): string {
+		$sha        = str_repeat( 'a', 64 );
+		$candidates = array(
+			array(
+				'release_id'           => 'rel-2.0.0',
+				'tag'                  => 'v2.0.0',
+				'version'              => '2.0.0',
+				'prerelease'           => false,
+				'published_at'         => '2026-12-01T00:00:00Z',
+				'version_relationship' => 'newer',
+				'zip_count'            => 1,
+				'artifact_identity'    => 'a-2',
+				'artifact_sha256'      => $sha,
+				'latest_eligible'      => true,
+			),
+			array(
+				'release_id'           => 'rel-2.1.0-beta.1',
+				'tag'                  => 'v2.1.0-beta.1',
+				'version'              => '2.1.0-beta.1',
+				'prerelease'           => true,
+				'published_at'         => '2026-12-02T00:00:00Z',
+				'version_relationship' => 'newer',
+				'zip_count'            => 1,
+				'artifact_identity'    => 'a-b',
+				'artifact_sha256'      => $sha,
+				'latest_eligible'      => false,
+			),
+			array(
+				'release_id'           => 'rel-1.4.0',
+				'tag'                  => 'release-1.4.0',
+				'version'              => '1.4.0',
+				'prerelease'           => false,
+				'published_at'         => '2026-11-01T00:00:00Z',
+				'version_relationship' => 'same',
+				'zip_count'            => 1,
+				'artifact_identity'    => 'a-14',
+				'artifact_sha256'      => $sha,
+				'latest_eligible'      => false,
+			),
+			array(
+				'release_id'           => 'rel-1.3.0',
+				'tag'                  => 'v1.3.0',
+				'version'              => '1.3.0',
+				'prerelease'           => false,
+				'published_at'         => '2026-10-01T00:00:00Z',
+				'version_relationship' => 'older',
+				'zip_count'            => 1,
+				'artifact_identity'    => 'a-13',
+				'artifact_sha256'      => $sha,
+				'latest_eligible'      => false,
+			),
+		);
+		$render     = static function ( string $policy, ?array $htmx_fragment = null ) use ( $package, $nonces ): string {
 			ob_start();
-			( new ReleaseManagementDisplay() )->render_settings(
+			( new ReleaseManagementDisplay() )->render_switch_to_releases_panel(
 				$package,
 				ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: $policy ),
 				$package->settings_url(),
 				'stable',
-				$nonce_actions
+				$nonces,
+				htmx_fragment: $htmx_fragment
 			);
 			return (string) ob_get_clean();
 		};
 
-		$html = $render( 'manual', $nonces );
-		self::assertStringContainsString( '<div class="ran-booster-release-picker-field ran-booster-switch-release-field hide-if-no-js" data-ran-booster-switch-release-field', $html );
-		self::assertStringContainsString( 'data-ran-booster-switch-list-nonces="{&quot;stable&quot;:&quot;nonce-list-stable&quot;,&quot;prerelease&quot;:&quot;nonce-list-preview&quot;}" hidden>', $html );
-		self::assertStringContainsString( '<label for="ran-booster-switch-release-select">Release</label>', $html );
-		// The select has no name: the no-JS switch keeps installing the latest eligible release.
-		self::assertStringContainsString( '<select id="ran-booster-switch-release-select" aria-describedby="ran-booster-switch-release-message" data-ran-booster-switch-release-select disabled></select>', $html );
-		$preview_pos = strpos( $html, 'Include preview releases' );
-		$select_pos  = strpos( $html, 'data-ran-booster-switch-release-field' );
-		$fail_pos    = strpos( $html, 'data-ran-booster-switch-fail-notice' );
-		self::assertIsInt( $preview_pos );
-		self::assertIsInt( $select_pos );
-		self::assertIsInt( $fail_pos );
-		self::assertTrue( $preview_pos < $select_pos && $select_pos < $fail_pos );
+		// Initial render without provider listing omits empty select and AJAX list attributes.
+		$initial = $render( 'manual' );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $initial );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-list-nonces', $initial );
 
-		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $render( 'disabled', $nonces ), 'A blocked switch offers no release to choose.' );
-		unset( $nonces['branch_list_prerelease'] );
-		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $render( 'manual', $nonces ) );
+		// HTMX fragment renders eligible stable options, filters prereleases, and selects the same-version option.
+		$html = $render( 'manual', array( 'release_candidates' => $candidates ) );
+		self::assertStringContainsString( '<label for="ran-booster-switch-release-select">Release</label>', $html );
+		self::assertStringContainsString( '<option value="rel-2.0.0" data-ran-booster-release-tag="v2.0.0" data-ran-booster-release-latest="1">2.0.0 · Latest stable · Newer than installed</option>', $html );
+		self::assertStringContainsString( '<option value="rel-1.4.0" data-ran-booster-release-tag="release-1.4.0" selected="selected">1.4.0 · release-1.4.0 · Installed</option>', $html );
+		self::assertStringContainsString( '<option value="rel-1.3.0" data-ran-booster-release-tag="v1.3.0">1.3.0 · Older than installed</option>', $html );
+		self::assertStringNotContainsString( 'rel-2.1.0-beta.1', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $render( 'disabled', array( 'release_candidates' => $candidates ) ), 'A blocked switch offers no release to choose.' );
 	}
 
 	public function test_switch_preflight_confirms_the_selected_release_and_keeps_latest_behaviour_when_omitted(): void {
@@ -935,9 +1023,9 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertCount( $before_newer + 1, $tracking->calls );
 		$newer_call = $tracking->calls[ $before_newer ];
 		self::assertSame( 'enable', $newer_call[0] );
-		self::assertSame( '', $newer_call[6] );
-		self::assertIsArray( $newer_call[8] );
-		self::assertSame( 'rel-1.9.0', $newer_call[8]['identity'] );
+		self::assertSame( '', $newer_call[5] );
+		self::assertIsArray( $newer_call[7] );
+		self::assertSame( 'rel-1.9.0', $newer_call[7]['identity'] );
 
 		$calls        = count( $tracking->calls );
 		$older_fields = $confirm( $older['data'], 'older' );
@@ -946,10 +1034,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$controls->process_admin_post_request( 'enable', $older_fields + array( 'confirm_older_release' => '1' ) );
 		self::assertCount( $calls + 1, $tracking->calls );
 		$older_call = $tracking->calls[ $calls ];
-		self::assertSame( 'rel-1.3.0', $older_call[6] );
-		self::assertSame( 'v1.3.0', $older_call[7] );
-		self::assertIsArray( $older_call[8] );
-		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+		self::assertSame( 'rel-1.3.0', $older_call[5] );
+		self::assertSame( 'v1.3.0', $older_call[6] );
+		self::assertIsArray( $older_call[7] );
+		self::assertSame( 'rel-1.3.0', $older_call[7]['identity'] );
 
 		// A signed tuple for one release cannot install another.
 		$forged                               = $confirm( $newer['data'], 'latest' );

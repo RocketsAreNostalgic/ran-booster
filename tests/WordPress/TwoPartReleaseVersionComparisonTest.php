@@ -119,8 +119,7 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			'42',
 			'v1.2',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -145,8 +144,7 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			$this->repository_request(),
 			'42',
 			'v1.2',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -222,7 +220,6 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			'v1.2',
 			self::FINGERPRINT,
 			'stable',
-			'valid-nonce',
 			'example/example.php',
 			DeploymentPolicy::MANUAL,
 			true,
@@ -270,8 +267,7 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			'42',
 			'v1.2',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $install->successful() );
@@ -334,7 +330,6 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			'v1.2',
 			self::FINGERPRINT,
 			'stable',
-			'valid-nonce',
 			'example/example.php',
 			DeploymentPolicy::MANUAL,
 			true,
@@ -475,8 +470,6 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			new TwoPartUpdaterLock(),
 			$registry,
 			static fn ( string $type ): bool => in_array( $type, array( 'plugin', 'theme' ), true ),
-			static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce
-				&& str_starts_with( $action, 'ran-booster-prospective-release-' ),
 			static fn (): int => 7,
 			$this->source_guard(),
 			static fn (): bool => false,

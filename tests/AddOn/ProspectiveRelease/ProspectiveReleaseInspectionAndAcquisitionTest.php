@@ -33,7 +33,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				inspection: new ProviderRequestFailed( new ProviderFailure( 'site_filesystem_unsupported' ) )
 			);
 			$inspect_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $inspect_provider );
-			$inspect_result   = $inspect_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$inspect_result   = $inspect_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 			self::assertSame( 'unable_to_check', $inspect_result->code() );
 			self::assertSame( array( 'provider_failure' => 'site_filesystem_unsupported' ), $inspect_result->data() );
 
@@ -42,7 +42,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				inspection: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 300 ) )
 			);
 			$rate_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $rate_provider );
-			$rate_result   = $rate_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$rate_result   = $rate_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 			self::assertSame( 'unable_to_check', $rate_result->code() );
 			self::assertSame( 'rate_limited', $rate_result->data()['provider_failure'] ?? null );
 			self::assertSame( 'gh', $rate_result->data()['rate_limited_provider'] ?? null );
@@ -62,8 +62,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				),
 				'42',
 				'v1.2.3',
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 			self::assertSame( 'unable_to_check', $decode_result->code() );
 			self::assertSame( array(), $decode_result->data() );
@@ -77,8 +76,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 			self::assertSame( 'unable_to_check', $install_result->code() );
 			self::assertSame( 'rate_limited', $install_result->data()['provider_failure'] ?? null );
@@ -92,8 +90,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 			self::assertSame( 'unable_to_check', $expired_result->code() );
 			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $expired_result->data() );
@@ -111,8 +108,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 			self::assertSame( 'unable_to_check', $resolve_rate_result->code() );
 			self::assertSame( 'rate_limited', $resolve_rate_result->data()['provider_failure'] ?? null );
@@ -130,8 +126,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 			self::assertSame( 'unable_to_check', $resolve_expired_result->code() );
 			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $resolve_expired_result->data() );
@@ -152,8 +147,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -175,8 +169,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -200,8 +193,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -220,8 +212,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertSame( 'unable_to_check', $result->code() );
@@ -238,7 +229,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 		);
 		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 
-		$result = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$result = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'unable_to_check', $result->code() );
@@ -262,8 +253,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -288,8 +278,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -322,7 +311,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				),
 			);
 		};
-		$result                        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result                        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		self::assertSame( 'release_repository_conflict', $result->code() );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -340,7 +329,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 		$this->acquisition->on_handoff = static function () use ( $plugins ): void {
 			$plugins->installed = true;
 		};
-		$result                        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result                        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		self::assertSame( 'package_already_exists', $result->code() );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -373,8 +362,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'prerelease',
-			'valid-nonce'
+			'prerelease'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -450,8 +438,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			$this->repository_request(),
 			$opaque_id,
 			'v1.2.3',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $inspection->successful() );
@@ -464,8 +451,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			$opaque_id,
 			'v1.2.3',
 			(string) ( $inspection->data()['fingerprint'] ?? '' ),
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $installation->successful() );
@@ -482,8 +468,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			$this->repository_request(),
 			'42',
 			'v1.2.3',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -527,8 +512,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			$this->repository_request(),
 			'42',
 			'v1.2.3',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -577,8 +561,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				$this->repository_request(),
 				'42',
 				'v1.2.3',
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 
 			self::assertFalse( $result->successful() );
@@ -607,7 +590,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				return $inspected === $type ? RepositoryReleaseRejected::for_reason( 'package_header_missing' ) : $other;
 			};
 			$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
-			$result = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$result = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 			self::assertFalse( $result->successful(), $label );
 			self::assertSame( 'release_invalid', $result->code(), $label );
@@ -623,7 +606,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			return RepositoryReleaseRejected::for_reason( 'plugin' === $inspected ? 'digest_missing' : 'package_header_missing' );
 		};
 		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
-		self::assertSame( array( 'rejection_reason' => 'digest_missing' ), $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' )->data() );
+		self::assertSame( array( 'rejection_reason' => 'digest_missing' ), $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' )->data() );
 		self::assertSame( array( 'rejection_reason' => 'package_header_missing' ), $facade->inspect_for_repository( 'theme', 'gh', 'owner/example', '42', 'v1.2.3', 'stable' )->data() );
 		self::assertSame( array( 'plugin', 'theme' ), $types );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$metadata_calls );
@@ -663,8 +646,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 				$this->repository_request(),
 				'42',
 				'v1.2.3',
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 
 			self::assertFalse( $result->successful() );
@@ -678,7 +660,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			$inspection = new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), str_repeat( 'A', $root_length ), $main_file, self::FINGERPRINT );
 			$provider   = new ProspectiveRepositoryProvider( inspection: $inspection );
 			$facade     = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-			$result     = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$result     = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable' );
 			self::assertSame( $accepted, $result->successful(), $type . ':' . strlen( $inspection->package_root . '/' . $main_file ) );
 			self::assertSame( $accepted ? 'release_ready' : 'release_invalid', $result->code() );
 			if ( ! $accepted ) {
@@ -700,7 +682,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			self::assertNotNull( $this->artifact_path );
 			$acquisition                                = new ProspectiveRepositoryReleaseArtifact( $this->artifact_path, '1.2.3', str_repeat( 'a', 40 ), str_repeat( 'A', $root_length ), $main_file );
 			ProspectiveRepositoryProvider::$acquisition = $acquisition;
-			$result                                     = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			$result                                     = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 			if ( $accepted ) {
 				self::assertNotSame( 'package_identity_mismatch', $result->code() );
 				self::assertSame( 1, $lock->acquire_calls );
@@ -727,13 +709,44 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			'42',
 			'v1.2.3',
 			'v2:' . str_repeat( 'b', 64 ),
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'release_invalid', $result->code() );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
+	}
+
+	public function test_fresh_inspect_and_install_reject_non_target_positional_arguments_as_forbidden(): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$facade   = $this->facade( $plugins, $executor );
+		$this->set_ready_release();
+
+		// Passing a nonce-shaped string into the 6th inspect() / 7th install() slot shifts it into
+		// $connect_identifier / $expected_identifier and must fail closed as forbidden.
+		$shifted_inspect = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'a1b2c3d4e5' );
+		self::assertFalse( $shifted_inspect->successful() );
+		self::assertSame( 'forbidden', $shifted_inspect->code() );
+
+		$shifted_install = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'a1b2c3d4e5' );
+		self::assertFalse( $shifted_install->successful() );
+		self::assertSame( 'forbidden', $shifted_install->code() );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $plugins->adoption_calls );
+
+		// Omitting optional target identifiers completes a fresh prospective inspect-then-install cleanly.
+		$review = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		self::assertTrue( $review->successful() );
+		self::assertSame( 'release_ready', $review->code() );
+		$fingerprint = $review->data()['fingerprint'] ?? '';
+		self::assertIsString( $fingerprint );
+
+		$install = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', $fingerprint, 'stable' );
+		self::assertTrue( $install->successful() );
+		self::assertSame( 'installed', $install->code() );
+		self::assertSame( 1, $executor->install_calls );
+		self::assertSame( 1, $plugins->adoption_calls );
 	}
 }

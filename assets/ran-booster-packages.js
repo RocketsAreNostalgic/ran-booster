@@ -49,16 +49,31 @@
 		['[data-ran-booster-bulk-form]', 'ranBoosterBulkControlsBound'],
 	];
 
+	function toggleDescribedBy(control, id, add) {
+		if (!id || typeof control?.getAttribute !== 'function') {
+			return;
+		}
+		const ids = (control.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter((token) => token && token !== id);
+		if (add) {
+			ids.push(id);
+		}
+		if (ids.length) {
+			control.setAttribute?.('aria-describedby', ids.join(' '));
+		} else {
+			control.removeAttribute?.('aria-describedby');
+		}
+	}
+
 	function queryRestoredNodes(selector) {
 		const nodes =
 			typeof document.querySelectorAll === 'function'
 				? Array.from(document.querySelectorAll(selector))
 				: [];
-		if (nodes.length > 0) {
-			return nodes;
-		}
-		const single = document.querySelector?.(selector);
-		return single ? [single] : [];
+		return nodes.length
+			? nodes
+			: [document.querySelector?.(selector)].filter(Boolean);
 	}
 
 	function recordBoundNodes() {
@@ -188,8 +203,8 @@
 		initPackageOperationControls();
 		initPackageSourceControls();
 		initBranchSettingsDisclosure();
-		initPackageSourceUnsavedGuard();
 		initPackageLeaveGuard();
+		initPackageSourceUnsavedGuard();
 		initPackageSaveAndCheck();
 		initPackageRowReinstallTooltips();
 		initConfirmedPackageRemovals();
@@ -471,39 +486,22 @@
 				return morph;
 			}
 			entry.morphed = morph;
-			if (morph) {
-				if (button.textContent !== saveLabel) {
-					button.textContent = saveLabel;
-				}
-				button.setAttribute(
-					'data-ran-booster-busy-label',
-					saveBusyLabel()
-				);
-				button.setAttribute(
-					'data-ran-booster-busy-message',
-					saveBusyMessage()
-				);
-			} else {
-				if (button.textContent !== entry.checkLabel) {
-					button.textContent = entry.checkLabel;
-				}
-				if (entry.checkBusyLabel) {
-					button.setAttribute(
-						'data-ran-booster-busy-label',
-						entry.checkBusyLabel
-					);
-				} else {
-					button.removeAttribute('data-ran-booster-busy-label');
-				}
-				if (entry.checkBusyMessage) {
-					button.setAttribute(
-						'data-ran-booster-busy-message',
-						entry.checkBusyMessage
-					);
-				} else {
-					button.removeAttribute('data-ran-booster-busy-message');
-				}
+			const nextLabel = morph ? saveLabel : entry.checkLabel;
+			if (button.textContent !== nextLabel) {
+				button.textContent = nextLabel;
 			}
+			const setOrRemove = (attr, value) =>
+				value
+					? button.setAttribute(attr, value)
+					: button.removeAttribute(attr);
+			setOrRemove(
+				'data-ran-booster-busy-label',
+				morph ? saveBusyLabel() : entry.checkBusyLabel
+			);
+			setOrRemove(
+				'data-ran-booster-busy-message',
+				morph ? saveBusyMessage() : entry.checkBusyMessage
+			);
 			return morph;
 		};
 
@@ -512,50 +510,30 @@
 		};
 
 		packageSaveAndCheckSync = function (target) {
-			if (!target) {
-				return;
-			}
 			if (
-				target === saveButton ||
-				target === settingsForm ||
-				states.some(function (entry) {
-					return (
-						target === entry.button ||
-						target === entry.button.form ||
-						target === entry.button.closest?.('form')
-					);
-				})
+				target &&
+				(target === saveButton ||
+					target === settingsForm ||
+					states.some(
+						({ button }) =>
+							target === button ||
+							target === button.form ||
+							target === button.closest?.('form')
+					))
 			) {
 				syncAll();
 			}
 		};
 
-		const dispatchSaveSubmitter = function (submitter) {
+		const dispatch = (name, detail) => {
 			if (
-				typeof document.dispatchEvent !== 'function' ||
-				typeof window?.CustomEvent !== 'function'
+				typeof document.dispatchEvent === 'function' &&
+				typeof window?.CustomEvent === 'function'
 			) {
-				return;
+				document.dispatchEvent(
+					new window.CustomEvent(name, { detail })
+				);
 			}
-			document.dispatchEvent(
-				new window.CustomEvent('ran-booster:package-save-submitter', {
-					detail: { target: saveButton, submitter },
-				})
-			);
-		};
-
-		const dispatchNativeSubmitBusy = function (mode, submitter) {
-			if (
-				typeof document.dispatchEvent !== 'function' ||
-				typeof window?.CustomEvent !== 'function'
-			) {
-				return;
-			}
-			document.dispatchEvent(
-				new window.CustomEvent('ran-booster:native-submit-busy', {
-					detail: { form: settingsForm, mode, submitter },
-				})
-			);
 		};
 
 		states.forEach(function (entry) {
@@ -584,56 +562,34 @@
 					typeof window?.htmx?.trigger === 'function' &&
 					saveButton.hasAttribute?.('hx-post')
 				) {
-					dispatchSaveSubmitter(button);
+					dispatch('ran-booster:package-save-submitter', {
+						target: saveButton,
+						submitter: button,
+					});
 					try {
 						window.htmx.trigger(saveButton, 'click');
 					} finally {
-						dispatchSaveSubmitter(null);
+						dispatch('ran-booster:package-save-submitter', {
+							target: saveButton,
+							submitter: null,
+						});
 					}
 					return;
 				}
-				if (typeof settingsForm.requestSubmit === 'function') {
-					dispatchNativeSubmitBusy('arm', button);
-					try {
-						settingsForm.requestSubmit(saveButton);
-					} finally {
-						dispatchNativeSubmitBusy('arm', null);
-					}
-					return;
-				}
-				if (
-					typeof settingsForm.reportValidity === 'function' &&
-					!settingsForm.reportValidity()
-				) {
-					return;
-				}
-				if (
-					typeof settingsForm.dispatchEvent === 'function' &&
-					typeof window?.Event === 'function'
-				) {
-					const submitEvent = new window.Event('submit', {
-						bubbles: true,
-						cancelable: true,
+				dispatch('ran-booster:native-submit-busy', {
+					form: settingsForm,
+					mode: 'arm',
+					submitter: button,
+				});
+				try {
+					settingsForm.requestSubmit?.(saveButton);
+				} finally {
+					dispatch('ran-booster:native-submit-busy', {
+						form: settingsForm,
+						mode: 'arm',
+						submitter: null,
 					});
-					dispatchNativeSubmitBusy('arm', button);
-					let cancelled = false;
-					try {
-						cancelled =
-							settingsForm.dispatchEvent(submitEvent) === false ||
-							submitEvent.defaultPrevented;
-					} finally {
-						dispatchNativeSubmitBusy('arm', null);
-					}
-					if (cancelled) {
-						return;
-					}
-				} else {
-					dispatchNativeSubmitBusy('apply', button);
 				}
-				if (packageLeaveState) {
-					packageLeaveState.submitting = true;
-				}
-				settingsForm.submit?.();
 			});
 		});
 
@@ -768,28 +724,20 @@
 					if (!container) {
 						return;
 					}
+					const badge = container.querySelector?.(
+						'[data-ran-booster-badge]'
+					);
 					if (!label) {
-						if (typeof container.replaceChildren === 'function') {
-							container.replaceChildren();
+						if (badge && window.ranBoosterBadge?.update) {
+							window.ranBoosterBadge.update(badge, '', 'none');
 						} else {
 							container.textContent = '';
 						}
 						container.hidden = true;
 						return;
 					}
-					if (
-						typeof document?.createElement === 'function' &&
-						typeof container.replaceChildren === 'function'
-					) {
-						const pill = document.createElement('span');
-						pill.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
-						pill.setAttribute('data-ran-booster-badge', '');
-						pill.setAttribute(
-							'data-ran-booster-badge-intent',
-							intent
-						);
-						pill.textContent = label;
-						container.replaceChildren(pill);
+					if (badge && window.ranBoosterBadge?.update) {
+						window.ranBoosterBadge.update(badge, label, intent);
 					} else {
 						container.textContent = label;
 					}
@@ -1140,37 +1088,12 @@
 							errorEl.hidden = true;
 						}
 						subdirectoryInput.removeAttribute?.('aria-invalid');
-						if (
-							typeof subdirectoryInput.setCustomValidity ===
-							'function'
-						) {
-							subdirectoryInput.setCustomValidity('');
-						}
-						if (
-							errorEl?.id &&
-							typeof subdirectoryInput.getAttribute === 'function'
-						) {
-							const ids = (
-								subdirectoryInput.getAttribute(
-									'aria-describedby'
-								) || ''
-							)
-								.split(/\s+/)
-								.filter(Boolean)
-								.filter(function (id) {
-									return id !== errorEl.id;
-								});
-							if (ids.length) {
-								subdirectoryInput.setAttribute(
-									'aria-describedby',
-									ids.join(' ')
-								);
-							} else {
-								subdirectoryInput.removeAttribute?.(
-									'aria-describedby'
-								);
-							}
-						}
+						subdirectoryInput.setCustomValidity?.('');
+						toggleDescribedBy(
+							subdirectoryInput,
+							errorEl?.id,
+							false
+						);
 					});
 				}
 
@@ -1336,39 +1259,10 @@
 
 		settingsForm.dataset.ranBoosterSourceUnsavedGuardBound = 'true';
 
-		const controls = Array.from(settingsForm.elements || []).filter(
-			function (control) {
-				return (
-					!control.disabled &&
-					![
-						'button',
-						'hidden',
-						'image',
-						'reset',
-						'submit',
-						'radio',
-					].includes(control.type)
-				);
-			}
-		);
-		const baseline = new Map(
-			controls.map(function (control) {
-				return [control, settingValue(control)];
-			})
-		);
-		const isDirty = function () {
-			return (
-				settingsForm.hasAttribute('data-ran-booster-attempted') ||
-				controls.some(function (control) {
-					return baseline.get(control) !== settingValue(control);
-				})
-			);
-		};
-		function settingValue(control) {
-			return ['checkbox', 'radio'].includes(control.type)
-				? control.checked
-				: control.value;
-		}
+		const isDirty = () =>
+			packageLeaveForm === settingsForm && packageLeaveState
+				? packageLeaveState.dirty()
+				: settingsForm.hasAttribute('data-ran-booster-attempted');
 		const notice = sourceShell.querySelector(
 			'[data-ran-booster-source-unsaved-notice]'
 		);
@@ -1423,9 +1317,21 @@
 			revealUnsavedNotice();
 			return true;
 		};
-		controls.forEach(function (control) {
-			control.addEventListener('input', hideNoticeIfClean);
-			control.addEventListener('change', hideNoticeIfClean);
+		Array.from(settingsForm.elements || []).forEach(function (control) {
+			if (
+				!control.disabled &&
+				![
+					'button',
+					'hidden',
+					'image',
+					'reset',
+					'submit',
+					'radio',
+				].includes(control.type)
+			) {
+				control.addEventListener('input', hideNoticeIfClean);
+				control.addEventListener('change', hideNoticeIfClean);
+			}
 		});
 		syncUseReleases();
 
@@ -1535,29 +1441,11 @@
 					if (releaseNotImmutableWarning) {
 						const hideReleaseWarning = select.value !== 'automatic';
 						releaseNotImmutableWarning.hidden = hideReleaseWarning;
-						if (releaseNotImmutableWarning.id) {
-							const describedBy = (
-								select.getAttribute?.('aria-describedby') || ''
-							)
-								.trim()
-								.split(/\s+/)
-								.filter(
-									(id) =>
-										id !== '' &&
-										id !== releaseNotImmutableWarning.id
-								);
-							if (!hideReleaseWarning) {
-								describedBy.push(releaseNotImmutableWarning.id);
-							}
-							if (describedBy.length > 0) {
-								select.setAttribute?.(
-									'aria-describedby',
-									describedBy.join(' ')
-								);
-							} else {
-								select.removeAttribute?.('aria-describedby');
-							}
-						}
+						toggleDescribedBy(
+							select,
+							releaseNotImmutableWarning.id,
+							!hideReleaseWarning
+						);
 					}
 					if (save) {
 						save.disabled = select.value !== 'disabled';
@@ -1884,52 +1772,27 @@
 						}
 					}
 
-					let readoptInput = unlinkForm.querySelector(
+					const readoptInput = unlinkForm.querySelector(
 						'[data-ran-booster-readopt-input], input[name="ran_booster[readopt]"]'
 					);
 					if (readoptInput) {
 						readoptInput.disabled = false;
 						readoptInput.removeAttribute?.('disabled');
 						readoptInput.value = '1';
-					} else if (typeof document.createElement === 'function') {
-						readoptInput = document.createElement('input');
-						readoptInput.type = 'hidden';
-						readoptInput.name = 'ran_booster[readopt]';
-						readoptInput.value = '1';
-						readoptInput.setAttribute(
-							'data-ran-booster-readopt-input',
-							''
-						);
-						unlinkForm.appendChild?.(readoptInput);
 					}
 
-					const reducedMotion =
-						typeof window !== 'undefined' &&
-						typeof window.matchMedia === 'function' &&
-						window.matchMedia('(prefers-reduced-motion: reduce)')
-							.matches;
-					const scrollTarget =
-						typeof host.scrollIntoView === 'function'
-							? host
-							: confirmation;
-					scrollTarget.scrollIntoView?.({
+					const reducedMotion = Boolean(
+						window.matchMedia?.('(prefers-reduced-motion: reduce)')
+							?.matches
+					);
+					(typeof host.scrollIntoView === 'function'
+						? host
+						: confirmation
+					).scrollIntoView?.({
 						behavior: reducedMotion ? 'auto' : 'smooth',
 						block: 'nearest',
 					});
 					confirmation.focus?.();
-					const ownerDoc = confirmation.ownerDocument;
-					if (
-						typeof window !== 'undefined' &&
-						typeof window.requestAnimationFrame === 'function' &&
-						ownerDoc &&
-						ownerDoc.activeElement !== confirmation
-					) {
-						window.requestAnimationFrame(function () {
-							if (ownerDoc.activeElement !== confirmation) {
-								confirmation.focus?.();
-							}
-						});
-					}
 				});
 			});
 	}
@@ -2324,25 +2187,17 @@
 				skipped: labels.skipped,
 				needs_attention: labels.needsAttention,
 			};
-			const variants = {
-				queued: 'pending',
-				running: 'pending',
-				succeeded: 'ok',
-				failed: 'error',
-				skipped: 'neutral',
-				needs_attention: 'error',
+			const stateIntents = {
+				queued: 'informational',
+				running: 'informational',
+				succeeded: 'stable',
+				failed: 'high',
+				skipped: 'none',
+				needs_attention: 'high',
 			};
-			if (!stateLabels[state] || !variants[state]) {
+			const intent = stateIntents[state];
+			if (!stateLabels[state] || !intent) {
 				return false;
-			}
-
-			let intent = 'high';
-			if (variants[state] === 'pending') {
-				intent = 'informational';
-			} else if (variants[state] === 'ok') {
-				intent = 'stable';
-			} else if (variants[state] === 'neutral') {
-				intent = 'none';
 			}
 
 			row.setAttribute('data-attempt-state', state);
@@ -2500,15 +2355,12 @@
 				}
 			}
 			if (message) {
-				let nextMessage = '';
-				if (state === 'succeeded') {
-					nextMessage = labels.successMessage;
-				} else if (state === 'failed') {
-					nextMessage = labels.failureMessage;
-				} else if (state === 'needs_attention') {
-					nextMessage = labels.attentionMessage;
-				}
-				message.textContent = nextMessage;
+				const stateMessages = {
+					succeeded: labels.successMessage,
+					failed: labels.failureMessage,
+					needs_attention: labels.attentionMessage,
+				};
+				message.textContent = stateMessages[state] || '';
 			}
 			if (state === 'failed' || state === 'needs_attention') {
 				observedFailure = true;

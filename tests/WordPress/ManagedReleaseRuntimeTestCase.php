@@ -84,12 +84,11 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 
 	/**
 	 * @param (callable(string, string, string, string, bool, string): string)|null $switch_install Null uses the published exact-install filter.
-	 * @param (callable(string, string): bool)|null            $verify_nonce
 	 * @param (callable(string, string): void)|null            $invalidate_native
 	 * @param RuntimeReleaseStore|null                         $store             Shared with an earlier request's facade.
 	 * @return array{NativeReleaseTrackingFacade, RuntimeReleaseStore, ManagedReleaseTargetRegistrar, RuntimeUpdaterLock}
 	 */
-	protected function switch_facade( ?callable $switch_install, ?callable $verify_nonce = null, ?callable $invalidate_native = null, ?RuntimeReleaseStore $store = null ): array {
+	protected function switch_facade( ?callable $switch_install, ?callable $invalidate_native = null, ?RuntimeReleaseStore $store = null ): array {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
@@ -107,7 +106,6 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 			$lock,
 			$providers,
 			static fn ( string $type ): bool => 'plugin' === $type,
-			$verify_nonce ?? static fn ( string $nonce ): bool => 'valid' === $nonce,
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: $invalidate_native ?? static function (): void {
 			},

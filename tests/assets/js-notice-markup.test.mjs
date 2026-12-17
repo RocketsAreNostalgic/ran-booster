@@ -11,27 +11,15 @@ const read = (name) =>
 const handBuilt =
 	/'notice (?:notice-|inline)[^']*'|data-ran-booster-ui-notice(?:-intent)?[=',]|setAttribute\(\s*'data-ran-booster-ui-notice(?:-intent|-scope|-content)?'/;
 
-test('portability apply results are created as static Notices', () => {
+test('portability scripts never hand-build notice markup', () => {
 	const source = read('ran-booster-portability.js');
-	assert.match(
-		source,
-		/window\.ranBoosterNotice\.create\(resultType, \{\s*className: 'ran-booster-portability__apply-result',\s*\}\)/
-	);
 	assert.doesNotMatch(source, handBuilt);
 	assert.doesNotMatch(source, /ui-notice-update/);
-	// A result redrawn for a new status changes intent in place.
-	assert.match(
-		source,
-		/if \(rendered\) \{\s*window\.ranBoosterNotice\.setIntent\(item, resultType\);/
-	);
 });
 
-test('the release candidate warning is created as a static Notice', () => {
+test('release management creates inline error notices via ranBoosterNotice without hand-built notice markup', () => {
 	const source = read('ran-booster-release-management.js');
-	assert.match(
-		source,
-		/window\.ranBoosterNotice\.create\('warning', \{\s*className: 'ran-booster-release-candidate__warning',\s*scope: 'global',\s*\}\)/
-	);
+	assert.match(source, /window\.ranBoosterNotice\.create\('error'/);
 	assert.doesNotMatch(source, handBuilt);
 	assert.doesNotMatch(source, /ui-notice-update/);
 });

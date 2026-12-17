@@ -103,6 +103,12 @@ final class DebugCaptureViewTest extends TestCase {
 		);
 		self::assertCount( 1, $delete_forms );
 		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-manage-debug-capture"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-ran-booster-submit-busy', $delete_forms[0] );
+		self::assertStringContainsString( 'data-confirm-title="Delete captured events?"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-confirm-action="Delete capture"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-ran-booster-busy-label="Deleting…"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-ran-booster-submit-busy-status', $delete_forms[0] );
 		self::assertStringNotContainsString( 'data-ran-booster-enhanced-mutation', $delete_forms[0] );
 		self::assertStringNotContainsString( 'hx-', $delete_forms[0] );
 		self::assertStringNotContainsString( '<event>', $html );
@@ -302,10 +308,12 @@ final class DebugCaptureViewTest extends TestCase {
 
 	public function test_mutation_error_stays_visible_and_escaped(): void {
 		$html = $this->render_view( array( 'state' => 'inactive' ), 'Could not start <capture>.' );
+		self::assertStringContainsString( 'data-feedback-key="debug_capture_failed"', $html );
 		self::assertStringContainsString( 'role="alert" tabindex="-1"', $html );
 		self::assertStringContainsString( 'Could not start &lt;capture&gt;.', $html );
 		self::assertStringNotContainsString( 'Could not start <capture>', $html );
 		self::assertStringContainsString( 'name="ran_booster[operation]" value="start"', $html );
+		self::assertStringNotContainsString( 'data-feedback-key', $this->render_view( array( 'state' => 'inactive' ) ) );
 	}
 
 	/** @return array<string, array{bool|string|int, string, string}> */

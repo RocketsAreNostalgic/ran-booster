@@ -240,16 +240,7 @@ $portability_migration             = ( static function (): array {
 	return $migration;
 } )();
 
-$print_apply_result = static function ( string $intent, string $message ): void {
-	\RAN\Admin\Component\AdminNotice::print_text(
-		$intent,
-		$message,
-		array(
-			'classes'    => array( 'ran-booster-portability__apply-result' ),
-			'attributes' => array( 'role' => 'error' === $intent ? 'alert' : 'status' ),
-		)
-	);
-};
+$portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 
 ?>
 <section class="ran-booster-page-shell ran-booster-portability" aria-labelledby="ran-booster-portability-heading">
@@ -550,7 +541,7 @@ $print_apply_result = static function ( string $intent, string $message ): void 
 			<h3 id="ran-booster-portability-import-heading" tabindex="-1"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></h3>
 			<p><?php esc_html_e( 'Nothing changes until you review it.', 'ran-booster' ); ?></p>
 		</header>
-		<form class="ran-booster-portability__upload" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" aria-labelledby="ran-booster-portability-import-heading">
+		<form class="ran-booster-portability__upload" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" hx-post="<?php echo esc_url( $portability_ajax_url ); ?>" hx-encoding="multipart/form-data" hx-target="[data-portability-review]" hx-swap="innerHTML" hx-sync="this:replace" aria-labelledby="ran-booster-portability-import-heading">
 			<input type="hidden" name="action" value="ran_booster_preview_blueprint">
 			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION, 'nonce', false ); ?>
 			<div class="ran-booster-portability__import-fields">
@@ -567,11 +558,32 @@ $print_apply_result = static function ( string $intent, string $message ): void 
 			</div>
 			<?php
 			if ( '' !== $portability_native_preview_error ) {
-				\RAN\Admin\Component\AdminNotice::print( 'error', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_error ) . '</p>', array( 'attributes' => array( 'role' => 'alert' ) ) );
+				\RAN\Admin\Component\AdminNotice::print(
+					'error',
+					'<p data-portability-preview-message>' . esc_html( $portability_native_preview_error ) . '</p>',
+					array(
+						'id'         => 'ran-booster-portability-import-preview-message',
+						'attributes' => array( 'role' => 'alert' ),
+					)
+				);
 			} elseif ( '' !== $portability_native_preview_message ) {
-				\RAN\Admin\Component\AdminNotice::print( 'success', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_message ) . '</p>', array( 'attributes' => array( 'role' => 'status' ) ) );
+				\RAN\Admin\Component\AdminNotice::print(
+					'success',
+					'<p data-portability-preview-message>' . esc_html( $portability_native_preview_message ) . '</p>',
+					array(
+						'id'         => 'ran-booster-portability-import-preview-message',
+						'attributes' => array( 'role' => 'status' ),
+					)
+				);
 			} else {
-				\RAN\Admin\Component\AdminNotice::print( 'info', '<p data-portability-preview-message hidden></p>', array( 'attributes' => array( 'hidden' => true ) ) );
+				\RAN\Admin\Component\AdminNotice::print(
+					'info',
+					'<p data-portability-preview-message hidden></p>',
+					array(
+						'id'         => 'ran-booster-portability-import-preview-message',
+						'attributes' => array( 'hidden' => true ),
+					)
+				);
 			}
 			?>
 		</form>
@@ -652,7 +664,7 @@ $print_apply_result = static function ( string $intent, string $message ): void 
 			<?php else : ?>
 			<div data-portability-apply-results>
 				<?php if ( '' !== $portability_native_apply_error ) : ?>
-					<?php $print_apply_result( 'error', $portability_native_apply_error ); ?>
+					<?php echo \RAN\Admin\PortabilityController::apply_result_notice_markup( 'failed', '', $portability_native_apply_error ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- apply_result_notice_markup() escapes every value. ?>
 				<?php endif; ?>
 				<?php foreach ( $portability_native_apply_results as $native_apply_result ) : ?>
 					<?php
@@ -660,14 +672,10 @@ $print_apply_result = static function ( string $intent, string $message ): void 
 						continue;
 					}
 					$native_result_status = is_string( $native_apply_result['status'] ?? null ) ? $native_apply_result['status'] : 'failed';
-					$native_result_intent = in_array( $native_result_status, array( 'installed', 'adopted', 'credential_available', 'lookup_set', 'lookup_replaced', 'unchanged', 'succeeded', 'updated' ), true )
-						? 'success'
-						: ( in_array( $native_result_status, array( 'skipped', 'changed', 'unconfirmed' ), true )
-							? 'warning'
-							: ( 'pending' === $native_result_status ? 'info' : 'error' ) );
 					$native_result_label  = is_string( $native_apply_result['label'] ?? null ) ? $native_apply_result['label'] : '';
 					$native_result_text   = is_string( $native_apply_result['message'] ?? null ) ? $native_apply_result['message'] : '';
-					$print_apply_result( $native_result_intent, '' !== $native_result_label ? $native_result_label . ' — ' . $native_result_text : $native_result_text );
+					$native_cred_state    = is_string( $native_apply_result['credential_state'] ?? null ) ? $native_apply_result['credential_state'] : '';
+					echo \RAN\Admin\PortabilityController::apply_result_notice_markup( $native_result_status, $native_result_label, $native_result_text, $native_cred_state ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- apply_result_notice_markup() escapes every value.
 					?>
 				<?php endforeach; ?>
 			</div>

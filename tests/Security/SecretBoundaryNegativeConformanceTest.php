@@ -6,8 +6,6 @@ namespace RAN\Tests\Security;
 
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\Portability\PortabilityFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
@@ -27,8 +25,6 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 	private const SAFE_ORDINARY_ADD_ON_CONTRACTS = array(
 		AdminInteractionFacade::class,
 		PortabilityFacade::class,
-		ProspectiveReleaseFacade::class,
-		ReleaseTrackingFacade::class,
 	);
 
 	/** @var list<string> */

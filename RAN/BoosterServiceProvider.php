@@ -15,8 +15,6 @@ use RAN\AddOn\Portability\NativePortabilityFacade;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
@@ -570,11 +568,6 @@ final class BoosterServiceProvider {
 			shared: true
 		);
 		$container->bind(
-			ReleaseTrackingFacade::class,
-			static fn ( CoreContainer $container ): ReleaseTrackingFacade => $container->make( NativeReleaseTrackingFacade::class ),
-			shared: true
-		);
-		$container->bind(
 			ProspectiveReleaseCandidateReader::class,
 			static fn ( CoreContainer $container ): ProspectiveReleaseCandidateReader => new ProspectiveReleaseCandidateReader(
 				$container->make( PackageRepositoryRequestResolver::class ),
@@ -598,19 +591,12 @@ final class BoosterServiceProvider {
 			shared: true
 		);
 		$container->bind(
-			ProspectiveReleaseFacade::class,
-			static fn ( CoreContainer $container ): ProspectiveReleaseFacade => $container->make( NativeProspectiveReleaseFacade::class ),
-			shared: true
-		);
-		$container->bind(
 			ReleaseManagementControls::class,
 			static fn ( CoreContainer $container ): ReleaseManagementControls => new ReleaseManagementControls(
-				$container->make( ReleaseTrackingFacade::class ),
-				$container->make( ProspectiveReleaseFacade::class ),
-				$container->make( ProspectiveReleaseCandidateReader::class )->read( ... ),
 				$container->make( NativeReleaseTrackingFacade::class ),
+				$container->make( NativeProspectiveReleaseFacade::class ),
+				$container->make( ProspectiveReleaseCandidateReader::class )->read( ... ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
-				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
 				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
 				package_credential_context: static function ( string $type, string $identifier ) use ( $container ): ?array {
 					try {

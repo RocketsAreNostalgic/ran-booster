@@ -11,7 +11,8 @@ final readonly class PackageProjection implements \RAN\Admin\PackageDisplayProje
 		private int $revision_value = 3,
 		private string $subdirectory_value = '',
 		private string $branch_value = '',
-		private string $deployed_commit_value = ''
+		private string $deployed_commit_value = '',
+		private string $deployment_policy_value = 'manual'
 	) {
 	}
 
@@ -49,6 +50,10 @@ final readonly class PackageProjection implements \RAN\Admin\PackageDisplayProje
 
 	public function subdirectory(): string {
 		return $this->subdirectory_value;
+	}
+
+	public function deployment_policy(): string {
+		return $this->deployment_policy_value;
 	}
 
 	public function settings_url(): string {

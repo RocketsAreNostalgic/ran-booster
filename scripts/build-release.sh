@@ -94,7 +94,8 @@ fi
 	# tar can apply the caller's umask when restoring committed modes.
 	umask 022
 	git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=ran-booster/ "$commit" -- "${committed_entries[@]}" \
-		| tar -xf - -C "$stage_dir"
+		> "$tmp_dir/stage-core.tar"
+	tar -xf "$tmp_dir/stage-core.tar" -C "$stage_dir"
 )
 
 for index in "${!package_roots[@]}"; do

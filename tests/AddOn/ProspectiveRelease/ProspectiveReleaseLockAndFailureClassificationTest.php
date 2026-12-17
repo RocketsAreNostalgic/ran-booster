@@ -39,8 +39,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -67,8 +66,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -109,8 +107,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -153,8 +150,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -178,7 +174,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 		$this->set_ready_release();
 		$facade = $this->facade( $plugins, $executor, 7, $lock, null, $source_guard );
 
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertSame( 'release_unavailable', $result->code() );
 		self::assertSame( 0, $lock->acquire_calls );
@@ -194,7 +190,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 		$this->set_ready_release();
 		$facade = $this->facade( $plugins, $executor, 7, $lock, null, $source_guard );
 
-		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
 		self::assertSame( 'release_unavailable', $result->code() );
 		self::assertSame( 1, $lock->acquire_calls );
@@ -217,8 +213,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertTrue( $result->successful() );
@@ -242,8 +237,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -266,8 +260,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -298,8 +291,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -323,8 +315,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -346,8 +337,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -375,8 +365,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -403,8 +392,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -448,8 +436,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 
 			self::assertFalse( $result->successful(), $mode );
@@ -499,8 +486,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 				'42',
 				'v1.2.3',
 				self::FINGERPRINT,
-				'stable',
-				'valid-nonce'
+				'stable'
 			);
 
 			self::assertTrue( $locked_root );
@@ -542,8 +528,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -566,8 +551,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -598,8 +582,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );
@@ -633,8 +616,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			'42',
 			'v1.2.3',
 			self::FINGERPRINT,
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 
 		self::assertFalse( $result->successful() );

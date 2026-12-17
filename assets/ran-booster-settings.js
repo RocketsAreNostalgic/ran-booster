@@ -166,11 +166,27 @@
 			summary.remove?.();
 		}
 		error.removeAttribute?.('data-ran-booster-field-summary-only');
+		error.removeAttribute?.('data-ran-booster-general-warning');
+		error.removeAttribute?.('data-ran-booster-feedback-taken');
+		window.ranBoosterNotice?.setIntent?.(error, 'error');
 		error.setAttribute('data-ran-booster-save-level-error', '');
+		error.setAttribute(
+			'data-feedback-key',
+			`general_settings_${state.scope}`
+		);
 		error.hidden = false;
 		error.setAttribute('tabindex', '-1');
 		reveal(error);
+		const active = error.ownerDocument?.activeElement;
+		if (
+			!active ||
+			active === error.ownerDocument?.body ||
+			state.form.contains?.(active)
+		) {
+			error.focus?.();
+		}
 		window.ranBoosterAnnounce(message, 'assertive', error);
+		window.ranBoosterFeedback?.consume?.();
 	};
 	const update = (state) => {
 		const dirty = pending(state);
@@ -240,7 +256,8 @@
 				intent: 0,
 				initial: form.dataset.ranBoosterBaseline,
 				failed: error.hasAttribute('data-ran-booster-ui-notice')
-					? error.hasAttribute('data-ran-booster-general-failed')
+					? error.hasAttribute('data-ran-booster-general-failed') &&
+						!error.hasAttribute('data-ran-booster-general-warning')
 					: !error.hidden,
 				unknown: false,
 				flight: null,
@@ -292,7 +309,10 @@
 		state.failed = true;
 		showError(
 			state,
-			__('Save unconfirmed. Review and retry.', 'ran-booster')
+			__(
+				"Booster didn't get a reply, so this may have finished. Reload the page to check.",
+				'ran-booster'
+			)
 		);
 		update(state);
 	};
@@ -765,6 +785,9 @@
 			state.flight = record;
 			activeRequest = record;
 			requests.set(event.detail.xhr, record);
+			if (state.toggle) {
+				window.ranBoosterAnnounce?.(__('Saving…', 'ran-booster'));
+			}
 			update(state);
 		},
 		true
@@ -951,16 +974,21 @@
 				}
 			}
 		}
-		record.saved = saved;
-		next.failed = !saved;
+		const scopeError = next.form.querySelector(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		const partialWarning = Boolean(
+			scopeError?.hasAttribute?.('data-ran-booster-general-warning')
+		);
+		record.saved = saved || partialWarning;
+		next.failed = !saved && !partialWarning;
 		next.unknown =
 			(!record.confirmedResponse &&
 				region.hasAttribute('data-ran-booster-general-saved')) ||
 			(!saved &&
+				!partialWarning &&
 				!conflict &&
-				!next.form
-					.querySelector('[data-ran-booster-admin-mutation-error]')
-					.hasAttribute('data-ran-booster-general-failed'));
+				!scopeError.hasAttribute('data-ran-booster-general-failed'));
 		if (next.toggle) {
 			next.intent = state.intent;
 			if (next.unknown) {
@@ -1083,7 +1111,21 @@
 	document.addEventListener('htmx:afterRequest', (event) => {
 		const record = requests.get(event.detail?.xhr);
 		if (record && !record.applied && record.state.form.isConnected) {
-			uncertain(record.state);
+			const status = Number(event.detail?.xhr?.status || 0);
+			if ([400, 403, 409, 422, 429].includes(status)) {
+				record.state.flight = null;
+				record.state.failed = true;
+				showError(
+					record.state,
+					__(
+						'The request was rejected. Review the page and try again.',
+						'ran-booster'
+					)
+				);
+				update(record.state);
+			} else {
+				uncertain(record.state);
+			}
 		}
 		if (!record || record !== activeRequest) {
 			return;

@@ -109,13 +109,12 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			$this->blank( ThemeRepository::class ),
 			$this->blank( WordPressUpdaterLock::class ),
 			$this->blank( \RAN\RepositoryProvider\ProviderRegistry::class ),
-			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' ),
-			static fn (): never => throw new \RuntimeException( 'Nonces must not be checked.' )
+			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' )
 		);
 		$results = array(
-			$facade->list_candidates( 'plugin', array(), 'stable', 'nonce' ),
-			$facade->inspect( 'plugin', array(), '1', 'v1.0.0', 'stable', 'nonce' ),
-			$facade->install( 'plugin', array(), '1', 'v1.0.0', str_repeat( 'a', 64 ), 'stable', 'nonce' ),
+			$facade->list_candidates( 'plugin', array(), 'stable' ),
+			$facade->inspect( 'plugin', array(), '1', 'v1.0.0', 'stable' ),
+			$facade->install( 'plugin', array(), '1', 'v1.0.0', str_repeat( 'a', 64 ), 'stable' ),
 		);
 
 		foreach ( $results as $result ) {
@@ -128,12 +127,12 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 
 	public function test_release_tracking_mutations_reject_before_authorization_or_storage(): void {
 		$facade = $this->release_tracking_facade();
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', 'nonce' ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' ) );
 		$results = array(
-			$facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'nonce' ),
-			$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' ),
-			$facade->refresh( 'plugin', 'example/example.php', 1, 'nonce' ),
-			$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' ),
+			$facade->enable( 'plugin', 'example/example.php', 1, 'stable' ),
+			$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease' ),
+			$facade->refresh( 'plugin', 'example/example.php', 1 ),
+			$facade->return_to_branch( 'plugin', 'example/example.php', 1 ),
 		);
 
 		foreach ( $results as $result ) {
@@ -313,8 +312,7 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			$this->blank( ManagedReleaseTargetRegistrar::class ),
 			$this->blank( WordPressUpdaterLock::class ),
 			$this->blank( \RAN\RepositoryProvider\ProviderRegistry::class ),
-			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' ),
-			static fn (): never => throw new \RuntimeException( 'Nonces must not be checked.' )
+			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' )
 		);
 	}
 

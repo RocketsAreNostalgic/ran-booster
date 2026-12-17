@@ -13,10 +13,12 @@ import {
 	assertSafeStateFilePath,
 	DEFAULT_ARTIFACTS_DIR,
 	isHarnessOwnedSite,
+	parseLoopbackDbHost,
 	REPO_ROOT,
 	resolvePhpBin,
 	resolveScratchParentDir,
 	runWpCli,
+	verifyDisposableExternalDatabase,
 	writeJsonAtomic,
 } from './wp-env.mjs';
 
@@ -1218,4 +1220,143 @@ echo json_encode(
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
+});
+
+test('parseLoopbackDbHost accepts loopback TCP/socket targets and rejects remote or malformed hosts', () => {
+	assert.deepEqual(parseLoopbackDbHost('127.0.0.1:3306'), {
+		host: '127.0.0.1',
+		port: 3306,
+		socket: '',
+	});
+	assert.deepEqual(parseLoopbackDbHost('127.0.0.1'), {
+		host: '127.0.0.1',
+		port: 3306,
+		socket: '',
+	});
+	assert.deepEqual(parseLoopbackDbHost('localhost:3307'), {
+		host: 'localhost',
+		port: 3307,
+		socket: '',
+	});
+	assert.deepEqual(parseLoopbackDbHost('localhost:/tmp/mysql.sock'), {
+		host: 'localhost',
+		port: 0,
+		socket: '/tmp/mysql.sock',
+	});
+	assert.deepEqual(parseLoopbackDbHost('[::1]:3306'), {
+		host: '::1',
+		port: 3306,
+		socket: '',
+	});
+	assert.deepEqual(parseLoopbackDbHost('::1'), {
+		host: '::1',
+		port: 3306,
+		socket: '',
+	});
+
+	for (const invalid of [
+		'',
+		'   ',
+		'db.example.com:3306',
+		'10.0.0.5:3306',
+		'0.0.0.0:3306',
+		'127.0.0.1:0',
+		'127.0.0.1:65536',
+		'127.0.0.1:abc',
+		'127.0.0.1:',
+		'127.0.0.1:/tmp/mysql.sock',
+		'[::1',
+		'localhost mysql',
+	]) {
+		assert.throws(
+			() => parseLoopbackDbHost(invalid),
+			/RAN_E2E_DB_DISPOSABLE=1/
+		);
+	}
+});
+
+test('verifyDisposableExternalDatabase requires loopback empty DB and keeps credentials out of argv', () => {
+	const seenCalls = [];
+	verifyDisposableExternalDatabase({
+		phpBin: '/usr/bin/php',
+		dbHost: '127.0.0.1:3306',
+		dbName: 'wordpress_test',
+		dbUser: 'root',
+		dbPass: 'synthetic-db-secret',
+		execFile: (bin, args, options) => {
+			seenCalls.push({ bin, args, options });
+			return '0\n';
+		},
+	});
+	assert.equal(seenCalls.length, 1);
+	assert.equal(seenCalls[0].bin, '/usr/bin/php');
+	assert.equal(
+		seenCalls[0].args.join(' ').includes('synthetic-db-secret'),
+		false
+	);
+	assert.equal(seenCalls[0].options.env.RAN_E2E_PROBE_DB_HOST, '127.0.0.1');
+	assert.equal(seenCalls[0].options.env.RAN_E2E_PROBE_DB_PORT, '3306');
+	assert.equal(
+		seenCalls[0].options.env.RAN_E2E_PROBE_DB_NAME,
+		'wordpress_test'
+	);
+	assert.equal(
+		seenCalls[0].options.env.RAN_E2E_PROBE_DB_PASS,
+		'synthetic-db-secret'
+	);
+
+	// Populated database fails closed.
+	assert.throws(
+		() =>
+			verifyDisposableExternalDatabase({
+				phpBin: '/usr/bin/php',
+				dbHost: '127.0.0.1:3306',
+				dbName: 'wordpress_test',
+				dbUser: 'root',
+				dbPass: 'synthetic-db-secret',
+				execFile: () => '12\n',
+			}),
+		/already contains 12 table\(s\)/
+	);
+
+	// Non-loopback host is refused before invoking PHP.
+	let invokedForRemote = false;
+	assert.throws(
+		() =>
+			verifyDisposableExternalDatabase({
+				phpBin: '/usr/bin/php',
+				dbHost: 'db.internal:3306',
+				dbName: 'wordpress_test',
+				dbUser: 'root',
+				dbPass: 'synthetic-db-secret',
+				execFile: () => {
+					invokedForRemote = true;
+					return '0';
+				},
+			}),
+		/non-loopback/i
+	);
+	assert.equal(invokedForRemote, false);
+
+	// Connection error fails closed without leaking credentials.
+	assert.throws(
+		() =>
+			verifyDisposableExternalDatabase({
+				phpBin: '/usr/bin/php',
+				dbHost: '127.0.0.1:3306',
+				dbName: 'wordpress_test',
+				dbUser: 'root',
+				dbPass: 'synthetic-db-secret',
+				execFile: () => {
+					const err = new Error('exit 2');
+					err.stderr = 'connect_error:2002\n';
+					throw err;
+				},
+			}),
+		(error) => {
+			assert.match(error.message, /connect_error:2002/);
+			assert.equal(error.message.includes('synthetic-db-secret'), false);
+			return true;
+		}
+	);
 });

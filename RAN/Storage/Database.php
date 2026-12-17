@@ -979,7 +979,7 @@ class Database {
 		if ( ( ! is_int( $probe ) && ! is_string( $probe ) ) || ( ! is_int( $read ) && ! is_string( $read ) )
 			|| 1 !== preg_match( '/\A[1-9][0-9]*\z/', (string) $probe ) || (string) $probe !== (string) $read
 			|| null === $live || ! is_string( $comment ) || '' === trim( $comment )
-			|| 1 === preg_match( '/(?:postgres|sqlite|tidb|percona)/i', $comment )
+			|| 1 === preg_match( '/(?:postgres|sqlite|tidb)/i', $comment )
 			|| ( 'mysql' === $live['family'] && false !== stripos( $comment, 'mariadb' ) )
 			|| ( 'mariadb' === $live['family'] && false !== stripos( $comment, 'mysql' ) ) ) {
 			throw new DatabaseCompatibilityFailure( 'database_drop_in' );
@@ -1141,7 +1141,7 @@ class Database {
 		if ( preg_match( '/^(?<version>[0-9]+\.[0-9]+\.[0-9]+)(?:[- ].*)?$/D', $server_info, $matches ) !== 1 ) {
 			return null;
 		}
-		if ( preg_match( '/(?:postgres|sqlite|tidb|percona)/i', $server_info ) === 1 ) {
+		if ( preg_match( '/(?:postgres|sqlite|tidb)/i', $server_info ) === 1 ) {
 			return null;
 		}
 

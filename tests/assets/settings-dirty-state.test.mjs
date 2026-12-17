@@ -751,7 +751,7 @@ test('numeric network uncertainty uses one Notice and preserves stable children 
 	assert.equal(form.status.textContent, 'Unsaved numeric changes.');
 	assertQuietStatus(h, form.status);
 	assertSpokenError(h, form.error);
-	assert.match(form.error.primary.textContent, /unconfirmed/i);
+	assert.match(form.error.primary.textContent, /didn't get a reply/i);
 	assert.equal(form.error.content, content);
 	assert.equal(form.error.mount, mount);
 	assert.equal(form.error.requestField, requestField);
@@ -790,7 +790,8 @@ test('numeric status and failure each speak once through the shared helper', () 
 	h.doc('htmx:afterRequest', { detail: { xhr } });
 	assert.deepEqual(h.window.announcements, [
 		{
-			message: 'Save unconfirmed. Review and retry.',
+			message:
+				"Booster didn't get a reply, so this may have finished. Reload the page to check.",
 			politeness: 'assertive',
 		},
 	]);
@@ -809,7 +810,7 @@ test('a server-rendered alert host announces itself without a second speak', () 
 	const xhr = start(h, form);
 	h.window.announcements.length = 0;
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.match(form.error.primary.textContent, /unconfirmed/i);
+	assert.match(form.error.primary.textContent, /didn't get a reply/i);
 	assert.equal(form.error.attributes.get('role'), 'alert');
 	assert.deepEqual(h.window.announcements, []);
 });
@@ -870,7 +871,7 @@ test('malformed Notice host, content or primary vetoes every scoped response', (
 			h.doc('htmx:afterRequest', { detail: { xhr } });
 			assert.equal(form.token, 'original');
 			assertSpokenError(h, form.error);
-			assert.match(form.error.primary.textContent, /unconfirmed/i);
+			assert.match(form.error.primary.textContent, /didn't get a reply/i);
 			if (scope === 'numeric') {
 				assert.equal(form.value, '2700');
 				assertQuietStatus(h, form.status);
@@ -890,7 +891,7 @@ test('legacy cached error without Notice children can report uncertainty', () =>
 	const xhr = start(h, legacy);
 	h.doc('htmx:afterRequest', { detail: { xhr } });
 	assert.equal(legacy.status.textContent, 'Off');
-	assert.match(legacy.error.textContent, /unconfirmed/i);
+	assert.match(legacy.error.textContent, /didn't get a reply/i);
 	assertSpokenError(h, legacy.error);
 	assert.equal(legacy.token, 'original');
 });
@@ -1023,7 +1024,7 @@ test('lost explicit retry replaces a previous rejection with an unconfirmed aler
 	const retry = start(h, next);
 	h.doc('htmx:afterRequest', { detail: { xhr: retry } });
 
-	assert.match(next.error.textContent, /save unconfirmed/i);
+	assert.match(next.error.textContent, /didn't get a reply/i);
 	assert.equal(next.error.hidden, false);
 	assertSpokenError(h, next.error);
 	assert.equal(next.status.textContent, 'Off');
@@ -1073,7 +1074,7 @@ test('response lacking both a success marker and error stays unconfirmed with or
 	assert.equal(next.retry.hidden, false);
 	assert.equal(next.error.hidden, false);
 	assertSpokenError(h, next.error);
-	assert.match(next.error.textContent, /unconfirmed/i);
+	assert.match(next.error.textContent, /didn't get a reply/i);
 });
 
 test('malformed toggle responses retain badge, original token and retryable alert', () => {
@@ -1189,7 +1190,7 @@ test('unknown outcome retains original token and requires explicit retry', () =>
 	assert.equal(pending(t), true);
 	assert.equal(t.retry.hidden, false);
 	assert.equal(t.status.textContent, 'Off');
-	assert.match(t.error.textContent, /unconfirmed/i);
+	assert.match(t.error.textContent, /didn't get a reply/i);
 	assertSpokenError(h, t.error);
 	t.toggle.checked = false;
 	h.doc('change', { target: t.toggle });
@@ -1213,7 +1214,7 @@ test('an unconfirmed save opens its collapsed Card so the error is never hidden'
 	const xhr = start(h, t);
 	assert.equal(opened, 0);
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.match(t.error.textContent, /unconfirmed/i);
+	assert.match(t.error.textContent, /didn't get a reply/i);
 	assert.equal(opened, 1);
 });
 
@@ -1363,7 +1364,10 @@ test('a request interrupted by leaving still restores as unconfirmed', () => {
 		restore(h);
 		assert.equal(pending(h.numeric), true);
 		assert.equal(h.numeric.error.hidden, false);
-		assert.match(h.numeric.error.primary.textContent, /unconfirmed/i);
+		assert.match(
+			h.numeric.error.primary.textContent,
+			/didn't get a reply/i
+		);
 		// The untouched sibling scope is not blamed for it.
 		assert.equal(h.toggle.error.hidden, true);
 		assert.equal(pending(h.toggle), false);
@@ -1612,7 +1616,10 @@ test('a failed or unconfirmed response stops the queue and unlocks numeric contr
 		h.flush();
 		assert.equal(h.numeric.numeric.disabled, false);
 		assert.equal(h.numeric.submissions.length, 0);
-		assert.match(h.numeric.error.primary.textContent, /unconfirmed/i);
+		assert.match(
+			h.numeric.error.primary.textContent,
+			/didn't get a reply/i
+		);
 		assertQuietStatus(h, h.numeric.status);
 		assert.equal(pending(h.numeric), true);
 	}
@@ -1667,7 +1674,7 @@ test('saved marker without a valid success header remains unconfirmed', () => {
 		assert.equal(pending(next), true);
 		assert.equal(next.retry.hidden, false);
 		assert.equal(next.status.textContent, 'Off');
-		assert.match(next.error.textContent, /unconfirmed/i);
+		assert.match(next.error.textContent, /didn't get a reply/i);
 		assertSpokenError(h, next.error);
 	}
 });
@@ -1759,7 +1766,7 @@ test('unconfirmed numeric response preserves submitted draft and original token'
 	assert.equal(next.value, '2500');
 	assert.equal(next.token, 'original');
 	assert.equal(pending(next), true);
-	assert.match(next.error.primary.textContent, /unconfirmed/i);
+	assert.match(next.error.primary.textContent, /didn't get a reply/i);
 	assertQuietStatus(h, next.status);
 });
 
@@ -1806,7 +1813,10 @@ test('malformed response body or missing token vetoes swap and preserves numeric
 		assert.equal(h.numeric.value, '2500');
 		assert.equal(h.numeric.token, 'original');
 		assert.equal(pending(h.numeric), true);
-		assert.match(h.numeric.error.primary.textContent, /unconfirmed/i);
+		assert.match(
+			h.numeric.error.primary.textContent,
+			/didn't get a reply/i
+		);
 		assertQuietStatus(h, h.numeric.status);
 	}
 });
@@ -1838,7 +1848,7 @@ test('non-string success message does not confirm a saved marker', () => {
 		assert.equal(pending(next), true);
 		assert.equal(next.token, 'original');
 		assert.equal(next.status.textContent, 'Off');
-		assert.match(next.error.textContent, /unconfirmed/i);
+		assert.match(next.error.textContent, /didn't get a reply/i);
 	}
 });
 
@@ -1983,7 +1993,7 @@ test('a switch save that times out ends unconfirmed with retry and no success', 
 	h.window.announcements.length = 0;
 	timeOut(h, xhr, t);
 
-	assert.match(t.error.textContent, /save unconfirmed/i);
+	assert.match(t.error.textContent, /didn't get a reply/i);
 	assert.equal(t.error.hidden, false);
 	assertSpokenError(h, t.error);
 	assert.equal(t.retry.hidden, false);
@@ -2011,7 +2021,7 @@ test('a numeric save that times out keeps the draft, shows unconfirmed and unblo
 	timeOut(h, xhr, form);
 
 	assert.equal(form.value, '2700');
-	assert.match(form.error.primary.textContent, /unconfirmed/i);
+	assert.match(form.error.primary.textContent, /didn't get a reply/i);
 	assert.equal(form.error.hidden, false);
 	assertSpokenError(h, form.error);
 	assert.equal(form.status.textContent, 'Unsaved numeric changes.');
@@ -2033,7 +2043,7 @@ test('a late response after a timeout cannot turn the unconfirmed save into succ
 
 	const late = h.doc('htmx:beforeOnLoad', { detail: { xhr } });
 	assert.equal(late.defaultPrevented, true);
-	assert.match(t.error.textContent, /save unconfirmed/i);
+	assert.match(t.error.textContent, /didn't get a reply/i);
 	assert.equal(t.error.hidden, false);
 	assert.equal(t.status.textContent, 'Off');
 	assert.equal(t.retry.hidden, false);
@@ -2053,8 +2063,8 @@ test('a timeout on a queued scope releases the queue instead of leaving it busy'
 	timeOut(h, xhr, t);
 	h.flush();
 
-	assert.match(t.error.textContent, /unconfirmed/i);
-	assert.match(numeric.error.textContent, /unconfirmed/i);
+	assert.match(t.error.textContent, /didn't get a reply/i);
+	assert.match(numeric.error.textContent, /didn't get a reply/i);
 	assert.equal(numeric.numeric.disabled, false);
 });
 

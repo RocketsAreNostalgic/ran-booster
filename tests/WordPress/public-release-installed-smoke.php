@@ -2,7 +2,7 @@
 
 // Real installed Core facade, public updater API, controlled GitHub responses.
 
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
@@ -35,7 +35,7 @@ require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 global $wp_filesystem;
 $ran_booster_assert( ! defined( 'FS_METHOD' ) && ! isset( $wp_filesystem ), 'Public release proof requires an unconfigured direct WordPress filesystem.' );
 $ran_booster_container = require __DIR__ . '/core-container-fixture.php';
-$ran_booster_facade    = $ran_booster_container->make( ProspectiveReleaseFacade::class );
+$ran_booster_facade    = $ran_booster_container->make( NativeProspectiveReleaseFacade::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 $plugins            = $ran_booster_container->make( PluginRepository::class );
 $ran_booster_themes = $ran_booster_container->make( ThemeRepository::class );
@@ -170,13 +170,12 @@ try {
 			'credential_id' => '',
 			'branch'        => 'main',
 		);
-		$ran_booster_nonce   = static fn ( string $operation ): string => wp_create_nonce( $ran_booster_facade->nonce_action( $operation, $type ) );
 		$ran_booster_before  = $ran_booster_counts;
-		$ran_booster_list    = $ran_booster_facade->list_candidates( $type, $ran_booster_request, 'stable', $ran_booster_nonce( 'list_candidates' ) );
+		$ran_booster_list    = $ran_booster_facade->list_candidates( $type, $ran_booster_request, 'stable' );
 		$ran_booster_successful( $ran_booster_list, 'release_candidates_available' );
 		$ran_booster_assert( $wp_filesystem instanceof WP_Filesystem_Direct, 'Core did not establish the direct WordPress filesystem for release operations.' );
 		$ran_booster_assert( '42' === ( $ran_booster_list->data()['candidates'][0]['release_id'] ?? null ) && $ran_booster_counts['zip'] === $ran_booster_before['zip'], 'Listing lost exact identity or downloaded a ZIP.' );
-		$ran_booster_inspection = $ran_booster_facade->inspect( $type, $ran_booster_request, '42', 'v2.0.0', 'stable', $ran_booster_nonce( 'inspect' ) );
+		$ran_booster_inspection = $ran_booster_facade->inspect( $type, $ran_booster_request, '42', 'v2.0.0', 'stable' );
 		$ran_booster_successful( $ran_booster_inspection, 'release_ready' );
 		$ran_booster_fingerprint = $ran_booster_inspection->data()['fingerprint'] ?? '';
 		$ran_booster_assert( 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $ran_booster_fingerprint ) && $ran_booster_counts['zip'] === $ran_booster_before['zip'] + 1, 'Inspection did not verify exactly one ZIP.' );
@@ -185,7 +184,7 @@ try {
 		$ran_booster_veto       = static fn (): WP_Error => new WP_Error( 'c4_post_acquisition_veto' );
 		add_filter( 'upgrader_pre_install', $ran_booster_veto, PHP_INT_MIN, 2 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
 		try {
-			$ran_booster_failed = $ran_booster_facade->install( $type, $ran_booster_request, '42', 'v2.0.0', $ran_booster_fingerprint, 'stable', $ran_booster_nonce( 'install' ) ); } finally {
+			$ran_booster_failed = $ran_booster_facade->install( $type, $ran_booster_request, '42', 'v2.0.0', $ran_booster_fingerprint, 'stable' ); } finally {
 			remove_filter( 'upgrader_pre_install', $ran_booster_veto, PHP_INT_MIN ); }
 			$ran_booster_assert( ! $ran_booster_failed->successful() && $ran_booster_counts['zip'] === $ran_booster_before['zip'] + 2 && ! file_exists( $ran_booster_fixture['directory'] ) && ! is_link( $ran_booster_fixture['directory'] ), 'Post-acquisition failure mutated or reused inspection bytes.' );
 			global $wpdb;
@@ -195,7 +194,7 @@ try {
 			$ran_booster_assert( $ran_booster_selected_theme === get_stylesheet() && ! ( 'plugin' === $type && is_plugin_active( $ran_booster_identifier ) ), 'Failed first install changed activation.' );
 			$ran_booster_clean_streams();
 			// A failure that changed nothing leaves no custody behind: the same reviewed release installs on retry.
-			$ran_booster_result = $ran_booster_facade->install( $type, $ran_booster_request, '42', 'v2.0.0', $ran_booster_fingerprint, 'stable', $ran_booster_nonce( 'install' ) );
+			$ran_booster_result = $ran_booster_facade->install( $type, $ran_booster_request, '42', 'v2.0.0', $ran_booster_fingerprint, 'stable' );
 			$ran_booster_successful( $ran_booster_result, 'installed' );
 			$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_before['zip'] + 3, 'Installation must acquire exactly one fresh ZIP without pre-inspection.' );
 			$ran_booster_assert( hash_equals( hash( 'sha256', $ran_booster_fixture['contents'] ), (string) hash_file( 'sha256', $ran_booster_fixture['directory'] . '/' . $ran_booster_fixture['metadata'] ) ), 'Installed prospective bytes differ from the verified ZIP.' );

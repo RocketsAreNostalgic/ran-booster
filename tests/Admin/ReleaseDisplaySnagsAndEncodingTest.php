@@ -348,6 +348,7 @@ namespace {
 			public function provider_code(): string { return 'gh'; }
 			public function branch(): string { return 'main'; }
 			public function subdirectory(): string { return ''; }
+			public function deployment_policy(): string { return 'manual'; }
 		};
 	};
 
@@ -561,6 +562,10 @@ PHP;
 
 			public function subdirectory(): string {
 				return '';
+			}
+
+			public function deployment_policy(): string {
+				return 'manual';
 			}
 		};
 	}

@@ -509,9 +509,10 @@ replacement.
 1. Booster's release controls receive a protected `admin-post` request.
 2. The Core handler checks package type, identifier, source revision,
    capability, and the purpose-specific nonce.
-3. The handler calls the internal `ReleaseTrackingFacade`.
-4. Core repeats authorization and confirms that the package is still a
-   registered published-release target at the expected source revision.
+3. The handler calls the internal `NativeReleaseTrackingFacade`.
+4. Core rechecks administrator capability and runtime support and confirms that
+   the package is still a registered published-release target at the expected
+   source revision.
 5. Core asks the selected updater target to clear only its package cache and the
    corresponding WordPress update transient.
 6. Core calls `wp_update_plugins()` or `wp_update_themes()`.
@@ -911,7 +912,6 @@ When investigating a tracked branch:
 
 The current contracts are implemented in:
 
-- `RAN/AddOn/ReleaseTracking/ReleaseTrackingFacade.php`
 - `RAN/AddOn/ReleaseTracking/ReleaseTrackingPreflight.php`
 - `RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php`
 - `RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php`

@@ -2447,6 +2447,44 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringNotContainsString( '"success"', $output );
 	}
 
+	/** @return array<string, array{0: string, 1: string, 2: string, 3: string}> */
+	public static function apply_notice_markup_cases(): array {
+		return array(
+			'installed_success' => array( 'installed', 'Plugin <script>x</script>', 'Installed.', 'is-success' ),
+			'skipped_warning'   => array( 'skipped', 'Row 1', 'Selection <b>changed</b>.', 'is-warning' ),
+			'failed_error'      => array( 'failed', 'Row 2', 'Refused <img src=x>.', 'is-error' ),
+		);
+	}
+
+	#[DataProvider( 'apply_notice_markup_cases' )]
+	public function test_apply_result_notice_markup_maps_intents_and_escapes_html( string $status, string $label, string $message, string $expected_class ): void {
+		$html = PortabilityController::apply_result_notice_markup( $status, $label, $message, 'transferred_available', false );
+
+		self::assertStringContainsString( $expected_class, $html );
+		self::assertStringContainsString( 'data-portability-apply-status="' . $status . '"', $html );
+		self::assertStringNotContainsString( '<script>', $html );
+		self::assertStringNotContainsString( '<img', $html );
+		self::assertStringNotContainsString( '<b>', $html );
+	}
+
+	public function test_handle_preview_htmx_refuses_unauthorized_before_upload_read(): void {
+		$_SERVER['HTTP_HX_REQUEST']                      = 'true';
+		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
+
+		ob_start();
+		try {
+			$this->controller()->handle_preview();
+			self::fail( 'Expected wp_die() for HTMX preview error.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
+		} finally {
+			$output = (string) ob_get_clean();
+		}
+
+		self::assertStringContainsString( 'id="ran-booster-portability-import-preview-message"', $output );
+		self::assertStringContainsString( 'is-error', $output );
+	}
+
 	public function test_apply_recomputes_and_skips_astale_submitted_action(): void {
 		$blueprint              = new PackageBlueprint( array( $this->blueprint_package() ) );
 		$file                   = $this->blueprint_archive( $blueprint );
@@ -6362,7 +6400,6 @@ PHP;
 			$registry,
 			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
 				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
-			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,

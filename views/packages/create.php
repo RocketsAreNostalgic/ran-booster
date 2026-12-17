@@ -551,6 +551,7 @@ $managed_package_url        = '' === $managed_package_identifier
 				</div>
 			</section>
 		</form>
+		<div hidden data-ran-booster-connect-release-dialog-host></div>
 	</div>
 
 	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Install summary', 'ran-booster' ); ?>" data-ran-booster-install-summary>
@@ -563,7 +564,7 @@ $managed_package_url        = '' === $managed_package_identifier
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></p>
 			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-source-value>
 				<span data-ran-booster-install-summary-source-label><?php esc_html_e( 'Branch', 'ran-booster' ); ?></span>
-				<span data-ran-booster-install-summary-source-badge hidden></span>
+				<span data-ran-booster-install-summary-source-badge hidden><?php \RAN\Admin\Component\StatusBadge::print_intent( '', 'none' ); ?></span>
 			</p>
 			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-source-meta><?php echo esc_html( $summary_branch_meta ); ?></p>
 		</div>

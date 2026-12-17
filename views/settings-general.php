@@ -11,6 +11,7 @@
  * @var array<string,string> $general_attempted
  * @var array{hidden:bool,eligible:bool,reason:string} $github_visibility
  * @var array<string,mixed> $core_update_status
+ * @var ?string $core_update_check_error Optional Core update check failure message.
  * @var bool $check_available
  * @var ?string $native_update_url
  * @var bool $general_save_succeeded Optional enhanced-save result.
@@ -162,8 +163,7 @@ $general_scope          = $general_scope ?? 'all';
 $general_tokens         = $general_tokens ?? array();
 $general_error_notice   = false === $general_save_succeeded || 'all' === $general_failed_scope;
 $global_failure         = 'all' === $general_scope && null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) && ( false === $general_save_succeeded || 'all' === $general_failed_scope );
-$hx_request_header      = $_SERVER['HTTP_HX_REQUEST'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact header equality check against 'true'.
-$is_htmx_fragment       = ( is_string( $hx_request_header ) && 'true' === strtolower( trim( $hx_request_header ) ) ) || null !== $general_save_succeeded || 'all' !== $general_scope;
+$is_htmx_fragment       = \RAN\Admin\Interaction\AdminHttpTransport::is_htmx_request() || null !== $general_save_succeeded || 'all' !== $general_scope;
 $first_invalid_numeric  = null;
 if ( ! $is_htmx_fragment ) {
 	foreach ( array_keys( $numeric_fields ) as $numeric_key ) {
@@ -174,6 +174,7 @@ if ( ! $is_htmx_fragment ) {
 	}
 }
 $general_save_level_error = true === ( $general_save_level_error ?? false );
+$general_feedback_warning = true === ( $general_feedback_warning ?? false );
 $numeric_baseline         = array();
 foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $numeric_key ) {
 	if ( ! $field( $numeric_key )['locked'] ) {
@@ -182,7 +183,7 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 }
 $general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_feedback_warning, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
@@ -233,7 +234,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	<?php
 	if ( 'self_update_discovery' === $scope ) {
 		?>
-		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>"><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"></form><?php } ?>
+		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>" data-ran-booster-submit-busy><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"><span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span></form><?php } ?>
 	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( $settings_url ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-general-settings' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
@@ -258,17 +259,20 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 				$scope_error_body .= '<p id="' . esc_attr( $presentation[0] ) . '" data-ran-booster-ui-notice-field' . ( array_key_exists( $field_key, $general_errors ) ? ' data-ran-booster-ui-notice-request-field' : '' ) . '>' . esc_html( $presentation[1] . ': ' . $field_error( $field_key ) ) . '</p>';
 			}
 		}
+		$scope_warning = $failed && $general_feedback_warning;
 		\RAN\Admin\Component\AdminNotice::print(
-			'error',
+			$scope_warning ? 'warning' : 'error',
 			$scope_error_body,
 			array(
 				'id'         => 'ran-booster-general-' . $scope . '-error',
 				'attributes' => array(
 					'data-ran-booster-admin-mutation-error' => true,
 					'data-ran-booster-general-failed'     => $failed,
+					'data-ran-booster-general-warning'    => $scope_warning,
 					'data-ran-booster-save-level-error'   => $has_save_level_error,
 					'data-ran-booster-field-summary-only' => $field_summary_only,
-					'role'                                => $has_error && $failed && ! $global_failure ? 'alert' : null,
+					'data-feedback-key'                   => $failed && ! $field_summary_only ? 'general_settings_' . $scope : null,
+					'role'                                => $has_error && $failed && ! $global_failure ? ( $scope_warning ? 'status' : 'alert' ) : null,
 					'tabindex'                            => $has_error && $failed && ! $global_failure ? '-1' : null,
 					'hidden'                              => ! $has_error,
 				),
@@ -287,15 +291,16 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		} elseif ( null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) ) {
 			if ( $general_error_notice ) {
 				\RAN\Admin\Component\AdminNotice::print(
-					'error',
+					$general_feedback_warning ? 'warning' : 'error',
 					'<p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p>',
 					array(
 						'id'          => 'ran-booster-general-error',
-						'notice_type' => 'info',
+						'notice_type' => $general_feedback_warning ? 'warning' : 'info',
 						'attributes'  => array(
 							'data-ran-booster-admin-mutation-error' => true,
-							'role'     => 'alert',
-							'tabindex' => '-1',
+							'data-feedback-key' => 'general_settings_all',
+							'role'              => $general_feedback_warning ? 'status' : 'alert',
+							'tabindex'          => '-1',
 						),
 					)
 				);
@@ -388,13 +393,29 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					</div></div>
 				</div>
 				<?php $render_reason( 'ran-booster-self-update-discovery-help', $status_intent, 'enabled' === $status_mode ? __( 'Core updates are enabled.', 'ran-booster' ) : ( $update_reasons[ $status_reason ] ?? __( 'Core updates are currently unavailable.', 'ran-booster' ) ) ); ?>
+				<?php if ( is_string( $core_update_check_error ?? null ) && '' !== $core_update_check_error ) { ?>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print_text(
+						'error',
+						$core_update_check_error,
+						array(
+							'id'         => 'ran-booster-check-core-updates-error',
+							'attributes' => array(
+								'data-feedback-key' => 'core_updates_check_failed',
+								'role'              => 'alert',
+								'tabindex'          => '-1',
+							),
+						)
+					);
+					?>
+				<?php } ?>
 				<div class="ran-booster-settings__update-summary">
 					<dl class="ran-booster-settings__update-facts">
 						<div><dt><?php esc_html_e( 'Installed version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $installed_version ?? __( 'Unknown', 'ran-booster' ) ); ?></code></dd></div>
 						<div><dt><?php esc_html_e( 'Available version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $offered_version ?? __( 'No newer offer', 'ran-booster' ) ); ?></code></dd></div>
 						<div><dt><?php esc_html_e( 'Latest check result', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $core_update_status['last_check_outcome'] ?? __( 'No completed check recorded', 'ran-booster' ) ); ?></code></dd></div>
 					</dl>
-					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
+					<button form="ran-booster-check-core-updates" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Checking…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Checking for Core updates. This can take a few seconds.', 'ran-booster' ); ?>"<?php echo $check_available ? '' : ( 'enabled' === $status_mode ? ' aria-describedby="ran-booster-check-updates-unavailable"' : ' aria-describedby="ran-booster-self-update-discovery-help"' ); ?><?php disabled( ! $check_available ); ?>><?php esc_html_e( 'Check for updates', 'ran-booster' ); ?></button>
 				</div>
 
 				<?php if ( ! $check_available && 'enabled' === $status_mode ) { ?>

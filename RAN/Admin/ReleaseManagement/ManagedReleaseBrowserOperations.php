@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Logging\BoosterLogger;
@@ -23,21 +23,13 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
  * @phpstan-type Candidate array{release_id:string,tag:string,version:string,prerelease:bool,published_at:string,version_relationship:string,artifact_identity?:string,artifact_sha256?:string,zip_count?:int,latest_eligible?:bool}
  */
 final class ManagedReleaseBrowserOperations {
-	/** @var (\Closure(string,string,int,string):string)|null */
-	private readonly ?\Closure $set_manual_policy;
-
-	/** @param (callable(string,string,int,string):string)|null $set_manual_policy */
 	public function __construct(
-		private readonly ManagedReleaseBrowser $browser,
-		private readonly ReleaseTrackingFacade $releases,
-		?callable $set_manual_policy = null
+		private readonly NativeReleaseTrackingFacade $releases
 	) {
-		$this->set_manual_policy = null === $set_manual_policy ? null : \Closure::fromCallable( $set_manual_policy );
 	}
 
 	/** @return array{code:string,successful:bool,data:array{candidates?:list<Candidate>,installed_version?:string,channel?:string,search_exhausted?:bool|null,diagnostics?:array<mixed>|null,rejection_reason?:string,provider_failure?:string,rate_limited_provider?:string,rate_limit?:array{provider:string,retry_at:int|null}|null}} */
-
-	public function list_candidates( string $type, string $identifier, int $revision, string $channel, string $nonce, bool $on_branch = false ): array {
+	public function list_candidates( string $type, string $identifier, int $revision, string $channel, bool $on_branch = false ): array {
 		if ( ! $this->valid_request( $type, $identifier, $revision, $channel ) ) {
 			return $this->outcome( 'invalid_request' );
 		}
@@ -46,15 +38,15 @@ final class ManagedReleaseBrowserOperations {
 		if ( $revision !== $status->source_revision() || $source !== $status->source() ) {
 			return $this->outcome( 'source_changed' );
 		}
-		$candidates = $this->browser->list_candidates( $type, $identifier, $revision, $channel, $nonce );
+		$candidates = $this->releases->list_candidates( $type, $identifier, $revision, $channel );
 		if ( null === $candidates ) {
-			$provider         = $this->browser->anonymous_rate_limit_provider();
+			$provider         = $this->releases->anonymous_rate_limit_provider();
 			$data             = null === $provider ? array() : array( 'rate_limited_provider' => $provider );
-			$provider_failure = $this->browser->lookup_provider_failure();
+			$provider_failure = $this->releases->lookup_provider_failure();
 			if ( null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
 				$data['provider_failure'] = $provider_failure;
 			}
-			$rate_limit = $this->browser->lookup_rate_limit();
+			$rate_limit = $this->releases->lookup_rate_limit();
 			if ( null !== $rate_limit ) {
 				$data['rejection_reason'] = 'rate_limited';
 				$data['rate_limit']       = $rate_limit;
@@ -103,16 +95,14 @@ final class ManagedReleaseBrowserOperations {
 	}
 
 	/** @return array{code:string,successful:bool,data:array<mixed>} */
-
-	public function inspect( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce, string $authorized_scope, bool $updates_forced_off = false ): array {
+	public function inspect( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $authorized_scope, bool $updates_forced_off = false ): array {
 		if ( ! $this->valid_request( $type, $identifier, $revision, $channel )
-
 			|| ! $this->valid_opaque( $release_id, 191 )
 			|| ! $this->valid_opaque( $tag, 100 ) ) {
 			return $this->outcome( 'invalid_request' );
 		}
 
-		$inspection = $this->browser->inspect_candidate( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce );
+		$inspection = $this->releases->inspect_candidate( $type, $identifier, $revision, $release_id, $tag, $channel );
 		if ( $authorized_scope !== $this->releases->nonce_action( 'inspect_candidate', $type, $identifier, $revision, $channel ) ) {
 			return $this->outcome( 'source_changed' );
 		}
@@ -123,12 +113,12 @@ final class ManagedReleaseBrowserOperations {
 			}
 			$data = array( 'rejection_reason' => $inspection->reason_code() );
 			if ( 'rate_limited' === $inspection->reason_code() ) {
-				$provider_failure = $this->browser->lookup_provider_failure();
+				$provider_failure = $this->releases->lookup_provider_failure();
 				if ( null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
 					$data['provider_failure'] = $provider_failure;
 				}
-				$data['rate_limit'] = $this->browser->lookup_rate_limit();
-				$provider           = $this->browser->anonymous_rate_limit_provider();
+				$data['rate_limit'] = $this->releases->lookup_rate_limit();
+				$provider           = $this->releases->anonymous_rate_limit_provider();
 				if ( null !== $provider ) {
 					$data['rate_limited_provider'] = $provider;
 				}
@@ -140,7 +130,7 @@ final class ManagedReleaseBrowserOperations {
 		if ( null === $inspection || ! $inspection->ready()
 			|| ! hash_equals( $tag, $inspection->release_tag() ) ) {
 			$data             = array();
-			$provider_failure = $this->browser->lookup_provider_failure();
+			$provider_failure = $this->releases->lookup_provider_failure();
 			if ( null === $inspection && null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
 				$data['provider_failure'] = $provider_failure;
 			}
@@ -272,10 +262,7 @@ final class ManagedReleaseBrowserOperations {
 			if ( $older ) {
 				return 'chosen_older_manual_required';
 			}
-			if ( null === $this->set_manual_policy ) {
-				return 'service_unavailable';
-			}
-			$policy_result = ( $this->set_manual_policy )( $type, $identifier, $revision, $channel );
+			$policy_result = $this->releases->set_deployment_policy_manual( $type, $identifier, $revision, $channel );
 			if ( ! in_array( $policy_result, array( 'changed', 'unchanged' ), true ) ) {
 				return match ( $policy_result ) {
 					'registration_failed'        => 'install_refused_manual_set',

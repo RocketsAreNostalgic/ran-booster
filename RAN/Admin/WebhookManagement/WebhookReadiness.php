@@ -32,9 +32,26 @@ use Throwable;
  *
  * @internal Core webhook management readiness and target projection.
  * @phpstan-import-type WebhookStateRecord from WebhookStateStore
+ * @phpstan-type RepositoryReadiness array{
+ *   provider_code: string,
+ *   repository_id: ?string,
+ *   repository: string,
+ *   label: string,
+ *   package_references: list<string>,
+ *   credential_ids: list<string>,
+ *   deployment_policies: array{automatic: int, manual: int, disabled: int},
+ *   status: string,
+ *   reason_codes: list<string>,
+ *   local_secret_coverage: string,
+ *   last_verified_at: ?string,
+ *   last_verified_secret_id: ?string,
+ *   created_secret_id: ?string,
+ *   verified: bool,
+ *   eligible: bool
+ * }
  * @phpstan-type ReadinessProjection array{
  *   site: array{status: string, reason_codes: list<string>, callback_url: string, storage_state?: string},
- *   repositories: list<array<string, mixed>>,
+ *   repositories: list<RepositoryReadiness>,
  *   conflicting_repository_keys?: list<string>
  * }
  * @phpstan-type WebhookTarget array{
@@ -162,30 +179,20 @@ final class WebhookReadiness {
 		}
 
 		foreach ( $readiness['repositories'] as $repository ) {
-			if ( is_string( $repository['repository_id'] ?? null )
+			if ( null !== $repository['repository_id']
 				&& hash_equals( $repository_id, $repository['repository_id'] )
-				&& true === ( $repository['eligible'] ?? false ) ) {
+				&& $repository['eligible'] ) {
 				return array(
 					'provider_code'             => $provider_code,
 					'repository_id'             => $repository_id,
-					'repository'                => (string) $repository['repository'],
-					'label'                     => (string) $repository['label'],
-					'package_references'        => is_array( $repository['package_references'] ?? null ) ? array_values( array_filter( $repository['package_references'], 'is_string' ) ) : array(),
-					'deployment_policies'       => is_array( $repository['deployment_policies'] ?? null )
-						? array(
-							'automatic' => (int) ( $repository['deployment_policies']['automatic'] ?? 0 ),
-							'manual'    => (int) ( $repository['deployment_policies']['manual'] ?? 0 ),
-							'disabled'  => (int) ( $repository['deployment_policies']['disabled'] ?? 0 ),
-						)
-						: array(
-							'automatic' => 0,
-							'manual'    => 0,
-							'disabled'  => 0,
-						),
+					'repository'                => $repository['repository'],
+					'label'                     => $repository['label'],
+					'package_references'        => $repository['package_references'],
+					'deployment_policies'       => $repository['deployment_policies'],
 					'endpoint'                  => $readiness['site']['callback_url'],
 					'preselected_credential_id' => $this->preselected_credential_id(
 						$provider_code,
-						is_array( $repository['credential_ids'] ?? null ) ? array_values( array_filter( $repository['credential_ids'], 'is_string' ) ) : array()
+						$repository['credential_ids']
 					),
 				);
 			}
@@ -540,7 +547,7 @@ final class WebhookReadiness {
 	 * @param list<string>                             $site_reasons
 	 * @param array<string, array<string, mixed>>|null $profiles
 	 * @param list<string>                             $conflicting_repository_keys
-	 * @return list<array<string, mixed>>
+	 * @return list<RepositoryReadiness>
 	 */
 	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles, array &$conflicting_repository_keys = array() ): array {
 		$repositories = array();

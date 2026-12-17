@@ -1390,10 +1390,9 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 
 		// 2. ReleaseManagementControls::process_prospective_install_redirect() and ReleaseManagementDisplay row action URL.
 		$controls = new ReleaseManagementControls(
-			$this->createStub( \RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade::class ),
-			$this->createStub( \RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade::class ),
-			static fn (): array => array(),
-			$this->createStub( \RAN\Admin\ReleaseManagement\ManagedReleaseBrowser::class )
+			$this->createStub( \RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade::class ),
+			$this->createStub( \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade::class ),
+			static fn (): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult => \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::failure( 'unavailable' )
 		);
 		$redirect = $controls->process_prospective_install_redirect(
 			array(
@@ -1438,6 +1437,22 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 
 			public function settings_url(): string {
 				return 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+			}
+
+			public function provider_code(): string {
+				return 'gh';
+			}
+
+			public function branch(): string {
+				return 'main';
+			}
+
+			public function subdirectory(): string {
+				return '';
+			}
+
+			public function deployment_policy(): string {
+				return 'manual';
 			}
 		};
 		$actions = $display->present_management_actions( array(), 'plugin', $package, $status, null );

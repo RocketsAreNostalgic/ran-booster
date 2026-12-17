@@ -98,6 +98,7 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 			'id'         => 'ran-booster-debug-capture-error',
 			'attributes' => array(
 				'data-ran-booster-admin-mutation-error' => true,
+				'data-feedback-key'                     => null === $debug_capture_error ? null : 'debug_capture_failed',
 				'hidden'                                => null === $debug_capture_error,
 				'role'                                  => null === $debug_capture_error ? null : 'alert',
 				'tabindex'                              => '-1',
@@ -188,10 +189,11 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 				<?php } ?>
 			</form>
 			<?php if ( in_array( $capture_state, array( 'active', 'retained' ), true ) ) { ?>
-			<form class="ran-booster-debug-capture__delete" method="post" action="">
+			<form class="ran-booster-debug-capture__delete" method="post" action="" data-ran-booster-submit-busy>
 				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-manage-debug-capture' ); ?>
 				<input type="hidden" name="ran_booster[action]" value="manage-debug-capture">
-				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" name="ran_booster[operation]" value="delete"><?php esc_html_e( 'Delete capture', 'ran-booster' ); ?></button>
+				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" name="ran_booster[operation]" value="delete" data-confirm="<?php esc_attr_e( 'Delete the captured Booster events? This removes the temporary capture file and cannot be undone.', 'ran-booster' ); ?>" data-confirm-title="<?php esc_attr_e( 'Delete captured events?', 'ran-booster' ); ?>" data-confirm-action="<?php esc_attr_e( 'Delete capture', 'ran-booster' ); ?>" data-confirm-intent="irreversible" data-ran-booster-busy-label="<?php esc_attr_e( 'Deleting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Deleting the captured Booster events. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Delete capture', 'ran-booster' ); ?></button>
+				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 			</form>
 			<?php } ?>
 		</div>

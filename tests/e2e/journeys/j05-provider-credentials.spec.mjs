@@ -491,14 +491,14 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			media: 'default',
 		});
 
-		// Run inline HTMX Validate against stubbed GitHub /user endpoint.
+		// Run inline HTMX Validate against stubbed GitHub /user endpoint (#1284 success Snackbar).
 		await savedRow
 			.getByRole('button', { name: 'Validate', exact: true })
 			.click();
 		await expect(
-			page
-				.getByRole('region', { name: 'Credentials' })
-				.getByText('Repository credential validated successfully.')
+			page.locator('.components-snackbar').filter({
+				hasText: 'Repository credential validated successfully.',
+			})
 		).toBeVisible({ timeout: 15_000 });
 
 		// Edit/update/rotate the saved credential while preserving Resource owner config.

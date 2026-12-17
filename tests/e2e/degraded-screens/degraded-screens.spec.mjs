@@ -1073,14 +1073,28 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 				exact: true,
 			})
 		).toBeVisible();
+		await expect(
+			dangerZone.getByRole('button', {
+				name: 'Stop managing and delete plugin',
+				exact: true,
+			})
+		).toHaveCount(0);
+		const deleteCapabilityNotice = dangerZone.locator(
+			'[data-ran-booster-delete-capability-notice]'
+		);
+		await expect(deleteCapabilityNotice).toBeVisible();
+		await expect(deleteCapabilityNotice).toContainText(
+			'Deletion unavailable'
+		);
+		await expect(deleteCapabilityNotice).toContainText(
+			'Deleting a plugin from Booster requires permission to deactivate and delete plugins on this site.'
+		);
 
 		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-danger-zone-without-delete-caps',
 			errors,
 			phpLogOffset,
 			runtime,
-			knownDefect:
-				'Pre-existing UI gap: views/packages/danger-zone.php still renders the "Stop managing and delete plugin" button when the role lacks delete_plugins, refusing only server-side on POST.',
 		});
 		assertZeroBlockedOutbound(runtime);
 	});

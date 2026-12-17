@@ -77,15 +77,31 @@ final class FeedbackFlash {
 		foreach ( $flash['codes'] as $code ) {
 			$definition = is_string( $code ) ? self::definition( $code ) : null;
 			if ( null !== $definition ) {
-				$items .= self::item( $code, $definition[0], $definition[1] );
+				$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
+				$items       .= self::item( $code, $definition[0], $definition[1], $activity_url );
 			}
 		}
 		echo self::container( $items ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- container() escapes every dynamic value; the code is a closed vocabulary member.
 	}
 
 	/** One static feedback item: a closed key and fixed Core copy, which the client host turns into a snackbar. */
-	public static function item( string $key, string $intent, string $text ): string {
-		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . esc_html( $text ) . '</div>';
+	public static function item(
+		string $key,
+		string $intent,
+		string $text,
+		?string $activity_url = null,
+		?string $action_label = null,
+		bool $standalone = false
+	): string {
+		$link_label      = null !== $action_label && '' !== trim( $action_label )
+			? trim( $action_label )
+			: __( 'View Activity', 'ran-booster' );
+		$activity        = null !== $activity_url && '' !== $activity_url
+			? ' <a class="ran-booster-feedback__activity" href="' . esc_url( $activity_url ) . '">' . esc_html( $link_label ) . '</a>'
+			: '';
+		$standalone_attr = $standalone ? ' data-feedback-standalone="1"' : '';
+
+		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '"' . $standalone_attr . ' role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . esc_html( $text ) . $activity . '</div>';
 	}
 
 	/** The container the client host consumes, or nothing when there are no items. */
@@ -197,16 +213,29 @@ final class FeedbackFlash {
 		};
 	}
 
-	/** @return array{0: 'success', 1: string}|null Intent and fixed Core copy for a closed code. */
+	/** @return array{0: 'success', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
 	private static function definition( string $code ): ?array {
 		$operation = self::release_operation_success( $code );
 		if ( null !== $operation ) {
 			return array( 'success', $operation );
 		}
 		return match ( $code ) {
-			'release_check_current' => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
-			'release_check_update'  => array( 'success', self::release_checked() ),
-			default                 => null,
+			'release_check_current'        => array( 'success', __( 'Release check complete. No newer eligible release was found.', 'ran-booster' ) ),
+			'release_check_update'         => array( 'success', self::release_checked() ),
+			'core_updates_checked'         => array( 'success', __( 'The Core updates check completed.', 'ran-booster' ) ),
+			'storage_configured'           => array( 'success', __( 'Secure credential storage was configured.', 'ran-booster' ) ),
+			'storage_adopted'              => array( 'success', __( 'Existing credential storage was adopted.', 'ran-booster' ) ),
+			'storage_reset'                => array( 'success', __( 'Credential storage was reset.', 'ran-booster' ) ),
+			'deployment_runner_requested'  => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
+			'deployment_worker_reconciled' => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
+			'deployment_retry_allowed'     => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
+			'debug_capture_started'           => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),
+			'debug_capture_stopped'           => array( 'success', __( 'Temporary logging capture stopped.', 'ran-booster' ) ),
+			'debug_capture_deleted'           => array( 'success', __( 'Temporary logging capture deleted.', 'ran-booster' ) ),
+			'credential_validated'            => array( 'success', __( 'Repository credential validated successfully.', 'ran-booster' ) ),
+			'public_lookup_profile_saved'     => array( 'success', __( 'Default public repository lookup profile saved.', 'ran-booster' ) ),
+			'public_lookup_profile_anonymous' => array( 'success', __( 'Public repository lookup will use anonymous access.', 'ran-booster' ) ),
+			default                           => null,
 		};
 	}
 }

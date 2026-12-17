@@ -701,7 +701,7 @@ final class RepositoryWebhookManagementControls {
 							$description .= '<p>' . esc_html( $detail ) . '</p>';
 						}
 						AdminNotice::print(
-							substr( $notice['class'], 7 ),
+							AdminNotice::intent_from_class( $notice['class'] ),
 							$description,
 							array(
 								'title'   => $notice_title,

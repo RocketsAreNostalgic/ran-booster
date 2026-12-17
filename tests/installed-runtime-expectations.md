@@ -10,7 +10,8 @@ Empty or malformed overrides, mismatched versions and failed version probes
 fail the proof. These expectations do not install a runtime, change supported
 minimums or relax disposable-site checks. Historical fixtures keep their own pins.
 
-`composer test:localisation-installed-safety` also runs the six harnesses' runtime
+`composer test` (`composer test:installed-runtime-expectations`) and
+`composer test:localisation-installed-safety` run the six harnesses' runtime
 assertion contract (`bash tests/installed-runtime-expectations-contract.sh`),
 using controlled probes without installing WordPress. This contract is separate
 from actual installed compatibility qualification.

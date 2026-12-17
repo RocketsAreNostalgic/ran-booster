@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin\Component;
 
+use RAN\Admin\Interaction\AdminHttpTransport;
+
 /**
  * Prints WordPress's nonce field without its duplicate-prone element id.
  *
@@ -24,6 +26,14 @@ final class NonceField {
 		'ran-booster-swap-access-profile-error',
 		'ran-booster-webhook-profile-error',
 		'ran-booster-manual-webhook-profile-error',
+	);
+
+	/** Modal dialog error regions that never receive a viewport Snackbar pointer (R4). */
+	private const MODAL_ERROR_REGIONS = array(
+		'ran-booster-access-profile-error',
+		'ran-booster-delete-access-profile-error',
+		'ran-booster-swap-access-profile-error',
+		'ran-booster-webhook-profile-error',
 	);
 
 	/** @var (\Closure(string, ?string): never)|null */
@@ -64,8 +74,7 @@ final class NonceField {
 		?string $nonce_value = null,
 		?callable $verify_nonce = null
 	): void {
-		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
-		if ( ! is_string( $header ) || 'true' !== strtolower( trim( $header ) ) ) {
+		if ( ! AdminHttpTransport::is_htmx_request() ) {
 			return;
 		}
 		if ( null === $nonce_value ) {
@@ -77,12 +86,7 @@ final class NonceField {
 		} else {
 			$nonce = $nonce_value;
 		}
-		$verified = '' !== $nonce && (
-			null !== $verify_nonce
-				? false !== $verify_nonce( $nonce, $action )
-				: ( function_exists( 'wp_verify_nonce' ) && false !== \wp_verify_nonce( $nonce, $action ) )
-		);
-		if ( $verified ) {
+		if ( AdminHttpTransport::verify_nonce( $nonce, $action, $verify_nonce ) ) {
 			return;
 		}
 
@@ -160,14 +164,11 @@ final class NonceField {
 		?callable $emit_status = null,
 		?callable $emit_header = null,
 		?callable $terminate = null,
-		?string $error_field = null
+		?string $error_field = null,
+		?string $feedback_key = null
 	): never {
-		$status_fn = $emit_status ?? static function ( int $code ): void {
-			status_header( $code );
-		};
-		$header_fn = $emit_header ?? static function ( string $name, string $value ): void {
-			header( $name . ': ' . $value );
-		};
+		$status_fn = $emit_status ?? static fn ( int $code ) => status_header( $code );
+		$header_fn = $emit_header ?? static fn ( string $name, string $value ) => header( $name . ': ' . $value );
 		$end_fn    = $terminate ?? static function (): never {
 			exit;
 		};
@@ -177,7 +178,7 @@ final class NonceField {
 			$header_fn( 'HX-Retarget', '#' . $error_region_id );
 			$header_fn( 'HX-Reselect', 'unset' );
 			$header_fn( 'HX-Reswap', 'outerHTML' );
-			echo self::scoped_error_notice_markup( $error_region_id, $message, $error_field ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
+			echo self::scoped_error_notice_markup( $error_region_id, $message, $error_field, $feedback_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
 			$end_fn();
 		}
 
@@ -186,13 +187,24 @@ final class NonceField {
 	}
 
 	/** Build the escaped inline notice fragment for a retargeted HTMX error region. */
-	public static function scoped_error_notice_markup( string $error_region_id, string $message, ?string $error_field = null ): string {
+	public static function scoped_error_notice_markup(
+		string $error_region_id,
+		string $message,
+		?string $error_field = null,
+		?string $feedback_key = null
+	): string {
 		$valid_field = is_string( $error_field ) && 1 === preg_match( '/\A[a-zA-Z0-9_.-]{1,128}\z/D', $error_field );
 		$attributes  = array(
 			'data-ran-booster-admin-mutation-error' => true,
 		);
 		if ( $valid_field ) {
 			$attributes['data-ran-booster-error-field'] = $error_field;
+		}
+		if ( ! $valid_field
+			&& is_string( $feedback_key )
+			&& ! in_array( $error_region_id, self::MODAL_ERROR_REGIONS, true )
+			&& 1 === preg_match( '/\A[a-z0-9_]{1,64}\z/', $feedback_key ) ) {
+			$attributes['data-feedback-key'] = $feedback_key;
 		}
 		if ( ! $valid_field && ! in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ) {
 			$attributes['role'] = 'alert';
@@ -208,9 +220,5 @@ final class NonceField {
 				'attributes' => $attributes,
 			)
 		);
-	}
-
-	public static function expired_notice_markup( string $error_region_id, string $message ): string {
-		return self::scoped_error_notice_markup( $error_region_id, $message );
 	}
 }

@@ -43,6 +43,7 @@ final class TargetPackagePlanningTest extends TestCase {
 				'preview_budget_exhausted',
 				'unsupported_blueprint_operation',
 				'branch_sources_paused',
+				'lock_unavailable',
 			),
 			array_column( TargetPackageReason::cases(), 'value' )
 		);

@@ -297,9 +297,10 @@ final readonly class PortabilityApplicationService {
 	): PortabilityApplyResult {
 		$context = $this->candidate_context( $candidate );
 		$review  = $context['review'];
-		// Paused since review: say so rather than asking for a review that would only say it again.
-		if ( PortabilityReviewResult::BLOCKED === $review->action && 'forbidden' === $review->reason ) {
-			return new PortabilityApplyResult( PortabilityApplyResult::BLOCKED, 'forbidden', $review->message, false );
+		// Paused or locked since review: say so rather than asking for a review that would only say it again.
+		if ( PortabilityReviewResult::BLOCKED === $review->action
+			&& in_array( $review->reason, array( 'forbidden', TargetPackageReason::LOCK_UNAVAILABLE->value ), true ) ) {
+			return new PortabilityApplyResult( PortabilityApplyResult::BLOCKED, $review->reason, $review->message, false );
 		}
 		if ( ! hash_equals( $review->fingerprint, $expected_fingerprint ) ) {
 			$this->record_apply_activity( $candidate->provider_code, $candidate->type, $candidate->identifier, 'rejected', 'review_changed', __( 'The package changed since review.', 'ran-booster' ) );
@@ -330,19 +331,26 @@ final readonly class PortabilityApplicationService {
 			);
 		}
 
-		$package   = $context['package'];
-		$blueprint = new PackageBlueprint( array( $package ) );
-		$item      = new BlueprintPlanItem( $package, TargetPackageAction::ADOPT, TargetPackageReason::NONE );
-		$result    = $this->apply_item(
+		$package        = $context['package'];
+		$blueprint      = new PackageBlueprint( array( $package ) );
+		$item           = new BlueprintPlanItem( $package, TargetPackageAction::ADOPT, TargetPackageReason::NONE );
+		$failure_reason = null;
+		$result         = $this->apply_item(
 			$blueprint,
 			$item,
 			null,
 			null === $candidate->credential_id ? null : 'target',
 			$candidate->credential_id,
-			$context['private']
+			$context['private'],
+			$failure_reason
 		);
 		if ( 'adopted' !== $result['status'] ) {
-			return new PortabilityApplyResult( PortabilityApplyResult::FAILED, 'unexpected_failure', $result['message'], false );
+			return new PortabilityApplyResult(
+				PortabilityApplyResult::FAILED,
+				$failure_reason ?? 'unexpected_failure',
+				$result['message'],
+				false
+			);
 		}
 
 		return new PortabilityApplyResult(
@@ -398,7 +406,7 @@ final readonly class PortabilityApplicationService {
 			$item = $this->reviewer->review_package( $package );
 		} catch ( Throwable $failure ) {
 			if ( $can_install || $this->can_attempt_credential_only_import( $blueprint, $package, $expected_action, $credential_decisions ) ) {
-				$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not read local package state for this Blueprint package.', 'ran-booster' ) );
+				$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not read local package state for this package.', 'ran-booster' ) );
 			}
 			throw $failure;
 		}
@@ -422,7 +430,7 @@ final readonly class PortabilityApplicationService {
 		$credential_action    = $decision['action'] ?? null;
 		$target_credential_id = $decision['target_id'] ?? ( null === $credential ? $target_credential_id : null );
 		if ( $expected_action !== $item->action->value ) {
-			return $this->result( 'skipped', __( 'This package changed since review. Review the Blueprint again.', 'ran-booster' ) );
+			return $this->result( 'skipped', __( 'This package changed since review. Review it again before applying.', 'ran-booster' ) );
 		}
 		if ( null !== $credential && ( null === $credential_action || BlueprintCredentialAction::LEAVE === $credential_action ) ) {
 			return $this->result( 'skipped', __( 'This package was left unchanged by the repository credential decision.', 'ran-booster' ) );
@@ -456,7 +464,7 @@ final readonly class PortabilityApplicationService {
 				} : null
 			);
 		} catch ( Throwable $failure ) {
-			$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not verify repository access for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not verify repository access for this package.', 'ran-booster' ) );
 			throw $failure;
 		}
 		if ( TargetPackageReason::RELEASE_REVIEW_CHANGED === $item->reason ) {
@@ -465,7 +473,7 @@ final readonly class PortabilityApplicationService {
 		if ( $expected_action !== $item->action->value ) {
 			return $this->result(
 				'skipped',
-				__( 'This package changed since review. Review the Blueprint again.', 'ran-booster' ),
+				__( 'This package changed since review. Review it again before applying.', 'ran-booster' ),
 				null !== $credential && in_array( $credential_action, array( BlueprintCredentialAction::IMPORT, BlueprintCredentialAction::TARGET ), true ) ? 'unavailable' : 'none'
 			);
 		}
@@ -474,11 +482,11 @@ final readonly class PortabilityApplicationService {
 			try {
 				$fresh = $this->reviewer->review_package( $package, $managed );
 			} catch ( Throwable $failure ) {
-				$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not verify local package state for this Blueprint package.', 'ran-booster' ) );
+				$this->record_package_apply_activity( $package, 'failed', 'apply_failed', __( 'Booster could not verify local package state for this package.', 'ran-booster' ) );
 				throw $failure;
 			}
 			if ( TargetPackageAction::INSTALL !== $fresh->action ) {
-				return $this->result( 'skipped', __( 'This package appeared on the target during review. Review the Blueprint again before making any change.', 'ran-booster' ) );
+				return $this->result( 'skipped', __( 'This package appeared on the target during review. Review it again before making any change.', 'ran-booster' ) );
 			}
 		}
 
@@ -494,8 +502,10 @@ final readonly class PortabilityApplicationService {
 		?BlueprintCredential $credential,
 		?string $source,
 		?string $target_credential_id,
-		?bool $repository_private
+		?bool $repository_private,
+		?string &$failure_reason = null
 	): array {
+		$failure_reason = null;
 		if ( TargetPackageAction::MANAGED === $item->action ) {
 			if ( 'import' !== $source || null === $credential || ! is_bool( $repository_private ) ) {
 				return $this->result( 'unchanged', __( 'This package is already managed.', 'ran-booster' ) );
@@ -516,17 +526,17 @@ final readonly class PortabilityApplicationService {
 					$item->package,
 					'failed',
 					'credential_import_failed',
-					__( 'Booster could not import the repository credential for this Blueprint package.', 'ran-booster' )
+					__( 'Booster could not import the repository credential for this package.', 'ran-booster' )
 				);
 				return $this->result(
 					'failed',
-					__( 'Booster could not import this repository credential. Review the Blueprint again and check repository access.', 'ran-booster' ),
+					__( 'Booster could not import this repository credential. Review again and check repository access.', 'ran-booster' ),
 					'unavailable'
 				);
 			}
 		}
 		if ( ! $this->is_actionable( $item ) ) {
-			return $this->result( 'skipped', __( 'This package changed or cannot be applied. Review the Blueprint again.', 'ran-booster' ) );
+			return $this->result( 'skipped', __( 'This package changed or cannot be applied. Review it again.', 'ran-booster' ) );
 		}
 		if ( self::paused( $item->package ) ) {
 			return $this->result( 'skipped', __( 'Updates are paused by a site setting.', 'ran-booster' ) );
@@ -560,8 +570,12 @@ final readonly class PortabilityApplicationService {
 				$result    = $this->operations->execute( $operation );
 			}
 			if ( TargetPackageAction::ADOPT === $item->action ) {
+				if ( DeploymentOutcome::CODE_LOCK_UNAVAILABLE === ( $result['outcome_code'] ?? null ) ) {
+					$failure_reason = TargetPackageReason::LOCK_UNAVAILABLE->value;
+					return $this->result( 'failed', TargetPackageReason::LOCK_UNAVAILABLE->message(), $credential_state );
+				}
 				if ( 'uncertain' === ( $result['status'] ?? null ) ) {
-					return $this->result( 'failed', __( 'Booster could not confirm the release adoption outcome. Review the Blueprint again before making another change.', 'ran-booster' ), $credential_state );
+					return $this->result( 'failed', __( 'Booster could not confirm the release adoption outcome. Review again before making another change.', 'ran-booster' ), $credential_state );
 				}
 				$this->assert_disabled_result_or_record( $result, $item->package, $credential_id, $repository_private, $verification_recorded );
 
@@ -580,15 +594,41 @@ final readonly class PortabilityApplicationService {
 			if ( ! $verification_recorded ) {
 				$this->record_apply_exception( $item, $failure, $delegated, $step );
 			}
+			if ( $this->is_updater_lock_contention( $failure ) ) {
+				$failure_reason = TargetPackageReason::LOCK_UNAVAILABLE->value;
+				return $this->result( 'failed', TargetPackageReason::LOCK_UNAVAILABLE->message(), $credential_state );
+			}
 			if ( null === $credential ) {
 				throw $failure;
 			}
 			return $this->result(
 				'failed',
-				__( 'Booster could not apply this package. Review the Blueprint again and check repository access.', 'ran-booster' ),
+				__( 'Booster could not apply this package. Review again and check repository access.', 'ran-booster' ),
 				$credential_state
 			);
 		}
+	}
+
+	private function is_updater_lock_contention( Throwable $failure ): bool {
+		if ( $failure instanceof DeploymentCheckFailure ) {
+			return DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $failure->outcome_code;
+		}
+		if ( ! $failure instanceof RuntimeException ) {
+			return false;
+		}
+		$previous = $failure->getPrevious();
+		if ( $previous instanceof DeploymentStorageFailure ) {
+			return false;
+		}
+
+		return 'Another package operation is in progress.' === $failure->getMessage()
+			|| 'The WordPress updater is already running.' === $failure->getMessage()
+			|| ( $previous instanceof RuntimeException
+				&& in_array(
+					$previous->getMessage(),
+					array( 'The WordPress updater is already running.', 'WordPress updater is already running.' ),
+					true
+				) );
 	}
 
 	private static function paused( BlueprintPackage $package ): bool {
@@ -605,14 +645,14 @@ final readonly class PortabilityApplicationService {
 		bool &$verification_recorded = false
 	): array {
 		if ( null === $this->prospective_releases || null === $item->release_review ) {
-			$this->record_package_apply_activity( $item->package, 'failed', 'release_install_unavailable', __( 'Published release installation is unavailable for this Blueprint package.', 'ran-booster' ) );
-			return $this->result( 'failed', __( 'Booster could not install the reviewed release. Review the Blueprint again.', 'ran-booster' ), $credential_state );
+			$this->record_package_apply_activity( $item->package, 'failed', 'release_install_unavailable', __( 'Published release installation is unavailable for this package.', 'ran-booster' ) );
+			return $this->result( 'failed', __( 'Booster could not install the reviewed release. Review again.', 'ran-booster' ), $credential_state );
 		}
 		$review  = $item->release_review;
 		$channel = $review['channel'];
 		if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			$this->record_package_apply_activity( $item->package, 'rejected', 'release_invalid', __( 'The reviewed release candidate is no longer valid.', 'ran-booster' ) );
-			return $this->result( 'failed', __( 'The reviewed release candidate is no longer valid. Review the Blueprint before making another change.', 'ran-booster' ), $credential_state );
+			return $this->result( 'failed', __( 'The reviewed release candidate is no longer valid. Review again before making another change.', 'ran-booster' ), $credential_state );
 		}
 		try {
 			$result = $this->prospective_releases->install_for_repository(
@@ -630,7 +670,7 @@ final readonly class PortabilityApplicationService {
 			);
 		} catch ( Throwable ) {
 			$this->record_package_apply_activity( $item->package, 'failed', 'install_failed', __( 'Booster could not install the reviewed release.', 'ran-booster' ) );
-			return $this->result( 'failed', __( 'Booster could not install the reviewed release. Review the Blueprint again.', 'ran-booster' ), $credential_state );
+			return $this->result( 'failed', __( 'Booster could not install the reviewed release. Review again.', 'ran-booster' ), $credential_state );
 		}
 		if ( ! $result->successful() ) {
 			$code = $result->code();
@@ -639,19 +679,19 @@ final readonly class PortabilityApplicationService {
 					$item->package,
 					'rejected',
 					'unsupported_provider' === $code ? 'unsupported_provider' : 'install_rejected',
-					__( 'The reviewed release could not be installed for this Blueprint package.', 'ran-booster' )
+					__( 'The reviewed release could not be installed for this package.', 'ran-booster' )
 				);
 			}
 			$message = match ( $code ) {
-				'installed_but_unmanaged' => __( 'The release files may have been installed, but Booster management was not established. Review the Blueprint before making another change.', 'ran-booster' ),
-				'management_state_uncertain' => __( 'Booster could not determine the release management state. Review the Blueprint before making another change.', 'ran-booster' ),
-				'installation_cleanup_failed' => __( 'Booster could not confirm cleanup after installing the reviewed release. Review the Blueprint before making another change.', 'ran-booster' ),
-				'package_already_exists' => __( 'The target package appeared during installation, so Booster refused to manage it. Review the Blueprint before making another change.', 'ran-booster' ),
-				'release_repository_conflict' => __( 'The target has a conflicting managed package source, so Booster refused installation. Review the Blueprint before making another change.', 'ran-booster' ),
-				'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed. Apply the Blueprint again when it has finished.', 'ran-booster' ),
+				'installed_but_unmanaged' => __( 'The release files may have been installed, but Booster management was not established. Review again before making another change.', 'ran-booster' ),
+				'management_state_uncertain' => __( 'Booster could not determine the release management state. Review again before making another change.', 'ran-booster' ),
+				'installation_cleanup_failed' => __( 'Booster could not confirm cleanup after installing the reviewed release. Review again before making another change.', 'ran-booster' ),
+				'package_already_exists' => __( 'The target package appeared during installation, so Booster refused to manage it. Review again before making another change.', 'ran-booster' ),
+				'release_repository_conflict' => __( 'The target has a conflicting managed package source, so Booster refused installation. Review again before making another change.', 'ran-booster' ),
+				'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed. Apply again when it has finished.', 'ran-booster' ),
 				DeploymentOutcome::CODE_SOURCE_PAUSED => __( 'Updates are paused by a site setting.', 'ran-booster' ),
-				'release_invalid', 'release_changed', 'package_identity_mismatch' => __( 'The reviewed release candidate is no longer valid. Review the Blueprint before making another change.', 'ran-booster' ),
-				default => __( 'Booster could not confirm installation of the reviewed release. Review the Blueprint again before making another change.', 'ran-booster' ),
+				'release_invalid', 'release_changed', 'package_identity_mismatch' => __( 'The reviewed release candidate is no longer valid. Review again before making another change.', 'ran-booster' ),
+				default => __( 'Booster could not confirm installation of the reviewed release. Review again before making another change.', 'ran-booster' ),
 			};
 			return $this->result( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ? 'skipped' : 'failed', $message, $credential_state );
 		}
@@ -666,7 +706,7 @@ final readonly class PortabilityApplicationService {
 		}
 		if ( ! $verified ) {
 			$this->record_verification_unconfirmed( $item->package );
-			return $this->result( 'failed', __( 'Booster could not confirm installation of the reviewed release. Review the Blueprint again before making another change.', 'ran-booster' ), $credential_state );
+			return $this->result( 'failed', __( 'Booster could not confirm installation of the reviewed release. Review again before making another change.', 'ran-booster' ), $credential_state );
 		}
 		return $this->result( 'installed', __( 'Package installed and managed by Booster with deployment disabled. Re-enable deployment deliberately when this site is ready.', 'ran-booster' ), $credential_state );
 	}
@@ -714,7 +754,7 @@ final readonly class PortabilityApplicationService {
 		$package = $result['package'] ?? null;
 		if ( ! $package instanceof Package
 			|| ! $this->target_verified( $package, $blueprint_package, $credential_id, $repository_private ) ) {
-			throw new \RuntimeException( 'The Blueprint package was not persisted with the expected disabled management configuration.' );
+			throw new \RuntimeException( 'The package was not persisted with the expected disabled management configuration.' );
 		}
 	}
 
@@ -787,13 +827,19 @@ final readonly class PortabilityApplicationService {
 			$item = new BlueprintPlanItem( $package, TargetPackageAction::PROTECTED, TargetPackageReason::MANAGEMENT_CONFLICT );
 		}
 
-		$paused = TargetPackageAction::ADOPT === $item->action && self::paused( $package );
+		$paused                        = TargetPackageAction::ADOPT === $item->action && self::paused( $package );
+		$locked                        = ! $paused && TargetPackageAction::ADOPT === $item->action && $this->reviewer->updater_lock_occupied();
+		[ $action, $reason, $message ] = match ( true ) {
+			$paused => array( PortabilityReviewResult::BLOCKED, 'forbidden', __( 'Updates are paused by a site setting.', 'ran-booster' ) ),
+			$locked => array( PortabilityReviewResult::BLOCKED, TargetPackageReason::LOCK_UNAVAILABLE->value, TargetPackageReason::LOCK_UNAVAILABLE->message() ),
+			default => array( $item->action->value, $item->reason->value, $item->reason->message() ),
+		};
 		return array(
 			'review'  => PortabilityReviewResult::from_resolved(
 				$candidate,
-				$paused ? PortabilityReviewResult::BLOCKED : $item->action->value,
-				$paused ? 'forbidden' : $item->reason->value,
-				$paused ? __( 'Updates are paused by a site setting.', 'ran-booster' ) : $item->reason->message(),
+				$action,
+				$reason,
+				$message,
 				$package->provider_repository_id,
 				$private
 			),
@@ -1001,7 +1047,7 @@ final readonly class PortabilityApplicationService {
 		try {
 			$this->assert_local_secret_store_ready( provision: $provision );
 		} catch ( LocalSecretStoreUnavailable $failure ) {
-			$this->record_package_apply_activity( $package, 'failed', 'credential_store_unavailable', __( 'Encrypted credential storage is unavailable for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $package, 'failed', 'credential_store_unavailable', __( 'Encrypted credential storage is unavailable for this package.', 'ran-booster' ) );
 			throw $failure;
 		}
 	}
@@ -1039,7 +1085,7 @@ final readonly class PortabilityApplicationService {
 			$exists ? 'package_already_exists' : 'apply_failed',
 			$exists
 				? __( 'Another managed package already uses this installed folder.', 'ran-booster' )
-				: __( 'Booster could not apply this Blueprint package.', 'ran-booster' )
+				: __( 'Booster could not apply this package.', 'ran-booster' )
 		);
 	}
 
@@ -1073,40 +1119,40 @@ final readonly class PortabilityApplicationService {
 					if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $failure->outcome_code ) {
 						return;
 					}
-					$this->record_package_apply_activity( $item->package, 'rejected', $failure->outcome_code, __( 'Booster rejected this Blueprint package before deployment.', 'ran-booster' ) );
+					$this->record_package_apply_activity( $item->package, 'rejected', $failure->outcome_code, __( 'Booster rejected this package before deployment.', 'ran-booster' ) );
 					return;
 				}
 				if ( $failure instanceof DeploymentStorageFailure && null === $failure->get_active_correlation_id() ) {
-					$this->record_package_apply_activity( $item->package, 'failed', 'apply_failed', __( 'Booster could not start deployment for this Blueprint package.', 'ran-booster' ) );
+					$this->record_package_apply_activity( $item->package, 'failed', 'apply_failed', __( 'Booster could not start deployment for this package.', 'ran-booster' ) );
 					return;
 				}
 				if ( $this->is_pre_recorder_refusal( $failure ) ) {
-					$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this Blueprint package before deployment.', 'ran-booster' ) );
+					$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this package before deployment.', 'ran-booster' ) );
 				}
 				return;
 			}
 			if ( TargetPackageAction::ADOPT === $item->action && $this->is_pre_recorder_refusal( $failure ) ) {
-				$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this Blueprint package before adoption.', 'ran-booster' ) );
+				$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this package before adoption.', 'ran-booster' ) );
 			}
 			return;
 		}
 		if ( $failure instanceof LocalSecretStoreUnavailable ) {
-			$this->record_package_apply_activity( $item->package, 'failed', 'credential_store_unavailable', __( 'Encrypted credential storage is unavailable for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $item->package, 'failed', 'credential_store_unavailable', __( 'Encrypted credential storage is unavailable for this package.', 'ran-booster' ) );
 			return;
 		}
 		if ( 'credential' === $step ) {
-			$this->record_package_apply_activity( $item->package, 'failed', 'credential_import_failed', __( 'Booster could not import the repository credential for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $item->package, 'failed', 'credential_import_failed', __( 'Booster could not import the repository credential for this package.', 'ran-booster' ) );
 			return;
 		}
 		if ( 'verify_private' === $step ) {
-			$this->record_package_apply_activity( $item->package, 'rejected', 'repository_unverified', __( 'Repository access could not be verified for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $item->package, 'rejected', 'repository_unverified', __( 'Repository access could not be verified for this package.', 'ran-booster' ) );
 			return;
 		}
 		if ( 'release_adoption_unavailable' === $step ) {
-			$this->record_package_apply_activity( $item->package, 'failed', 'release_adoption_unavailable', __( 'Published release adoption is unavailable for this Blueprint package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $item->package, 'failed', 'release_adoption_unavailable', __( 'Published release adoption is unavailable for this package.', 'ran-booster' ) );
 			return;
 		}
-		$this->record_package_apply_activity( $item->package, 'failed', 'apply_failed', __( 'Booster could not apply this Blueprint package.', 'ran-booster' ) );
+		$this->record_package_apply_activity( $item->package, 'failed', 'apply_failed', __( 'Booster could not apply this package.', 'ran-booster' ) );
 	}
 
 	private function record_verification_unconfirmed( BlueprintPackage $package ): void {
@@ -1116,7 +1162,7 @@ final readonly class PortabilityApplicationService {
 			$package->identifier,
 			null,
 			'blueprint.verification_unconfirmed',
-			__( 'Booster could not confirm that the applied package matches the Blueprint.', 'ran-booster' )
+			__( 'Booster could not confirm that the applied package matches the requested configuration.', 'ran-booster' )
 		);
 	}
 

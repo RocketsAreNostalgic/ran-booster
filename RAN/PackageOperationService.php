@@ -107,6 +107,11 @@ final readonly class PackageOperationService {
 		}
 		$existing = $this->connected_answer( $operation, $identifier );
 		if ( null !== $existing ) {
+			$outcome_code = 'already-managed' === $existing['status'] ? 'package_already_managed' : 'package_already_exists';
+			BoosterLogger::log(
+				'package connect refused',
+				$this->adoption_log_context( $operation, $identifier, 'package_connect', 'connect', $outcome_code )
+			);
 			if ( $operation->link_only ) {
 				if ( 'already-managed' === $existing['status'] ) {
 					$this->record_adoption_outcome( $operation, $existing['package'], 'skipped', 'package_already_managed', __( 'Installed package is already managed by Booster.', 'ran-booster' ) );
@@ -122,13 +127,20 @@ final readonly class PackageOperationService {
 		try {
 			return $this->deploy( $operation, connect_identifier: $identifier, connect_ready: $ready );
 		} catch ( DeploymentStorageFailure $failure ) {
+			if ( ! $failure->is_folder_managed() ) {
+				throw $failure;
+			}
 			// Admission found the folder managed after the check above: answer it the same way.
-			return $failure->is_folder_managed()
-				? ( $this->connected_answer( $operation, $identifier ) ?? array(
-					'status'       => 'failed',
-					'outcome_code' => 'package_already_exists',
-				) )
-				: throw $failure;
+			$answer       = $this->connected_answer( $operation, $identifier ) ?? array(
+				'status'       => 'failed',
+				'outcome_code' => 'package_already_exists',
+			);
+			$outcome_code = 'already-managed' === $answer['status'] ? 'package_already_managed' : 'package_already_exists';
+			BoosterLogger::log(
+				'package connect refused',
+				$this->adoption_log_context( $operation, $identifier, 'package_connect', 'connect', $outcome_code )
+			);
+			return $answer;
 		}
 	}
 
@@ -175,12 +187,33 @@ final readonly class PackageOperationService {
 				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'package connect failed',
+				$failure,
+				$this->adoption_log_context(
+					$operation,
+					$identifier,
+					'package_connect',
+					'link_working_copy',
+					$write_attempted && ! $write_confirmed ? 'adoption_unconfirmed' : 'adoption_failed'
+				)
+			);
 			if ( ! $lock_release_failed ) {
 				$this->record_adoption_failure( $operation, $identifier, $failure, $write_attempted, $write_confirmed );
 			}
 			throw $failure;
 		}
 
+		BoosterLogger::log(
+			'package connect completed',
+			$this->adoption_log_context(
+				$operation,
+				$identifier,
+				'package_connect',
+				'link_working_copy',
+				'already-managed' === $result['status'] ? 'package_already_managed' : 'package_adopted'
+			)
+		);
 		$this->record_link_result( $operation, $result );
 
 		return $result;
@@ -282,7 +315,12 @@ final readonly class PackageOperationService {
 
 		try {
 			$token = $this->updater_lock->acquire( 'release_adoption' );
-		} catch ( \Throwable ) {
+		} catch ( \Throwable $lock_failure ) {
+			BoosterLogger::log_exception(
+				'release adoption refused',
+				$lock_failure,
+				$this->adoption_log_context( $operation, $operation->identifier, 'release_adoption', 'lock_acquire', DeploymentOutcome::CODE_LOCK_UNAVAILABLE )
+			);
 			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
 			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
@@ -300,10 +338,26 @@ final readonly class PackageOperationService {
 				throw new RuntimeException( 'The package operation lock could not be released.' );
 			}
 		} catch ( \Throwable $release_failure ) {
+			BoosterLogger::log_exception(
+				'release adoption lock release failed',
+				$release_failure,
+				$this->adoption_log_context( $operation, $operation->identifier, 'release_adoption', 'lock_release', 'adoption_unconfirmed' )
+			);
 			// Skip Activity recording when updater lock release cannot be confirmed.
 			return $this->uncertain_release_adoption( $operation, $release_failure );
 		}
 		if ( $failure instanceof \Throwable ) {
+			BoosterLogger::log_exception(
+				'release adoption failed',
+				$failure,
+				$this->adoption_log_context(
+					$operation,
+					$operation->identifier,
+					'release_adoption',
+					'adopt_release',
+					$write_attempted ? 'adoption_unconfirmed' : 'adoption_failed'
+				)
+			);
 			if ( $write_attempted ) {
 				$this->record_adoption_unconfirmed( $operation, $operation->identifier );
 				return $this->uncertain_release_adoption( $operation, $failure );
@@ -316,6 +370,10 @@ final readonly class PackageOperationService {
 			throw new RuntimeException( 'The release adoption result is invalid.' );
 		}
 
+		BoosterLogger::log(
+			'release adoption completed',
+			$this->adoption_log_context( $operation, $operation->identifier, 'release_adoption', 'adopt_release', 'package_adopted' )
+		);
 		$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package adopted for published releases.', 'ran-booster' ) );
 
 		return $result;
@@ -1141,6 +1199,20 @@ final readonly class PackageOperationService {
 			return;
 		}
 		$this->write_adoption_activity( $store, $provider, $operation->package_type, $identifier, null, null, $status, $reason, $message );
+	}
+
+	/** @return array<string, string> */
+	private function adoption_log_context( PackageOperation $operation, string $identifier, string $log_operation, string $step, string $outcome_code ): array {
+		return array_filter(
+			array(
+				'package_slug' => PackageDirectory::installed_slug( $operation->package_type, $identifier ),
+				'provider'     => (string) ( $operation->provider_code ?? '' ),
+				'operation'    => $log_operation,
+				'step'         => $step,
+				'outcome_code' => $outcome_code,
+			),
+			static fn ( string $value ): bool => '' !== $value
+		);
 	}
 
 	private function available_activity_store(): ?ActivityStore {

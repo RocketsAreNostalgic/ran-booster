@@ -36,6 +36,7 @@ final readonly class BlueprintPlanItem {
 				TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED,
 				TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION,
 				TargetPackageReason::BRANCH_SOURCES_PAUSED,
+				TargetPackageReason::LOCK_UNAVAILABLE,
 				TargetPackageReason::CREDENTIAL_REQUIRED,
 				TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE,
 				TargetPackageReason::REPOSITORY_ACCESS_FAILED,

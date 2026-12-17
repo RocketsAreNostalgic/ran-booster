@@ -43,6 +43,8 @@ final class CredentialShapedRefTest extends TestCase {
 		yield 'Bitbucket token user' => array( 'x-token-auth:canary1301' );
 		yield 'credential assignment' => array( 'token=canary1301' );
 		yield 'URL credentials' => array( 'https://user:canary1301@example.test/repo' );
+		yield 'schemeless userinfo' => array( 'user:canary1301@example.test/repo' );
+		yield 'schemeless userinfo host only' => array( 'user:canary1301@example.test' );
 	}
 
 	/** @return iterable<string, array{string}> Codes, refs, slugs and sentences that must keep passing. */

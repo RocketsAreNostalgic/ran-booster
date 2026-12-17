@@ -1196,3 +1196,60 @@ test('Disclosure button label ignores aria-hidden decorative separators and meta
 		'RAN Booster 1.0.0-beta.54 Included with Booster',
 	]);
 });
+
+test('HTMX swap of an inner disclosure panel and OOB meta keeps the outer CollapsibleCard React root intact', () => {
+	const f = fixture({ disclosureRuntime: true });
+	const host = new f.Node('div');
+	const details = new f.Node('details');
+	const summary = new f.Node('summary');
+	const heading = new f.Node('h3');
+	const meta = new f.Node('small');
+	const body = new f.Node('div');
+	const panel = new f.Node('div');
+
+	host.setAttribute(
+		'data-ran-booster-ui-disclosure',
+		'package-switch-to-releases'
+	);
+	details.setAttribute('data-ran-booster-ui-disclosure-fallback', '');
+	heading.textContent = 'Switch to releases';
+	meta.setAttribute('id', 'ran-booster-switch-to-releases-status');
+	meta.setAttribute('data-ran-booster-ui-disclosure-meta', '');
+	body.setAttribute('data-ran-booster-ui-disclosure-content', '');
+	panel.setAttribute('id', 'ran-booster-switch-to-releases-panel');
+	body.appendChild(panel);
+	summary.appendChild(heading);
+	summary.appendChild(meta);
+	details.appendChild(summary);
+	details.appendChild(body);
+	host.appendChild(details);
+	f.doc.body.appendChild(host);
+
+	f.run();
+	f.flush();
+	assert.deepEqual(f.counts(), { renders: 1, unmounts: 0 });
+	const metaSlot = new f.Node('span');
+	f.tree().children[0].children[2].props.ref(metaSlot);
+	assert.equal(metaSlot.firstChild, meta);
+
+	// Swapping the inner panel does not unmount the outer disclosure root.
+	f.doc.listeners.get('htmx:beforeSwap')[0]({
+		detail: { shouldSwap: true, target: panel },
+	});
+	const nextPanel = new f.Node('div');
+	nextPanel.setAttribute('id', 'ran-booster-switch-to-releases-panel');
+	panel.replaceWith(nextPanel);
+	f.emit('htmx:load', nextPanel);
+	f.flush();
+	assert.deepEqual(f.counts(), { renders: 1, unmounts: 0 });
+
+	// OOB swap of the meta element inside metaSlot also keeps the outer disclosure intact and survives history restore.
+	f.emit('htmx:beforeCleanupElement', meta);
+	const nextMeta = new f.Node('small');
+	nextMeta.setAttribute('id', 'ran-booster-switch-to-releases-status');
+	nextMeta.textContent = '8 of 8 ready · checked 2026-12-07';
+	meta.replaceWith(nextMeta);
+	assert.deepEqual(f.counts(), { renders: 1, unmounts: 0 });
+	f.emit('htmx:beforeHistorySave');
+	assert.equal(summary.children[summary.children.length - 1], nextMeta);
+});

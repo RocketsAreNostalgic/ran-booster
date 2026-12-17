@@ -16,10 +16,9 @@ use RAN\AbstractPackage;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\PackageStatusProjection;
-use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
+use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
@@ -250,8 +249,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
 		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryBranchLister::class ) );
 		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryReleaseSupport::class ) );
-		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'plugin' ) );
-		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'theme' ) );
+		self::assertSame( array( 'gh' ), $container->make( NativeProspectiveReleaseFacade::class )->one_shot_provider_codes( 'plugin' ) );
+		self::assertSame( array( 'gh' ), $container->make( NativeProspectiveReleaseFacade::class )->one_shot_provider_codes( 'theme' ) );
 		self::assertTrue( is_callable( array( $updater, 'releases' ) ) );
 		$source = $updater->releases(
 			'github',
@@ -524,7 +523,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$lock,
 			$registry,
 			can_manage: static fn (): bool => true,
-			verify_nonce: static fn ( string $nonce, string $action ): bool => 'nonce-for-' . $action === $nonce,
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,
@@ -561,8 +559,20 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			),
 		);
 
-		$operations = new ProspectiveReleaseOperations( $facade, array( $reader, 'read' ) );
-		$listed     = $operations->list_candidates( 'plugin', $repo_request, 'stable' );
+		$controls = new ReleaseManagementControls(
+			$this->createStub( NativeReleaseTrackingFacade::class ),
+			$facade,
+			array( $reader, 'read' )
+		);
+		$listed   = $controls->process_prospective_request(
+			'list_candidates',
+			array(
+				'expected_type'   => 'plugin',
+				'release_channel' => 'stable',
+				'ran_booster'     => $repo_request,
+				'_wpnonce'        => 'nonce-for-' . $facade->nonce_action( 'list_candidates', 'plugin' ),
+			)
+		);
 		self::assertTrue( $listed['successful'], $listed['code'] );
 		$candidates = $listed['data']['candidates'] ?? null;
 		self::assertIsArray( $candidates );
@@ -602,22 +612,17 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// 2. #1434: Stripped listing proof or stripped artifact evidence fails closed with 0 downloads.
 		$nonce = 'nonce-for-' . $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
 		$GLOBALS['ran_booster_test_safe_http_requests'] = array();
-		$stripped                                       = $operations->execute(
+		$stripped                                       = $controls->process_prospective_request(
 			'install_one_shot',
-			'plugin',
-			$repo_request,
-			'42',
-			'v1.2.3',
-			'',
-			'stable',
-			$nonce,
-			DeploymentPolicy::MANUAL,
-			null,
-			false,
-			false,
-			'',
-			'',
-			$candidates[0]['listing_proof']
+			array(
+				'expected_type'                     => 'plugin',
+				'ran_booster'                       => $repo_request + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ),
+				'release_id'                        => '42',
+				'release_tag'                       => 'v1.2.3',
+				'release_channel'                   => 'stable',
+				'release_listing_proof'             => $candidates[0]['listing_proof'],
+				'ran_booster_release_install_nonce' => $nonce,
+			)
 		);
 		self::assertFalse( $stripped['successful'] );
 		self::assertSame( 'invalid_request', $stripped['code'] );
@@ -661,22 +666,19 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				'stream_bytes' => $swapped_zip,
 			),
 		);
-		$swapped = $operations->execute(
+		$swapped = $controls->process_prospective_request(
 			'install_one_shot',
-			'plugin',
-			$repo_request,
-			'42',
-			'v1.2.3',
-			'',
-			'stable',
-			$nonce,
-			DeploymentPolicy::MANUAL,
-			null,
-			false,
-			false,
-			$candidates[0]['artifact_identity'],
-			$candidates[0]['artifact_sha256'],
-			$candidates[0]['listing_proof']
+			array(
+				'expected_type'                     => 'plugin',
+				'ran_booster'                       => $repo_request + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ),
+				'release_id'                        => '42',
+				'release_tag'                       => 'v1.2.3',
+				'release_channel'                   => 'stable',
+				'release_artifact_identity'         => $candidates[0]['artifact_identity'],
+				'release_artifact_sha256'           => $candidates[0]['artifact_sha256'],
+				'release_listing_proof'             => $candidates[0]['listing_proof'],
+				'ran_booster_release_install_nonce' => $nonce,
+			)
 		);
 		self::assertFalse( $swapped['successful'] );
 		self::assertSame( 'release_changed', $swapped['code'] );
@@ -852,8 +854,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			),
 		);
 
-		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
-		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( 'package_update_uri_invalid', $result['failure_reason'] );
@@ -974,8 +975,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			'archive_wordpress_requirement_incompatible',
 		);
 
-		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
-		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( $expected, $result['failure_reasons'] );
@@ -1033,8 +1033,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			),
 		);
 
-		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
-		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', 'example/example.php', 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( 'invalid_release', $result['failure_reason'] );
@@ -1559,7 +1558,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$lock,
 			$registry,
 			can_manage: static fn (): bool => true,
-			verify_nonce: static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce-for-' . $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			source_guard: $guard,
 			check_without_offer: static fn (): null => null,
@@ -1690,7 +1688,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$lock,
 			$registry,
 			can_manage: static fn (): bool => true,
-			verify_nonce: static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce-for-' . $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			source_guard: $guard
 		);

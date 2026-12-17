@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
+use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentCheckFailure;
@@ -193,7 +194,7 @@ final class PackageConnectControllerTest extends TestCase {
 				),
 			);
 
-			self::assertNull( PackageAdminController::connect_facts( 'plugin', $identifier ), $identifier );
+			self::assertNull( PackageConnectionEligibility::connect_facts( 'plugin', $identifier ), $identifier );
 		}
 	}
 

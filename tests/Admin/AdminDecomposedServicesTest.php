@@ -270,7 +270,7 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertTrue( $invalid['save_level_error'] );
 		self::assertNotNull( $invalid['feedback'] );
 
-		self::assertStringContainsString( 'did not complete successfully', $service->check_core_updates() );
+		self::assertFalse( $service->check_core_updates() );
 
 		$healthy    = SecretsStorageProvisioningResult::storage_healthy( '/tmp/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL );
 		$actionable = SecretsStorageProvisioningResult::setup_available( '/tmp/secrets.json' );

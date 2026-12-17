@@ -48,7 +48,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		foreach (
 			array(
 				'views/onboarding.php',
-				'views/provider.php',
+				'views/provider/overview.php',
 				'views/troubleshooting-installation.php',
 			) as $file
 		) {
@@ -262,7 +262,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 
 		// Each failure notice closes its message column, prints the icon, then the disclosure, then closes the notice.
 		self::assertSame( 1, preg_match_all( '/<\/div><\?php [^;]*print_intent\( \'warning\' \); \?>\s*<\?php \$this->render_failure_help\( \$failure_code, \'\', \$status_reason \); \?><\/div>/', $display ) );
-		self::assertSame( 1, preg_match_all( '/print_intent\( substr\( \$tone, 7 \) \); \?>\s*<\?php if \( ! \$successful && \$this->is_diagnostic_code\( \$code \) \) \{ \?>\s*<\?php \$this->render_failure_help\( \$code, \$message, \$reason, \$detail \); \?>\s*<\?php \} \?>\s*<\/div>/', $display ) );
+		self::assertSame( 1, preg_match_all( '/print_intent\( \$intent \); \?>\s*<\?php if \( ! \$successful && \$this->is_diagnostic_code\( \$code \) \) \{ \?>\s*<\?php \$this->render_failure_help\( \$code, \$message, \$reason, \$detail \); \?>\s*<\?php \} \?>\s*<\/div>/', $display ) );
 	}
 
 	public function test_picker_and_credential_dialogs_retain_keyboard_focus_and_body_lock_contracts(): void {
@@ -276,11 +276,12 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( 'data-ran-booster-repository-lookup', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
-		self::assertSame( 4, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
+		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
+		self::assertStringContainsString( 'window.ranBoosterOpenDialog(trigger, form, {', $credential_script );
 		self::assertStringContainsString( '.ran-booster-open-delete-credential-modal', $credential_script );
 		self::assertStringContainsString( 'populateDeleteCredentialModal(modal, button);', $credential_script );
 		self::assertStringContainsString( ': () => cancel,', $credential_script );
-		self::assertStringContainsString( 'confirmButton.disabled = !usageKnown || inUse;', $credential_script );
+		self::assertStringContainsString( 'confirmButton.disabled = (!usageKnown || inUse) && !showReplacement;', $credential_script );
 		self::assertStringContainsString( "'replace_credential'", $credential_script );
 		self::assertStringContainsString( "? 'ran_booster[secret]'", $credential_script );
 		self::assertStringContainsString( ": 'ran_booster[label]'", $credential_script );
@@ -329,7 +330,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( "button.getAttribute('data-provider-expires-on') || ''", $script );
 		self::assertStringContainsString( 'expiryInput.dataset.originalValue = expiryInput.value;', $script );
 		self::assertStringContainsString( "expiryInput.dataset.replacementStarted = 'true';", $script );
-		self::assertStringContainsString( 'data-provider-expires-on=', $this->view( 'provider.php' ) );
+		self::assertStringContainsString( 'data-provider-expires-on=', $this->view( 'provider/credentials.php' ) );
 		self::assertMatchesRegularExpression( '/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\s+\.ran-booster-credential-modal__field-row \{/', $dialog );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);', $dialog );
 		self::assertStringContainsString( "\$kind['short_label'] ?? \$kind['label']", $modals );

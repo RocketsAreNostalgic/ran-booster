@@ -485,85 +485,114 @@ final readonly class CredentialProfileService {
 			throw new CredentialRequestException( __( 'Choose a repository credential to remove.', 'ran-booster' ) );
 		}
 
-		return $this->updater_lock->run(
-			function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): string {
-				$profiles = $this->secrets->credential_profiles( $provider );
-				$this->assert_removable_profile( $profiles[ $id ] ?? null );
+		try {
+			$result = $this->updater_lock->run(
+				function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): string {
+					$profiles = $this->secrets->credential_profiles( $provider );
+					$this->assert_removable_profile( $profiles[ $id ] ?? null );
 
-				$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
-				$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
-				$reassigned_count    = 0;
-				$reassigned_public   = false;
-				$replacement_label   = '';
-				$transfer_target_id  = null;
-				if ( $usage_count > 0 ) {
-					if ( null === $replacement_id ) {
-						throw new CredentialRequestException(
-							sprintf(
-								/* translators: %d is the number of managed packages using this repository credential. */
-								_n( 'This repository credential is used by %d managed package. Choose a replacement before deleting it.', 'This repository credential is used by %d managed packages. Choose a replacement before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-								$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
-							),
-							field: 'replacement_id'
-						);
+					$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
+					$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
+					$reassigned_count    = 0;
+					$reassigned_public   = false;
+					$replacement_label   = '';
+					$transfer_target_id  = null;
+					if ( $usage_count > 0 ) {
+						if ( null === $replacement_id ) {
+							throw new CredentialRequestException(
+								sprintf(
+									/* translators: %d is the number of managed packages using this repository credential. */
+									_n( 'This repository credential is used by %d managed package. Choose a replacement before deleting it.', 'This repository credential is used by %d managed packages. Choose a replacement before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+									$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
+								),
+								field: 'replacement_id'
+							);
+						}
+						$reassigned_public = self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id;
+						if ( ! $reassigned_public ) {
+							$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+						}
+						$this->secrets->assert_managed_storage_ready();
+						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id );
+						if ( $reassigned_count > 0 ) {
+							BoosterLogger::log(
+								sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
+								array(
+									'source'       => 'admin',
+									'operation'    => 'credential_profile',
+									'step'         => 'credential_reassignment',
+									'provider'     => $provider->value,
+									'outcome_code' => $reassigned_public ? 'default_public' : 'credential',
+								)
+							);
+						}
 					}
-					$reassigned_public = self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id;
-					if ( ! $reassigned_public ) {
-						$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+					if ( $holds_public_lookup && $transfer_public_lookup && null !== $replacement_id && self::DEFAULT_PUBLIC_REPLACEMENT !== $replacement_id ) {
+						if ( '' === $replacement_label ) {
+							$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+						}
+						$transfer_target_id = $replacement_id;
 					}
-					$this->secrets->assert_managed_storage_ready();
-					$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id );
+					if ( ! $this->secrets->delete_credential( $provider, $id ) || isset( $this->secrets->credential_profiles( $provider )[ $id ] ) ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+						throw new CredentialRequestException( __( 'Booster could not verify that the repository credential was removed.', 'ran-booster' ) );
+					}
+					$lookup_outcome = $this->transition_public_lookup_default( $provider, $id, $transfer_target_id, $holds_public_lookup, 'delete-access-profile' );
+
+					$this->expiry_observations->reset_for_replacement( $provider->value, $id );
+					$this->invalidate_branch_evidence( $provider, 'delete-access-profile', 'repository branch evidence invalidation failed after credential removal', $id );
+					$lookup_suffix = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
 					if ( $reassigned_count > 0 ) {
-						BoosterLogger::log(
-							sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
-							array(
-								'source'       => 'admin',
-								'operation'    => 'credential_profile',
-								'step'         => 'credential_reassignment',
-								'provider'     => $provider->value,
-								'outcome_code' => $reassigned_public ? 'default_public' : 'credential',
+						$message = $reassigned_public
+							? sprintf(
+								/* translators: %d is the number of connected packages switched to default or public access. */
+								_n( 'Repository credential removed. %d connected package now uses default or public access.', 'Repository credential removed. %d connected packages now use default or public access.', $reassigned_count, 'ran-booster' ),
+								$reassigned_count
 							)
-						);
+							: sprintf(
+								/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
+								_n( 'Repository credential removed. %1$d connected package now uses %2$s.', 'Repository credential removed. %1$d connected packages now use %2$s.', $reassigned_count, 'ran-booster' ),
+								$reassigned_count,
+								$replacement_label
+							);
+
+						return '' !== $lookup_suffix ? $message . ' ' . $lookup_suffix : $message;
 					}
-				}
-				if ( $holds_public_lookup && $transfer_public_lookup && null !== $replacement_id && self::DEFAULT_PUBLIC_REPLACEMENT !== $replacement_id ) {
-					if ( '' === $replacement_label ) {
-						$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
-					}
-					$transfer_target_id = $replacement_id;
-				}
-				if ( ! $this->secrets->delete_credential( $provider, $id ) || isset( $this->secrets->credential_profiles( $provider )[ $id ] ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'Booster could not verify that the repository credential was removed.', 'ran-booster' ) );
-				}
-				$lookup_outcome = $this->transition_public_lookup_default( $provider, $id, $transfer_target_id, $holds_public_lookup, 'delete-access-profile' );
 
-				$this->expiry_observations->reset_for_replacement( $provider->value, $id );
-				$this->invalidate_branch_evidence( $provider, 'delete-access-profile', 'repository branch evidence invalidation failed after credential removal', $id );
-				$lookup_suffix = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
-				if ( $reassigned_count > 0 ) {
-					$message = $reassigned_public
-						? sprintf(
-							/* translators: %d is the number of connected packages switched to default or public access. */
-							_n( 'Repository credential removed. %d connected package now uses default or public access.', 'Repository credential removed. %d connected packages now use default or public access.', $reassigned_count, 'ran-booster' ),
-							$reassigned_count
-						)
-						: sprintf(
-							/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
-							_n( 'Repository credential removed. %1$d connected package now uses %2$s.', 'Repository credential removed. %1$d connected packages now use %2$s.', $reassigned_count, 'ran-booster' ),
-							$reassigned_count,
-							$replacement_label
-						);
-
-					return '' !== $lookup_suffix ? $message . ' ' . $lookup_suffix : $message;
-				}
-
-				return '' !== $lookup_suffix
-					? __( 'Repository credential removed.', 'ran-booster' ) . ' ' . $lookup_suffix
-					: __( 'Repository credential removed.', 'ran-booster' );
-			},
-			owner_operation: 'credential_delete'
+					return '' !== $lookup_suffix
+						? __( 'Repository credential removed.', 'ran-booster' ) . ' ' . $lookup_suffix
+						: __( 'Repository credential removed.', 'ran-booster' );
+				},
+				owner_operation: 'credential_delete'
+			);
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Repository credential removal failed.',
+				$failure,
+				array(
+					'source'       => 'admin',
+					'operation'    => 'credential_profile',
+					'step'         => 'credential_delete',
+					'provider'     => $provider->value,
+					'outcome_code' => 'credential_delete_failed',
+				)
+			);
+			$this->record_credential_delete_activity( $provider, $id, false );
+			throw $failure;
+		}
+		BoosterLogger::log(
+			'Repository credential removed.',
+			array(
+				'source'       => 'admin',
+				'operation'    => 'credential_profile',
+				'step'         => 'credential_delete',
+				'provider'     => $provider->value,
+				'outcome_code' => 'credential_deleted',
+			)
 		);
+		$this->record_credential_delete_activity( $provider, $id, true );
+
+		return $result;
 	}
 
 	/** The save stands whatever the check finds; the notice reports both. */
@@ -584,7 +613,7 @@ final readonly class CredentialProfileService {
 				$check = sprintf( __( '%s accepted it but did not report an expiry date.', 'ran-booster' ), $this->providers->get( $provider )->get_metadata()->label );
 			}
 		} catch ( \Throwable $failure ) {
-			BoosterLogger::log_exception(
+			BoosterLogger::log_provider_failure(
 				'credential check after save failed',
 				$failure,
 				array(
@@ -596,6 +625,45 @@ final readonly class CredentialProfileService {
 		}
 
 		return $message . ' ' . $check;
+	}
+
+	private function record_credential_delete_activity( ProviderCode $provider, string $id, bool $succeeded ): void {
+		if ( null === $this->activity ) {
+			return;
+		}
+		try {
+			$activity_id = $this->activity->begin(
+				$provider->value,
+				new ActivityRequest( 'credential.delete' ),
+				array(
+					'subject_type'     => 'provider',
+					'subject_identity' => $provider->value,
+					'adoption_token'   => null,
+					'context'          => $this->branch_check_evidence->credential_context( $provider->value, $id ),
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0,
+				)
+			);
+			$this->activity->complete(
+				$activity_id,
+				$succeeded ? 'succeeded' : 'failed',
+				$succeeded ? 'credential.deleted' : 'credential.delete_failed',
+				$succeeded
+					? __( 'Repository credential removed.', 'ran-booster' )
+					: __( 'Repository credential could not be removed.', 'ran-booster' )
+			);
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Credential removal Activity not recorded.',
+				$failure,
+				array(
+					'operation' => 'credential.delete',
+					'provider'  => $provider->value,
+					'step'      => 'activity',
+				)
+			);
+		}
 	}
 
 	private function begin_credential_activity( ProviderCode $provider, string $id ): ?int {

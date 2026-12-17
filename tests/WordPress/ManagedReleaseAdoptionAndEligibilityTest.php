@@ -192,7 +192,6 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			static function () use ( &$allowed ): bool {
 				return $allowed;
 			},
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type ) use ( &$invalidations ): void {
 				$invalidations[] = $type;
@@ -202,15 +201,15 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		$plugin_nonce = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'prerelease' );
 		$theme_nonce  = $facade->nonce_action( 'preflight', 'theme', 'example-theme', 1, 'stable' );
 		self::assertSame( 'ran-booster-release-tracking-preflight-plugin-example/example.php-1-gh:123456789:11111111-1111-4111-8111-111111111111-prerelease', $plugin_nonce );
-		self::assertTrue( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease', $plugin_nonce )?->ready() );
-		self::assertTrue( $facade->preflight( 'theme', 'example-theme', 1, 'stable', $theme_nonce )?->ready() );
+		self::assertNotSame( $plugin_nonce, $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' ) );
+		self::assertNotSame( $plugin_nonce, $theme_nonce );
+		self::assertTrue( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease' )?->ready() );
+		self::assertTrue( $facade->preflight( 'theme', 'example-theme', 1, 'stable' )?->ready() );
 
-		$stale_nonce = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $stale_nonce ) );
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $plugin_nonce ) );
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'preview', 'nonce' ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 2, 'stable' ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'preview' ) );
 		$allowed = false;
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease', $plugin_nonce ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease' ) );
 		$allowed = true;
 
 		$plugin = $this->package(
@@ -220,7 +219,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			DeploymentPolicy::MANUAL,
 			source: PackageSource::RELEASE_ASSET
 		);
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $plugin_nonce ) );
+		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' ) );
 
 		self::assertSame( array( 'plugin', 'theme' ), array_column( $listings, 'type' ) );
 		self::assertSame( array( 'prerelease', 'stable' ), array_column( $listings, 'channel' ) );
@@ -274,11 +273,10 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		$status = $facade->status( 'plugin', 'example/example.php' );
 
 		self::assertFalse( $result->successful() );
@@ -317,11 +315,10 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				$lock,
 				$this->release_metadata_registry(),
 				static fn (): bool => true,
-				static fn (): bool => true,
 				metadata_eligible: static fn (): bool => true
 			);
 
-			$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertSame( 'release_unavailable', $result->code(), $case );
 			if ( 'unavailable guard' === $case ) {
 				self::assertSame( 'release_unavailable', $facade->status( 'plugin', 'example/example.php' )->failure_code(), $case );
@@ -377,12 +374,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => 'valid' === $nonce && $expected_action === $action,
 			metadata_eligible: static fn (): bool => true
 		);
 
 		$status = $facade->status( 'plugin', $identifier );
-		$result = $facade->enable( 'plugin', $identifier, 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', $identifier, 1, 'stable' );
 
 		self::assertSame( ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER, $status->eligibility()->code() );
 		self::assertFalse( $status->eligible() );
@@ -419,12 +415,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry( collision: true ),
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => 'valid' === $nonce && $expected_action === $action,
 			metadata_eligible: static fn (): bool => true
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 		self::assertSame( ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER, $status->eligibility()->code() );
 		self::assertFalse( $status->eligible() );
@@ -463,11 +458,10 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				}
 			),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $result->code() );
@@ -505,12 +499,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'nonce' );
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 
 		self::assertSame( 'subdirectory_not_supported', $status->eligibility()->code() );
 		self::assertSame( 'subdirectory_not_supported', $result->code() );
@@ -547,12 +540,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
 		$status = $facade->status( 'theme', 'example-theme' );
-		$result = $facade->enable( 'theme', 'example-theme', 1, 'prerelease', 'nonce' );
+		$result = $facade->enable( 'theme', 'example-theme', 1, 'prerelease' );
 
 		self::assertSame( 'subdirectory_not_supported', $status->eligibility()->code() );
 		self::assertSame( 'subdirectory_not_supported', $result->code() );
@@ -584,13 +576,12 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
 		foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-			$result = $facade->change_channel( 'plugin', 'example/example.php', 1, $channel, 'nonce' );
+			$result = $facade->change_channel( 'plugin', 'example/example.php', 1, $channel );
 			self::assertSame( 'subdirectory_not_supported', $result->code() );
 		}
 
@@ -635,7 +626,6 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
@@ -649,10 +639,10 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			self::assertSame(
 				array( 'source_paused', 'release_channel_changed', 'source_changed', 'release_channel_current' ),
 				array(
-					$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' )->code(),
-					$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
-					$facade->enable( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
-					$facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'nonce' )->code(),
+					$facade->return_to_branch( 'plugin', 'example/example.php', 1 )->code(),
+					$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease' )->code(),
+					$facade->enable( 'plugin', 'example/example.php', 1, 'prerelease' )->code(),
+					$facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' )->code(),
 				)
 			);
 			$entries = array_column( $capture->snapshot()['entries'], 'line' );
@@ -684,7 +674,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		);
 		[ $facade ]                             = $this->switch_facade( null );
 
-		$refused = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$refused = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $refused->successful() );
 		self::assertSame( 'release_older', $refused->code() );
 		self::assertSame( array(), $this->shutdown_rechecks() );
@@ -692,7 +682,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 
 		// Mismatched older identity or tag fails closed before admission or updater offer.
 		[ $mismatched_facade ] = $this->switch_facade( null );
-		$mismatched            = $mismatched_facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid', 'wrong-id', 'v2.0.0' );
+		$mismatched            = $mismatched_facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'wrong-id', 'v2.0.0' );
 		self::assertFalse( $mismatched->successful() );
 		self::assertSame( 'release_older', $mismatched->code() );
 		self::assertSame( array(), $this->shutdown_rechecks() );
@@ -705,7 +695,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		);
 
 		[ $confirmed_facade ] = $this->switch_facade( null );
-		$allowed              = $confirmed_facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid', '101', 'v2.0.0' );
+		$allowed              = $confirmed_facade->enable( 'plugin', 'example/example.php', 1, 'stable', '101', 'v2.0.0' );
 		self::assertFalse( $allowed->successful() );
 
 		self::assertSame(
@@ -738,7 +728,6 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 			new RuntimeUpdaterLock(),
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce ): bool => 'valid' === $nonce,
 			metadata_eligible: static fn (): bool => true,
 			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
 				$invalidated[] = $type;
@@ -748,7 +737,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				return 'installed';
 			}
 		);
-		$disabled_result = $disabled_facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$disabled_result = $disabled_facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $disabled_result->successful() );
 		self::assertSame( 'policy_disabled', $disabled_result->code() );
 		self::assertSame( 0, $installs );
@@ -772,7 +761,7 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				$invalidated[] = $type;
 			}
 		);
-		$result      = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		$result      = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'policy_forced_off', $result->code() );
 		self::assertSame( 0, $installs );

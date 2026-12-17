@@ -87,12 +87,10 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	public function test_ordinary_post_keeps_the_existing_dashboard_notice_flow(): void {
+	public function test_ordinary_post_redirects_with_flash_on_success(): void {
 		$store     = new InMemoryPublicRepositoryLookupProfileStore();
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )
-			->method( 'add_message' )
-			->with( 'Public repository lookup will use anonymous access.' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dispatcher = $this->dispatcher( $dashboard, $store );
 
 		$_POST['ran_booster'] = array(
@@ -106,6 +104,10 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		self::assertSame( array(), $store->profiles );
 		self::assertSame( 1, $this->evidence->records['generation'] );
 		self::assertNull( $this->controller->response );
+		$redirect = $this->controller->native_redirect;
+		self::assertIsString( $redirect );
+		self::assertStringContainsString( 'page=ran-booster', $redirect );
+		self::assertStringContainsString( 'tab=fixture', $redirect );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( 'ran-booster-save-public-lookup-profile|fixture' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
@@ -317,15 +319,16 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 			$store->profiles
 		);
 
-		// 3. Same-provider POST with its matching provider-bound nonce succeeds.
+		// 3. Same-provider POST with its matching provider-bound nonce succeeds via PRG redirect.
 		$GLOBALS['ran_booster_test_nonce_valid'] = true;
 		$_POST['_wpnonce']                       = wp_create_nonce( ProviderProfileAdminController::public_lookup_nonce_action( 'other' ) );
-		$dashboard->expects( self::once() )
-			->method( 'add_message' )
-			->with( 'Public repository lookup will use anonymous access.' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dispatcher->dispatch_post_requests();
 		self::assertSame( array( 'fixture' => 'saved-fixture' ), $store->profiles );
 		self::assertSame( 1, $this->evidence->records['generation'] );
+		$redirect = $this->controller->native_redirect;
+		self::assertIsString( $redirect );
+		self::assertStringContainsString( 'tab=other', $redirect );
 	}
 
 	public function test_get_request_is_refused_for_public_lookup_profile_save(): void {
@@ -436,10 +439,15 @@ final class HtmxPublicLookupErrorTerminated extends \RuntimeException {}
 final class HtmxPublicLookupTestController extends ProviderProfileAdminController {
 
 	/** @var array{provider:string,message:?string,error:?string,status:int}|null */
-	public ?array $response   = null;
-	public ?int $error_status = null;
+	public ?array $response         = null;
+	public ?string $native_redirect = null;
+	public ?int $error_status       = null;
 	/** @var array<string, string> */
 	public array $error_headers = array();
+
+	protected function redirect_native_success( string $url ): void {
+		$this->native_redirect = $url;
+	}
 
 	protected function respond_to_htmx_public_lookup_profile( string $provider, ?string $message, ?string $error, int $status ): never {
 		$this->response = array(

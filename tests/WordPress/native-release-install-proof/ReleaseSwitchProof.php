@@ -8,6 +8,7 @@ use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\Internal\CoreContainer;
 use RAN\PackageOperation;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
@@ -402,18 +403,17 @@ final class RAN_Booster_ReleaseSwitchProof {
 	/** Preflight supplies the signed selection submitted to the real admin boundary. */
 	private function enable(): string {
 		add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
-		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
-		$facade    = $container->make( NativeReleaseTrackingFacade::class );
-		$controls  = $container->make( ReleaseManagementControls::class );
-		$channel   = $this->channel();
-		$request   = array(
+		$facade   = $this->service( NativeReleaseTrackingFacade::class );
+		$controls = $this->service( ReleaseManagementControls::class );
+		$channel  = $this->channel();
+		$request  = array(
 			'expected_type'            => $this->kind,
 			'expected_identifier'      => $this->identity,
 			'expected_source_revision' => '1',
 			'release_channel'          => $channel,
 			'_wpnonce'                 => wp_create_nonce( $facade->nonce_action( 'preflight', $this->kind, $this->identity, 1, $channel ) ),
 		);
-		$before    = $this->streams;
+		$before   = $this->streams;
 		if ( str_starts_with( $this->case_name, 'form-' ) ) {
 			$request['_wpnonce'] = wp_create_nonce( $facade->nonce_action( 'enable', $this->kind, $this->identity, 1 ) );
 			$request             = $this->standard_confirmation( $controls, $request );
@@ -644,11 +644,10 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$this->attest();
 		$this->assert_row( true );
 		$this->assert_files( '2.0.0', true, $this->directory );
-		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
-		$facade    = $container->make( NativeReleaseTrackingFacade::class );
-		$controls  = $container->make( ReleaseManagementControls::class );
-		$lock      = $container->make( WordPressUpdaterLock::class );
-		$request   = array(
+		$facade   = $this->service( NativeReleaseTrackingFacade::class );
+		$controls = $this->service( ReleaseManagementControls::class );
+		$lock     = $this->service( WordPressUpdaterLock::class );
+		$request  = array(
 			'expected_type'            => $this->kind,
 			'expected_identifier'      => $this->identity,
 			'expected_source_revision' => '2',
@@ -787,8 +786,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 
 	public function branch_return_confirm(): void {
 		$this->attest();
-		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
-		$registrar = $container->make( ManagedReleaseTargetRegistrar::class );
+		$registrar = $this->service( ManagedReleaseTargetRegistrar::class );
 		if ( null !== $registrar->target( $this->kind, $this->identity ) ) {
 			throw new RuntimeException( 'Native target must not be registered during a confirmed return_to_branch POST.' );
 		}
@@ -798,7 +796,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 			throw new RuntimeException( 'Confirmed Return-to-Branch POST payload is missing.' );
 		}
 		add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
-		$controls = $container->make( ReleaseManagementControls::class );
+		$controls = $this->service( ReleaseManagementControls::class );
 		$url      = $controls->process_admin_post_request( 'return_to_branch', $post );
 		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 		if ( isset( $query['ran_booster_release_result'] ) ) {
@@ -818,7 +816,6 @@ final class RAN_Booster_ReleaseSwitchProof {
 		global $wpdb;
 		[ $reply, $version, $switched, $interrupted ] = $this->expected();
 		$this->assert_row( $switched );
-		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
 		// A killed request leaves its updater lock; an interrupted or failed one that ended released it.
 		$killed = in_array( $this->scenario, self::KILLED, true );
 		if ( ( $killed || in_array( $this->scenario, array( 'pre-install-throw', 'failed-install' ), true ) ) && ( null !== $this->lock_row() ) !== $killed ) {
@@ -826,7 +823,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 		}
 		if ( in_array( $reply, array( 'release_enabled', 'switch_refused' ), true ) || ( 'switch_uncertain' === $reply && $interrupted ) ) {
 			add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
-			$status   = $container->make( NativeReleaseTrackingFacade::class )->status( $this->kind, $this->identity );
+			$status   = $this->service( NativeReleaseTrackingFacade::class )->status( $this->kind, $this->identity );
 			$shown    = RAN\Admin\ReleaseManagement\ReleaseTrackingOperations::settled( $reply, $switched, $status, '1' );
 			$expected = match ( $reply ) {
 				'release_enabled' => array( 'release_enabled', true ),
@@ -845,9 +842,8 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$this->assert_stored_check( null );
 		if ( 'choice-current' === $this->scenario ) {
 			$this->seed_stored_check();
-			$facade    = $container->make( NativeReleaseTrackingFacade::class );
-			$nonce     = wp_create_nonce( $facade->nonce_action( 'refresh', $this->kind, $this->identity, 2 ) );
-			$result    = $facade->refresh( $this->kind, $this->identity, 2, $nonce );
+			$facade    = $this->service( NativeReleaseTrackingFacade::class );
+			$result    = $facade->refresh( $this->kind, $this->identity, 2 );
 			$status    = $facade->status( $this->kind, $this->identity );
 			$transient = get_site_transient( $this->transient() );
 			$offer     = is_object( $transient ) && is_array( $transient->response ?? null ) ? ( $transient->response[ $this->identity ] ?? null ) : null;
@@ -902,9 +898,8 @@ final class RAN_Booster_ReleaseSwitchProof {
 	 */
 	public function release_after_interruption(): void {
 		$this->attest();
-		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
-		$lock      = $container->make( WordPressUpdaterLock::class );
-		$before    = $this->managed_row();
+		$lock   = $this->service( WordPressUpdaterLock::class );
+		$before = $this->managed_row();
 		if ( in_array( $this->scenario, self::KILLED, true ) ) {
 			$owner = $lock->recorded_owner();
 			if ( null === $owner || $owner['token'] !== $this->lock_row() || ! $lock->release_recorded_owner( $owner['token'] ) ) {
@@ -957,11 +952,10 @@ final class RAN_Booster_ReleaseSwitchProof {
 	public function fresh_start(): void {
 		$this->attest();
 		WP_Filesystem();
-		$container                 = require dirname( __DIR__ ) . '/core-container-fixture.php';
 		$row                       = $this->managed_row();
 		$steps                     = array(
 			'registered'    => $this->registered(),
-			'stop_managing' => $this->stop_managing( $container->make( PackageRemovalService::class ), $row ),
+			'stop_managing' => $this->stop_managing( $this->service( PackageRemovalService::class ), $row ),
 		);
 		$deleted                   = 'plugin' === $this->kind ? delete_plugins( array( $this->identity ) ) : delete_theme( $this->slug );
 		$steps['wordpress_delete'] = true === $deleted ? 'deleted' : ( is_wp_error( $deleted ) ? $deleted->get_error_code() : 'failed' );
@@ -971,16 +965,16 @@ final class RAN_Booster_ReleaseSwitchProof {
 		clearstatcache();
 		$steps['files_left'] = file_exists( $this->directory );
 		add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
-		$facade                   = $container->make( NativeProspectiveReleaseFacade::class );
+		$facade                   = $this->service( NativeProspectiveReleaseFacade::class );
 		$request                  = array(
 			'provider'      => 'gh',
 			'repository'    => $this->repository,
 			'credential_id' => '',
 			'branch'        => 'main',
 		);
-		$review                   = $facade->inspect( $this->kind, $request, '102', 'v2.0.0', 'stable', wp_create_nonce( $facade->nonce_action( 'inspect', $this->kind ) ) );
+		$review                   = $facade->inspect( $this->kind, $request, '102', 'v2.0.0', 'stable' );
 		$data                     = $review->data();
-		$install                  = $facade->install( $this->kind, $request, '102', 'v2.0.0', (string) ( $data['fingerprint'] ?? '' ), 'stable', wp_create_nonce( $facade->nonce_action( 'install', $this->kind ) ) );
+		$install                  = $facade->install( $this->kind, $request, '102', 'v2.0.0', (string) ( $data['fingerprint'] ?? '' ), 'stable' );
 		$steps['booster_install'] = $review->code() . ' ' . $install->code();
 		$installed                = $this->managed_row();
 		$steps['managed_source']  = $installed['source'] ?? null;
@@ -997,6 +991,26 @@ final class RAN_Booster_ReleaseSwitchProof {
 		}
 		$this->report( 'fresh_start', '2.0.0' );
 		$this->cleanup();
+	}
+
+	/**
+	 * Resolve a typed Core service from the active container fixture so static analysis
+	 * verifies every proof call against the real production signature.
+	 *
+	 * @template T of object
+	 * @param class-string<T> $service
+	 * @return T
+	 */
+	private function service( string $service ): object {
+		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
+		if ( ! $container instanceof CoreContainer ) {
+			throw new RuntimeException( 'Core container fixture did not return CoreContainer.' );
+		}
+		$instance = $container->make( $service );
+		if ( ! $instance instanceof $service ) {
+			throw new RuntimeException( 'Core container did not return ' . $service . '.' );
+		}
+		return $instance;
 	}
 
 	/** @param array<string, mixed>|null $row */

@@ -81,10 +81,10 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 
 		foreach ( $identity_failures as $label => $exception ) {
 			$facade     = $this->facade_for_inspect_exception( $exception );
-			$nonce      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
-			$preflight  = $facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $nonce );
-			$operations = new ManagedReleaseBrowserOperations( $facade, $facade );
-			$browser    = $operations->inspect( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $nonce, $nonce );
+			$scope      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
+			$preflight  = $facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' );
+			$operations = new ManagedReleaseBrowserOperations( $facade );
+			$browser    = $operations->inspect( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $scope );
 
 			self::assertInstanceOf( ReleaseTrackingPreflight::class, $preflight, $label );
 			self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code(), $label );
@@ -104,10 +104,9 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 
 		foreach ( $fail_closed_exceptions as $label => $exception ) {
 			$facade = $this->facade_for_inspect_exception( $exception );
-			$nonce  = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
 
 			self::assertNull(
-				$facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $nonce ),
+				$facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' ),
 				$label
 			);
 		}
@@ -232,14 +231,12 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 				$this->updater_lock(),
 				$providers,
 				static fn (): bool => true,
-				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 				refresh_target: $report,
 				metadata_eligible: static fn (): bool => true,
 				source_guard: $this->repository_guard(),
 				check_without_offer: $report
 			);
-			$nonce  = $facade->nonce_action( 'refresh', 'plugin', self::PLUGIN_ID, 1 );
-			$result = $facade->refresh( 'plugin', self::PLUGIN_ID, 1, $nonce );
+			$result = $facade->refresh( 'plugin', self::PLUGIN_ID, 1 );
 
 			self::assertFalse( $result->successful(), $policy->value );
 			self::assertSame( 'refresh_check_failed', $result->code(), $policy->value );
@@ -404,7 +401,6 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true,
 			source_guard: $this->repository_guard()
 		);

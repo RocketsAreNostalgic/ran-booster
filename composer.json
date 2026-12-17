@@ -63,7 +63,10 @@
         "i18n:check": "bash scripts/make-pot.sh --check",
         "i18n:fixture": "bash scripts/make-test-i18n-fixture.sh",
         "i18n:fixture:check": "bash scripts/make-test-i18n-fixture.sh --check",
-        "test:unit": "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --fail-on-phpunit-deprecation",
+        "test:unit": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --fail-on-phpunit-deprecation"
+        ],
         "analyze": [
             "@analyze:production",
             "@analyze:development"
@@ -90,8 +93,10 @@
             "@test:characterization",
             "@test:unit",
             "@test:github-release-updater-bootstrap",
-            "@test:release-candidate-contract"
+            "@test:release-candidate-contract",
+            "@test:installed-runtime-expectations"
         ],
+        "test:installed-runtime-expectations": "bash tests/installed-runtime-expectations-contract.sh",
         "test:release-candidate-contract": "bash tests/release-candidate-contract.sh",
         "admin-shell:check": "ran-admin-shell check --config=ran-admin-shell.json --immutable",
         "admin-shell:sync": "ran-admin-shell sync --config=ran-admin-shell.json",
@@ -115,8 +120,8 @@
             "@lint:syntax",
             "@standards"
         ],
-        "standards": "phpcs --standard=.phpcs.xml --report=summary",
-        "standards:fix": "phpcbf --standard=.phpcs.xml --report=summary",
+        "standards": "phpcs -d memory_limit=512M --standard=.phpcs.xml --report=summary",
+        "standards:fix": "phpcbf -d memory_limit=512M --standard=.phpcs.xml --report=summary",
         "lint:syntax": "bash -o pipefail -c 'find . -path ./vendor -prune -o -path ./node_modules -prune -o -path ./ran-booster-workbench -prune -o -type f -name \"*.php\" -print0 | xargs -0 -r -n1 php -l'"
     },
     "require-dev": {

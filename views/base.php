@@ -164,7 +164,8 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 	<?php } ?>
 	<?php if ( ! in_array( $view, array( 'packages/index', 'packages/recovery' ), true ) ) { ?>
 		<?php
-		$credential_form_error = null;
+		$credential_form_error   = null;
+		$deployment_action_error = null;
 		if ( 'index' === $view && 'provider.php' === ( $tab_view ?? null ) && empty( $route_not_found ) && ! isset( $add_on_tab )
 			&& ! empty( $has_credential_settings ) && ! empty( $credential_form['open'] ) && ! empty( $credential_form['draft'] ) && isset( $messages ) && is_array( $messages ) ) {
 			foreach ( $messages as $notice_index => $notice ) {
@@ -173,6 +174,18 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 					$messages[ $notice_index ]['message'] = null;
 					break;
 				}
+			}
+		} elseif ( 'index' === $view && 'troubleshooting.php' === ( $tab_view ?? null ) && empty( $route_not_found ) && ! isset( $add_on_tab ) && isset( $messages ) && is_array( $messages ) ) {
+			if ( 'logging' === ( $troubleshooting_panel ?? null ) ) {
+				foreach ( $messages as $notice_index => $notice ) {
+					if ( 'ran_booster_debug_capture_unavailable' === ( $notice['code'] ?? null ) && 'error' === ( $notice['type'] ?? null ) && is_string( $notice['message'] ?? null ) ) {
+						$debug_capture_error                  = $notice['message'];
+						$messages[ $notice_index ]['message'] = null;
+						break;
+					}
+				}
+			} elseif ( 'activity' === ( $troubleshooting_panel ?? null ) && isset( $deployment_activity ) && is_array( $deployment_activity ) ) {
+				$deployment_action_error = \RAN\Admin\DeploymentAdminPresenter::extract_action_error( $deployment_activity, $messages );
 			}
 		}
 		?>

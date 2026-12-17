@@ -1486,7 +1486,7 @@ test('a taken success strips the result arguments on first render', () => {
 	]);
 });
 
-test('a lock refusal landing strips the signed lock token with the rest of its marker', () => {
+test('a lock refusal landing keeps failure URL parameters on reload while cleanResultUrl still strips the lock token', () => {
 	const env = build();
 	const replaced = [];
 	env.window.history = {
@@ -1502,6 +1502,8 @@ test('a lock refusal landing strips the signed lock token with the rest of its m
 	});
 	env.run();
 	assert.equal(env.notices.length, 1);
+	assert.deepEqual(replaced, []);
+	env.window.ranBoosterFeedback.cleanResultUrl();
 	assert.deepEqual(replaced, [
 		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
 	]);
@@ -1703,7 +1705,7 @@ test('a shown recovery result clears the signed package arguments and keeps navi
 	assert.deepEqual(replaced, [[{ htmx: true }, page + '#details']]);
 });
 
-test('a shown rate-limited save warning clears its signed retry details', () => {
+test('a rate-limited save warning notice keeps its URL parameters on load while cleanResultUrl clears signed retry details (#998)', () => {
 	const page = `${BASE}&package=a`;
 	const result =
 		'ran_booster_result=edit-rate-limited&ran_booster_package=a&_ran_booster_notice_nonce=n&ran_booster_retry_provider=gh&ran_booster_retry_at=1800000000';
@@ -1718,10 +1720,12 @@ test('a shown rate-limited save warning clears its signed retry details', () => 
 	});
 	env.run();
 	assert.equal(env.notices.length, 1);
+	assert.deepEqual(replaced, []);
+	env.window.ranBoosterFeedback.cleanResultUrl();
 	assert.deepEqual(replaced, [[{ htmx: true }, page + '#settings']]);
 });
 
-test('a taken failure notice strips the address on first render and is shown once', () => {
+test('a taken failure notice preserves failure URL arguments so reload keeps the inline notice (#998)', () => {
 	const { env, replaced } = loadEnv(FAILURE_URL, [], {
 		notices: [FAILURE],
 	});
@@ -1730,7 +1734,7 @@ test('a taken failure notice strips the address on first render and is shown onc
 		env.notices.map((notice) => notice.content),
 		['Stale.']
 	);
-	assert.deepEqual(replaced, [[{ htmx: true }, `${BASE}&package=a`]]);
+	assert.deepEqual(replaced, []);
 });
 
 test('a taken bulk queue notice strips the bulk result arguments, so a reload shows no summary', () => {
@@ -1750,7 +1754,7 @@ test('a taken bulk queue notice strips the bulk result arguments, so a reload sh
 	assert.deepEqual(replaced, [[{ htmx: true }, `${BASE}&package=a`]]);
 });
 
-test('a consumed release check failure strips its result before reload', () => {
+test('a consumed release check failure preserves its URL arguments so reload keeps the inline failure notice (#998)', () => {
 	const url = `${BASE}&ran_booster_release_result=refresh_check_failed&ran_booster_release_success=0&ran_booster_release_result_nonce=n&ran_booster_release_recheck=1`;
 	const { env, replaced } = loadEnv(url, [], {
 		notices: [
@@ -1762,13 +1766,10 @@ test('a consumed release check failure strips its result before reload', () => {
 		],
 	});
 	env.run();
-	assert.equal(replaced[0][1], `${BASE}&ran_booster_release_recheck=1`);
-	const reload = loadEnv(replaced[0][1], []);
-	reload.env.run();
-	assert.equal(reload.env.notices.length, 0);
+	assert.deepEqual(replaced, []);
 });
 
-test('a success item and a failure notice strip once and the failure record stays in the page', () => {
+test('a success item alongside a failure notice preserves failure URL parameters and keeps the failure record in the page (#998)', () => {
 	const { env, replaced } = loadEnv(
 		`${FAILURE_URL}&ran_booster_result=install&_ran_booster_notice_nonce=m`,
 		[{ key: 'package_install', intent: 'success', text: 'Installed.' }],
@@ -1776,8 +1777,7 @@ test('a success item and a failure notice strip once and the failure record stay
 	);
 	env.run();
 	assert.equal(env.notices.length, 2);
-	assert.equal(replaced.length, 1);
-	assert.equal(replaced[0][1], `${BASE}&package=a`);
+	assert.deepEqual(replaced, []);
 });
 
 test('a taken info item strips the address too', () => {
@@ -1973,12 +1973,7 @@ test('a coded notice with data-feedback-summary uses the concise summary and off
 		'The webhook settings on GitHub do not match this site. Repair it to update them.'
 	);
 	assert.equal(env.notices[0].actions[0].label, 'Show details');
-	assert.deepEqual(replaced, [
-		[
-			{ htmx: true },
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
-		],
-	]);
+	assert.deepEqual(replaced, []);
 });
 
 test('a coded notice with a title part uses the title as its pointer summary instead of the description paragraph', () => {
@@ -2003,21 +1998,19 @@ test('a coded notice with a title part uses the title as its pointer summary ins
 	assert.equal(env.notices[0].content, 'The release check failed.');
 });
 
-test('save-and-check pairs clear on consumed save landings while the standalone card link keeps its branch check', () => {
+test('save-and-check pairs preserve failure URLs on error/warning notices while success landings strip only result args (#998)', () => {
 	const cases = [
 		{
 			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_release_save_check=failed&_ran_booster_release_save_nonce=rn',
 			key: 'package_release_check',
 			intent: 'error',
-			expected:
-				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			expected: null,
 		},
 		{
 			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn',
 			key: 'package_branch_check',
 			intent: 'warning',
-			expected:
-				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			expected: null,
 		},
 		{
 			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=branch&ran_booster_open_advanced=1&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn&general_saved=1#ran-booster-branch-readiness',
@@ -2043,6 +2036,9 @@ test('save-and-check pairs clear on consumed save landings while the standalone 
 			text: 'Result notice.',
 		});
 		env.run();
-		assert.deepEqual(replaced, [[{ save: true }, item.expected]]);
+		assert.deepEqual(
+			replaced,
+			item.expected ? [[{ save: true }, item.expected]] : []
+		);
 	}
 });

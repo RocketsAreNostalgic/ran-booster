@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\Feedback;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\NonceField;
 use RAN\Admin\Feedback\FeedbackFlash;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
@@ -158,6 +160,38 @@ final class FeedbackFlashTest extends TestCase {
 		FeedbackFlash::enqueue( 'release_check_current' );
 
 		self::assertStringContainsString( '>Release check complete. No newer eligible release was found.</div>', $this->render() );
+	}
+
+	/** @return iterable<string, array{string, string, bool}> */
+	public static function action_flash_code_cases(): iterable {
+		yield 'core updates' => array( 'core_updates_checked', 'The Core updates check completed.', false );
+		yield 'storage configured' => array( 'storage_configured', 'Secure credential storage was configured.', false );
+		yield 'storage adopted' => array( 'storage_adopted', 'Existing credential storage was adopted.', false );
+		yield 'storage reset' => array( 'storage_reset', 'Credential storage was reset.', false );
+		yield 'deployment runner' => array( 'deployment_runner_requested', 'The deployment runner was requested.', true );
+		yield 'deployment reconcile' => array( 'deployment_worker_reconciled', 'The protected deployment action was accepted.', true );
+		yield 'deployment retry' => array( 'deployment_retry_allowed', 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', false );
+		yield 'debug capture started' => array( 'debug_capture_started', 'Temporary logging capture started.', false );
+		yield 'debug capture stopped' => array( 'debug_capture_stopped', 'Temporary logging capture stopped.', false );
+		yield 'debug capture deleted' => array( 'debug_capture_deleted', 'Temporary logging capture deleted.', false );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'action_flash_code_cases' )]
+	public function test_action_flash_codes_render_closed_copy_and_activity_link_only_when_queued_or_accepted(
+		string $code,
+		string $expected_copy,
+		bool $expects_activity_link
+	): void {
+		FeedbackFlash::enqueue( $code );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-feedback-key="' . $code . '" data-intent="success" role="status">', $html );
+		self::assertStringContainsString( $expected_copy, $html );
+		if ( $expects_activity_link ) {
+			self::assertStringContainsString( '<a class="ran-booster-feedback__activity" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a>', $html );
+		} else {
+			self::assertStringNotContainsString( 'ran-booster-feedback__activity', $html );
+		}
 	}
 
 	public function test_enqueue_records_the_current_site_and_keeps_one_of_each_code(): void {
@@ -326,6 +360,46 @@ final class FeedbackFlashTest extends TestCase {
 		FeedbackFlash::render();
 
 		return (string) ob_get_clean();
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function provider_success_flash_codes(): iterable {
+		yield 'credential validated' => array( 'credential_validated', 'Repository credential validated successfully.' );
+		yield 'public lookup saved' => array( 'public_lookup_profile_saved', 'Default public repository lookup profile saved.' );
+		yield 'public lookup anonymous' => array( 'public_lookup_profile_anonymous', 'Public repository lookup will use anonymous access.' );
+	}
+
+	#[DataProvider( 'provider_success_flash_codes' )]
+	public function test_provider_success_flash_codes_render_closed_copy( string $code, string $expected_copy ): void {
+		FeedbackFlash::enqueue( $code );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-feedback-key="' . $code . '"', $html );
+		self::assertStringContainsString( 'data-intent="success"', $html );
+		self::assertStringContainsString( $expected_copy, $html );
+	}
+
+	/** @return iterable<string, array{string, ?string, ?string, bool}> */
+	public static function scoped_error_feedback_key_cases(): iterable {
+		yield 'signing secret delete row emits key' => array( 'ran-booster-delete-webhook-profile-error', null, 'interaction_validation_failure', true );
+		yield 'webhook management panel emits key' => array( 'repository-webhook-management-error', null, 'interaction_unexpected_failure', true );
+		yield 'credential add/edit modal omits key' => array( 'ran-booster-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'credential delete modal omits key' => array( 'ran-booster-delete-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'credential swap modal omits key' => array( 'ran-booster-swap-access-profile-error', null, 'interaction_validation_failure', false );
+		yield 'webhook secret modal omits key' => array( 'ran-booster-webhook-profile-error', null, 'interaction_validation_failure', false );
+		yield 'field-level error omits key' => array( 'ran-booster-delete-webhook-profile-error', 'secret', 'interaction_validation_failure', false );
+		yield 'malformed key is rejected' => array( 'ran-booster-delete-webhook-profile-error', null, 'bad"key', false );
+	}
+
+	#[DataProvider( 'scoped_error_feedback_key_cases' )]
+	public function test_scoped_error_notice_emits_feedback_key_only_outside_modal_regions( string $region_id, ?string $field, ?string $key, bool $expect_key ): void {
+		$markup = NonceField::scoped_error_notice_markup( $region_id, 'Request failed.', $field, $key );
+
+		if ( $expect_key ) {
+			self::assertStringContainsString( 'data-feedback-key="' . (string) $key . '"', $markup );
+		} else {
+			self::assertStringNotContainsString( 'data-feedback-key=', $markup );
+		}
 	}
 
 	public function test_the_flash_is_rendered_only_by_the_booster_shell_view_after_the_shell_notices(): void {

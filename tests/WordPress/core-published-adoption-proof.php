@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Internal\CoreContainer;
 use RAN\Logging\BoosterLogger;
@@ -17,8 +17,8 @@ use RAN\RepositoryProvider\RepositoryReleaseSupport;
 // Exercise the installed picker callbacks with the adopted fixture's real provider.
 return static function ( CoreContainer $container, string $type, string $identifier, int $revision, array $repository, string $archive_root, callable $assert ): void {
 	$controls    = $container->make( ReleaseManagementControls::class );
-	$prospective = $container->make( ProspectiveReleaseFacade::class );
-	$managed     = $container->make( ReleaseTrackingFacade::class );
+	$prospective = $container->make( NativeProspectiveReleaseFacade::class );
+	$managed     = $container->make( NativeReleaseTrackingFacade::class );
 	$registry    = $container->make( ProviderRegistry::class );
 	$listing     = $registry->require_capability( 'gh', RepositoryReleaseSupport::class );
 	$reference   = new RepositoryReference( $repository['repository'], 'plugin' === $type ? '951001' : '951002', false, null );

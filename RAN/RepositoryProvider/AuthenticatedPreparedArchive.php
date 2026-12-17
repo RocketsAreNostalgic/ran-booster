@@ -1,4 +1,9 @@
 <?php
+/**
+ * One-request provider archive authentication, operation guard, and redirect scrubbing lifecycle.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -26,6 +31,8 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	private ?Closure $download_stream = null;
 	/** @var WeakReference<object>|null */
 	private ?WeakReference $redirect_hooks = null;
+	/** @var array<string, true> Lowercase header names injected or modified by the archive authorizer. */
+	private array $injected_headers = array();
 
 	/** Optional operation guard is independent of authentication; only literal true grants access. */
 	public function __construct(
@@ -126,6 +133,10 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		if ( ! is_array( $headers ) || $this->has_authorization( $headers ) ) {
 			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
 		}
+		$before = array();
+		foreach ( $headers as $name => $value ) {
+			$before[ strtolower( (string) $name ) ] = $value;
+		}
 		$arguments['headers'] = $headers;
 
 		try {
@@ -134,8 +145,15 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
 		}
 
-		if ( ! is_array( $authenticated ) || ! $this->has_valid_authorization( $authenticated['headers'] ?? null ) ) {
+		$authenticated_headers = is_array( $authenticated ) ? ( $authenticated['headers'] ?? null ) : null;
+		if ( ! is_array( $authenticated_headers ) || ! $this->has_valid_authorization( $authenticated_headers ) ) {
 			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
+		}
+		foreach ( $authenticated_headers as $name => $value ) {
+			$lower = strtolower( (string) $name );
+			if ( ! array_key_exists( $lower, $before ) || $before[ $lower ] !== $value ) {
+				$this->injected_headers[ $lower ] = true;
+			}
 		}
 
 		$this->assert_operation_allowed();
@@ -163,7 +181,8 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		}
 
 		foreach ( array_keys( $headers ) as $name ) {
-			if ( 'authorization' === strtolower( (string) $name ) ) {
+			$lower = strtolower( (string) $name );
+			if ( 'authorization' === $lower || 'cookie' === $lower || isset( $this->injected_headers[ $lower ] ) ) {
 				unset( $headers[ $name ] );
 			}
 		}
@@ -226,6 +245,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		$this->cleaned                          = true;
 		$this->redirect_hooks                   = null;
 		$this->download_stream                  = null;
+		$this->injected_headers                 = array();
 		if ( ( self::$reserved_urls[ $this->url ] ?? null )?->get() === $this ) {
 			unset( self::$reserved_urls[ $this->url ] );
 		}

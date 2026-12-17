@@ -29,6 +29,8 @@ use Throwable;
 
 /**
  * Builds the Onboarding panel and Overview dashboard payloads from allowlisted admin state.
+ *
+ * @phpstan-import-type ReadinessProjection from WebhookReadiness
  */
 final readonly class OnboardingPresenter {
 
@@ -244,7 +246,7 @@ final readonly class OnboardingPresenter {
 	 * Evaluate each admitted provider's stateless webhook readiness at most once per request.
 	 *
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
-	 * @return array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}>
+	 * @return array<string, ReadinessProjection>
 	 */
 	private function evaluate_provider_readiness( array $providers, ?WebhookReadiness $webhook_readiness ): array {
 		if ( null === $webhook_readiness ) {
@@ -272,7 +274,7 @@ final readonly class OnboardingPresenter {
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
 	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts
-	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
+	 * @param array<string, ReadinessProjection> $readiness_by_provider
 	 * @return list<array{key:string,label:string,segments:list<array{key:string,label:string,tone:string,count:int}>}>
 	 */
 	private function package_indicators( array $managed, array $provider_facts, array $readiness_by_provider ): array {
@@ -475,7 +477,7 @@ final readonly class OnboardingPresenter {
 	 * signing secret on one provider group into one repository-count tile (#966).
 	 *
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
-	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
+	 * @param array<string, ReadinessProjection> $readiness_by_provider
 	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>
 	 */
 	private function webhook_items( array $providers, array $readiness_by_provider ): array {
@@ -557,7 +559,7 @@ final readonly class OnboardingPresenter {
 	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>} $credentials
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
-	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
+	 * @param array<string, ReadinessProjection> $readiness_by_provider
 	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int}
 	 */
 	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array() ): array {
@@ -735,12 +737,19 @@ final readonly class OnboardingPresenter {
 			'package.adopt'       => __( 'Adopt package', 'ran-booster' ),
 			'update',
 			'package.update'      => __( 'Update', 'ran-booster' ),
+			'package.switch'      => __( 'Switch to releases', 'ran-booster' ),
+			'package.unlink'      => __( 'Untrack package', 'ran-booster' ),
+			'package.delete'      => __( 'Delete package', 'ran-booster' ),
 			'deploy',
 			'webhook.deploy',
 			'branch.deploy'       => __( 'Deploy', 'ran-booster' ),
 			'release.check'       => __( 'Check releases', 'ran-booster' ),
 			'branch.check'        => __( 'Check branch', 'ran-booster' ),
 			'credential.validate' => __( 'Validate credential', 'ran-booster' ),
+			'credential.delete'   => __( 'Delete credential', 'ran-booster' ),
+			'storage.provision'   => __( 'Create secure storage', 'ran-booster' ),
+			'storage.adopt'       => __( 'Recover secure storage', 'ran-booster' ),
+			'storage.reset'       => __( 'Reset secure storage', 'ran-booster' ),
 			'diagnostics.run'     => __( 'Run diagnostics', 'ran-booster' ),
 			'addon.report'        => __( 'Add-on report', 'ran-booster' ),
 			'blueprint.export'    => __( 'Blueprint export', 'ran-booster' ),

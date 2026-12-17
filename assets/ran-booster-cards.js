@@ -94,7 +94,8 @@
 					active = entry.summary;
 				}
 			}
-			[entry.heading, entry.meta].forEach(
+			const meta = entry.metaSlot?.current?.firstChild || entry.meta;
+			[entry.heading, meta].forEach(
 				(part) => part && entry.summary.appendChild(part)
 			);
 			entry.details.appendChild(entry.body);
@@ -149,13 +150,20 @@
 	}
 
 	function cleanup(target) {
-		const affected = Array.from(roots.keys()).filter(
-			(host) =>
-				target === host ||
-				target.contains(host) ||
-				(!roots.get(host).navigation && host.contains(target))
+		restoreAll(
+			Array.from(roots.keys()).filter((host) => {
+				if (target === host || target.contains(host)) {
+					return true;
+				}
+				const entry = roots.get(host);
+				const slot = entry.disclosure
+					? [entry.body, entry.metaSlot?.current].find(
+							(el) => el && el !== target && el.contains(target)
+						)
+					: null;
+				return !entry.navigation && !slot && host.contains(target);
+			})
 		);
-		restoreAll(affected);
 	}
 
 	function switchParts(host, current) {
@@ -228,7 +236,7 @@
 		);
 	}
 
-	function mountSwitch(host, update) {
+	function mountSwitch(host, update, force = false) {
 		const current = roots.get(host);
 		if (current?.recoveryPending || (current && update !== true)) {
 			return;
@@ -251,7 +259,7 @@
 		if (
 			!current &&
 			(fallback.hidden ||
-				switchEngaged(parts) ||
+				(force !== true && switchEngaged(parts)) ||
 				mount.firstChild ||
 				pointerActive ||
 				activeKeys.size)
@@ -592,6 +600,7 @@
 		try {
 			const h = e.createElement;
 			const panelRef = window.React.createRef();
+			const metaSlot = {};
 			let recovering = false;
 			class Boundary extends window.React.Component {
 				constructor(props) {
@@ -665,7 +674,12 @@
 							? h('span', {
 									className:
 										'ran-booster-ui-disclosure__meta',
-									ref: (node) => node?.appendChild(meta),
+									ref: (node) => {
+										metaSlot.current = node;
+										if (node && !node.firstChild) {
+											node.appendChild(meta);
+										}
+									},
 								})
 							: null
 					),
@@ -734,6 +748,7 @@
 				documentation,
 				heading,
 				meta,
+				metaSlot,
 				synchronize: (pressed, echo) => {
 					if (
 						!echo ||
@@ -935,7 +950,7 @@
 	document.addEventListener('ran-booster:ui-switch-update', (event) => {
 		const host = event.target.closest?.(switchSelector);
 		if (host) {
-			mountSwitch(host, true);
+			mountSwitch(host, true, Boolean(event.detail?.restoreFocus));
 		}
 	});
 	document.addEventListener('htmx:beforeSwap', (event) => {

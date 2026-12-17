@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\PackageRemoval;
 
+use RAN\Activity\ActivityRequest;
+use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
@@ -17,9 +19,11 @@ use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\AdoptionIdentity;
 use RAN\PackageOperation;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -37,7 +41,8 @@ final readonly class PackageRemovalService {
 		private ?DeploymentAttemptRepository $attempts,
 		private WordPressUpdaterLock $updater_lock,
 		private ?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		private ?SwitchToReleasesCheckStore $switch_to_releases_checks = null
+		private ?SwitchToReleasesCheckStore $switch_to_releases_checks = null,
+		private ?ActivityStore $activity = null
 	) {
 	}
 
@@ -68,22 +73,18 @@ final readonly class PackageRemovalService {
 	}
 
 	public function recover( string $type, string $identifier, string $token, string $digest, string $installed_digest ): void {
-		RuntimeSupport::assert_managed_operations_allowed();
-		PackageMutationGuard::assert_admin_action_allowed( 'unlink-' . $type, array( 'file' => $identifier ) );
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $this->attempts ) {
-			throw new \RuntimeException( 'The recovery operation state is unavailable.' );
-		}
-		$lock_token = $this->acquire_recovery_lock();
-		try {
-			if ( $this->updater_lock->current_token() !== $lock_token ) {
-				throw new \RuntimeException( 'The updater lock ownership changed.' );
+		$this->run_recovery(
+			$type,
+			$identifier,
+			$token,
+			'package_recovery',
+			function ( string $lock_token ) use ( $type, $identifier, $token, $digest, $installed_digest ): void {
+				if ( $this->updater_lock->current_token() !== $lock_token ) {
+					throw new \RuntimeException( 'The updater lock ownership changed.' );
+				}
+				$this->recover_locked( $type, $identifier, $token, $digest, $installed_digest );
 			}
-			$this->recover_locked( $type, $identifier, $token, $digest, $installed_digest );
-		} finally {
-			if ( ! $this->updater_lock->release( $lock_token ) ) {
-				throw new \RuntimeException( 'Recovery may have completed; updater lock release requires recovery.' );
-			}
-		}
+		);
 	}
 
 	/**
@@ -120,39 +121,67 @@ final readonly class PackageRemovalService {
 	 * @return bool True when the package folder was confirmed absent from disk; false when still present or unverified.
 	 */
 	public function recover_unregistered( string $type, string $identifier, string $token, string $digest ): bool {
+		$folder_absent = false;
+		$this->run_recovery(
+			$type,
+			$identifier,
+			$token,
+			'package_recovery_unregistered',
+			function ( string $lock_token ) use ( $type, $identifier, $token, $digest, &$folder_absent ): void {
+				( 'plugin' === $type ? $this->plugins : $this->themes )->recover_unlink(
+					$identifier,
+					$token,
+					$digest,
+					function () use ( $type, $identifier, $token, $lock_token, &$folder_absent ): void {
+						if ( array_key_exists( $identifier, $this->wordpress->installed_targets( $type ) ) ) {
+							throw new \RuntimeException( 'The package is now registered in WordPress.' );
+						}
+						if ( $this->updater_lock->current_token() !== $lock_token ) {
+							throw new \RuntimeException( 'The updater lock ownership changed.' );
+						}
+						if ( null === $this->attempts || $this->attempts->has_unresolved_target_attempt( $type, $identifier ) ) {
+							throw new \RuntimeException( 'Unresolved deployment work prevents recovery.' );
+						}
+						$folder_absent = $this->target_folder_absent( $type, $identifier );
+						$this->clear_observations( $type, $identifier, $token );
+					}
+				)->require_success();
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
+			}
+		);
+
+		return $folder_absent;
+	}
+
+	/** @param callable(string): void $callback */
+	private function run_recovery( string $type, string $identifier, string $token, string $step, callable $callback ): void {
 		RuntimeSupport::assert_managed_operations_allowed();
 		PackageMutationGuard::assert_admin_action_allowed( 'unlink-' . $type, array( 'file' => $identifier ) );
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $this->attempts ) {
 			throw new \RuntimeException( 'The recovery operation state is unavailable.' );
 		}
-		$lock_token    = $this->acquire_recovery_lock();
-		$folder_absent = false;
+		$slug       = PackageDirectory::installed_slug( $type, $identifier );
+		$provider   = self::provider_from_token( $token );
+		$lock_token = $this->acquire_recovery_lock();
+		$failed     = false;
 		try {
-			( 'plugin' === $type ? $this->plugins : $this->themes )->recover_unlink(
-				$identifier,
-				$token,
-				$digest,
-				function () use ( $type, $identifier, $token, $lock_token, &$folder_absent ): void {
-					if ( array_key_exists( $identifier, $this->wordpress->installed_targets( $type ) ) ) {
-						throw new \RuntimeException( 'The package is now registered in WordPress.' );
-					}
-					if ( $this->updater_lock->current_token() !== $lock_token ) {
-						throw new \RuntimeException( 'The updater lock ownership changed.' );
-					}
-					if ( null === $this->attempts || $this->attempts->has_unresolved_target_attempt( $type, $identifier ) ) {
-						throw new \RuntimeException( 'Unresolved deployment work prevents recovery.' );
-					}
-					$folder_absent = $this->target_folder_absent( $type, $identifier );
-					$this->clear_observations( $type, $identifier, $token );
-				}
-			)->require_success();
-			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
-			return $folder_absent;
+			$callback( $lock_token );
+		} catch ( Throwable $failure ) {
+			$failed = true;
+			$this->log_failure( $failure, $step, 'package_recovery', $slug, $provider );
+			throw $failure;
 		} finally {
 			if ( ! $this->updater_lock->release( $lock_token ) ) {
+				$this->log_outcome( 'package_recovery', 'package_recovery_lock_release', 'operation_lock_failed', $slug, $provider );
+				$this->record_activity( 'package.unlink', $provider, $type, $identifier, null, 'package_removal.unconfirmed' );
 				throw new \RuntimeException( 'Recovery may have completed; updater lock release requires recovery.' );
 			}
+			if ( $failed ) {
+				$this->record_activity( 'package.unlink', $provider, $type, $identifier, 'failed', 'package_recovery_failed' );
+			}
 		}
+		$this->log_outcome( 'package_recovery', $step, 'package_recovery_unlinked', $slug, $provider );
+		$this->record_activity( 'package.unlink', $provider, $type, $identifier, 'succeeded', 'package_recovery_unlinked' );
 	}
 
 	/** Report true only when the target folder or standalone plugin file is verified absent from disk. */
@@ -207,22 +236,31 @@ final readonly class PackageRemovalService {
 			throw new \LogicException( 'The package removal operation is invalid.' );
 		}
 
-		$identifier = $operation->identifier ?? throw new \RuntimeException( 'The package identity is unavailable.' );
+		$identifier    = $operation->identifier ?? throw new \RuntimeException( 'The package identity is unavailable.' );
+		$slug          = PackageDirectory::installed_slug( $operation->package_type, $identifier );
+		$log_operation = 'unlink' === $operation->operation ? 'package_unlink' : 'package_delete';
+		$activity_op   = 'unlink' === $operation->operation ? 'package.unlink' : 'package.delete';
+		$provider      = $operation->provider_code ?? self::provider_from_token( (string) ( $operation->get_expected_adoption_token() ?? '' ) );
+		$unlink_threw  = false;
 		if ( 'unlink-and-delete' === $operation->operation ) {
 			PackageMutationGuard::assert_filesystem_mutation_allowed();
 		}
 		try {
-			$lock_token = $this->updater_lock->acquire( 'unlink' === $operation->operation ? 'package_unlink' : 'package_delete' );
+			$lock_token = $this->updater_lock->acquire( $log_operation );
 		} catch ( Throwable $failure ) {
 			if ( $failure instanceof DeploymentStorageFailure || ! $failure instanceof \RuntimeException ) {
-				$this->log_failure( $failure, 'package_removal_lock_acquire' );
+				$this->log_failure( $failure, 'package_removal_lock_acquire', $log_operation, $slug, $provider );
+			} else {
+				$this->log_outcome( $log_operation, 'package_removal_lock_acquire', 'operation_in_progress', $slug, $provider );
 			}
+			$this->record_activity( $activity_op, $provider, $operation->package_type, $identifier, 'failed', 'operation_in_progress' );
 			return PackageRemovalResult::failed( 'operation_in_progress' );
 		}
 
 		$result = PackageRemovalResult::failed( 'management_state_uncertain' );
 		try {
-			$package = $this->find( $operation->package_type, $identifier );
+			$package  = $this->find( $operation->package_type, $identifier );
+			$provider = $package->get_provider_code() ?? $provider;
 			if ( null === $operation->get_expected_adoption_token()
 				|| AdoptionIdentity::of( $package ) !== $operation->get_expected_adoption_token()
 				|| $package->get_source_revision() !== $operation->get_expected_source_revision() ) {
@@ -249,16 +287,18 @@ final readonly class PackageRemovalService {
 					} else {
 						$this->disable( $package );
 						$result = 'plugin' === $operation->package_type
-							? $this->delete_plugin( $identifier, $package, $absent )
-							: $this->delete_theme( $identifier, $package, $absent );
+							? $this->delete_plugin( $identifier, $package, $absent, $slug, $provider )
+							: $this->delete_theme( $identifier, $package, $absent, $slug, $provider );
 					}
 				}
 			}
 		} catch ( Throwable $failure ) {
 			if ( 'unlink' === $operation->operation ) {
+				$unlink_threw = true;
+				$this->log_failure( $failure, 'package_unlink', $log_operation, $slug, $provider );
 				throw $failure;
 			}
-			$this->log_failure( $failure, 'package_removal_state' );
+			$this->log_failure( $failure, 'package_removal_state', $log_operation, $slug, $provider );
 		} finally {
 			try {
 
@@ -266,21 +306,35 @@ final readonly class PackageRemovalService {
 					$result = PackageRemovalResult::failed( 'operation_lock_failed' );
 				}
 			} catch ( Throwable $failure ) {
-				$this->log_failure( $failure, 'package_removal_lock_release' );
+				$this->log_failure( $failure, 'package_removal_lock_release', $log_operation, $slug, $provider );
 				$result = PackageRemovalResult::failed( 'operation_lock_failed' );
 			}
+			if ( $unlink_threw ) {
+				$uncertain = 'operation_lock_failed' === $result->outcome_code;
+				$this->record_activity(
+					'package.unlink',
+					$provider,
+					$operation->package_type,
+					$identifier,
+					$uncertain ? null : 'failed',
+					$uncertain ? 'package_removal.unconfirmed' : 'package_unlink_failed'
+				);
+			}
 		}
+
+		$this->log_outcome( $log_operation, 'execute', 'failed' === $result->status ? $result->outcome_code : $result->status, $slug, $provider );
+		$this->record_execute_result( $activity_op, $provider, $operation->package_type, $identifier, $result );
 
 		return $result;
 	}
 
 	/** @param \Closure(): bool $absent */
-	private function delete_plugin( string $identifier, Package $package, \Closure $absent ): PackageRemovalResult {
+	private function delete_plugin( string $identifier, Package $package, \Closure $absent, string $slug, ?string $provider ): PackageRemovalResult {
 		if ( $this->wordpress->plugin_is_active( $identifier ) ) {
 			try {
 				$this->wordpress->deactivate_plugin( $identifier );
 			} catch ( Throwable $failure ) {
-				$this->log_failure( $failure, 'plugin_deactivation' );
+				$this->log_failure( $failure, 'plugin_deactivation', 'package_delete', $slug, $provider );
 			}
 			if ( $this->wordpress->plugin_is_active( $identifier ) ) {
 				return PackageRemovalResult::failed( 'deactivation_failed' );
@@ -292,18 +346,22 @@ final readonly class PackageRemovalService {
 			$identifier,
 			$package,
 			fn (): bool => $this->wordpress->delete_plugin( $identifier ),
-			$absent
+			$absent,
+			$slug,
+			$provider
 		);
 	}
 
 	/** @param \Closure(): bool $absent */
-	private function delete_theme( string $stylesheet, Package $package, \Closure $absent ): PackageRemovalResult {
+	private function delete_theme( string $stylesheet, Package $package, \Closure $absent, string $slug, ?string $provider ): PackageRemovalResult {
 		return $this->delete_files(
 			'theme',
 			$stylesheet,
 			$package,
 			fn (): bool => $this->wordpress->delete_theme( $stylesheet ),
-			$absent
+			$absent,
+			$slug,
+			$provider
 		);
 	}
 
@@ -311,12 +369,12 @@ final readonly class PackageRemovalService {
 	 * @param callable(): bool $delete
 	 * @param \Closure(): bool $absent
 	 */
-	private function delete_files( string $type, string $identifier, Package $package, callable $delete, \Closure $absent ): PackageRemovalResult {
+	private function delete_files( string $type, string $identifier, Package $package, callable $delete, \Closure $absent, string $slug, ?string $provider ): PackageRemovalResult {
 		$reported_success = false;
 		try {
 			$reported_success = $delete();
 		} catch ( Throwable $failure ) {
-			$this->log_failure( $failure, $type . '_deletion' );
+			$this->log_failure( $failure, $type . '_deletion', 'package_delete', $slug, $provider );
 		}
 
 		if ( ! $absent() ) {
@@ -326,7 +384,7 @@ final readonly class PackageRemovalService {
 		try {
 			$this->unlink( $type, $identifier, $package, $absent );
 		} catch ( Throwable $failure ) {
-			$this->log_failure( $failure, 'management_unlink_after_deletion' );
+			$this->log_failure( $failure, 'management_unlink_after_deletion', 'package_delete', $slug, $provider );
 
 			return PackageRemovalResult::failed( 'management_state_uncertain' );
 		}
@@ -403,13 +461,139 @@ final readonly class PackageRemovalService {
 		}
 	}
 
-	private function log_failure( Throwable $failure, string $step ): void {
+	private function record_execute_result( string $operation, ?string $provider, string $type, string $identifier, PackageRemovalResult $result ): void {
+		if ( 'unlinked' === $result->status ) {
+			$this->record_activity( $operation, $provider, $type, $identifier, 'succeeded', 'package_unlinked' );
+			return;
+		}
+		if ( 'deleted' === $result->status ) {
+			$this->record_activity( $operation, $provider, $type, $identifier, 'succeeded', 'package_deleted' );
+			return;
+		}
+		if ( in_array( $result->outcome_code, array( 'management_state_uncertain', 'operation_lock_failed' ), true ) ) {
+			$this->record_activity( $operation, $provider, $type, $identifier, null, 'package_removal.unconfirmed' );
+			return;
+		}
+		$this->record_activity( $operation, $provider, $type, $identifier, 'failed', $result->outcome_code );
+	}
+
+	private function record_activity( string $operation, ?string $provider, string $type, string $identifier, ?string $status, string $code ): void {
+		$store = $this->available_activity_store();
+		if ( null === $store ) {
+			return;
+		}
+		try {
+			$valid_provider = null;
+			if ( is_string( $provider ) && '' !== $provider ) {
+				try {
+					$valid_provider = ProviderCode::parse( $provider )->value;
+				} catch ( Throwable ) {
+					$valid_provider = null;
+				}
+			}
+			$site_scoped = null === $valid_provider || ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $identifier;
+			$actor       = function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
+			$message     = self::activity_message( $operation, $code );
+			$id          = $store->begin(
+				$site_scoped ? '' : $valid_provider,
+				new ActivityRequest( $operation, null, $site_scoped ? null : $type, $site_scoped ? null : $identifier ),
+				array(
+					'subject_type'     => $site_scoped ? 'site' : $type,
+					'subject_identity' => $site_scoped ? 'site' : $identifier,
+					'adoption_token'   => null,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => $actor,
+				)
+			);
+			if ( null === $status ) {
+				$store->progress( $id, $code, $message );
+			} else {
+				$store->complete( $id, $status, $code, $message );
+			}
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Package removal Activity not recorded.',
+				$failure,
+				array(
+					'operation' => $operation,
+					'step'      => 'activity',
+				)
+			);
+		}
+	}
+
+	private static function activity_message( string $operation, string $code ): string {
+		if ( ! function_exists( '__' ) ) {
+			return '';
+		}
+
+		return match ( $code ) {
+			'package_unlinked' => __( 'Package unlinked from Booster.', 'ran-booster' ),
+			'package_recovery_unlinked' => __( 'Package unlinked through recovery.', 'ran-booster' ),
+			'package_deleted' => __( 'Package deleted and unlinked from Booster.', 'ran-booster' ),
+			'package_removal.unconfirmed' => __( 'Package removal state could not be confirmed.', 'ran-booster' ),
+			'operation_in_progress' => __( 'Another package operation is in progress.', 'ran-booster' ),
+			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
+			'package_unlink_failed' => __( 'Package unlink failed.', 'ran-booster' ),
+			default => 'package.unlink' === $operation
+				? __( 'Package unlink did not complete.', 'ran-booster' )
+				: __( 'Package deletion did not complete.', 'ran-booster' ),
+		};
+	}
+
+	private function available_activity_store(): ?ActivityStore {
+		try {
+			$store = $this->activity ?? new ActivityStore();
+			return $store->available() ? $store : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private static function provider_from_token( string $token ): ?string {
+		if ( '' === $token ) {
+			return null;
+		}
+		try {
+			return AdoptionIdentity::parse( $token )['provider'];
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private function log_outcome( string $operation, string $step, string $outcome_code, ?string $package_slug = null, ?string $provider = null ): void {
+		$succeeded = in_array( $outcome_code, array( 'unlinked', 'deleted', 'package_recovery_unlinked' ), true );
+		BoosterLogger::log(
+			$succeeded ? 'package removal completed' : 'package removal failed',
+			array_filter(
+				array(
+					'event'        => $succeeded ? 'package_removal_completed' : 'package_removal_failed',
+					'operation'    => $operation,
+					'step'         => $step,
+					'outcome_code' => $outcome_code,
+					'package_slug' => $package_slug ?? '',
+					'provider'     => $provider ?? '',
+				),
+				static fn ( string $value ): bool => '' !== $value
+			)
+		);
+	}
+
+	private function log_failure( Throwable $failure, string $step, ?string $operation = null, ?string $package_slug = null, ?string $provider = null ): void {
 		BoosterLogger::log_exception(
 			'package removal failed',
 			$failure,
-			array(
-				'event' => 'package_removal_failed',
-				'step'  => $step,
+			array_filter(
+				array(
+					'event'        => 'package_removal_failed',
+					'operation'    => $operation ?? '',
+					'step'         => $step,
+					'package_slug' => $package_slug ?? '',
+					'provider'     => $provider ?? '',
+				),
+				static fn ( string $value ): bool => '' !== $value
 			)
 		);
 	}

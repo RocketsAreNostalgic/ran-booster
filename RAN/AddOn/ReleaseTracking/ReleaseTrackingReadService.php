@@ -74,6 +74,8 @@ use Throwable;
  *   failure_detail: string,
  *   provider_access_reason: ?string,
  *   provider_code: string,
+ *   branch?: string,
+ *   subdirectory?: string,
  *   check_context?: array{target: string, profile: string},
  *   rate_limit?: array{provider:string,retry_at:int|null},
  *   rate_limited_provider?: string
@@ -532,6 +534,8 @@ final readonly class ReleaseTrackingReadService {
 			return array( array_merge( $base, array( 'code' => 'source_changed' ) ), $failure );
 		}
 		$base['provider_code'] = (string) ( $package->get_provider_code() ?? '' );
+		$base['branch']        = (string) ( $package->get_branch() ?? '' );
+		$base['subdirectory']  = (string) ( $package->get_subdirectory() ?? '' );
 		if ( null !== $check_context ) {
 			$base['check_context'] = $check_context;
 		}

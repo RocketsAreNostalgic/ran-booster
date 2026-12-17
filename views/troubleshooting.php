@@ -258,7 +258,18 @@ $repository_placeholder = array() === $locator_examples
 				</p>
 				<?php } ?>
 			<?php if ( ! empty( $troubleshooting['partial'] ) ) { ?>
-				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', $partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' ) ); ?>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'warning',
+					$partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' ),
+					array(
+						'attributes' => array(
+							'data-feedback-key' => 'troubleshooting_diagnostics_partial',
+							'role'              => 'status',
+						),
+					)
+				);
+				?>
 			<?php } ?>
 
 			<div class="ran-booster-collection">

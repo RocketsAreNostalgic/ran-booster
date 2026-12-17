@@ -370,17 +370,36 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 			</ul>
 			<div class="ran-booster-readiness-actions">
 				<?php
+				$is_standalone_branch_check = empty( $is_save_landing )
+					&& null !== $repository_branch_check_outcome
+					&& empty( $repository_branch_check_replayed )
+					&& ! $replay_superseded;
+				if ( $is_standalone_branch_check && in_array( $repository_branch_check_outcome, array( 'verified', 'subdirectory_deferred' ), true ) ) {
+					$branch_check_flash_html = \RAN\Admin\Feedback\FeedbackFlash::container(
+						\RAN\Admin\Feedback\FeedbackFlash::item(
+							'package_branch_check_verified',
+							'success',
+							__( 'Branch check complete. The saved branch is accessible.', 'ran-booster' )
+						)
+					);
+					echo $branch_check_flash_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::container() escapes every dynamic value; the key is a closed code.
+				}
+				$branch_check_notice_attrs = array(
+					'role'     => null !== $repository_branch_check_message ? 'alert' : null,
+					'tabindex' => '-1',
+					'data-ran-booster-repository-branch-check' => null !== $repository_branch_check_message,
+					'hidden'   => null === $repository_branch_check_message,
+				);
+				if ( $is_standalone_branch_check && null !== $repository_branch_check_message ) {
+					$branch_check_notice_attrs['data-feedback-key']     = 'package_branch_check';
+					$branch_check_notice_attrs['data-feedback-summary'] = __( 'Branch check needs attention.', 'ran-booster' );
+				}
 				\RAN\Admin\Component\AdminNotice::print(
 					$repository_branch_check_intent,
 					'<p data-ran-booster-ui-notice-primary>' . esc_html( $repository_branch_check_message ?? '' ) . '</p>',
 					array(
 						'id'         => 'ran-booster-repository-branch-check-error',
-						'attributes' => array(
-							'role'     => null !== $repository_branch_check_message ? 'alert' : null,
-							'tabindex' => '-1',
-							'data-ran-booster-repository-branch-check' => null !== $repository_branch_check_message,
-							'hidden'   => null === $repository_branch_check_message,
-						),
+						'attributes' => $branch_check_notice_attrs,
 					)
 				);
 				if ( null !== $repository_confirm_notice ) {

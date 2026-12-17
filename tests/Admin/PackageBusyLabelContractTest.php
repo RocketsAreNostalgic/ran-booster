@@ -61,8 +61,8 @@ final class PackageBusyLabelContractTest extends TestCase {
 	public function test_release_view_has_a_status_in_each_busy_form(): void {
 		$source = $this->source( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
 
-		// Recheck, Check releases, branch track form (literal), switch confirmation (shared template), return-to-branch Step 1, return-to-branch Step 2 confirmation, and managed track (shared template).
-		self::assertSame( 7, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
+		// Check releases, branch track form (literal), switch confirmation inline + dialog, managed review dialog, return-to-branch Step 1 + Step 2 inline + dialog, and managed track (shared template). Switch-to-releases Recheck uses HTMX + single ranBoosterAnnounce().
+		self::assertSame( 9, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
 		self::assertStringContainsString( "'branch' === \$mode", $source );
 	}
 

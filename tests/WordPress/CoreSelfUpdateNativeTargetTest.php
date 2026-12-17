@@ -287,6 +287,41 @@ final class CoreSelfUpdateNativeTargetTest extends TestCase {
 				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
 				self::assertStringNotContainsString( 'ghp_secret_', $line );
 			}
+
+			// Routine successful registration emits zero per-request boot logs (#1872).
+			$routine = new CoreSelfUpdateNativeTarget(
+				new class() {
+					public function register(): bool {
+						return true;
+					}
+
+					public function refresh(): bool {
+						return true;
+					}
+				}
+			);
+			self::assertTrue( $routine->register() );
+			self::assertCount( 3, $capture->snapshot()['entries'] );
+			self::assertTrue( $routine->refresh() );
+
+			// Abnormal registration failure and unavailable handles emit closed boundary lines (#1872).
+			$not_registered = new CoreSelfUpdateNativeTarget(
+				new class() {
+					public function register(): bool {
+						return false;
+					}
+				}
+			);
+			self::assertFalse( $not_registered->register() );
+			$unavailable = new CoreSelfUpdateNativeTarget( new \stdClass() );
+			self::assertFalse( $unavailable->register() );
+			self::assertFalse( $unavailable->refresh() );
+			$all_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 7, $all_lines );
+			self::assertStringContainsString( '"outcome_code":"refreshed"', $all_lines[3] );
+			self::assertStringContainsString( '"outcome_code":"not_registered"', $all_lines[4] );
+			self::assertStringContainsString( '"outcome_code":"unavailable"', $all_lines[5] );
+			self::assertStringContainsString( '"outcome_code":"unavailable"', $all_lines[6] );
 		} finally {
 			BoosterLogger::configure_capture( null );
 			foreach ( (array) glob( $directory . '/*' ) as $file ) {

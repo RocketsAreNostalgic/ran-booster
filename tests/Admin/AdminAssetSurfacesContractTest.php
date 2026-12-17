@@ -202,17 +202,16 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 	}
 
 	public function test_portability_apply_results_use_word_press_notice_states(): void {
-		$script = $this->asset( 'ran-booster-portability.js' );
+		$script     = $this->asset( 'ran-booster-portability.js' );
+		$controller = (string) file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/PortabilityController.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
 
-		self::assertStringContainsString( 'window.ranBoosterNotice.create(resultType', $script );
+		self::assertStringContainsString( 'apply_result_notice_markup', $controller );
+		self::assertStringContainsString( 'AdminNotice::markup', $controller );
 		self::assertStringNotContainsString( "'notice inline notice-'", $script );
-		self::assertStringContainsString( "result.status === 'failed'", $script );
-		self::assertStringContainsString( "result.status === 'skipped'", $script );
 		self::assertStringContainsString( 'initPortabilityExportDownload();', $script );
 		self::assertStringContainsString( 'initPortabilityPreview();', $script );
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( 'initPortabilityModeChooser();', $script );
-		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$', $script );
 		self::assertStringContainsString( 'selectMode(requestedMode);', $script );
 	}
@@ -409,7 +408,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 
 	public function test_credential_table_shapes_own_their_desktop_column_widths(): void {
 		$css        = $this->asset( 'ran-booster.css' );
-		$view       = $this->view( 'provider.php' );
+		$view       = $this->view( 'provider/credentials.php' ) . $this->view( 'provider/signing-secrets.php' );
 		$modals     = $this->view( 'provider/modals.php' );
 		$renderer   = $this->source( 'RAN/Admin/Component/ProviderManagementTableRenderer.php' );
 		$dashboard  = $this->source( 'RAN/Dashboard.php' );
@@ -652,7 +651,12 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		$css        = $this->asset( 'ran-booster.css' );
 		$onboarding = $this->asset( 'ran-booster-onboarding.css' );
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		$view       = $this->view( 'provider.php' ) . $this->view( 'provider-public-lookup-profile.php' );
+		$view       = $this->view( 'provider.php' )
+			. $this->view( 'provider/overview.php' )
+			. $this->view( 'provider/repository-detail.php' )
+			. $this->view( 'provider/credentials.php' )
+			. $this->view( 'provider/signing-secrets.php' )
+			. $this->view( 'provider-public-lookup-profile.php' );
 		$script     = $this->asset( 'ran-booster.js' );
 		$renderer   = $this->source( 'RAN/Admin/Component/RepositoryTableRenderer.php' );
 		$dashboard  = $this->source( 'RAN/Dashboard.php' );

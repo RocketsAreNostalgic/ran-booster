@@ -13,6 +13,7 @@ use Closure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageArtifactLimit;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use Throwable;
 
@@ -51,6 +52,7 @@ final class ExtensionUpdates {
 				continue;
 			}
 			$plugin = $extension['plugin'];
+			$slug   = PackageDirectory::installed_slug( 'plugin', $plugin );
 			if ( ! $this->eligible( $extension ) ) {
 				$this->suppress( $plugin, true );
 				continue;
@@ -61,6 +63,7 @@ final class ExtensionUpdates {
 				}
 				$admitted = $this->registrar->with_descriptor_admission( fn ( IdentityDescriptor $descriptor ): bool => $this->admits( $extension, $descriptor ) );
 				if ( null === $admitted ) {
+					$this->log_outcome( 'Extension update target registration unavailable.', 'register_extension_updates', $slug, 'registrar_unavailable' );
 					$this->notice();
 					$this->suppress( $plugin );
 					continue;
@@ -68,8 +71,10 @@ final class ExtensionUpdates {
 				if ( null !== $this->operation_allowed ) {
 					$admitted = $admitted->with_operation_guard( $this->operation_allowed );
 				}
-				$target = $admitted->plugin( 'github', WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
-				if ( ! is_callable( array( $target, 'register' ) ) || ! $target->register() ) {
+				$target     = $admitted->plugin( 'github', WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
+				$registered = is_callable( array( $target, 'register' ) ) && true === $target->register();
+				if ( ! $registered ) {
+					$this->log_outcome( 'Extension update target registration did not complete.', 'register_extension_updates', $slug, 'not_registered' );
 					$this->suppress( $plugin );
 				}
 			} catch ( Throwable $failure ) {
@@ -77,8 +82,10 @@ final class ExtensionUpdates {
 					'Extension update target registration failed.',
 					$failure,
 					array(
-						'operation' => 'register_extension_updates',
-						'step'      => 'extension_updates',
+						'operation'    => 'register_extension_updates',
+						'step'         => 'extension_updates',
+						'provider'     => 'github',
+						'package_slug' => $slug,
 					)
 				);
 				$this->suppress( $plugin );
@@ -100,17 +107,20 @@ final class ExtensionUpdates {
 	}
 	/** @param array<string, mixed> $extension */
 	private function admits( array $extension, IdentityDescriptor $descriptor ): bool {
+		$slug = PackageDirectory::installed_slug( 'plugin', (string) ( $extension['plugin'] ?? '' ) );
 		if ( null !== $this->operation_allowed && ! ( $this->operation_allowed )() ) {
+			$this->log_outcome( 'Extension update descriptor admission refused.', 'admit_extension_update', $slug, 'operation_disallowed' );
 			return false;
 		}
 		try {
 			PackageMutationGuard::assert_package_mutation_allowed();
 			$current = $this->current( $extension['plugin'] );
 			if ( null === $current || ! $this->eligible( $current ) || ( $this->managed_package_exists )( $extension['plugin'] ) ) {
+				$this->log_outcome( 'Extension update descriptor admission refused.', 'admit_extension_update', $slug, 'ineligible' );
 				return false;
 			}
-			$facts = $descriptor->to_array();
-			return $current['release_version'] === $extension['release_version']
+			$facts   = $descriptor->to_array();
+			$matches = $current['release_version'] === $extension['release_version']
 				&& $current['asset_sha256'] === $extension['asset_sha256']
 				&& $current['repository'] === $extension['repository']
 				&& $current['repository_id'] === $extension['repository_id']
@@ -124,17 +134,37 @@ final class ExtensionUpdates {
 				&& ( $facts['tag'] ?? null ) === 'v' . $extension['release_version']
 				&& ( $facts['version'] ?? null ) === $extension['release_version']
 				&& ( $facts['artifact_sha256'] ?? null ) === $extension['asset_sha256'];
+			if ( ! $matches ) {
+				$this->log_outcome( 'Extension update descriptor admission refused.', 'admit_extension_update', $slug, 'descriptor_mismatch' );
+			}
+
+			return $matches;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception(
 				'Extension update descriptor admission failed.',
 				$failure,
 				array(
-					'operation' => 'admit_extension_update',
-					'step'      => 'extension_updates',
+					'operation'    => 'admit_extension_update',
+					'step'         => 'extension_updates',
+					'provider'     => 'github',
+					'package_slug' => $slug,
 				)
 			);
 			return false;
 		}
+	}
+
+	private function log_outcome( string $message, string $operation, string $slug, string $outcome_code ): void {
+		BoosterLogger::log(
+			$message,
+			array(
+				'operation'    => $operation,
+				'step'         => 'extension_updates',
+				'provider'     => 'github',
+				'package_slug' => $slug,
+				'outcome_code' => $outcome_code,
+			)
+		);
 	}
 	/** @return array<string, mixed>|null */
 	private function current( string $plugin ): ?array {

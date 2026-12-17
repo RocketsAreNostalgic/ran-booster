@@ -86,6 +86,34 @@ final class DeploymentOutcomeMessage {
 			'filesystem_unavailable' => __( 'The package filesystem is unavailable.', 'ran-booster' ),
 			'offer_token_unavailable' => __( 'The release offer could not be recorded.', 'ran-booster' ),
 			'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed' => __( 'The release candidate could not be verified.', 'ran-booster' ),
+			'release_updated' => __( 'Installed published release update.', 'ran-booster' ),
+			'release_enabled' => __( 'Switched package to published releases.', 'ran-booster' ),
+			'release_switch_refused' => __( 'Switch to published releases was refused before installation.', 'ran-booster' ),
+			'release_switch_failed' => __( 'Switch to published releases did not complete.', 'ran-booster' ),
+			'authority_changed' => __( 'Published release update was refused because package settings changed.', 'ran-booster' ),
+			'unsupported_context' => __( 'Published release update was refused in this update context.', 'ran-booster' ),
+			'upgrader_failed' => __( 'Published release update failed during WordPress installation.', 'ran-booster' ),
+			'install_rejected' => __( 'Published release installation was refused before installation.', 'ran-booster' ),
+			'install_failed' => __( 'Published release installation did not complete.', 'ran-booster' ),
+			'package_unlinked' => __( 'Package unlinked from Booster.', 'ran-booster' ),
+			'package_recovery_unlinked' => __( 'Package unlinked through recovery.', 'ran-booster' ),
+			'package_deleted' => __( 'Package deleted and unlinked from Booster.', 'ran-booster' ),
+			'package_unlink_failed' => __( 'Package unlink failed.', 'ran-booster' ),
+			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
+			'stale' => __( 'Package settings changed before removal started.', 'ran-booster' ),
+			'unsafe_path', 'shared_plugin_directory' => __( 'Package deletion was blocked because the installed path is not isolated.', 'ran-booster' ),
+			'active_dependents' => __( 'Plugin deletion was blocked because active plugins depend on it.', 'ran-booster' ),
+			'deactivation_failed' => __( 'Plugin could not be deactivated before deletion.', 'ran-booster' ),
+			'files_still_present', 'deletion_failed' => __( 'WordPress could not confirm package file deletion.', 'ran-booster' ),
+			'management_state_uncertain', 'operation_lock_failed' => __( 'Package removal state could not be confirmed.', 'ran-booster' ),
+			'operation_in_progress' => __( 'Another package operation is in progress.', 'ran-booster' ),
+			'theme_active', 'theme_has_children', 'theme_parent_in_use' => __( 'Theme deletion was blocked because the theme is still in use.', 'ran-booster' ),
+			'credential.deleted' => __( 'Repository credential removed.', 'ran-booster' ),
+			'credential.delete_failed' => __( 'Repository credential could not be removed.', 'ran-booster' ),
+			'storage_configured' => __( 'Encrypted credential storage created.', 'ran-booster' ),
+			'storage_adopted' => __( 'Encrypted credential storage recovered.', 'ran-booster' ),
+			'storage_reset' => __( 'Empty credential storage reset.', 'ran-booster' ),
+			'storage_reset_refused', 'storage_reset_failed', 'recovery_write_failed', 'provisioner_unavailable', 'provisioning_failed', 'storage_recovery_failed' => __( 'Secure storage operation did not complete.', 'ran-booster' ),
 			default => match ( $status ) {
 				'succeeded' => __( 'Check completed.', 'ran-booster' ),
 				'skipped' => __( 'Check skipped.', 'ran-booster' ),
@@ -119,6 +147,7 @@ final class DeploymentOutcomeMessage {
 			'webhook_persistence'       => array( __( 'Webhook local record', 'ran-booster' ), array( 'partial', 'unconfirmed', 'confirmed', 'not_confirmed' ) ),
 			'webhook_local_code'        => array( __( 'Webhook local result code', 'ran-booster' ), 'code' ),
 			'partial_reason'            => array( __( 'Diagnostic partial-result reason', 'ran-booster' ), array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ) ),
+			'branch_detail'             => array( __( 'Branch detail', 'ran-booster' ), 'branch_detail' ),
 		) as $key => [ $label, $allowed ] ) {
 			$value = $facts[ $key ] ?? null;
 			$date  = 'date' === $allowed && is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
@@ -128,6 +157,7 @@ final class DeploymentOutcomeMessage {
 				|| ( 'error_code' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
 				|| ( 'date' === $allowed && is_string( $value ) && $date instanceof \DateTimeImmutable && $date->format( 'Y-m-d\TH:i:s\Z' ) === $value && 'known' === ( $facts['expiry_state'] ?? null ) )
 				|| ( 'code' === $allowed && is_string( $value ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_.-]{0,95}\z/', $value ) )
+				|| ( 'branch_detail' === $allowed && null !== \RAN\Logging\BoosterLogger::screened_branch_detail( $value ) )
 				|| ( is_array( $allowed ) && is_string( $value ) && in_array( $value, $allowed, true ) ) ) {
 				$details[ $label ] = 'export_count' === $allowed
 					? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null )

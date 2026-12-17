@@ -10,8 +10,10 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\WordPress\SwitchToReleasesCheckStore;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\PackageSourceGate;
@@ -64,6 +66,7 @@ final class ReleaseSwitchWorkflowController {
 	 * @param (callable(string, string): ?array{provider: string, credential_id: ?string})|null                   $package_credential_context
 	 */
 	public function __construct(
+		private readonly NativeReleaseTrackingFacade $releases,
 		private readonly ReleaseTrackingOperations $tracking,
 		private readonly ManagedReleaseBrowserOperations $managed_browser,
 		private readonly ReleaseManagementDisplay $display,
@@ -145,7 +148,7 @@ final class ReleaseSwitchWorkflowController {
 			);
 			$confirmed_release['installed_version'] = $installed_proof;
 			$outcome                                = self::request_boundary(
-				fn (): array => $this->tracking->execute( 'enable', $type, $identifier, $revision, $channel, $nonce, $older_confirmed ? $release_id : '', $older_confirmed ? $release_tag : '', $confirmed_release ),
+				fn (): array => $this->tracking->execute( 'enable', $type, $identifier, $revision, $channel, $older_confirmed ? $release_id : '', $older_confirmed ? $release_tag : '', $confirmed_release ),
 				self::package_outcome( $type, $identifier, 'service_unavailable', false )
 			);
 		}
@@ -207,12 +210,11 @@ final class ReleaseSwitchWorkflowController {
 			}
 			if ( 'lookup' === $branch_action ) {
 				[ 'status' => $status, 'blocker' => $blocker ] = $this->check_return_availability( $type, $identifier, $revision, check_lock: false );
-				$preflight_action                              = self::request_boundary( fn (): string => $this->tracking->nonce_action( 'return_preflight', $type, $identifier, $revision ), '' );
-				if ( '' !== $blocker || null === $status || '' === $preflight_action ) {
+				if ( '' !== $blocker || null === $status ) {
 					return self::package_outcome( $type, $identifier, '' !== $blocker ? $blocker : 'unable_to_check', false )
 						+ ( '' !== $target_branch ? array( 'return_branch' => $target_branch ) : array() );
 				}
-				$lookup = $this->return_branch_lookup_payload( $type, $identifier, $revision, $target_branch, wp_create_nonce( $preflight_action ) );
+				$lookup = $this->return_branch_lookup_payload( $type, $identifier, $revision, $target_branch );
 				if ( true === $lookup['successful'] && isset( $lookup['data']['branch'], $lookup['data']['short_commit'] ) ) {
 					$lookup_code = $lookup['data']['is_default'] ? 'return_lookup_default_found' : 'return_lookup_found';
 
@@ -265,7 +267,7 @@ final class ReleaseSwitchWorkflowController {
 		);
 
 		return self::request_boundary(
-			fn (): array => $this->tracking->execute( 'return_to_branch', $type, $identifier, $revision, '', $nonce, confirmed_return: $confirmed_return ),
+			fn (): array => $this->tracking->execute( 'return_to_branch', $type, $identifier, $revision, confirmed_return: $confirmed_return ),
 			self::package_outcome( $type, $identifier, 'service_unavailable', false )
 		);
 	}
@@ -302,7 +304,7 @@ final class ReleaseSwitchWorkflowController {
 
 	/**
 	 * Run the read-only Switch to releases 8-gate readiness check, persist the kept result,
-	 * and return the display payload for AJAX or no-JS callers (#1476).
+	 * and return the structured outcome for HTMX fragment or no-JS PRG callers (#1476, #1604).
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{successful:bool,code:string,data:array<string, mixed>}
@@ -324,41 +326,88 @@ final class ReleaseSwitchWorkflowController {
 		if ( ! self::can_manage_package( $type ) ) {
 			return $this->preflight_error_payload( 'forbidden' );
 		}
-		$action = self::request_boundary( fn (): string => $this->tracking->nonce_action( 'preflight', $type, $identifier, $revision, $channel ), '' );
-		if ( '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
+		$action = self::request_boundary( fn (): string => $this->releases->nonce_action( 'preflight', $type, $identifier, $revision, $channel ), '' );
+		if ( '' === $action || ! AdminHttpTransport::verify_nonce( $nonce, $action, wp_verify_nonce( ... ) ) ) {
 			return $this->preflight_error_payload( 'invalid_request' );
 		}
 
 		$status = self::request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
 		if ( null === $status || PackageSource::BRANCH->value !== $status->source() ) {
-			return $this->preflight_error_payload( 'source_changed' );
+			$error                       = $this->preflight_error_payload( 'source_changed' );
+			$error['data']['authorized'] = true;
+
+			return $error;
+		}
+		if ( '1' === self::string_field( $request, 'kept_only' ) ) {
+			$kept = $this->releases->read_switch_readiness_check( $type, $identifier );
+			if ( null !== $kept && $kept['channel'] === $channel ) {
+				return array(
+					'successful' => true,
+					'code'       => 'kept_only',
+					'data'       => array(
+						'authorized' => true,
+						'status'     => $status,
+						'channel'    => $channel,
+						'record'     => $kept,
+					),
+				);
+			}
+
+			return array(
+				'successful' => false,
+				'code'       => 'kept_missing',
+				'data'       => array(
+					'authorized' => true,
+					'status'     => $status,
+					'channel'    => $channel,
+				),
+			);
 		}
 
-		$check = self::request_boundary(
-			fn (): ?array => $this->tracking->check_switch_readiness( $type, $identifier, $revision, $channel, $nonce ),
+		$check         = self::request_boundary(
+			fn (): array => $this->releases->check_switch_readiness( $type, $identifier, $revision, $channel ),
 			null
 		);
-		if ( null === $check || true !== ( $check['successful'] ?? false ) ) {
-			$error_code = is_string( $check['code'] ?? null ) && '' !== $check['code'] ? $check['code'] : 'unable_to_check';
+		$provider_code = is_string( $check['provider_code'] ?? null ) ? $check['provider_code'] : '';
+		$branch        = is_string( $check['branch'] ?? null ) ? $check['branch'] : '';
+		$subdirectory  = is_string( $check['subdirectory'] ?? null ) ? $check['subdirectory'] : '';
+		$context_data  = array(
+			'authorized'    => true,
+			'status'        => $status,
+			'channel'       => $channel,
+			'provider_code' => $provider_code,
+			'branch'        => $branch,
+			'subdirectory'  => $subdirectory,
+		);
+		if ( null === $check || ! $check['successful'] ) {
+			$error_code    = null !== $check && '' !== $check['code'] ? $check['code'] : 'unable_to_check';
+			$error         = $this->preflight_error_payload( $error_code );
+			$error['data'] = $context_data + $error['data'];
 
-			return $this->preflight_error_payload( $error_code );
+			return $error;
 		}
 
 		if ( true === ( $check['cooldown_active'] ?? false ) ) {
-			$kept = $this->tracking->read_switch_check( $type, $identifier );
+			$kept = $this->releases->read_switch_readiness_check( $type, $identifier );
 			if ( null !== $kept && $kept['channel'] === $channel ) {
 				return array(
 					'successful' => true,
 					'code'       => 'cooldown_active',
-					'data'       => $this->format_switch_check_payload( $kept, $type, $status, true ),
+					'data'       => $context_data + array(
+						'record'          => $kept,
+						'cooldown_active' => true,
+						'message'         => __( 'Checked just now. Showing the last check result.', 'ran-booster' ),
+					),
 				);
 			}
 
 			return array(
 				'successful' => false,
 				'code'       => 'cooldown_active',
-				'data'       => array(
-					'message' => __( 'Checked just now. Try again in a minute.', 'ran-booster' ),
+				'data'       => $context_data + array(
+					'record'          => null,
+					'cooldown_active' => true,
+					'message'         => __( 'Checked just now. Try again in a minute.', 'ran-booster' ),
 				),
 			);
 		}
@@ -380,7 +429,6 @@ final class ReleaseSwitchWorkflowController {
 			$failure_reason = 'unable_to_check';
 		}
 
-		$provider_code          = is_string( $check['provider_code'] ?? null ) ? $check['provider_code'] : '';
 		$manage_credentials_url = '' !== $provider_code && current_user_can( 'manage_options' )
 			? ProviderTabLinks::link( $this->links, self::admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
@@ -431,7 +479,10 @@ final class ReleaseSwitchWorkflowController {
 			)
 		);
 		if ( null === $record || ( 'ready' !== $check_code && $record['is_ready'] ) ) {
-			return $this->preflight_error_payload( 'unable_to_check' );
+			$error         = $this->preflight_error_payload( 'unable_to_check' );
+			$error['data'] = $context_data + $error['data'];
+
+			return $error;
 		}
 
 		$raw_context   = is_array( $check['check_context'] ?? null ) ? $check['check_context'] : null;
@@ -443,8 +494,12 @@ final class ReleaseSwitchWorkflowController {
 				'profile' => $raw_context['profile'],
 			)
 			: null;
-		$this->tracking->save_switch_check( $type, $identifier, $record, $revision, $check_context );
-		$payload = $this->format_switch_check_payload( $record, $type, $status, false );
+		$this->releases->save_switch_readiness_check( $type, $identifier, $record, $revision, $check_context );
+		$payload = $context_data + array(
+			'record'          => $record,
+			'cooldown_active' => false,
+			'message'         => '',
+		);
 		if ( is_array( $check['rate_limit'] ?? null ) ) {
 			$payload['rate_limit'] = $check['rate_limit'];
 		}
@@ -544,7 +599,7 @@ final class ReleaseSwitchWorkflowController {
 			return $validated;
 		}
 
-		return $this->return_branch_lookup_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'], $validated['nonce'] );
+		return $this->return_branch_lookup_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'] );
 	}
 
 	/** Format the confirmation status sentence for a verified target branch lookup. */
@@ -578,7 +633,7 @@ final class ReleaseSwitchWorkflowController {
 			return $validated;
 		}
 
-		return $this->return_preview_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'], $validated['nonce'], wp_create_nonce( $validated['mutation_action'] ) );
+		return $this->return_preview_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'], wp_create_nonce( $validated['mutation_action'] ) );
 	}
 
 	/**
@@ -586,9 +641,9 @@ final class ReleaseSwitchWorkflowController {
 	 *
 	 * @return array{successful:true,code:string,data:ReturnOption}|SwitchError
 	 */
-	public function return_preview_payload( string $type, string $identifier, int $revision, string $target_branch, string $preflight_nonce, string $return_nonce ): array {
+	public function return_preview_payload( string $type, string $identifier, int $revision, string $target_branch, string $return_nonce ): array {
 		$preview = self::request_boundary(
-			fn () => $this->tracking->preview_return_to_branch( $type, $identifier, $revision, $target_branch, $preflight_nonce ),
+			fn () => $this->releases->preview_return_to_branch( $type, $identifier, $revision, $target_branch ),
 			null
 		);
 		if ( null === $preview || ! $preview['successful'] ) {
@@ -683,7 +738,7 @@ final class ReleaseSwitchWorkflowController {
 			return $this->preflight_error_payload( 'source_changed' );
 		}
 		$listing = self::request_boundary(
-			fn () => $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, wp_create_nonce( $this->tracking->nonce_action( 'list_candidates', $type, $identifier, $revision, $channel ) ), true ),
+			fn () => $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, true ),
 			null
 		);
 		if ( null === $listing || ! $listing['successful'] || ! is_array( $listing['data']['candidates'] ?? null ) ) {
@@ -830,7 +885,10 @@ final class ReleaseSwitchWorkflowController {
 		if ( '' !== $basic || null === $status ) {
 			return '' !== $basic ? $basic : 'unable_to_check';
 		}
-		$unresolved = $this->tracking->has_unresolved_attempt( $type, $status->identifier() );
+		$unresolved = self::request_boundary(
+			fn (): bool => $this->releases->has_unresolved_attempt( $type, $status->identifier() ),
+			null
+		);
 
 		return null === $unresolved ? 'unable_to_check' : ( $unresolved ? 'operation_in_progress' : '' );
 	}
@@ -1018,36 +1076,6 @@ final class ReleaseSwitchWorkflowController {
 	}
 
 	/**
-	 * @param StoredSwitchCheckRecord $record
-	 * @return array<string, mixed>
-	 */
-	private function format_switch_check_payload(
-		array $record,
-		string $type,
-		ReleaseTrackingStatus $status,
-		bool $cooldown_active
-	): array {
-		$checked_at = $record['checked_at'];
-		$checked_on = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $checked_at );
-		$policy     = self::request_boundary( $this->updates_forced_off, null );
-		$blocker    = $this->switch_blocker( $type, $status, $policy );
-
-		return array(
-			'gates'           => $record['gates'],
-			'checked_text'    => $checked_on,
-			'checked_iso'     => gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ),
-			'channel'         => $record['channel'],
-			'release_tag'     => $record['release_tag'],
-			'release_version' => $record['release_version'],
-			'summary_text'    => ReleaseManagementDisplay::format_closed_summary( $record ),
-			'release_line'    => ReleaseManagementDisplay::format_release_line( $record ),
-			'cooldown_active' => $cooldown_active,
-			'message'         => $cooldown_active ? __( 'Checked just now. Showing the last check result.', 'ran-booster' ) : '',
-			'can_switch'      => $record['is_ready'] && '' === $blocker,
-		);
-	}
-
-	/**
 	 * @param array<string, mixed> $request
 	 * @return array{type:string,identifier:string,revision:int,nonce:string,mutation_action:string}|string
 	 */
@@ -1062,8 +1090,8 @@ final class ReleaseSwitchWorkflowController {
 		if ( ! self::can_manage_package( $type ) ) {
 			return 'forbidden';
 		}
-		$mutation_action = self::request_boundary( fn (): string => $this->tracking->nonce_action( $mutation_op, $type, $identifier, $revision ), '' );
-		$action          = self::request_boundary( fn (): string => $this->tracking->nonce_action( $preflight_op, $type, $identifier, $revision, $channel ), '' );
+		$mutation_action = self::request_boundary( fn (): string => $this->releases->nonce_action( $mutation_op, $type, $identifier, $revision ), '' );
+		$action          = self::request_boundary( fn (): string => $this->releases->nonce_action( $preflight_op, $type, $identifier, $revision, $channel ), '' );
 		if ( '' === $mutation_action || '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
 			return 'invalid_request';
 		}
@@ -1072,9 +1100,9 @@ final class ReleaseSwitchWorkflowController {
 	}
 
 	/** @return array{successful:true,code:string,data:ReturnLookupResult}|SwitchError */
-	private function return_branch_lookup_payload( string $type, string $identifier, int $revision, string $target_branch, string $preflight_nonce ): array {
+	private function return_branch_lookup_payload( string $type, string $identifier, int $revision, string $target_branch ): array {
 		$lookup = self::request_boundary(
-			fn () => $this->tracking->lookup_return_branch( $type, $identifier, $revision, $target_branch, $preflight_nonce ),
+			fn () => $this->releases->lookup_return_branch( $type, $identifier, $revision, $target_branch ),
 			null
 		);
 		if ( null === $lookup || ! $lookup['successful'] ) {
@@ -1186,7 +1214,7 @@ final class ReleaseSwitchWorkflowController {
 	private function check_return_availability( string $type, string $identifier, int $revision, bool $check_lock = true ): array {
 		$status = self::request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
 		$policy = self::request_boundary( $this->updates_forced_off, null );
-		$avail  = self::request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
+		$avail  = self::request_boundary( fn (): bool => $this->releases->return_provider_available( $type, $identifier ), false );
 
 		return array(
 			'status'  => $status,

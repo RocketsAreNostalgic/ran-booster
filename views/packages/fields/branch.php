@@ -194,19 +194,10 @@ $branch_autofocus            = $has_branch_error
 					</div>
 					<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_field_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ' role="status" aria-live="polite"'; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
 					<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $branch_list_items ? ' hidden' : ''; ?>>
-						<?php foreach ( $branch_list_items as $branch_list_item ) { ?>
-							<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $branch_list_item ); ?>
-							<li class="ran-booster-repository-picker__item-row ran-booster-branch-picker__row">
-								<button type="submit" name="ran_booster[select_branch]" value="<?php echo esc_attr( $branch_list_item ); ?>" formnovalidate class="ran-booster-repository-picker__item ran-booster-branch-picker__item" data-ran-booster-branch-option="<?php echo esc_attr( $branch_list_item ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>
-									<span class="ran-booster-repository-picker__repo ran-booster-branch-picker__name">
-										<code class="ran-booster-branch-picker__branch"><?php echo esc_html( $branch_list_item ); ?></code>
-										<?php if ( $is_default_branch ) { ?>
-											<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Default', 'ran-booster' ), 'none', array( 'class' => 'ran-booster-branch-picker__default' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-										<?php } ?>
-									</span>
-								</button>
-							</li>
-						<?php } ?>
+						<?php
+						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageAdminController::render_branch_picker_items_html() escapes every branch name and attribute.
+						echo \RAN\Admin\PackageAdminController::render_branch_picker_items_html( $branch_list_items, $branch_list_default, $branch_form_attr, false );
+						?>
 					</ul>
 				</div>
 			<?php } ?>

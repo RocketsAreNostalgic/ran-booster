@@ -289,10 +289,12 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		foreach ( array( 'RAN/Booster.php', 'RAN/Admin/CoreSelfUpdateDevelopmentNotice.php', 'RAN/WordPress/ExtensionUpdates.php' ) as $file ) {
 			self::assertStringNotContainsString( 'FeedbackFlash', (string) file_get_contents( $root . '/' . $file ), $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
 		}
-		// R9: Portability results and the package update progress region stay local.
-		foreach ( array( 'assets/ran-booster-portability.js', 'assets/ran-booster-packages.js' ) as $file ) {
-			self::assertStringNotContainsString( 'ranBoosterFeedback', (string) file_get_contents( $root . '/' . $file ), $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-		}
+		// R9: Package update progress and Transporter Apply results stay local (only Download Blueprint toasts via ranBoosterFeedback).
+		self::assertStringNotContainsString( 'ranBoosterFeedback', (string) file_get_contents( $root . '/assets/ran-booster-packages.js' ), 'assets/ran-booster-packages.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+		$portability_js  = (string) file_get_contents( $root . '/assets/ran-booster-portability.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+		$preview_section = strstr( $portability_js, 'function initPortabilityPreview()' );
+		self::assertIsString( $preview_section );
+		self::assertStringNotContainsString( 'ranBoosterFeedback', $preview_section, 'assets/ran-booster-portability.js (apply/review)' );
 	}
 
 	public function test_package_index_can_reorder_the_complete_managed_package_heading_without_changing_package_identity(): void {
@@ -454,5 +456,24 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		self::assertTrue( $heading_position < $refusal_position );
 		self::assertSame( 1, substr_count( $html, 'Booster refused this package operation.' ) );
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-development-safety' ) );
+	}
+
+	public function test_bulk_skip_notice_renders_short_title_separate_from_live_progress_paragraph(): void {
+		$html = $this->notices(
+			array(
+				array(
+					'type'            => 'warning',
+					'code'            => 'bulk_update_queue',
+					'title'           => '2 plugins skipped.',
+					'message'         => 'Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).',
+					'queued_updates'  => 0,
+					'skipped_updates' => 2,
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'data-feedback-key="bulk_update_queue"', $html );
+		self::assertStringContainsString( 'ran-wp-ui-notice__title">2 plugins skipped.</div>', $html );
+		self::assertStringContainsString( '<p aria-live="polite" data-ran-booster-update-summary-message>Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).</p>', $html );
 	}
 }

@@ -74,18 +74,21 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	public function test_ordinary_post_keeps_the_existing_dashboard_notice_flow(): void {
+	public function test_ordinary_post_redirects_with_flash_and_avoids_duplicate_notices(): void {
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )
-			->method( 'add_message' )
-			->with( 'Repository credential validated successfully.' );
-		$dashboard->expects( self::once() )->method( 'set_credential_validation_feedback' )->with( 'bb', 'credential_1', 'Repository credential validated successfully.', null );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->expects( self::never() )->method( 'set_credential_validation_feedback' );
 		$dispatcher = $this->dispatcher( $dashboard, CredentialValidationResult::valid() );
 
 		$_POST['ran_booster'] = $this->request();
 		$dispatcher->dispatch_post_requests();
 
 		self::assertNull( $this->controller->response );
+		$redirect = $this->controller->native_redirect;
+		self::assertIsString( $redirect );
+		self::assertStringContainsString( 'page=ran-booster', $redirect );
+		self::assertStringContainsString( 'tab=bb', $redirect );
+		self::assertStringContainsString( 'view=credentials', $redirect );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame(
 			array( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
@@ -457,10 +460,13 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					return array( 'generation' => 1 ); }
 			};
 			$dashboard                               = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::once() )->method( 'add_message' )->with( 'Repository credential validated successfully.' );
+			$dashboard->expects( self::never() )->method( 'add_message' );
 			$dispatcher           = $this->dispatcher( $dashboard, CredentialValidationResult::valid(), new \RAN\Activity\ActivityStore( $database, 'test_activity' ), $evidence );
 			$_POST['ran_booster'] = $this->request();
 			$dispatcher->dispatch_post_requests();
+			$redirect = $this->controller->native_redirect;
+			self::assertIsString( $redirect );
+			self::assertStringContainsString( 'view=credentials', $redirect );
 			self::assertCount( 'insert' === $failure ? 0 : 1, $database->inserted );
 		}
 	}
@@ -474,8 +480,14 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				return array( 'generation' => 1 ); }
 		};
 		$dashboard                               = $this->createMock( Dashboard::class );
-		// The dashboard logs the exception's class and code for this failure notice.
-		$dashboard->expects( self::once() )->method( 'add_failure_message' )->with( self::anything(), self::isInstanceOf( \RuntimeException::class ) );
+		// Row-scoped non-HTMX validation exceptions render once in the credential row instead of duplicating a top Dashboard notice.
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::once() )->method( 'set_credential_validation_feedback' )->with(
+			'bb',
+			'credential_1',
+			null,
+			'Booster could not complete the credential request.'
+		);
 		$dispatcher           = $this->dispatcher(
 			$dashboard,
 			CredentialValidationResult::valid(),
@@ -528,11 +540,12 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$_SERVER['HTTP_HX_REQUEST'] = $htmx ? 'true' : 'false';
 			$_POST['ran_booster']       = $this->request();
 			$heard                      = array();
-			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard, $expiry, $feedback, $htmx, $expires_at ): void {
+			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard, $expiry, $feedback, $expires_at ): void {
 				$heard[] = $record['reason'];
 				self::assertSame( $expires_at, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null );
-				self::assertSame( $htmx ? array() : array( 'feedback' ), $feedback->getArrayCopy() );
+				self::assertSame( array(), $feedback->getArrayCopy() );
 				self::assertNull( $this->controller->response );
+				self::assertNull( $this->controller->native_redirect );
 				throw new \DomainException( 'Listener failure.' );
 			};
 			try {
@@ -557,7 +570,13 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$secrets                                 = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::once() )->method( 'record_credential_provider_expiry' )->willThrowException( new \RuntimeException( 'Fixture persistence unavailable' ) );
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::once() )->method( 'set_credential_validation_feedback' )->with(
+			'bb',
+			'credential_1',
+			null,
+			'Booster could not complete the credential request.'
+		);
 		$dispatcher           = $this->dispatcher( $dashboard, CredentialValidationResult::valid( \RAN\RepositoryProvider\CredentialExpiryReport::known( '2027-04-30T12:34:56Z' ) ), new \RAN\Activity\ActivityStore( $database, 'test_activity' ), $evidence, $secrets );
 		$_POST['ran_booster'] = $this->request();
 		$dispatcher->dispatch_post_requests();
@@ -586,7 +605,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$secrets = $this->createMock( SecretsFile::class );
 			$secrets->expects( self::never() )->method( 'record_credential_provider_expiry' );
 			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( $htmx ? self::never() : self::once() )->method( 'add_message' )->with( 'Repository credential validated successfully.' );
+			$dashboard->expects( self::never() )->method( 'add_message' );
 			$dispatcher           = $this->dispatcher( $dashboard, CredentialValidationResult::valid( \RAN\RepositoryProvider\CredentialExpiryReport::known( '2027-04-30T12:34:56Z' ) ), secrets: $secrets, expiry: $expiry );
 			$_POST['_wpnonce']    = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', SecretsFile::CONSTANT_PROFILE ) );
 			$_POST['ran_booster'] = array( 'id' => SecretsFile::CONSTANT_PROFILE ) + $this->request();
@@ -705,10 +724,15 @@ final class HtmxCredentialValidationErrorTerminated extends \RuntimeException {}
 final class HtmxCredentialValidationTestController extends ProviderProfileAdminController {
 
 	/** @var array{id:string,message:?string,error:?string,status:int}|null */
-	public ?array $response   = null;
-	public ?int $error_status = null;
+	public ?array $response         = null;
+	public ?string $native_redirect = null;
+	public ?int $error_status       = null;
 	/** @var array<string, string> */
 	public array $error_headers = array();
+
+	protected function redirect_native_success( string $url ): void {
+		$this->native_redirect = $url;
+	}
 
 	protected function respond_to_htmx_credential_validation( string $credential_id, ?string $message, ?string $error, int $status ): never {
 		$this->response = array(

@@ -30,6 +30,12 @@ use ZipArchive;
 
 /** Installs only the exact release selected by Core's fixed catalogue. */
 final class ExtensionInstaller {
+	/** Core follows one HTTPS redirect without a provider host allow-list, matching BranchArchiveTransfer. */
+	private const int ARCHIVE_REDIRECT_LIMIT = 1;
+
+	/** @var list<int> */
+	private const array REDIRECT_STATUSES = array( 301, 302, 303, 307, 308 );
+
 	/** @var Closure(): list<array<string, mixed>> */
 	private Closure $catalogue;
 
@@ -203,37 +209,86 @@ final class ExtensionInstaller {
 	}
 
 	/**
+	 * Stream the pinned release archive over HTTPS, validating every redirect hop before WordPress fetches it.
+	 *
 	 * @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension
 	 * @param array<string, mixed>                                                                                                              $failure_context
 	 */
 	private function download( array $extension, string $path, int $maximum_bytes, array &$failure_context ): void {
 		$failure_context = array( 'step' => 'download' );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting ACL/setgid/Windows hosts.
-		@chmod( $path, 0600 );
-		$response = wp_safe_remote_get(
-			$extension['asset_url'],
-			array(
-				'timeout'             => 60,
-				'redirection'         => 5,
-				'stream'              => true,
-				'filename'            => $path,
-				'limit_response_size' => $maximum_bytes + 1,
-			)
-		);
-		if ( is_wp_error( $response ) ) {
-			$failure_context = array( 'step' => 'download' ) + BoosterLogger::wp_http_error_context( $response );
+		$url             = $extension['asset_url'];
+		if ( ! self::is_safe_https_url( $url ) ) {
+			$failure_context = array(
+				'step'  => 'download',
+				'event' => 'invalid_asset_url',
+			);
 			throw new RuntimeException( 'Selected release could not be verified.' );
 		}
-		$status = (int) wp_remote_retrieve_response_code( $response );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting ACL/setgid/Windows hosts.
+		@chmod( $path, 0600 );
+
+		$redirects = 0;
+		$status    = 0;
+		$event     = null;
+		while ( true ) {
+			$response = wp_safe_remote_get(
+				$url,
+				array(
+					'timeout'             => 60,
+					'redirection'         => 0,
+					'reject_unsafe_urls'  => true,
+					'stream'              => true,
+					'filename'            => $path,
+					'limit_response_size' => $maximum_bytes + 1,
+				)
+			);
+			if ( is_wp_error( $response ) ) {
+				$failure_context = array( 'step' => 'download' ) + BoosterLogger::wp_http_error_context( $response );
+				throw new RuntimeException( 'Selected release could not be verified.' );
+			}
+			$status = (int) wp_remote_retrieve_response_code( $response );
+			if ( ! in_array( $status, self::REDIRECT_STATUSES, true ) ) {
+				break;
+			}
+			if ( self::ARCHIVE_REDIRECT_LIMIT <= $redirects ) {
+				$event = 'archive_redirect_limit';
+				break;
+			}
+			$location = wp_remote_retrieve_header( $response, 'location' );
+			if ( ! self::is_safe_https_url( $location ) ) {
+				$event = 'invalid_redirect_location';
+				break;
+			}
+			++$redirects;
+			$url = $location;
+		}
 		if ( 200 !== $status ) {
 			$http_failure     = new RuntimeException( 'Selected release could not be verified.', $status );
 			$provider_failure = ProviderFailure::from_throwable( $http_failure );
 			$failure_context  = array( 'step' => 'download' )
+				+ ( null !== $event ? array( 'event' => $event ) : array() )
 				+ ( $status >= 100 && $status <= 599 ? array( 'http_status' => $status ) : array() )
 				+ ( null !== $provider_failure ? array( 'reason' => $provider_failure->reason ) : array() );
 			throw $http_failure;
 		}
 		$failure_context = array();
+	}
+
+	/** @phpstan-assert-if-true non-empty-string $url */
+	private static function is_safe_https_url( mixed $url ): bool {
+		if ( ! is_string( $url ) || '' === $url || trim( $url ) !== $url ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Trust-boundary validation rejects malformed URLs using native parse_url semantics before admitting HTTPS artifacts.
+		$parts = parse_url( $url );
+
+		return false !== filter_var( $url, FILTER_VALIDATE_URL )
+			&& is_array( $parts )
+			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			&& '' !== (string) ( $parts['host'] ?? '' )
+			&& ! isset( $parts['user'] )
+			&& ! isset( $parts['pass'] )
+			&& ! isset( $parts['fragment'] );
 	}
 
 	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */

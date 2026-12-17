@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\Logging\BoosterLogger;
@@ -78,7 +79,7 @@ final readonly class ExtensionsController {
 
 	/** Install only a selected, fixed-catalogue extension. */
 	public function install(): void {
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'install_plugins' ) ) {
+		if ( ! AdminHttpTransport::is_post_request() || ! current_user_can( 'manage_options' ) || ! current_user_can( 'install_plugins' ) ) {
 			wp_die( esc_html__( 'You cannot install plugins.', 'ran-booster' ) );
 		}
 		$id = isset( $_POST['extension_id'] ) && is_string( $_POST['extension_id'] ) ? sanitize_key( wp_unslash( $_POST['extension_id'] ) ) : '';
@@ -95,7 +96,7 @@ final readonly class ExtensionsController {
 
 	/** Activate only an installed catalogue extension using WordPress's native checks. */
 	public function activate(): void {
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! current_user_can( 'manage_options' ) ) {
+		if ( ! AdminHttpTransport::is_post_request() || ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'You cannot activate plugins.', 'ran-booster' ) );
 		}
 		$id = isset( $_POST['extension_id'] ) && is_string( $_POST['extension_id'] ) ? sanitize_key( wp_unslash( $_POST['extension_id'] ) ) : '';

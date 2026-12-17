@@ -1,3 +1,8 @@
+/**
+ * Unified Snackbar feedback host for confirmed Core results and inline failure/warning pointers.
+ * Owns `window.ranBoosterFeedback`, consumes `.ran-booster-feedback` and `[data-feedback-key]`
+ * notices outside open dialogs, and strips one-shot PRG query arguments on timed results.
+ */
 (function () {
 	'use strict';
 
@@ -57,8 +62,10 @@
 						}),
 						explicitDismiss: true,
 						// The inline failure a pointer leads to owns the
-						// announcement, so the pointer stays silent.
-						...(timed(item.intent) ? {} : { spokenMessage: '' }),
+						// announcement; standalone warnings and successes speak.
+						...(timed(item.intent) || item.standalone
+							? {}
+							: { spokenMessage: '' }),
 						actions: item.action ? [item.action] : [],
 					})),
 					onRemove: remove,
@@ -142,6 +149,7 @@
 		restoreFocus();
 		const { host, root, items } = state;
 		state = null;
+		branchCheckConsumed = false;
 		items.forEach((item) => window.clearTimeout(item.timer));
 		root.unmount();
 		host.remove();
@@ -337,12 +345,18 @@
 	// persistent inline message (options.target), never timed or shown alone.
 	// Returns false when nothing was shown so the caller keeps its own result.
 	function show(message, options = {}) {
-		const { intent = 'success', target = null, action = null } = options;
+		const {
+			intent = 'success',
+			target = null,
+			action = null,
+			standalone = false,
+		} = options;
 		const text = typeof message === 'string' ? message.trim() : '';
+		const allowStandaloneWarning = standalone && intent === 'warning';
 		if (
 			!text ||
 			!INTENTS.includes(intent) ||
-			(!timed(intent) && !target?.isConnected)
+			(!timed(intent) && !allowStandaloneWarning && !target?.isConnected)
 		) {
 			return false;
 		}
@@ -357,7 +371,7 @@
 			if (timed(intent)) {
 				// The component speaks only on mount; a repeat is spoken here.
 				window.wp?.a11y?.speak?.(text, 'polite');
-			} else {
+			} else if (target) {
 				duplicate.target = target;
 				duplicate.notice = false;
 				duplicate.action = pointerAction(duplicate, action);
@@ -381,8 +395,9 @@
 			focus: false,
 			action,
 			target,
+			standalone: allowStandaloneWarning,
 		};
-		if (!timed(intent)) {
+		if (!timed(intent) && target) {
 			item.action = pointerAction(item, action);
 		}
 
@@ -446,9 +461,17 @@
 				? { label: link.textContent.trim(), url: link.href }
 				: null;
 		const id = node.getAttribute('data-feedback-key');
+		const standalone =
+			!notice && node.getAttribute('data-feedback-standalone') === '1';
 		const target = notice && !timed(intent) ? node : null;
-		if (show(text, { intent, id, target, action })) {
-			// The notice is the record, so it stays; a success item goes.
+		if (show(text, { intent, id, target, action, standalone })) {
+			if (
+				id === 'package_branch_check' ||
+				id === 'package_branch_check_verified'
+			) {
+				branchCheckConsumed = true;
+			}
+			// The notice is the record, so it stays; a standalone flash item goes.
 			if (notice) {
 				node.setAttribute(TAKEN, '');
 				const pointer = state.items.find(
@@ -470,8 +493,14 @@
 		return 0;
 	}
 
+	let branchCheckConsumed = false;
+	let lastConsumeHasTimed = false;
+	let lastConsumeHasFailure = false;
+
 	function consume() {
 		let taken = 0;
+		let hasTimed = false;
+		let hasFailure = false;
 		place();
 		prune();
 		document
@@ -479,7 +508,18 @@
 			.forEach((container) => {
 				container
 					.querySelectorAll('[data-feedback-key]')
-					.forEach((item) => (taken += present(item)));
+					.forEach((item) => {
+						const shown = present(item);
+						taken += shown;
+						if (shown > 0) {
+							const intent = item.getAttribute('data-intent');
+							if (timed(intent)) {
+								hasTimed = true;
+							} else {
+								hasFailure = true;
+							}
+						}
+					});
 				if (!container.querySelector('[data-feedback-key]')) {
 					container.remove();
 				}
@@ -487,19 +527,39 @@
 		document
 			.querySelectorAll('[data-ran-booster-ui-notice][data-feedback-key]')
 			.forEach((notice) => {
-				taken +=
-					notice.hidden || notice.hasAttribute(TAKEN)
-						? 0
-						: present(notice);
+				if (
+					notice.hidden ||
+					notice.hasAttribute(TAKEN) ||
+					notice.closest?.(
+						'[hidden], [inert], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'
+					)
+				) {
+					return;
+				}
+				const shown = present(notice);
+				taken += shown;
+				if (shown > 0) {
+					const intent = notice.getAttribute(
+						'data-ran-booster-ui-notice-intent'
+					);
+					if (timed(intent)) {
+						hasTimed = true;
+					} else {
+						hasFailure = true;
+					}
+				}
 			});
+		lastConsumeHasTimed = hasTimed;
+		lastConsumeHasFailure = hasFailure;
 		return taken;
 	}
 
 	// A result reached by a full page load carries its closed marker in the
-	// address. Once the host has taken any item (success, pointer or info),
-	// strip the marker so a reload or Back never shows the earlier result
-	// again. The inline record of a failure stays in the page until the
-	// person leaves it. Swaps are left to the mutation handler.
+	// address. Strip the marker only for success/info (and standalone flash)
+	// outcomes so a reload or Back never replays a success snackbar, while
+	// failure URL params stay intact so reloading keeps the inline failure
+	// notice (matching no-JS behavior, #998). Swaps are left to the mutation
+	// handler.
 	const RESULT_ARGUMENT =
 		/^(general_saved|ran_booster_result|ran_booster_package|ran_booster_retry_(?:provider|at)|ran_booster_release_save_check|_ran_booster_release_save_nonce|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region|lock)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail)|webhook_management_(?:result|operation|state|ping|ping_state|since|provider|repository|marker)|_ran_booster_webhook_result_nonce)$/;
 	const SAVE_BRANCH_CHECK_ARGUMENT =
@@ -512,7 +572,8 @@
 			const keys = Array.from(url.searchParams.keys()).filter(
 				(key) =>
 					RESULT_ARGUMENT.test(key) ||
-					(savedEdit && SAVE_BRANCH_CHECK_ARGUMENT.test(key))
+					((savedEdit || branchCheckConsumed) &&
+						SAVE_BRANCH_CHECK_ARGUMENT.test(key))
 			);
 			if (keys.length) {
 				keys.forEach((key) => url.searchParams.delete(key));
@@ -535,7 +596,9 @@
 					.querySelector('[data-ran-booster-provider-profile-focus]')
 					?.focus({ preventScroll: true });
 			}
-			cleanResultUrl();
+			if (lastConsumeHasTimed && !lastConsumeHasFailure) {
+				cleanResultUrl();
+			}
 		}
 	}
 

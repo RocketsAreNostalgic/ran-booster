@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Component\NoticeIcon;
@@ -85,5 +86,28 @@ final class AdminNoticeTest extends TestCase {
 		self::assertStringContainsString( ' hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="neutral"', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden></div></div>', $html );
 		self::assertStringNotContainsString( '<svg', $html );
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function intent_from_class_cases(): array {
+		return array(
+			'notice-info'     => array( 'notice-info', 'info' ),
+			'notice-warning'  => array( 'notice-warning', 'warning' ),
+			'notice-success'  => array( 'notice-success', 'success' ),
+			'notice-error'    => array( 'notice-error', 'error' ),
+			'notice-neutral'  => array( 'notice-neutral', 'neutral' ),
+			'bare warning'    => array( 'warning', 'warning' ),
+			'trimmed upper'   => array( '  NOTICE-ERROR  ', 'error' ),
+			'mixed case'      => array( 'Notice-Success', 'success' ),
+			'prefix only'     => array( 'notice-', 'info' ),
+			'unknown class'   => array( 'notice-custom', 'info' ),
+			'short non-match' => array( 'err', 'info' ),
+			'empty string'    => array( '', 'info' ),
+		);
+	}
+
+	#[DataProvider( 'intent_from_class_cases' )]
+	public function test_intent_from_class_maps_known_classes_and_falls_back_safely( string $notice_class, string $expected ): void {
+		self::assertSame( $expected, AdminNotice::intent_from_class( $notice_class ) );
 	}
 }

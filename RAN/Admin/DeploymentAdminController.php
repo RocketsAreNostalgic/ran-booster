@@ -9,8 +9,11 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Dashboard;
 use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator};
+use RAN\PackageConnectionEligibility;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 
 /** @internal Core deployment-recovery request and response owner. */
 final class DeploymentAdminController {
@@ -55,12 +58,15 @@ final class DeploymentAdminController {
 		return wp_send_json_success( array( 'dismissed' => true ) );
 	}
 
-	/** @param array<string, mixed> $request */
-
-	public function manage_deployment_attempt( string $action, array $request, bool $post_request ): void {
+	/**
+	 * Handle a protected deployment-recovery POST action and return its PRG redirect URL on success.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	public function manage_deployment_attempt( string $action, array $request, bool $post_request ): ?string {
 
 		if ( ! $post_request ) {
-			return;
+			return null;
 		}
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage Booster deployments.', 'ran-booster' ) );
@@ -76,8 +82,7 @@ final class DeploymentAdminController {
 		check_admin_referer( $nonce_action );
 		try {
 			if ( 'resolve-needs-attention' === $action ) {
-				$this->resolve_needs_attention( $request );
-				return;
+				return $this->resolve_needs_attention( $request );
 			}
 			if ( 'release-updater-lock' === $action ) {
 				// Only the operator's confirmation stands for the recorded operation having stopped (#1180).
@@ -87,7 +92,7 @@ final class DeploymentAdminController {
 					throw new \RuntimeException( 'The recorded updater lock was not released.' );
 				}
 				$this->dashboard->add_message( __( 'The package lock was released.', 'ran-booster' ) );
-				return;
+				return null;
 			}
 			if ( null === $this->coordinator ) {
 				throw new \RuntimeException( 'The deployment coordinator is unavailable.' );
@@ -96,9 +101,11 @@ final class DeploymentAdminController {
 				wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 			}
 			if ( 'request-deployment-runner' === $action ) {
-				$this->coordinator->request_runner();
-				$this->dashboard->add_message( __( 'The deployment runner was requested.', 'ran-booster' ) );
-				return;
+				if ( 'unavailable' === $this->coordinator->request_runner() ) {
+					throw new \RuntimeException( 'The deployment runner is unavailable.' );
+				}
+				FeedbackFlash::enqueue( 'deployment_runner_requested' );
+				return $this->activity_list_redirect_url();
 			}
 			$attempt_id     = $this->canonical_attempt_id( $request['attempt_id'] ?? null );
 			$correlation_id = $this->canonical_correlation_id( $request['correlation_id'] ?? null );
@@ -106,17 +113,35 @@ final class DeploymentAdminController {
 				throw new \RuntimeException( 'Explicit stopped-worker confirmation is required.' );
 			}
 			$this->coordinator->reconcile_confirmed_stopped( $attempt_id, $correlation_id );
-			$this->dashboard->add_message( __( 'The protected deployment action was accepted.', 'ran-booster' ) );
+			FeedbackFlash::enqueue( 'deployment_worker_reconciled' );
+			return $this->reconcile_redirect_url( $attempt_id, $correlation_id );
 		} catch ( \Throwable $exception ) {
-			$operation = $action;
-			$step      = 'deployment_action_dispatch';
-			$error     = new \WP_Error( 'ran_booster_deployment_action_unavailable', __( 'Booster could not safely accept this deployment action. Refresh the activity record and try again.', 'ran-booster' ) );
+			$operation    = $action;
+			$step         = 'deployment_action_dispatch';
+			$feedback_key = match ( $action ) {
+				'request-deployment-runner'   => 'deployment_runner_failed',
+				'reconcile-deployment-worker' => 'deployment_reconcile_failed',
+				'resolve-needs-attention'     => 'deployment_retry_failed',
+				default                       => 'deployment_action_failed',
+			};
+			$raw_attempt = is_string( $request['attempt_id'] ?? null ) ? $request['attempt_id'] : '';
+			$attempt_id  = 1 === preg_match( '/^[1-9][0-9]*$/D', $raw_attempt ) && (string) (int) $raw_attempt === $raw_attempt ? (int) $raw_attempt : null;
+			$error       = new \WP_Error(
+				'ran_booster_deployment_action_unavailable',
+				__( 'Booster could not safely accept this deployment action. Refresh the activity record and try again.', 'ran-booster' ),
+				array(
+					'feedback'   => $feedback_key,
+					'action'     => $action,
+					'attempt_id' => $attempt_id,
+				)
+			);
 			$this->dashboard->add_failure_message( $error, $exception, compact( 'operation', 'step' ) );
+			return null;
 		}
 	}
 
 	/** @param array<string, mixed> $request */
-	private function resolve_needs_attention( array $request ): void {
+	private function resolve_needs_attention( array $request ): string {
 		if ( null === $this->attempts ) {
 			throw new \RuntimeException( 'The deployment attempt repository is unavailable.' );
 		}
@@ -129,14 +154,55 @@ final class DeploymentAdminController {
 		if ( null === $attempt || ! hash_equals( $attempt->get_correlation_id(), $correlation_id ) ) {
 			throw new \RuntimeException( 'The deployment activity identity no longer matches.' );
 		}
-		$capability = 'plugin' === $attempt->safe_data()['package_type'] ? 'update_plugins' : 'update_themes';
+		$attempt_data = $attempt->safe_data();
+		$package_type = (string) $attempt_data['package_type'];
+		$capability   = 'plugin' === $package_type ? 'update_plugins' : 'update_themes';
 		if ( ! current_user_can( $capability ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 		}
 		$this->attempts->resolve_needs_attention( $attempt_id, $correlation_id, $this->current_user_id() );
-		$this->dashboard->add_message(
-			__( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' )
-		);
+		FeedbackFlash::enqueue( 'deployment_retry_allowed' );
+
+		return $this->resolve_redirect_url( $attempt_id, $correlation_id, $package_type, (string) $attempt_data['package_slug'] );
+	}
+
+	/** Preserve the Activity detail route after reconciling there; otherwise return to the Activity list. */
+	private function reconcile_redirect_url( int $attempt_id, string $correlation_id ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Purpose nonce verified above; only compares the verified positive integer ID.
+		$requested_attempt = isset( $_GET['attempt'] ) && is_string( $_GET['attempt'] ) ? wp_unslash( $_GET['attempt'] ) : '';
+
+		return (string) $attempt_id === $requested_attempt
+			? FeedbackFlash::activity_url() . '&attempt=' . $attempt_id . '&reference=' . $correlation_id
+			: $this->activity_list_redirect_url();
+	}
+
+	/** Build the Activity list redirect URL while preserving validated browse filters and cursor. */
+	private function activity_list_redirect_url(): string {
+		$url = FeedbackFlash::activity_url();
+		foreach ( DeploymentAdminPresenter::validated_activity_list_query() as $key => $value ) {
+			$url .= '&' . $key . '=' . rawurlencode( $value );
+		}
+
+		return $url;
+	}
+
+	/** Return to the verified matching package settings screen when posted there, otherwise the Activity detail route. */
+	private function resolve_redirect_url( int $attempt_id, string $correlation_id, string $package_type, string $package_slug ): string {
+		$expected_page = 'theme' === $package_type ? 'ran-booster-themes' : 'ran-booster-plugins';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Purpose nonce verified above; route and package slug are checked against the resolved attempt.
+		$requested_page = $_GET['page'] ?? null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Purpose nonce verified above; package identifier is validated against the attempt's type and slug.
+		$identifier = isset( $_GET['package'] ) && is_string( $_GET['package'] ) ? wp_unslash( $_GET['package'] ) : '';
+		if ( $expected_page === $requested_page
+			&& '' !== $identifier
+			&& PackageConnectionEligibility::is_supported_identifier( $package_type, $identifier )
+			&& PackageDirectory::installed_slug( $package_type, $identifier ) === $package_slug ) {
+			$base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+
+			return $base . '?page=' . $expected_page . '&package=' . rawurlencode( $identifier );
+		}
+
+		return FeedbackFlash::activity_url() . '&attempt=' . $attempt_id . '&reference=' . $correlation_id;
 	}
 
 	private function canonical_attempt_id( mixed $value ): int {

@@ -10,19 +10,22 @@ import path from 'node:path';
 import test from 'node:test';
 import {
 	DEGRADED_SCREEN_CATEGORIES,
+	DEGRADED_SCREEN_SCENARIOS,
 	getScenarioDefinition,
-	PHASE1_SCENARIOS,
 	summarizeCatalogCoverage,
 } from './catalog.mjs';
 import {
 	assertSafeScenarioId,
 	escapeHtml,
+	loadRecordedScenarios,
+	prepareContactSheetRun,
+	recordScenarioResult,
 	renderContactSheetHtml,
 	resolveScreenshotPath,
 	writeContactSheet,
 } from './contact-sheet.mjs';
 
-test('catalog defines all 9 categories and valid unique Phase 1 scenarios', () => {
+test('catalog defines all 9 active categories and valid unique scenarios', () => {
 	assert.equal(DEGRADED_SCREEN_CATEGORIES.length, 9);
 	assert.deepEqual(
 		DEGRADED_SCREEN_CATEGORIES.map((category) => category.id),
@@ -30,28 +33,37 @@ test('catalog defines all 9 categories and valid unique Phase 1 scenarios', () =
 	);
 
 	const coverage = summarizeCatalogCoverage();
-	assert.deepEqual(coverage.coveredCategories, []);
-	assert.deepEqual(coverage.partialCategories, [2, 4, 9]);
-	assert.deepEqual(coverage.plannedCategories, [1, 3, 5, 6, 7, 8]);
-	assert.equal(coverage.totalScenarios, PHASE1_SCENARIOS.length);
+	assert.deepEqual(coverage.plannedCategories, []);
+	assert.equal(
+		coverage.coveredCategories.length + coverage.partialCategories.length,
+		9
+	);
+	assert.equal(coverage.totalScenarios, DEGRADED_SCREEN_SCENARIOS.length);
 
-	for (const categoryId of coverage.partialCategories) {
-		const category = DEGRADED_SCREEN_CATEGORIES.find(
-			(item) => item.id === categoryId
+	for (const category of DEGRADED_SCREEN_CATEGORIES) {
+		if (category.status === 'partial') {
+			assert.ok(
+				Array.isArray(category.remaining) &&
+					category.remaining.length > 0,
+				`Partial category ${category.id} must list remaining uncovered states`
+			);
+		} else if (category.status === 'covered') {
+			assert.ok(
+				!category.remaining || category.remaining.length === 0,
+				`Covered category ${category.id} must not list remaining uncovered states`
+			);
+		}
+		const categoryScenarios = DEGRADED_SCREEN_SCENARIOS.filter(
+			(item) => item.categoryId === category.id
 		);
-		assert.equal(category?.status, 'partial');
 		assert.ok(
-			Array.isArray(category?.remaining) && category.remaining.length > 0,
-			`Partial category ${categoryId} must list remaining uncovered states`
+			categoryScenarios.length > 0,
+			`Category ${category.id} must have at least one executable scenario`
 		);
 	}
 
-	const activeCategories = [
-		...coverage.coveredCategories,
-		...coverage.partialCategories,
-	];
 	const seenIds = new Set();
-	for (const scenario of PHASE1_SCENARIOS) {
+	for (const scenario of DEGRADED_SCREEN_SCENARIOS) {
 		assert.equal(
 			seenIds.has(scenario.id),
 			false,
@@ -60,11 +72,6 @@ test('catalog defines all 9 categories and valid unique Phase 1 scenarios', () =
 		seenIds.add(scenario.id);
 		assert.equal(assertSafeScenarioId(scenario.id), scenario.id);
 		assert.equal(getScenarioDefinition(scenario.id).id, scenario.id);
-		assert.equal(
-			activeCategories.includes(scenario.categoryId),
-			true,
-			`Scenario ${scenario.id} must belong to an active Phase 1 category`
-		);
 		assert.ok(scenario.expectedSignals.length > 0);
 	}
 });
@@ -84,7 +91,7 @@ test('resolveScreenshotPath rejects path traversal and invalid viewports', () =>
 	assert.throws(() => resolveScreenshotPath(outDir, 'cat2-valid', 'tablet'));
 });
 
-test('writeContactSheet escapes untrusted content and renders desktop + mobile captures', () => {
+test('writeContactSheet escapes untrusted content, satisfies WCAG 2.5.3 Label in Name, and renders captures', () => {
 	const tmpDir = fs.mkdtempSync(
 		path.join(os.tmpdir(), 'ran-degraded-contact-sheet-')
 	);
@@ -95,7 +102,7 @@ test('writeContactSheet escapes untrusted content and renders desktop + mobile c
 		);
 
 		const sampleScenario = {
-			...PHASE1_SCENARIOS[0],
+			...getScenarioDefinition('cat2-storage-key-without-path'),
 			title: 'Storage <reset> & "recovery"',
 			consoleErrors: 0,
 			pageErrors: 0,
@@ -135,33 +142,21 @@ test('writeContactSheet escapes untrusted content and renders desktop + mobile c
 			html,
 			/screenshots\/cat2-storage-key-without-path-mobile\.png/
 		);
+		// WCAG 2.5.3 (Label in Name): visible text "Open full PNG" must appear contiguously inside aria-label.
 		assert.match(
 			html,
-			/aria-label="Open full desktop PNG for Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)"/
+			/aria-label="Open full PNG: desktop, Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)">Open full PNG<\/a>/
 		);
 		assert.match(
 			html,
-			/aria-label="Open full mobile PNG for Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)"/
+			/aria-label="Open full PNG: mobile, Storage &lt;reset&gt; &amp; &quot;recovery&quot; \(opens in new tab\)">Open full PNG<\/a>/
 		);
-		assert.match(html, /Partial \(Phase 1\): 2, 4, 9/);
-		assert.match(html, /Planned \(Phase 2\): 1, 3, 5, 6, 7, 8/);
 		assert.match(html, /1 scenario captured · partial/);
-		assert.match(html, /Remaining uncovered states \(5\)/);
-		assert.match(html, /Staging-copy origin mismatch/);
+		assert.match(html, /Remaining uncovered states/);
 		assert.match(html, /PHP &lt; 8\.3 bootstrap guard notice/);
-		assert.match(
-			html,
-			/Invalid \/ &gt; 100 managed-package inventory diagnostic warning/
-		);
-		assert.match(
-			html,
-			/Branch &amp; Releases connect without update capabilities/
-		);
 		assert.doesNotMatch(html, /figure\s*\{[^}]*overflow:\s*hidden/);
-		assert.match(html, /Phase 2 \(planned\)/);
 		assert.equal(manifest.scenarios.length, 1);
 		assert.equal(manifest.axeMode, 'enforce');
-		assert.deepEqual(manifest.coverage.partialCategories, [2, 4, 9]);
 		assert.equal(
 			renderContactSheetHtml({
 				generatedAt: '2026-12-17T00:00:00.000Z',
@@ -170,6 +165,68 @@ test('writeContactSheet escapes untrusted content and renders desktop + mobile c
 			}),
 			html
 		);
+
+		const defectHtml = renderContactSheetHtml({
+			generatedAt: '2026-12-17T00:00:00.000Z',
+			axeMode: 'enforce',
+			scenarios: [
+				{
+					...sampleScenario,
+					knownDefect: 'Pre-existing +10px mobile overflow',
+					mobile: { ...sampleScenario.mobile, overflowPx: 10 },
+				},
+			],
+		});
+		assert.match(
+			defectHtml,
+			/Mobile 390x844 overflow: \+10px \(pre-existing defect\)/
+		);
+		assert.match(defectHtml, /Pre-existing \+10px mobile overflow/);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('per-scenario persistence preserves results across same-run worker restarts and resets on new run', () => {
+	const tmpDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-degraded-persistence-')
+	);
+	try {
+		const first = {
+			...getScenarioDefinition('cat2-storage-key-without-path'),
+			consoleErrors: 0,
+			pageErrors: 0,
+			phpClean: true,
+		};
+		const second = {
+			...getScenarioDefinition(
+				'cat1-provider-clashes-and-troubleshooting'
+			),
+			consoleErrors: 0,
+			pageErrors: 0,
+			phpClean: true,
+		};
+
+		// Worker 1 starts run A and records first scenario.
+		prepareContactSheetRun(tmpDir, 'run-alpha');
+		recordScenarioResult(first, tmpDir);
+		assert.deepEqual(
+			loadRecordedScenarios(tmpDir).map((item) => item.id),
+			[first.id]
+		);
+
+		// Worker 2 restarts within the same run A and records second scenario (must not overwrite first!).
+		prepareContactSheetRun(tmpDir, 'run-alpha');
+		recordScenarioResult(second, tmpDir);
+		// Must return in canonical catalog order (cat1 before cat2).
+		assert.deepEqual(
+			loadRecordedScenarios(tmpDir).map((item) => item.id),
+			[second.id, first.id]
+		);
+
+		// Fresh run B starts and clears stale run A scenario records.
+		prepareContactSheetRun(tmpDir, 'run-beta');
+		assert.deepEqual(loadRecordedScenarios(tmpDir), []);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}

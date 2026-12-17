@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
 	DEGRADED_SCREEN_CATEGORIES,
+	DEGRADED_SCREEN_SCENARIOS,
 	summarizeCatalogCoverage,
 } from './catalog.mjs';
 import { REPO_ROOT } from '../helpers/wp-env.mjs';
@@ -177,12 +178,12 @@ export function renderContactSheetHtml({
 	];
 	if (coverage.partialCategories.length > 0) {
 		coverageSummaryParts.push(
-			`Partial (Phase 1): ${coverage.partialCategories.join(', ')}`
+			`Partial categories: ${coverage.partialCategories.join(', ')}`
 		);
 	}
 	if (coverage.plannedCategories.length > 0) {
 		coverageSummaryParts.push(
-			`Planned (Phase 2): ${coverage.plannedCategories.join(', ')}`
+			`Planned categories: ${coverage.plannedCategories.join(', ')}`
 		);
 	}
 
@@ -415,6 +416,14 @@ function renderScenarioCard(item) {
 	const totalErrors = (item.consoleErrors ?? 0) + (item.pageErrors ?? 0);
 	const totalAxe =
 		(item.desktop?.axeViolations ?? 0) + (item.mobile?.axeViolations ?? 0);
+	const mobileOverflow = item.mobile?.overflowPx ?? 0;
+	const overflowBadge =
+		mobileOverflow > 0
+			? `<span class="badge badge--partial">Desktop ${escapeHtml(item.desktop?.viewport || '1280x800')} overflow: 0 · Mobile ${escapeHtml(item.mobile?.viewport || '390x844')} overflow: +${escapeHtml(mobileOverflow)}px (pre-existing defect)</span>`
+			: `<span class="badge badge--ok">Desktop ${escapeHtml(item.desktop?.viewport || '1280x800')} &amp; Mobile ${escapeHtml(item.mobile?.viewport || '390x844')} overflow: 0</span>`;
+	const defectNote = item.knownDefect
+		? `<p class="card__meta"><strong>Pre-existing UI defect surfaced:</strong> ${escapeHtml(item.knownDefect)}</p>`
+		: '';
 	const signals = Array.isArray(item.expectedSignals)
 		? item.expectedSignals
 				.map((signal) => `<li>${escapeHtml(signal)}</li>`)
@@ -428,11 +437,12 @@ function renderScenarioCard(item) {
 			<code>${escapeHtml(item.id)}</code>
 		</header>
 		<p class="card__meta"><strong>Surface:</strong> ${escapeHtml(item.screen)} &mdash; ${escapeHtml(item.description)}</p>
+		${defectNote}
 		<div class="badges">
 			<span class="badge ${totalErrors === 0 ? 'badge--ok' : 'badge--fail'}">Browser errors: ${escapeHtml(totalErrors)}</span>
 			<span class="badge ${item.phpClean !== false ? 'badge--ok' : 'badge--fail'}">PHP errors: ${item.phpClean !== false ? '0' : 'detected'}</span>
 			<span class="badge ${totalAxe === 0 ? 'badge--ok' : 'badge--fail'}">Axe WCAG 2.2 AA: ${escapeHtml(totalAxe)} violations</span>
-			<span class="badge badge--ok">Desktop ${escapeHtml(item.desktop?.viewport || '1280x800')} &amp; Mobile ${escapeHtml(item.mobile?.viewport || '390x844')} overflow: 0</span>
+			${overflowBadge}
 		</div>
 		${signals ? `<ul class="signals">${signals}</ul>` : ''}
 		<div class="shots">
@@ -445,7 +455,8 @@ function renderScenarioCard(item) {
 function renderScreenshotFigure(viewportName, label, capture, title) {
 	const relPath = capture?.screenshot || '';
 	const safeSrc = escapeHtml(relPath);
-	const linkLabel = `Open full ${viewportName} PNG for ${title} (opens in new tab)`;
+	// Keep visible link text ("Open full PNG") contiguous inside aria-label for WCAG 2.5.3 (Label in Name).
+	const linkLabel = `Open full PNG: ${viewportName}, ${title} (opens in new tab)`;
 	return `
 	<figure>
 		<figcaption>
@@ -456,6 +467,117 @@ function renderScreenshotFigure(viewportName, label, capture, title) {
 			<img src="${safeSrc}" alt="${escapeHtml(`${title} — ${label}`)}" loading="lazy">
 		</a>
 	</figure>`;
+}
+
+const SCENARIO_RESULTS_SUBDIR = '.scenarios';
+const RUN_ID_FILENAME = '.run-id';
+
+/**
+ * Prepare a per-run scenario results store under `<outputDir>/.scenarios/` so
+ * Playwright worker restarts within the same run preserve previously recorded
+ * scenarios, while a fresh run (`runId` change) starts from a clean slate.
+ *
+ * @param {string} outputDir Contact sheet output directory.
+ * @param {string} runId     Stable identifier for the current Playwright run (e.g. `runtime.scratchDir`).
+ */
+export function prepareContactSheetRun(
+	outputDir = DEFAULT_CONTACT_SHEET_DIR,
+	runId = ''
+) {
+	if (typeof runId !== 'string' || runId.trim() === '') {
+		throw new Error(
+			'prepareContactSheetRun requires a non-empty runId string.'
+		);
+	}
+	const resolvedOutDir = path.resolve(outputDir);
+	const scenariosDir = path.join(resolvedOutDir, SCENARIO_RESULTS_SUBDIR);
+	const runIdPath = path.join(resolvedOutDir, RUN_ID_FILENAME);
+	fs.mkdirSync(resolvedOutDir, { recursive: true });
+
+	const previousRunId = fs.existsSync(runIdPath)
+		? fs.readFileSync(runIdPath, 'utf8').trim()
+		: '';
+	if (previousRunId !== runId.trim()) {
+		fs.rmSync(scenariosDir, { recursive: true, force: true });
+		const tmpRunIdPath = `${runIdPath}.tmp`;
+		fs.writeFileSync(tmpRunIdPath, `${runId.trim()}\n`, 'utf8');
+		fs.renameSync(tmpRunIdPath, runIdPath);
+	}
+	fs.mkdirSync(scenariosDir, { recursive: true });
+}
+
+/**
+ * Atomically persist a single recorded scenario result to disk so a subsequent
+ * worker restart or retry never loses or overwrites earlier scenario results.
+ *
+ * @param {Object} scenario  Recorded scenario entry with validated `id`.
+ * @param {string} outputDir Contact sheet output directory.
+ * @return {string} Written scenario JSON path.
+ */
+export function recordScenarioResult(
+	scenario,
+	outputDir = DEFAULT_CONTACT_SHEET_DIR
+) {
+	const safeId = assertSafeScenarioId(scenario?.id);
+	const resolvedOutDir = path.resolve(outputDir);
+	const scenariosDir = path.join(resolvedOutDir, SCENARIO_RESULTS_SUBDIR);
+	fs.mkdirSync(scenariosDir, { recursive: true });
+
+	const targetPath = path.resolve(scenariosDir, `${safeId}.json`);
+	const relativeFromRoot = path.relative(scenariosDir, targetPath);
+	if (
+		relativeFromRoot.startsWith('..') ||
+		path.isAbsolute(relativeFromRoot)
+	) {
+		throw new Error(
+			`Refusing scenario record path outside .scenarios directory: ${safeId}`
+		);
+	}
+	const tmpPath = `${targetPath}.tmp`;
+	fs.writeFileSync(tmpPath, JSON.stringify(scenario, null, 2), 'utf8');
+	fs.renameSync(tmpPath, targetPath);
+	return targetPath;
+}
+
+/**
+ * Load all persisted per-scenario results from `<outputDir>/.scenarios/`,
+ * ordered deterministically by catalog order.
+ *
+ * @param {string} outputDir Contact sheet output directory.
+ * @return {Object[]} Ordered list of recorded scenario results.
+ */
+export function loadRecordedScenarios(outputDir = DEFAULT_CONTACT_SHEET_DIR) {
+	const resolvedOutDir = path.resolve(outputDir);
+	const scenariosDir = path.join(resolvedOutDir, SCENARIO_RESULTS_SUBDIR);
+	if (!fs.existsSync(scenariosDir)) {
+		return [];
+	}
+
+	const catalogOrder = new Map(
+		DEGRADED_SCREEN_SCENARIOS.map((item, index) => [item.id, index])
+	);
+	const loaded = [];
+	for (const entry of fs.readdirSync(scenariosDir)) {
+		if (!entry.endsWith('.json')) {
+			continue;
+		}
+		const raw = fs.readFileSync(path.join(scenariosDir, entry), 'utf8');
+		const parsed = JSON.parse(raw);
+		if (parsed && typeof parsed.id === 'string') {
+			loaded.push(parsed);
+		}
+	}
+
+	loaded.sort((left, right) => {
+		const leftOrder = catalogOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER;
+		const rightOrder =
+			catalogOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER;
+		if (leftOrder !== rightOrder) {
+			return leftOrder - rightOrder;
+		}
+		return left.id.localeCompare(right.id);
+	});
+	return loaded;
 }
 
 /**

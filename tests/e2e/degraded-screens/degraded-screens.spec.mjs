@@ -1,25 +1,14 @@
 /**
- * On-demand Degraded Screens Playwright Suite — Phase 1 (Categories 2, 4, 9).
+ * On-demand Degraded Screens Playwright Suite — Categories 2, 4, and 9.
  *
  * Runs strictly on demand (`pnpm e2e:degraded-screens`) against a fresh
  * harness-owned disposable WordPress site with `RAN_E2E_AXE_MODE=enforce`.
  * Never runs in per-PR smoke CI (`pnpm test:e2e:smoke`).
  *
- * Seeds high-priority off-happy-path admin screens across:
- * - Category 2: Credential storage & secret failures
- * - Category 4: Environment & coexistence locks
- * - Category 9: Custom-role & restricted-capability states
- *
- * Asserts per screen:
- * - Zero PHP notices, warnings, or fatal errors
- * - Zero browser console or uncaught page errors
- * - Zero `axe-core` WCAG 2.2 AA violations (desktop + mobile)
- * - Zero horizontal overflow at desktop (1280x800) and mobile (390x844)
- * - Expected recovery/warning/lock controls and copy
- *
- * Generates a git-ignored browsable HTML contact sheet at
- * `build/degraded-screens/index.html` and JSON manifest at
- * `build/degraded-screens/manifest.json`.
+ * Covers:
+ * - Category 2: Credential storage & secret failures (Phase 1 + orphaned reset + adopt existing)
+ * - Category 4: Environment & coexistence locks (Phase 1 + invalid/overflow inventory + self-update disabled)
+ * - Category 9: Custom-role & restricted-capability states (all 5 scenarios)
  */
 
 import { expect, test } from '@playwright/test';
@@ -27,7 +16,9 @@ import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
+	prepareCleanHarnessStorage,
 	readMaxActivityId,
+	restoreHarnessStorage,
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
@@ -41,13 +32,16 @@ import {
 	resetE2eLogs,
 	trackBrowserErrors,
 } from '../helpers/session.mjs';
-import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
+import { readRuntimeState } from '../helpers/wp-env.mjs';
 import {
 	DEFAULT_CONTACT_SHEET_DIR,
+	loadRecordedScenarios,
+	prepareContactSheetRun,
 	writeContactSheet,
 } from './contact-sheet.mjs';
 import {
 	captureDegradedScenario,
+	cleanupCustomRoleUser,
 	cleanupRestrictedInstallerUser,
 	cleanupTransporterAdoptVsFreshFixtures,
 	clearDatabaseEncryptionKey,
@@ -58,23 +52,37 @@ import {
 	loginAsUser,
 	removeDegradedConstantsBridge,
 	removeWpPusherFixtureDir,
+	requireHarnessOwnedSite,
+	seedCustomRoleUser,
 	seedDatabaseEncryptionKeyWithoutPath,
 	seedRestrictedInstallerUser,
 	seedTransporterAdoptVsFreshFixtures,
 	seedWpPusherConflict,
 	setDegradedConstants,
 } from './fixtures.mjs';
+import {
+	cleanupInvalidPackageInventoryRow,
+	cleanupOverflowPackageInventoryRows,
+	cleanupPluginFixtures,
+	provisionStorageAndSecrets,
+	removeInactiveMigratorExtension,
+	removeVerifiedStorageLeaf,
+	retargetToEmptySiblingStorageLeaf,
+	seedInactiveMigratorExtension,
+	seedInvalidPackageInventoryRow,
+	seedOverflowPackageInventoryRows,
+	seedPluginFixtures,
+} from './phase2-fixtures.mjs';
 
-test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
-	const recordedScenarios = [];
+test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 	let constantsBridge = null;
 	let cleanupTasks = [];
 
 	test.beforeAll(() => {
 		const runtime = readRuntimeState();
-		if (isHarnessOwnedSite(runtime)) {
-			constantsBridge = installDegradedConstantsBridge(runtime);
-		}
+		requireHarnessOwnedSite(runtime);
+		prepareContactSheetRun(DEFAULT_CONTACT_SHEET_DIR, runtime.scratchDir);
+		constantsBridge = installDegradedConstantsBridge(runtime);
 	});
 
 	test.beforeEach(() => {
@@ -100,8 +108,9 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 
 	test.afterAll(() => {
 		try {
-			if (recordedScenarios.length > 0) {
-				writeContactSheet(recordedScenarios, {
+			const recorded = loadRecordedScenarios(DEFAULT_CONTACT_SHEET_DIR);
+			if (recorded.length > 0) {
+				writeContactSheet(recorded, {
 					outputDir: DEFAULT_CONTACT_SHEET_DIR,
 					axeMode: getAxeMode(),
 				});
@@ -114,14 +123,15 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		}
 	});
 
+	// -------------------------------------------------------------------------
+	// Category 2: Credential storage & secret failures
+	// -------------------------------------------------------------------------
+
 	test('Category 2: storage_key_present_without_path recovery, invalid-phrase client-side validation, and zero Adopt button', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		seedDatabaseEncryptionKeyWithoutPath(runtime);
@@ -161,14 +171,13 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			'RESET DATABASE KEY'
 		);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat2-storage-key-without-path',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 
-		// Exercise client-side invalid-confirmation validation (ran-booster-settings.js prevents submission on mismatch) without deleting the key.
 		await confirmationInput.fill('WRONG PHRASE');
 		await storageCard
 			.getByRole('button', { name: 'Reset database key', exact: true })
@@ -193,17 +202,13 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: storage_key_present_without_path with DISALLOW_FILE_MODS disabled fallback', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		setDegradedConstants(constantsBridge, { DISALLOW_FILE_MODS: true });
@@ -254,24 +259,20 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			storageCard.getByRole('button', { name: 'Adopt existing storage' })
 		).toHaveCount(0);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat2-storage-key-without-path-file-mods-disabled',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: missing storage setup_available with expanded manual setup instructions', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		const errors = trackBrowserErrors(page);
@@ -302,24 +303,20 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'
 		);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat2-storage-missing-manual-setup',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: non-HTTPS admin warning on Provider credentials', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		const errors = trackBrowserErrors(page);
@@ -336,24 +333,20 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			'This admin page is loaded over plain HTTP.'
 		);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat2-provider-non-https-warning',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 2: Troubleshooting unified Secure storage & database worst-case attention state', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		seedDatabaseEncryptionKeyWithoutPath(runtime);
@@ -372,7 +365,6 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await expect(unifiedPanel).toBeVisible();
 		await expect(unifiedPanel).toContainText('Secure storage & database');
 		await expect(unifiedPanel).toContainText('Needs attention');
-		// Worst-case rollup auto-expands the panel so both subsections are immediately visible.
 		await expect(
 			page.locator('#ran-booster-installation-credential-storage')
 		).toBeVisible();
@@ -386,24 +378,155 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			})
 		).toBeVisible();
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat2-troubleshooting-storage-attention',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
+
+	test('Category 2: orphaned encrypted storage file without database key (RESET STORAGE)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const storageSnapshot = prepareCleanHarnessStorage(
+			runtime,
+			'ds-orphan'
+		);
+		cleanupTasks.push([
+			'restore-harness-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+		provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: 'E2E DS Orphaned Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+		});
+		clearDatabaseEncryptionKey(runtime);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Settings');
+
+		const storageCard = page.locator('#ran-booster-storage');
+		await expect(storageCard).toBeVisible();
+		await expect(
+			storageCard.locator('[data-ran-booster-storage-status]')
+		).toHaveAttribute(
+			'data-ran-booster-storage-status',
+			'storage_needs_attention'
+		);
+		await expect(
+			storageCard.getByRole('heading', {
+				name: 'Start over with empty credential storage',
+				level: 4,
+			})
+		).toBeVisible();
+		const confirmationInput = storageCard.locator(
+			'#ran-booster-reset-confirmation'
+		);
+		await expect(confirmationInput).toBeVisible();
+		await expect(confirmationInput).toHaveAttribute(
+			'data-ran-booster-reset-confirmation',
+			'RESET STORAGE'
+		);
+		await expect(
+			storageCard.getByRole('button', {
+				name: 'Reset credential storage',
+				exact: true,
+			})
+		).toBeEnabled();
+
+		await captureDegradedScenario(page, {
+			id: 'cat2-storage-orphaned-reset',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 2: Adopt existing authenticated sibling storage offer', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const storageSnapshot = prepareCleanHarnessStorage(runtime, 'ds-adopt');
+		cleanupTasks.push([
+			'restore-harness-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+		const seeded = provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: 'E2E DS Sibling Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+		});
+		const leaves = retargetToEmptySiblingStorageLeaf(
+			runtime,
+			seeded.configuredPath
+		);
+		cleanupTasks.push([
+			'remove-original-sibling-leaf',
+			() => removeVerifiedStorageLeaf(runtime, leaves.originalLeafDir),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Settings');
+
+		const storageCard = page.locator('#ran-booster-storage');
+		await expect(storageCard).toBeVisible();
+		await expect(
+			storageCard.getByRole('heading', {
+				name: 'Existing Booster storage found',
+				level: 4,
+			})
+		).toBeVisible();
+		await expect(storageCard).toContainText('Verified storage directory:');
+		await expect(
+			storageCard.getByRole('button', {
+				name: 'Adopt existing storage',
+				exact: true,
+			})
+		).toBeEnabled();
+
+		await captureDegradedScenario(page, {
+			id: 'cat2-storage-adopt-existing',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	// -------------------------------------------------------------------------
+	// Category 4: Environment & coexistence locks
+	// -------------------------------------------------------------------------
 
 	test('Category 4: DISALLOW_FILE_MODS locked Settings and Provider surfaces', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		setDegradedConstants(constantsBridge, {
@@ -442,14 +565,13 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await expect(setupButton).toBeDisabled();
 		await expect(setupButton).toHaveAttribute('aria-disabled', 'true');
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat4-disallow-file-mods-settings-locked',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 
-		// Also verify Provider credentials shows the read-only file-mods notice cleanly.
 		await navigateToBoosterSection(page, 'GitHub');
 		const providerFileModsNotice = page.locator(
 			'[data-ran-booster-file-mods-notice]'
@@ -467,17 +589,13 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 4: WP Pusher active coexistence conflict notice', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		const activePluginsSnapshot = snapshotOptions(['active_plugins'], {
@@ -510,24 +628,146 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			'WP Pusher and Booster are both active.'
 		);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat4-wp-pusher-coexistence-conflict',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
+
+	test('Category 4: invalid managed-package record & invalid Core self-update config on Troubleshooting', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		setDegradedConstants(constantsBridge, {
+			RAN_BOOSTER_SELF_UPDATE_MODE: 'invalid',
+		});
+		seedInvalidPackageInventoryRow(runtime);
+		cleanupTasks.push([
+			'cleanup-invalid-inventory-row',
+			() => cleanupInvalidPackageInventoryRow(runtime),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Troubleshooting');
+
+		const inventoryPanel = page.locator(
+			'#ran-booster-installation-package-inventory'
+		);
+		await expect(inventoryPanel).toBeVisible();
+		await expect(inventoryPanel).toContainText('Incomplete');
+		await expect(inventoryPanel).toContainText(
+			'saved package record has invalid settings'
+		);
+		await expect(inventoryPanel).toContainText('Steps to fix:');
+
+		const boosterPanel = page.locator('#ran-booster-installation-booster');
+		await expect(boosterPanel).toBeVisible();
+		await expect(boosterPanel).toContainText(
+			'Core updates are off because this installation has an invalid Core updates configuration.'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat4-invalid-package-inventory-troubleshooting',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 4: > 100 managed-package inventory truncation warning on Troubleshooting', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		seedOverflowPackageInventoryRows(runtime);
+		cleanupTasks.push([
+			'cleanup-overflow-inventory-rows',
+			() => cleanupOverflowPackageInventoryRows(runtime),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Troubleshooting');
+
+		const inventoryPanel = page.locator(
+			'#ran-booster-installation-package-inventory'
+		);
+		await expect(inventoryPanel).toBeVisible();
+		await expect(inventoryPanel).toContainText('Incomplete');
+		await expect(inventoryPanel).toContainText(
+			'more than 100 package records exist in a table'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat4-overflow-package-inventory-troubleshooting',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 4: Core self-update programmatically disabled on Settings -> General', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		setDegradedConstants(constantsBridge, {
+			RAN_BOOSTER_SELF_UPDATE_MODE: 'disabled',
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Settings');
+
+		const selfUpdateSwitch = page.locator(
+			'#ran-booster-self-update-discovery'
+		);
+		await expect(selfUpdateSwitch).toBeVisible();
+		await expect(selfUpdateSwitch).toBeDisabled();
+		await expect(
+			page.locator('#ran-booster-save-self_update_discovery')
+		).toBeDisabled();
+		await expect(
+			page.locator('#ran-booster-general-self_update_discovery')
+		).toContainText('RAN_BOOSTER_SELF_UPDATE_MODE');
+
+		await captureDegradedScenario(page, {
+			id: 'cat4-self-update-disabled-settings',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	// -------------------------------------------------------------------------
+	// Category 9: Custom-role & restricted-capability states
+	// -------------------------------------------------------------------------
 
 	test('Category 9: restricted custom role gates Allow branch sources on General Settings', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		setDegradedConstants(constantsBridge, {
@@ -564,24 +804,20 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			'Changing branch sources requires permission to update plugins and themes.'
 		);
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-general-settings',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
 	});
 
 	test('Category 9: restricted custom role refuses Transporter adopt while allowing fresh install', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'Degraded-screens seeding requires a fresh harness-owned self-bootstrapped site.'
-		);
+		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
 		const priorMaxActivityId = readMaxActivityId({ runtime });
@@ -648,7 +884,6 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		});
 		await expect(reviewTable).toBeVisible();
 
-		// Fresh plugin is classified Ready to install and checked by default.
 		const freshRow = reviewTable
 			.getByRole('row')
 			.filter({ hasText: DS_FRESH_PLUGIN.name })
@@ -658,7 +893,6 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 			freshRow.getByRole('checkbox', { name: 'Install package' })
 		).toBeChecked();
 
-		// Pre-installed unmanaged plugin is classified Available to adopt; select it explicitly to prove refusal on apply.
 		const adoptRow = reviewTable
 			.getByRole('row')
 			.filter({ hasText: DS_ADOPT_PLUGIN.name })
@@ -678,8 +912,6 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 		await expect(applyButton).toBeEnabled();
 		await applyButton.click();
 
-		// Fresh install succeeds under install_plugins alone (transitions to Already managed);
-		// adopt is refused without update_plugins (#2042) and stays Available to adopt.
 		const applyResults = importSection.locator(
 			'[data-portability-apply-results]'
 		);
@@ -704,13 +936,218 @@ test.describe('Degraded Screens Visual & Accessibility Suite (Phase 1)', () => {
 				.first()
 		).toContainText('Available to adopt');
 
-		const recorded = await captureDegradedScenario(page, {
+		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-transporter-adopt-refusal',
 			errors,
 			phpLogOffset,
 			runtime,
 		});
 		assertZeroBlockedOutbound(runtime);
-		recordedScenarios.push(recorded);
+	});
+
+	test('Category 9: restricted custom role gates Branch & Releases connect without update capabilities', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-cat9-unmanaged';
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS Cat9 Unmanaged Plugin',
+				managed: false,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-cat9-unmanaged',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+		const restrictedUser = seedRestrictedInstallerUser(runtime);
+		cleanupTasks.push([
+			'cleanup-restricted-user',
+			() => cleanupRestrictedInstallerUser(runtime),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsUser(
+			page,
+			restrictedUser.username,
+			restrictedUser.password,
+			runtime
+		);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await expect(
+			page.locator('#ran-booster-package-create-heading')
+		).toBeVisible();
+		// Fresh install repository field stays available while Connect an installed plugin is withheld without update_plugins.
+		await expect(
+			page.locator('#ran-booster-repository-name')
+		).toBeVisible();
+		await expect(
+			page.locator('select[name="ran_booster[connect]"]')
+		).toHaveCount(0);
+
+		await captureDegradedScenario(page, {
+			id: 'cat9-restricted-role-connect-without-update-caps',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 9: restricted custom role Danger Zone delete refused without delete capabilities', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-cat9-nodelete';
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS Cat9 NoDelete Plugin',
+				managed: true,
+				repoId: '920901',
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-cat9-nodelete',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+		const roleSlug = 'ran_e2e_no_delete';
+		const username = 'ran_e2e_no_delete_user';
+		const noDeleteUser = seedCustomRoleUser(
+			runtime,
+			roleSlug,
+			username,
+			{
+				read: true,
+				manage_options: true,
+				update_plugins: true,
+			},
+			'E2E Updater Without Delete'
+		);
+		cleanupTasks.push([
+			'cleanup-nodelete-user',
+			() => cleanupCustomRoleUser(runtime, roleSlug, username),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsUser(
+			page,
+			noDeleteUser.username,
+			noDeleteUser.password,
+			runtime
+		);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const dangerZone = page.locator('#ran-booster-danger-zone');
+		await expect(dangerZone).toBeVisible();
+		const dangerToggle = dangerZone
+			.getByRole('button', { name: 'Danger zone' })
+			.first();
+		if (await dangerToggle.isVisible().catch(() => false)) {
+			await dangerToggle.click();
+		} else {
+			await dangerZone.locator('summary').click();
+		}
+
+		await expect(
+			dangerZone.getByRole('button', {
+				name: 'Stop managing plugin',
+				exact: true,
+			})
+		).toBeVisible();
+
+		await captureDegradedScenario(page, {
+			id: 'cat9-restricted-role-danger-zone-without-delete-caps',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 9: restricted custom role on Extensions without install or activate capabilities', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const roleSlug = 'ran_e2e_options_only';
+		const username = 'ran_e2e_options_only_user';
+		const optionsOnlyUser = seedCustomRoleUser(
+			runtime,
+			roleSlug,
+			username,
+			{
+				read: true,
+				manage_options: true,
+			},
+			'E2E Options Only'
+		);
+		cleanupTasks.push([
+			'remove-migrator-ext',
+			() => removeInactiveMigratorExtension(runtime),
+		]);
+		cleanupTasks.push([
+			'cleanup-options-only-user',
+			() => cleanupCustomRoleUser(runtime, roleSlug, username),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsUser(
+			page,
+			optionsOnlyUser.username,
+			optionsOnlyUser.password,
+			runtime
+		);
+		await navigateToBoosterSection(page, 'Extensions');
+
+		// Uninstalled compatible extension refuses installation without install_plugins.
+		await expect(
+			page.getByText('You do not have permission to install plugins.')
+		).toBeVisible();
+		const uninstallAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat9-extensions-no-install-cap',
+			media: 'default',
+		});
+		expect(uninstallAxe.violationCount).toBe(0);
+
+		// Seed compatible WP Pusher Migrator inactive on disk -> refuses activation without activate_plugins.
+		seedInactiveMigratorExtension(runtime);
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expect(
+			page.getByText(
+				'You do not have permission to activate this plugin.'
+			)
+		).toBeVisible();
+
+		await captureDegradedScenario(page, {
+			id: 'cat9-restricted-role-extensions-without-install-caps',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
 	});
 });

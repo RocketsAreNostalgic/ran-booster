@@ -368,39 +368,79 @@ function cleanupJ06Fixtures(runtime, minAttemptId) {
 }
 
 /**
+ * Read the pre-save `credential.validate` Activity context hash
+ * (`credential_context($provider, null)`) at the current branch-check evidence
+ * generation before saving a new credential.
+ *
+ * New credentials are pre-validated in memory before acquiring the lock,
+ * assigning a profile ID, or bumping provider branch-check generation, so the
+ * resulting `credential.validate` Activity row carries this pre-save context
+ * hash rather than the post-save profile context.
+ *
+ * @param {Object} runtime      Pinned owned runtime descriptor.
+ * @param {string} providerCode Provider code (for example `'gh'`).
+ * @return {string} 64-character SHA-256 Activity context hash.
+ */
+function readPreSaveCredentialActivityContext(runtime, providerCode) {
+	const context = wpEval(
+		`
+		$evidence = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
+		echo $evidence->credential_context( (string) getenv( 'E2E_J06_PROVIDER' ), null );
+		`,
+		{ E2E_J06_PROVIDER: providerCode },
+		{ runtime }
+	).trim();
+	if (!/^[a-f0-9]{64}$/.test(context)) {
+		throw new Error(
+			`Expected 64-character SHA-256 pre-save credential Activity context, got: ${JSON.stringify(context)}`
+		);
+	}
+	return context;
+}
+
+/**
  * Resolve exact J06 `credential.validate` Activity row IDs and credential
  * context hashes for the saved GitHub credential profile matching
- * `credentialLabel`, never matching unrelated `'gh'` credentials.
+ * `credentialLabel` (plus its pre-save `pre_validate_secret` context hash when
+ * provided), never matching unrelated `'gh'` credentials.
  *
- * @param {Object} runtime         Pinned owned runtime descriptor.
- * @param {number} minActivityId   Exclusive pre-save max Activity row ID.
- * @param {string} credentialLabel Exact J06 credential profile label.
- * @return {{ credentialContexts: string[], activityIds: number[] }} Attributable credential contexts and Activity row IDs.
+ * @param {Object} runtime             Pinned owned runtime descriptor.
+ * @param {number} minActivityId       Exclusive pre-save max Activity row ID.
+ * @param {string} credentialLabel     Exact J06 credential profile label.
+ * @param {string} [preSaveContext=''] Exact pre-save Activity context hash captured before saving a new credential.
+ * @return {{ profileContexts: string[], credentialContexts: string[], activityIds: number[] }} Attributable saved-profile contexts, all credential contexts, and Activity row IDs.
  */
 function captureJ06CredentialActivityAttribution(
 	runtime,
 	minActivityId,
-	credentialLabel
+	credentialLabel,
+	preSaveContext = ''
 ) {
 	return JSON.parse(
 		wpEval(
 			`
 			global $wpdb;
-			$label  = (string) getenv( 'E2E_J06_CREDENTIAL_LABEL' );
-			$min_id = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
-			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+			$label            = (string) getenv( 'E2E_J06_CREDENTIAL_LABEL' );
+			$min_id           = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+			$pre_save_context = trim( (string) getenv( 'E2E_J06_PRE_SAVE_CONTEXT' ) );
+			$gh_code          = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+			$policies         = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
 			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
-			$secrets  = new RAN\\Secrets\\SecretsFile(
+			$secrets          = new RAN\\Secrets\\SecretsFile(
 				provider_policies: $policies,
 				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
 			);
-			$evidence = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
-			$contexts = array();
+			$evidence         = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
+			$profile_contexts = array();
 			foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
 				if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $label ) {
-					$contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
+					$profile_contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
 				}
+			}
+			$profile_contexts = array_values( array_unique( $profile_contexts ) );
+			$contexts         = $profile_contexts;
+			if ( '' !== $pre_save_context ) {
+				$contexts[] = $pre_save_context;
 			}
 			$contexts       = array_values( array_unique( $contexts ) );
 			$activity_ids   = array();
@@ -423,6 +463,7 @@ function captureJ06CredentialActivityAttribution(
 				}
 			}
 			echo wp_json_encode( array(
+				'profileContexts'    => $profile_contexts,
 				'credentialContexts' => $contexts,
 				'activityIds'        => array_values( array_unique( $activity_ids ) ),
 			) );
@@ -430,6 +471,7 @@ function captureJ06CredentialActivityAttribution(
 			{
 				E2E_J06_CREDENTIAL_LABEL: credentialLabel,
 				E2E_J06_MIN_ACTIVITY_ID: String(minActivityId),
+				E2E_J06_PRE_SAVE_CONTEXT: preSaveContext,
 			},
 			{ runtime }
 		)
@@ -1075,6 +1117,11 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				SYNTHETIC_PAT
 			);
 			const preCredentialSaveActivityId = readMaxActivityId({ runtime });
+			const preCredentialSaveContext =
+				readPreSaveCredentialActivityContext(runtime, 'gh');
+			ownedActivityState.credentialContexts.push(
+				preCredentialSaveContext
+			);
 			await credentialDialog
 				.getByRole('button', { name: 'Save credential', exact: true })
 				.click();
@@ -1086,7 +1133,8 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				captureJ06CredentialActivityAttribution(
 					runtime,
 					preCredentialSaveActivityId,
-					CREDENTIAL_LABEL
+					CREDENTIAL_LABEL,
+					preCredentialSaveContext
 				);
 			ownedActivityState.credentialContexts.push(
 				...credentialAttribution.credentialContexts
@@ -1095,7 +1143,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				...credentialAttribution.activityIds
 			);
 			expect(
-				credentialAttribution.credentialContexts.length
+				credentialAttribution.profileContexts.length
 			).toBeGreaterThan(0);
 			expect(credentialAttribution.activityIds.length).toBeGreaterThan(0);
 

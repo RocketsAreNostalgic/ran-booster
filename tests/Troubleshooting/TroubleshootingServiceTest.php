@@ -968,6 +968,11 @@ final class TroubleshootingServiceTest extends TestCase {
 			self::assertSame( array( 'status' => 'not_checked' ), $facts['storage'] );
 			self::assertArrayHasKey( 'PHP', $facts['environment'] );
 			self::assertSame( 'Not set', $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+			self::assertArrayHasKey( 'RAN_BOOSTER_PROVIDER_API_VERSION', $facts['booster'] );
+			self::assertArrayHasKey( 'RAN_BOOSTER_ADDON_API_VERSION', $facts['booster'] );
+			self::assertArrayHasKey( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', $facts['booster'] );
+			self::assertArrayHasKey( 'RAN_BOOSTER_PORTABILITY_API_VERSION', $facts['booster'] );
+			self::assertArrayHasKey( 'RAN_BOOSTER_RUNTIME_MODE', $facts['booster'] );
 			self::assertNotContains( \RAN\Settings\GeneralPreferenceStore::OPTION_NAME, $options_read );
 			self::assertFalse( $facts['ran'] );
 			self::assertSame( 0, $local->runs );

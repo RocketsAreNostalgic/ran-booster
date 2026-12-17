@@ -272,19 +272,88 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 			media: 'default',
 		});
 
-		// Verify Installation sections render read-only facts.
+		// Verify all five reorganized Installation sections render read-only facts.
 		await expect(
 			page.getByRole('heading', {
 				name: 'Providers and extensions',
 				level: 3,
 			})
 		).toBeVisible();
+		const installationDetails = page.locator(
+			'#ran-booster-installation-details'
+		);
+		await expect(installationDetails).toContainText('WordPress');
 		await expect(
-			page.locator('#ran-booster-installation-details')
-		).toContainText('WordPress');
+			page.locator('#ran-booster-installation-environment')
+		).toBeVisible();
+		await expect(
+			page.locator('#ran-booster-installation-booster')
+		).toBeVisible();
+		await expect(
+			page.locator('#ran-booster-installation-storage')
+		).toBeVisible();
+		await expect(
+			page.locator('#ran-booster-installation-package-inventory')
+		).toContainText('Managed Plugins & Themes');
+
+		// Expand Booster and Secure storage & database to verify folded subsections and accessibility.
+		await page
+			.locator('#ran-booster-installation-booster')
+			.getByRole('button')
+			.first()
+			.click();
+		await expect(
+			page.locator('#ran-booster-installation-booster')
+		).toContainText('Provider API');
+		await expect(
+			page.locator('#ran-booster-installation-booster')
+		).toContainText('Runtime mode');
+		await expect(
+			page
+				.locator('#ran-booster-installation-booster')
+				.getByRole('heading', { name: 'Core updates', level: 5 })
+		).toBeVisible();
+
+		await page
+			.locator('#ran-booster-installation-storage')
+			.getByRole('button')
+			.first()
+			.click();
+		await expect(
+			page.locator('#ran-booster-installation-credential-storage')
+		).toBeVisible();
 		await expect(
 			page.locator('#ran-booster-installation-database')
 		).toBeVisible();
+		await assertNoHorizontalOverflow(
+			page,
+			'J10 Troubleshooting installation expanded desktop'
+		);
+		await scanBoosterAccessibility(page, {
+			journey: 'J10',
+			state: 'troubleshooting-installation-expanded',
+			media: 'default',
+		});
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		await waitForPaintSettle(page);
+		await scanBoosterAccessibility(page, {
+			journey: 'J10',
+			state: 'troubleshooting-installation-expanded-forced-colors',
+			media: 'forced-colors+reduced-motion',
+		});
+		await page.emulateMedia({
+			forcedColors: 'none',
+			reducedMotion: 'no-preference',
+		});
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await assertNoHorizontalOverflow(
+			page,
+			'J10 Troubleshooting installation expanded mobile'
+		);
+		await page.setViewportSize(VIEWPORTS.desktop);
 
 		// Keyboard Tab + Enter navigation: Installation -> Diagnostics, asserting post-HTMX-swap focus retention.
 		await installationLink.focus();
@@ -389,6 +458,13 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		).toBeVisible();
 
 		await page
+			.getByRole('button', { name: 'Delete capture', exact: true })
+			.click();
+		const deleteDialog = page.getByRole('alertdialog', {
+			name: 'Delete captured events?',
+		});
+		await expect(deleteDialog).toBeVisible();
+		await deleteDialog
 			.getByRole('button', { name: 'Delete capture', exact: true })
 			.click();
 		await expect(page.getByText('Inactive', { exact: true })).toBeVisible({

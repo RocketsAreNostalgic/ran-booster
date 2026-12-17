@@ -421,7 +421,10 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			'GitHub is unavailable because <alpha> could not load.'
 		);
 		self::assertSame( 'GitHub is unavailable because <alpha> could not load.', $xpath->evaluate( 'string(' . $entry . '//span[contains(@class, "ran-booster-troubleshooting__entry-description")])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $entry . '//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none" and text()="Unavailable"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $entry . '//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="high" and text()="Unavailable"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $entry . '/details[@open])' ) );
+		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(' . $entry . '//ol/li)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $entry . '//a[contains(@href, "plugins.php")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $entry . '//dt[text()="Supplier"])' ) );
 
 		$xpath = $render(
@@ -442,9 +445,22 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		$troubleshooting_panel = 'installation';
 		$troubleshooting       = array(
 			'environment'          => array(
-				'WordPress' => '7.1',
-				'PHP'       => '8.4',
-				'Database'  => '<database>',
+				'WordPress'  => '7.1',
+				'PHP'        => '8.4',
+				'Database'   => '<database>',
+				'Web server' => '<server>',
+			),
+			'booster'              => array(
+				'RAN_BOOSTER_RUNTIME_MODE'            => 'single_site_supported',
+				'RAN_BOOSTER_PROVIDER_API_VERSION'    => '16',
+				'RAN_BOOSTER_ADDON_API_VERSION'       => '18',
+				'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => '3',
+				'RAN_BOOSTER_PORTABILITY_API_VERSION' => '5',
+			),
+			'core_self_update'     => array(
+				'installed_version' => '1.0.0-beta.59',
+				'effective_mode'    => 'disabled',
+				'reason'            => 'source_checkout',
 			),
 			'storage'              => array(),
 			'components'           => array(
@@ -465,11 +481,11 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		$xpath = new \DOMXPath( $document );
 		$entry = ' contains(concat(" ", normalize-space(@class), " "), " ran-booster-troubleshooting__installation-entry ")';
 		$class = static fn( string $name ): string => 'contains(concat(" ", normalize-space(@class), " "), " ran-booster-troubleshooting__' . $name . ' ")';
-		// Environment, storage and Core updates are expandable; the Migrator has nothing to expand.
+		// Environment, Booster and Secure storage & database are expandable; the Migrator has nothing to expand.
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]/div[' . $entry . '])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]/div[' . $entry . '])' ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]/div[' . $entry . ' and @data-ran-booster-ui-disclosure="installation-section" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open)]/div[@data-ran-booster-ui-disclosure-content])' ) );
-		foreach ( array( 'Environment', 'Secure credential storage', 'Core updates' ) as $title ) {
+		foreach ( array( 'Environment', 'Booster', 'Secure storage & database' ) as $title ) {
 			$summary = '//div[' . $entry . ']/details/summary[not(@aria-label) and .//span[' . $class( 'entry-title' ) . ' and normalize-space(.)="' . $title . '"]]';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary . '/span[@data-ran-booster-ui-disclosure-heading]/span[' . $class( 'entry-description' ) . '])' ), $title );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary . '/following-sibling::div[@data-ran-booster-ui-disclosure-content])' ), $title );
@@ -478,14 +494,19 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		$summary_for = static fn( string $title ): string => '//summary[not(@aria-label) and .//span[' . $class( 'entry-title' ) . ' and normalize-space(.)="' . $title . '"]]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="7.1"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="8.4"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="<database>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Booster' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="1.0.0-beta.59"])' ) );
 		// Badges sit in the header meta slot, and the body holds the details and the settings link.
-		foreach ( array( 'Secure credential storage', 'Core updates' ) as $title ) {
+		foreach ( array( 'Booster', 'Secure storage & database' ) as $title ) {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( $title ) . '/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge])' ), $title );
 		}
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Database"]/following-sibling::dd/code[text()="<database>"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure credential storage' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//p[text()="Storage details are unavailable for this request."])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure credential storage' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//a[contains(@href, "ran-booster-settings#ran-booster-storage") and text()="Open secure credential storage settings"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Core updates' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Updater code"]/following-sibling::dd/code[text()="<update>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Web server"]/following-sibling::dd/code[text()="<server>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Booster' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Provider API"]/following-sibling::dd/code[text()="16"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Booster' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Runtime mode"]/following-sibling::dd/code[text()="single_site_supported"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Booster' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//h5[text()="Core updates"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Booster' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Updater code"]/following-sibling::dd/code[text()="<update>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure storage & database' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//p[text()="Storage details are unavailable for this request."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure storage & database' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//a[contains(@href, "ran-booster-settings#ran-booster-storage") and text()="Open secure credential storage settings"])' ) );
 		// No nested Card, no compact installation disclosures and no removed disclosure labels remain.
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-troubleshooting__installation-card")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]//*[@data-ran-booster-ui-disclosure="installation-component" or @data-ran-booster-ui-disclosure-density="compact"])' ) );
@@ -496,7 +517,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		self::assertStringNotContainsString( 'aria-label="Storage details"', $html );
 		self::assertStringNotContainsString( '>Storage details</summary>', $html );
 		self::assertStringContainsString( '&lt;database&gt;', $html );
-		// The Providers and extensions heading follows the Core updates card and the footnote follows the cards.
+		// The Providers and extensions heading follows the Installation section.
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]/following-sibling::section[@aria-labelledby="ran-booster-components-heading"]/h3[@id="ran-booster-components-heading"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]/p)' ) );
 		$troubleshooting['environment'] = array( 'WordPress' => '7.1' );
@@ -511,12 +532,13 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 
 	public function test_installation_is_default_and_renders_ordered_escaped_facts(): void {
 		$troubleshooting = array(
-			'environment' => array(
-				'WordPress' => '<wordpress>',
-				'PHP'       => '<runtime>',
-				'Database'  => '<database>',
+			'environment'       => array(
+				'WordPress'  => '<wordpress>',
+				'PHP'        => '<runtime>',
+				'Database'   => '<database>',
+				'Web server' => '<server>',
 			),
-			'storage'     => array(
+			'storage'           => array(
 				'state'   => 'actionable',
 				'message' => '<storage>',
 				'url'     => 'https://example.test/settings',
@@ -527,7 +549,14 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'path_source'         => 'manual',
 				),
 			),
-			'components'  => array( array( 'Name' => '<component>' ) ),
+			'package_inventory' => array(
+				'state'   => 'ready',
+				'plugins' => 1,
+				'themes'  => 0,
+				'message' => 'Package records are readable (1 managed plugin, 0 managed themes).',
+				'steps'   => array(),
+			),
+			'components'        => array( array( 'Name' => '<component>' ) ),
 		);
 		foreach ( array( null ) as $troubleshooting_panel ) {
 			ob_start();
@@ -535,13 +564,13 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			$html = (string) ob_get_clean();
 			self::assertStringContainsString( 'panel=installation" aria-current="page"', $html );
 			self::assertStringNotContainsString( 'value="run-troubleshooting"', $html );
-			foreach ( array( '<wordpress>', '<runtime>', '<database>', '<storage>', '<constant>', '<location>', '<file>', '<component>' ) as $value ) {
+			foreach ( array( '<wordpress>', '<runtime>', '<database>', '<server>', '<storage>', '<constant>', '<location>', '<file>', '<component>' ) as $value ) {
 				self::assertStringNotContainsString( $value, $html );
 				self::assertStringContainsString( htmlspecialchars( $value, ENT_QUOTES ), $html );
 			}
 			self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage"', $html );
 			self::assertStringContainsString( '<code class="ran-booster-onboarding__storage-inline">&lt;constant&gt;</code>', $html );
-			self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Secure credential storage</span>', $html );
+			self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Secure storage &amp; database</span>', $html );
 			self::assertStringContainsString( '>Open secure credential storage settings</a>', $html );
 			self::assertStringNotContainsString( '<form', $html );
 			self::assertStringContainsString( '<dt>Storage directory</dt>', $html );
@@ -549,9 +578,10 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			self::assertStringContainsString( '<code class="ran-booster-onboarding__storage-inline">Configured path</code>', $html );
 			self::assertStringNotContainsString( 'Custom wp-config.php path', $html );
 			self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Environment</span>', $html );
-			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>' . "\n" . '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Environment</span>', $html );
-			self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure-fallback open>', $html );
-			$labels    = array( 'entry-title">Environment</', 'entry-title">Secure credential storage</', 'entry-title">Core updates</', '>Providers and extensions</h3>' );
+			// Actionable storage auto-expands, while healthy Environment stays collapsed.
+			self::assertStringContainsString( '<div id="ran-booster-installation-storage" class="ran-booster-troubleshooting__installation-entry" data-ran-booster-ui-disclosure="installation-section" data-ran-booster-ui-disclosure-density="prominent">' . "\n" . '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>', $html );
+			self::assertStringContainsString( '<div id="ran-booster-installation-environment" class="ran-booster-troubleshooting__installation-entry" data-ran-booster-ui-disclosure="installation-section" data-ran-booster-ui-disclosure-density="prominent">' . "\n" . '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>', $html );
+			$labels    = array( 'entry-title">Environment</', 'entry-title">Booster</', 'entry-title">Secure storage &amp; database</', 'entry-title">Managed Plugins &amp; Themes</', '>Providers and extensions</h3>' );
 			$positions = array_map( static fn ( $label ) => strpos( $html, $label ), $labels );
 			foreach ( $positions as $position ) {
 				self::assertIsInt( $position ); }
@@ -569,7 +599,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		self::assertStringContainsString( '>Not checked</span>', $html );
 		self::assertStringContainsString( 'Storage details are unavailable for this request.', $html );
 		self::assertStringNotContainsString( '<dt>Configuration constant</dt>', $html );
-		// Exercise each badge projection and its native fallback in the rendered DOM.
+		// Exercise each badge projection and its native fallback in the rendered DOM (order: Booster, Secure storage & database, Component).
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Not checked'] = 'Quoted "label" & <state>';
 		$cases = array(
 			array(
@@ -580,8 +610,8 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Name'   => 'A',
 					'Active' => 'Yes',
 				),
-				array( 'Healthy', 'stable', 'ok' ),
 				array( 'Checks enabled', 'stable', 'ok' ),
+				array( 'Healthy', 'stable', 'ok' ),
 				array( 'Active', 'stable', 'ok' ),
 			),
 			array(
@@ -592,8 +622,8 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Name'   => 'B',
 					'Active' => 'No',
 				),
-				array( 'Path configured', 'none', 'neutral' ),
 				array( 'Checks enabled', 'stable', 'ok' ),
+				array( 'Path configured', 'none', 'neutral' ),
 				array( 'Inactive', 'none', 'neutral' ),
 			),
 			array(
@@ -605,8 +635,8 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Provider'  => 'bb',
 					'Admission' => 'Admitted',
 				),
-				array( 'Needs attention', 'medium', 'warning' ),
 				array( 'Checks disabled', 'none', 'neutral' ),
+				array( 'Needs attention', 'medium', 'warning' ),
 				array( 'Active', 'stable', 'ok' ),
 			),
 			array(
@@ -617,8 +647,8 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Name'     => 'D',
 					'Provider' => 'gh',
 				),
-				array( 'Unavailable', 'high', 'error' ),
 				array( 'Status unavailable', 'none', 'neutral' ),
+				array( 'Unavailable', 'high', 'error' ),
 				array( 'Unknown', 'none', 'neutral' ),
 			),
 			array(
@@ -629,11 +659,11 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Name'    => 'E',
 					'Version' => '9.0',
 				),
-				array( 'Quoted "label" & <state>', 'none', 'neutral' ),
 				array( 'Status unavailable', 'none', 'neutral' ),
+				array( 'Quoted "label" & <state>', 'none', 'neutral' ),
 				array( 'Unknown', 'none', 'neutral' ),
 			),
-			array( 'unexpected', null, null, array( 'Name' => 'F' ), array( 'Quoted "label" & <state>', 'none', 'neutral' ), array( 'Status unavailable', 'none', 'neutral' ), array( 'Unknown', 'none', 'neutral' ) ),
+			array( 'unexpected', null, null, array( 'Name' => 'F' ), array( 'Status unavailable', 'none', 'neutral' ), array( 'Quoted "label" & <state>', 'none', 'neutral' ), array( 'Unknown', 'none', 'neutral' ) ),
 		);
 		foreach ( $cases as $case ) {
 			$troubleshooting  = array(
@@ -865,12 +895,13 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<span class="ran-booster-troubleshooting__entry-title">Core updates</span>', $html );
+		self::assertStringContainsString( '<span class="ran-booster-troubleshooting__entry-title">Booster</span>', $html );
+		self::assertStringContainsString( '<h5 class="ran-booster-troubleshooting__subsection-title">Core updates</h5>', $html );
 		self::assertStringContainsString(
 			'Core updates are off for this source installation. Booster will not check for or replace itself.',
 			$html
 		);
-		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Core updates</span>', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Booster</span>', $html );
 		self::assertStringContainsString( '<code>native_discovery_disabled</code>', $html );
 		self::assertStringNotContainsString( 'cannot reach its configured GitHub release feed', $html );
 		$troubleshooting['core_self_update']['requested_mode'] = 'disabled';
@@ -961,7 +992,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 				'state'   => 'incomplete',
 				'plugins' => null,
 				'themes'  => 0,
-				'message' => 'Managed package inventory is incomplete: 1 saved package record has invalid settings.',
+				'message' => 'Managed Plugins & Themes check is incomplete: 1 saved package record has invalid settings.',
 				'steps'   => array(
 					'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.',
 					'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.',
@@ -973,6 +1004,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$html = (string) ob_get_clean();
 
+		self::assertStringContainsString( 'id="ran-booster-installation-storage"', $html );
 		self::assertStringContainsString( 'id="ran-booster-installation-database"', $html );
 		self::assertStringContainsString( 'id="ran-booster-installation-package-inventory"', $html );
 		self::assertSame( 2, substr_count( $html, 'data-ran-booster-ui-disclosure-fallback open>' ) );
@@ -980,10 +1012,122 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		self::assertStringContainsString( 'Move or restore this site to MySQL 8.0 or newer', $html );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-requirements', $html );
 		self::assertStringContainsString( '>Incomplete</span>', $html );
-		self::assertStringContainsString( 'Managed package inventory is incomplete: 1 saved package record has invalid settings.', $html );
+		self::assertStringContainsString( 'Managed Plugins &amp; Themes', $html );
+		self::assertStringContainsString( 'Managed Plugins &amp; Themes check is incomplete: 1 saved package record has invalid settings.', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins', $html );
 		self::assertStringContainsString( 'page=ran-booster-themes', $html );
 		self::assertStringContainsString( 'panel=diagnostics', $html );
+	}
+
+	/** @return array<string, array{string, ?string, string, string, bool}> */
+	public static function unified_storage_rollup_cases(): array {
+		return array(
+			'healthy + ready'                    => array( 'healthy', 'ready', 'Healthy', 'stable', false ),
+			'configured + ready'                 => array( 'configured', 'ready', 'Path configured', 'none', false ),
+			'actionable + ready'                 => array( 'actionable', 'ready', 'Needs attention', 'medium', true ),
+			'healthy + unsupported database'     => array( 'healthy', 'unsupported', 'Paused', 'high', true ),
+			'actionable + schema_unavailable'    => array( 'actionable', 'schema_unavailable', 'Paused', 'high', true ),
+			'unavailable + unsupported database' => array( 'unavailable', 'unsupported', 'Needs attention', 'high', true ),
+		);
+	}
+
+	#[DataProvider( 'unified_storage_rollup_cases' )]
+	public function test_unified_storage_badge_rollup_and_auto_expand(
+		string $storage_state,
+		?string $database_state,
+		string $expected_label,
+		string $expected_intent,
+		bool $expected_open
+	): void {
+		$troubleshooting  = array(
+			'storage'  => array(
+				'state'   => $storage_state,
+				'message' => 'Storage message.',
+			),
+			'database' => null === $database_state ? null : array(
+				'state'                   => $database_state,
+				'schema_version'          => '16.0',
+				'expected_schema_version' => '16.0',
+				'message'                 => 'Database message.',
+				'steps'                   => array(),
+			),
+		);
+		$core_self_update = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting-installation.php';
+		$html     = (string) ob_get_clean();
+		$document = new \DOMDocument();
+		$document->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>', LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+		$card  = '//*[@id="ran-booster-installation-storage"]';
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(' . $card . '/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="' . $expected_intent . '" and normalize-space(.)="' . $expected_label . '"])' )
+		);
+		self::assertSame(
+			$expected_open ? 1.0 : 0.0,
+			$xpath->evaluate( 'count(' . $card . '/details[@open])' )
+		);
+	}
+
+	/** @return array<string, array{array<string, string>, string}> */
+	public static function unavailable_provider_recovery_cases(): array {
+		return array(
+			'github add-on conflict'  => array(
+				array(
+					'Name'         => 'GitHub',
+					'Provider'     => 'gh',
+					'Availability' => 'Unavailable',
+					'Supplier'     => 'More than one add-on',
+				),
+				'Deactivate conflicting GitHub provider add-ons',
+			),
+			'github add-on failed'    => array(
+				array(
+					'Name'         => 'GitHub',
+					'Provider'     => 'gh',
+					'Availability' => 'Unavailable',
+					'Supplier'     => 'Add-on failed to load',
+				),
+				'Deactivate or update the failing add-on',
+			),
+			'bundled github failed'   => array(
+				array(
+					'Name'         => 'GitHub',
+					'Provider'     => 'gh',
+					'Availability' => 'Unavailable',
+					'Supplier'     => 'Included module failed to load',
+				),
+				'Verify Booster’s installed plugin files are intact',
+			),
+			'generic provider failed' => array(
+				array(
+					'Name'         => 'Bitbucket',
+					'Provider'     => 'bb',
+					'Availability' => 'Unavailable',
+				),
+				'compatible with this Booster Provider API version',
+			),
+		);
+	}
+
+	/** @param array<string, string> $component */
+	#[DataProvider( 'unavailable_provider_recovery_cases' )]
+	public function test_unavailable_provider_surfaces_inline_recovery_steps( array $component, string $expected_step ): void {
+		$troubleshooting  = array(
+			'components' => array( $component ),
+		);
+		$core_self_update = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting-installation.php';
+		$html     = (string) ob_get_clean();
+		$document = new \DOMDocument();
+		$document->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>', LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]//details[@open])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]//span[@data-ran-booster-badge-intent="high" and text()="Unavailable"])' ) );
+		self::assertStringContainsString( $expected_step, $html );
+		self::assertStringContainsString( 'Open WordPress Plugins', $html );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

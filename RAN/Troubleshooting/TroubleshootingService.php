@@ -78,6 +78,7 @@ final class TroubleshootingService {
 		$payload['environment'] = $facts->environment() + array(
 			'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' => InstallationFacts::deployment_failure_emails_constant(),
 		);
+		$payload['booster']     = InstallationFacts::core_runtime_constants();
 		$payload['storage']     = $storage;
 		$recorded_schema        = function_exists( 'get_option' ) ? get_option( Database::VERSION_OPTION, '' ) : '';
 		$database_status        = $this->local->database_installation_status( is_string( $recorded_schema ) ? $recorded_schema : null );

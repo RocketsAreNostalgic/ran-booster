@@ -152,18 +152,27 @@ final class InstallationFacts {
 	}
 
 	/**
-	 * Fixed Core configuration projection; secret and path values never enter it.
+	 * Constant-only observation of Booster API versions and runtime mode without option reads.
 	 *
 	 * @return array<string,string>
 	 */
-	public function core_configuration(): array {
-		$rows                 = array(
+	public static function core_runtime_constants(): array {
+		return array(
 			'RAN_BOOSTER_PROVIDER_API_VERSION'          => self::exact_integer_constant( 'RAN_BOOSTER_PROVIDER_API_VERSION', ProviderRegistry::API_VERSION ),
 			'RAN_BOOSTER_ADDON_API_VERSION'             => self::exact_integer_constant( 'RAN_BOOSTER_ADDON_API_VERSION', AdminAddOnRegistry::API_VERSION ),
 			'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => self::exact_integer_constant( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', AdminInteractionFacade::API_VERSION ),
 			'RAN_BOOSTER_PORTABILITY_API_VERSION'       => self::exact_integer_constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION ),
 			'RAN_BOOSTER_RUNTIME_MODE'                  => self::choice_constant( 'RAN_BOOSTER_RUNTIME_MODE', array( 'single_site_supported', 'multisite_unsupported' ) ),
 		);
+	}
+
+	/**
+	 * Fixed Core configuration projection; secret and path values never enter it.
+	 *
+	 * @return array<string,string>
+	 */
+	public function core_configuration(): array {
+		$rows                 = self::core_runtime_constants();
 		$preference_constants = array(
 			'hide_github'               => 'RAN_BOOSTER_HIDE_GITHUB_UI',
 			'self_update_discovery'     => 'RAN_BOOSTER_SELF_UPDATE_MODE',

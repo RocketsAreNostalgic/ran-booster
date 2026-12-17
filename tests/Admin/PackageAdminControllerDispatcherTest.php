@@ -1967,7 +1967,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( 'acme', $provider->browse_requests[5]->get_owner() );
 
 		// Malformed slash inputs are still routed to lookup and rejected with invalid_repository_format.
-		foreach ( array( '/', '/repo', 'acme//', 'a/b/c', 'acme/repo/', './', '../', 'bad owner/' ) as $malformed ) {
+		foreach ( array( '/', '/repo', 'acme//', 'a//b', 'acme/repo/', './', '../', 'bad owner/' ) as $malformed ) {
 			$invalid_result = $controller->manage(
 				$dashboard,
 				'install-plugin',

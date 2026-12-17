@@ -23,6 +23,8 @@
  * @var bool $development_site Whether the branch sources override is always on here.
  * @var string $site_address The address a saved source override is bound to.
  * @var array<string,array{plugin:int,theme:int}> $paused_counts Optional managed packages each source setting pauses.
+ * @var bool $branch_sources_editable Optional whether the current account and site may change branch sources.
+ * @var string $branch_sources_lock_reason Optional reason branch sources cannot be changed ('capabilities'|'file_mods_disabled'|'').
  */
 if ( ! defined( 'WPINC' ) ) {
 	die;
@@ -481,27 +483,47 @@ $source_scopes = array_filter(
 	ARRAY_FILTER_USE_KEY
 );
 foreach ( $source_scopes as $source_scope => list( $source_label, $source_development ) ) {
-	$source      = $field( $source_scope );
-	$source_id   = 'ran-booster-' . str_replace( '_', '-', $source_scope );
-	$source_help = match ( true ) {
+	$source             = $field( $source_scope );
+	$source_id          = 'ran-booster-' . str_replace( '_', '-', $source_scope );
+	$source_lock_reason = is_string( $branch_sources_lock_reason ?? null ) ? $branch_sources_lock_reason : '';
+	$source_editable    = isset( $branch_sources_editable ) ? true === $branch_sources_editable : '' === $source_lock_reason;
+	$source_locked      = true === $source['locked'] || ! $source_editable;
+	$source_help        = match ( true ) {
 		$development_site => $source_development,
 		'code' === $source['source'] => $source_labels['code'] . '.',
 		'address_changed' === $source['error'] => __( 'Turned off: the site address changed.', 'ran-booster' ),
 		true === $source['value'] => sprintf( /* translators: %s: site address. */ __( 'On for %s', 'ran-booster' ), $site_address ),
 		default => null,
 	};
+	$source_unavailable = ! $source['locked'] && ! $source_editable
+		? match ( $source_lock_reason ) {
+			'file_mods_disabled' => __( 'This site does not allow file changes, so branch sources cannot be changed here.', 'ran-booster' ),
+			default              => __( 'Changing branch sources requires permission to update plugins and themes.', 'ran-booster' ),
+		}
+		: null;
 	$source_help_intent = ! $development_site && 'code' !== $source['source'] && 'address_changed' === $source['error'] ? 'warning' : 'info';
-	$source_described   = trim( ( null === $source_help ? '' : $source_id . '-help' ) . ( null === $field_error( $source_scope ) ? '' : ' ' . $source_id . '-error' ) );
+	$source_described   = trim(
+		implode(
+			' ',
+			array_filter(
+				array(
+					null === $source_help ? '' : $source_id . '-help',
+					null === $source_unavailable ? '' : $source_id . '-unavailable',
+					null === $field_error( $source_scope ) ? '' : $source_id . '-error',
+				)
+			)
+		)
+	);
 	$open_scope( $source_scope );
 	?>
 	<fieldset class="ran-booster-settings__group">
 		<legend><?php echo esc_html( $group_titles[ $source_scope ] ); ?></legend>
 	<?php
-	if ( ! $source['locked'] ) {
+	if ( ! $source_locked ) {
 		?>
 		<input type="hidden" name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="0"><?php } ?>
 		<label id="<?php echo esc_attr( $source_id ); ?>-label" class="ran-booster-settings__switch-label" for="<?php echo esc_attr( $source_id ); ?>"><?php echo esc_html( $source_label ); ?></label>
-		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="<?php echo esc_attr( $source_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $source_id ); ?>-label"<?php echo '' === $source_described ? '' : ' aria-describedby="' . esc_attr( $source_described ) . '"'; ?> name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="1"<?php checked( '1', $general_attempted[ $source_scope ] ?? ( $source['value'] ? '1' : '0' ) ); ?><?php disabled( $source['locked'] ); ?><?php echo null === $field_error( $source_scope ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
+		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="<?php echo esc_attr( $source_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $source_id ); ?>-label"<?php echo '' === $source_described ? '' : ' aria-describedby="' . esc_attr( $source_described ) . '"'; ?> name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="1"<?php checked( '1', $general_attempted[ $source_scope ] ?? ( $source['value'] ? '1' : '0' ) ); ?><?php disabled( $source_locked ); ?><?php echo null === $field_error( $source_scope ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
 		<?php
 		\RAN\Admin\Component\StatusBadge::print_intent(
 			$source['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
@@ -515,6 +537,9 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		</div>
 		<?php if ( null !== $source_help ) { ?>
 			<?php $render_reason( $source_id . '-help', $source_help_intent, $source_help ); ?>
+		<?php } ?>
+		<?php if ( null !== $source_unavailable ) { ?>
+			<p id="<?php echo esc_attr( $source_id . '-unavailable' ); ?>" class="description"><?php echo esc_html( $source_unavailable ); ?></p>
 		<?php } ?>
 		<?php
 		$paused_parts = array();
@@ -533,7 +558,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		<?php $render_configuration( array( $source_scope => 'RAN_BOOSTER_ALLOW_' . strtoupper( $source_scope ) ) ); ?>
 	</fieldset>
 	<div class="ran-booster-settings__toggle-actions">
-		<button id="ran-booster-save-<?php echo esc_attr( $source_scope ); ?>" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $source['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+		<button id="ran-booster-save-<?php echo esc_attr( $source_scope ); ?>" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $source_locked ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
 	</div>
 	</form></div>
 	<?php

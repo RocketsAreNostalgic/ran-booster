@@ -519,6 +519,7 @@ final class PackagePagePresenter {
 		$package_source['deployed_at']     = $deployed_evidence['deployed_at'];
 		$package_source['release_summary'] = $this->release_update_source_summary( $package, $release_management );
 		$package_paused                    = PackageSourceGate::pauses_package( $package );
+		$package_working_copy              = $this->is_working_copy( $package );
 
 		return array(
 			'package_provider_settings' => $package_provider_settings,
@@ -528,7 +529,7 @@ final class PackagePagePresenter {
 			'package_extension_panels'  => $this->extension_panels( $package ),
 			'package_source'            => $package_source,
 			'package_paused'            => $package_paused,
-			'package_working_copy'      => $this->is_working_copy( $package ),
+			'package_working_copy'      => $package_working_copy,
 			'package_confirm_action'    => $this->confirm_action( $package, $release_management ),
 			'package_edit_projection'   => PackageStatusProjection::edit(
 				$package,
@@ -540,7 +541,9 @@ final class PackagePagePresenter {
 				$package_return_args,
 				$submitted_package,
 				$repository_branch_check_outcome,
-				$repository_identity_conflict
+				$repository_identity_conflict,
+				$deployed_evidence['latest'],
+				$package_working_copy
 			),
 		);
 	}
@@ -1129,21 +1132,46 @@ final class PackagePagePresenter {
 		}
 
 		try {
-			return $this->normalize_extension_rows(
-				apply_filters(
-					'ran_booster_admin_package_management_rows',
-					$base_rows,
-					$this->type,
-					$projections
-				),
-				$projections,
-				$base_rows
+			$presented = apply_filters(
+				'ran_booster_admin_package_management_rows',
+				$base_rows,
+				$this->type,
+				$projections
 			);
 		} catch ( Throwable $failure ) {
 			$this->log_failure( 'package management filter unavailable', 'package_management_filter', $failure );
+			return array();
 		}
 
-		return array();
+		if ( ! is_array( $presented ) ) {
+			$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management rows must be a keyed array.' ) );
+			return array();
+		}
+
+		if ( array_diff_key( $presented, $base_rows ) !== array() ) {
+			$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management filters must preserve every projected package row.' ) );
+		}
+
+		// Isolate validation per projected package so one malformed add-on row never drops Core's release rows.
+		$normalized = array();
+		foreach ( $projections as $identifier => $projection ) {
+			if ( ! array_key_exists( $identifier, $presented ) ) {
+				$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management filters must preserve every projected package row.' ) );
+				continue;
+			}
+			try {
+				$single                    = $this->normalize_extension_rows(
+					array( $identifier => $presented[ $identifier ] ),
+					array( $identifier => $projection ),
+					array( $identifier => $base_rows[ $identifier ] )
+				);
+				$normalized[ $identifier ] = $single[ $identifier ];
+			} catch ( Throwable $failure ) {
+				$this->log_failure( 'package management filter unavailable', 'package_management_filter', $failure );
+			}
+		}
+
+		return $normalized;
 	}
 
 	/**
@@ -1160,17 +1188,32 @@ final class PackagePagePresenter {
 			}
 			$projection = $this->projection( $package );
 			try {
-				$actions[ $projection->identifier() ] = $normalizer->normalize(
-					apply_filters(
-						'ran_booster_admin_package_management_actions',
-						array(),
-						$this->type,
-						$projection
-					)
+				$presented = apply_filters(
+					'ran_booster_admin_package_management_actions',
+					array(),
+					$this->type,
+					$projection
 				);
 			} catch ( Throwable $failure ) {
 				$this->log_failure( 'package management actions unavailable', 'package_management_actions', $failure );
+				continue;
 			}
+
+			if ( ! is_array( $presented ) ) {
+				$this->log_failure( 'package management actions unavailable', 'package_management_actions', new LogicException( 'Administration actions must be a keyed array.' ) );
+				continue;
+			}
+
+			// Isolate validation per action entry so one malformed add-on action never drops Core's release actions.
+			$normalized = array();
+			foreach ( $presented as $action_key => $action_entry ) {
+				try {
+					$normalized += $normalizer->normalize( array( $action_key => $action_entry ) );
+				} catch ( Throwable $failure ) {
+					$this->log_failure( 'package management actions unavailable', 'package_management_actions', $failure );
+				}
+			}
+			$actions[ $projection->identifier() ] = $normalized;
 		}
 
 		return $actions;
@@ -1329,41 +1372,35 @@ final class PackagePagePresenter {
 	}
 
 	/**
-	 * Resolve the last successful Branch deployment commit and finished timestamp without adding stored state.
+	 * Resolve the last successful Branch deployment commit, finished timestamp, and latest attempt without adding stored state.
 	 *
-	 * @return array{commit: ?string, deployed_at: ?string}
+	 * @return array{commit: ?string, deployed_at: ?string, latest: ?DeploymentAttempt}
 	 */
 	private function deployed_evidence( Package $package, ?DeploymentAttemptRepository $attempts = null ): array {
+		$empty = array(
+			'commit'      => null,
+			'deployed_at' => null,
+			'latest'      => null,
+		);
 		if ( PackageSource::BRANCH !== $package->get_source() ) {
-			return array(
-				'commit'      => null,
-				'deployed_at' => null,
-			);
+			return $empty;
 		}
 		$adoption_token = AdoptionIdentity::of( $package );
 		if ( null === $adoption_token ) {
-			return array(
-				'commit'      => null,
-				'deployed_at' => null,
-			);
+			return $empty;
 		}
 		try {
 			$slug = (string) $package->get_slug();
 			if ( '' === $slug ) {
-				return array(
-					'commit'      => null,
-					'deployed_at' => null,
-				);
+				return $empty;
 			}
 			$repository = $attempts ?? new DeploymentAttemptRepository();
 			$summary    = $repository->package_activity_summary( $this->type, $slug, $adoption_token );
 		} catch ( Throwable ) {
-			return array(
-				'commit'      => null,
-				'deployed_at' => null,
-			);
+			return $empty;
 		}
 
+		$latest          = $summary['latest'] instanceof DeploymentAttempt ? $summary['latest'] : null;
 		$last_successful = $summary['last_successful'] instanceof DeploymentAttempt ? $summary['last_successful'] : null;
 		$commit          = self::deployed_commit_from_attempt( $package, $last_successful );
 		$deployed_at     = null;
@@ -1378,6 +1415,7 @@ final class PackagePagePresenter {
 		return array(
 			'commit'      => $commit,
 			'deployed_at' => $deployed_at,
+			'latest'      => $latest,
 		);
 	}
 

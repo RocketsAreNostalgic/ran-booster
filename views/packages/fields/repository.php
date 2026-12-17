@@ -157,7 +157,12 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 						<?php if ( null !== $lookup_match ) { ?>
 							<?php
 							if ( 'managed' === $lookup_match[0] ) {
-								$lookup_match_html = esc_html__( 'Already managed by Booster.', 'ran-booster' ) . ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ) . '</a>';
+								$lookup_match_body = '<p>' . esc_html__( 'Already managed by Booster.', 'ran-booster' ) . ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ) . '</a></p>'
+									. '<p>'
+									. esc_html__( 'Installing from a subfolder?', 'ran-booster' ) . ' '
+									. '<a href="#ran-booster-repository-subdirectory" data-ran-booster-managed-match-subfolder>' . esc_html__( 'Open Advanced: branch and subfolder', 'ran-booster' ) . '</a> '
+									. esc_html__( 'to enter a repository subdirectory.', 'ran-booster' )
+									. '</p>';
 							} else {
 								$lookup_match_auto_selected = isset( $selected_connect ) && is_string( $selected_connect ) && '' !== $selected_connect && isset( $lookup_match[3] ) && $selected_connect === $lookup_match[3];
 								$lookup_match_html          = '' !== (string) $lookup_match[1]
@@ -172,10 +177,11 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 								$lookup_match_html .= $lookup_match_auto_selected
 									? ' <a href="#ran-booster-connect">' . esc_html__( 'Choose a different package', 'ran-booster' ) . '</a>'
 									: ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html__( 'Connect it instead', 'ran-booster' ) . '</a>';
+								$lookup_match_body  = '<p>' . $lookup_match_html . '</p>';
 							}
 							\RAN\Admin\Component\AdminNotice::print(
 								'info',
-								'<p>' . $lookup_match_html . '</p>',
+								$lookup_match_body,
 								array( 'classes' => array( 'ran-booster-repository-lookup__match' ) )
 							);
 							?>

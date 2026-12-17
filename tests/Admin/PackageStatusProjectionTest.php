@@ -2415,12 +2415,174 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertStringContainsString( $expected_qs, (string) $row['latest_activity_detail_url'] );
 		self::assertSame( 'Needs attention', $row['latest_activity_label'] );
 
+		// Edit projection carries the same blocked reinstall eligibility while keeping ordinary Save settings usable (#1838).
+		$edit_projection = PackagePagePresenter::plugin()->edit(
+			$package,
+			array(
+				'default_provider' => 'gh',
+				'providers'        => array( $provider ),
+			),
+			null,
+			'branch',
+			false,
+			$attempts
+		)['package_edit_projection'];
+		self::assertTrue( $edit_projection['can_save_package_settings'] );
+		self::assertTrue( $edit_projection['reinstall_eligibility']['needs_attention'] );
+		self::assertSame( 'Review the prior deployment in Activity before reinstalling.', $edit_projection['reinstall_eligibility']['disabled_reason'] );
+
 		// After Allow retry resolves the blocking attempt, Reinstall becomes eligible again.
 		$attempts->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$resolved_summary = $attempts->package_activity_summary( 'plugin', 'alpha', $token );
 		$after_reinstall  = PackageStatusProjection::reinstall_eligibility( $package, $provider, $resolved_summary['latest'] );
 		self::assertFalse( $after_reinstall['needs_attention'] );
 		self::assertSame( '', $after_reinstall['disabled_reason'] );
+	}
+
+	/** @return iterable<string, array{?string, bool, bool, string}> */
+	public static function core_status_precedence_provider(): iterable {
+		yield 'needs attention over addon status' => array( 'needs_attention', false, false, 'awaiting operator review' );
+		yield 'failed attempt over addon status' => array( 'failed', false, false, 'The latest branch deployment failed.' );
+		yield 'working copy over addon error badge' => array( null, true, false, 'Working copy: Booster never overwrites these files. Updates are off.' );
+		yield 'paused over addon error badge' => array( null, false, true, 'Updates are paused by a' );
+	}
+
+	#[DataProvider( 'core_status_precedence_provider' )]
+	public function test_core_failure_working_copy_and_paused_status_lines_override_third_party_addon_rows(
+		?string $attempt_state,
+		bool $working_copy,
+		bool $paused,
+		string $expected_substring
+	): void {
+		$package  = $this->make_package( 'plugin', 'beta/beta.php', 'Beta' );
+		$activity = null === $attempt_state ? array() : array(
+			'latest'          => DeploymentAttempt::from_database(
+				array(
+					'id'                      => 7,
+					'correlation_id'          => str_repeat( 'b', 32 ),
+					'source'                  => 'manual',
+					'operation'               => 'update',
+					'package_type'            => 'plugin',
+					'package_slug'            => 'beta',
+					'package_source'          => 'branch',
+					'package_source_revision' => 1,
+					'release_identity'        => null,
+					'provider'                => 'gh',
+					'provider_repository_id'  => 'R_beta',
+					'requested_ref'           => 'main',
+					'resolved_ref'            => null,
+					'delivery_id'             => null,
+					'delivery_digest'         => null,
+					'state'                   => $attempt_state,
+					'mutation_started_at'     => '2026-10-01 12:00:00',
+					'outcome_code'            => 'needs_attention' === $attempt_state ? \RAN\Deployment\DeploymentOutcome::CODE_RESTORATION_UNCERTAIN : \RAN\Deployment\DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE,
+					'request_json'            => '{"repository":"acme/beta","credential_id":null,"private":false,"configured_branch":"main","package_slug":"beta","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+					'created_at'              => '2026-10-01 12:00:00',
+					'finished_at'             => '2026-10-01 12:00:05',
+					'resolved_at'             => null,
+					'resolved_by'             => null,
+				)
+			),
+			'last_successful' => null,
+		);
+		$addon    = array(
+			'badges' => array(
+				array(
+					'label' => 'Add-on error',
+					'tone'  => 'error',
+				),
+			),
+			'status' => 'Third-party add-on status override.',
+		);
+		$row      = PackageStatusProjection::list_row( $package, PackagePagePresenter::plugin(), $this->provider_row( true, true, true, array() ), array(), $activity, $addon, array(), $paused, false, $working_copy, null, null, array(), true );
+
+		self::assertStringContainsString( $expected_substring, (string) $row['status_line'] );
+		self::assertStringNotContainsString( 'Third-party add-on status override.', (string) $row['status_line'] );
+	}
+
+	public function test_malformed_addon_row_or_action_is_isolated_without_dropping_core_release_status_or_actions(): void {
+		$release_pkg  = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET );
+		$branch_pkg   = $this->make_package( 'plugin', 'br/br.php', 'Branch Plugin' );
+		$prev_rows    = $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows'] ?? null;
+		$prev_actions = $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] ?? null;
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows']    = array(
+			static function ( array $rows ): array {
+				$rows['rel/rel.php']     = array(
+					'badges'  => array(
+						array(
+							'label' => 'Update available',
+							'tone'  => 'pending',
+						),
+					),
+					'status'  => 'Version 1.0.0 is installed; version 1.1.0 is available.',
+					'channel' => 'stable',
+				);
+				$rows['br/br.php']       = array(
+					'badges' => array(
+						array(
+							'label' => 'Broken',
+							'tone'  => 'not-a-valid-tone',
+						),
+					),
+					'status' => 'Invalid row.',
+				);
+				$rows['rogue/rogue.php'] = array(
+					'badges' => array(),
+					'status' => 'Unexpected key.',
+				);
+				return $rows;
+			},
+		);
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] = array(
+			static function ( array $actions ): array {
+				$actions['release-management:refresh'] = array(
+					'label'  => 'Check releases',
+					'type'   => 'post',
+					'url'    => admin_url( 'admin-post.php' ),
+					'hidden' => array(
+						'action'   => 'ran_booster_release_refresh',
+						'_wpnonce' => 'valid-nonce',
+					),
+				);
+				$actions['bad-addon:broken']           = array(
+					'label' => '',
+					'type'  => 'invalid',
+				);
+				return $actions;
+			},
+		);
+		try {
+			$deployments = new \RAN\Admin\DeploymentAdminPresenter( attempts: new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase() ) );
+			$index       = PackagePagePresenter::plugin()->index(
+				array( $release_pkg, $branch_pkg ),
+				array(),
+				array(
+					'search'    => '',
+					'provider'  => '',
+					'source'    => '',
+					'policy'    => '',
+					'attention' => '',
+				),
+				$deployments
+			);
+		} finally {
+			if ( null === $prev_rows ) {
+				unset( $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows'] );
+			} else {
+				$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows'] = $prev_rows;
+			}
+			if ( null === $prev_actions ) {
+				unset( $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] );
+			} else {
+				$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] = $prev_actions;
+			}
+		}
+
+		self::assertSame( 'Version 1.0.0 is installed; version 1.1.0 is available.', $index['package_extension_rows']['rel/rel.php']['status'] ?? null );
+		self::assertArrayNotHasKey( 'br/br.php', $index['package_extension_rows'] );
+		self::assertArrayNotHasKey( 'rogue/rogue.php', $index['package_extension_rows'] );
+		self::assertArrayHasKey( 'release-management:refresh', $index['package_extension_actions']['rel/rel.php'] ?? array() );
+		self::assertArrayNotHasKey( 'bad-addon:broken', $index['package_extension_actions']['rel/rel.php'] ?? array() );
 	}
 }
 

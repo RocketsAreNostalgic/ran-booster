@@ -124,6 +124,7 @@ ob_start();
 			<?php
 		} else {
 			$branch_advanced_open = ! empty( $has_subdirectory_error )
+				|| ! empty( $is_managed_lookup_match )
 				|| $branch_field_has_no_js_result
 				|| ( isset( $subdirectory_value ) && is_string( $subdirectory_value ) && '' !== trim( $subdirectory_value ) )
 				|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );

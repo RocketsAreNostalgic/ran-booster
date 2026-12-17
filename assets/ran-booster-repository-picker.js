@@ -563,7 +563,7 @@
 			return false;
 		}
 		const parts = trimmed.split('/');
-		if (parts.length !== 2) {
+		if (parts.length < 2) {
 			return false;
 		}
 		return parts.every(function (segment) {
@@ -1706,6 +1706,7 @@
 				? initialAutoSelectedConnect
 				: '';
 		let autoPivoting = false;
+		let lastFoundRepository = null;
 
 		const isReleasesSelected = function () {
 			return (
@@ -2601,20 +2602,171 @@
 			);
 		}
 
+		const openSubfolderField = function () {
+			if (isReleasesSelected()) {
+				form.querySelector?.(
+					'[data-ran-booster-source-choice="branch"]'
+				)?.click?.();
+			}
+			const host =
+				subdirectoryInput?.closest?.(
+					'[data-ran-booster-ui-disclosure="package-branch-advanced"], [data-ran-booster-ui-disclosure="package-branch-settings"]'
+				) ||
+				form.querySelector?.(
+					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
+				);
+			const trigger = host?.querySelector?.(
+				'[role="button"][aria-expanded], button[aria-expanded]'
+			);
+			if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+				trigger.click?.();
+			} else if (!trigger) {
+				const details =
+					host?.querySelector?.('details') ||
+					form.querySelector?.(
+						'#ran-booster-branch-advanced-disclosure'
+					);
+				if (details && !details.open) {
+					details.open = true;
+				}
+			}
+			subdirectoryInput?.focus?.();
+			if (
+				subdirectoryInput &&
+				doc.activeElement !== subdirectoryInput &&
+				typeof window.requestAnimationFrame === 'function'
+			) {
+				window.requestAnimationFrame(function () {
+					subdirectoryInput.focus?.();
+				});
+			}
+			window.ranBoosterAnnounce?.(
+				__(
+					'Advanced: branch and subfolder opened. Enter a repository subdirectory to install another package from this repository.',
+					'ran-booster'
+				),
+				'polite'
+			);
+		};
+
+		const renderManagedMatch = function (match) {
+			clearAutoSelectedConnect();
+			applyManagedMatch(match);
+			const status = form.querySelector(
+				'[data-ran-booster-repository-lookup-status]'
+			);
+			if (
+				!status ||
+				typeof window.ranBoosterNotice?.create !== 'function'
+			) {
+				return;
+			}
+			const notice = window.ranBoosterNotice.create('info', {
+				className: 'ran-booster-repository-lookup__match',
+			});
+			const text = doc.createElement('p');
+			text.textContent =
+				__('Already managed by Booster.', 'ran-booster') + ' ';
+			const link = doc.createElement('a');
+			link.href = match.url;
+			link.textContent = sprintf(
+				/* translators: %s: plugin or theme name. */
+				_x('Manage %s', 'package name', 'ran-booster'),
+				match.name
+			);
+			text.appendChild(link);
+			const nodes = [text];
+			if (subdirectoryInput) {
+				const cue = doc.createElement('p');
+				cue.textContent =
+					__('Installing from a subfolder?', 'ran-booster') + ' ';
+				const openButton = doc.createElement('button');
+				openButton.type = 'button';
+				openButton.className = 'button-link';
+				openButton.setAttribute(
+					'data-ran-booster-managed-match-subfolder',
+					''
+				);
+				openButton.textContent = __(
+					'Open Advanced: branch and subfolder',
+					'ran-booster'
+				);
+				openButton.addEventListener('click', openSubfolderField);
+				cue.appendChild(openButton);
+				const suffix = doc.createElement('span');
+				suffix.textContent =
+					' ' +
+					__('to enter a repository subdirectory.', 'ran-booster');
+				cue.appendChild(suffix);
+				nodes.push(cue);
+			}
+			notice.content.replaceChildren(...nodes);
+			status.appendChild(notice.host);
+			status.hidden = false;
+			window.ranBoosterAnnounce?.(
+				nodes.map((node) => node.textContent).join(' '),
+				'polite'
+			);
+		};
+
+		form.addEventListener(
+			'click',
+			function (event) {
+				const target = event.target?.closest?.(
+					'a[data-ran-booster-managed-match-subfolder]'
+				);
+				if (!target) {
+					return;
+				}
+				event.preventDefault();
+				openSubfolderField();
+			},
+			{ signal }
+		);
+
 		const clearLookupPivotOnEdit = function () {
 			clearLookupMatches();
 			clearAutoSelectedConnect();
 			clearManagedMatch();
 		};
-		[repositoryInput, providerInput, subdirectoryInput].forEach(
-			function (control) {
-				control?.addEventListener('input', clearLookupPivotOnEdit, {
-					signal,
-				});
-				control?.addEventListener('change', clearLookupPivotOnEdit, {
-					signal,
-				});
+		const clearLookupContextOnRepoEdit = function () {
+			lastFoundRepository = null;
+			clearLookupPivotOnEdit();
+		};
+		[repositoryInput, providerInput].forEach(function (control) {
+			control?.addEventListener('input', clearLookupContextOnRepoEdit, {
+				signal,
+			});
+			control?.addEventListener('change', clearLookupContextOnRepoEdit, {
+				signal,
+			});
+		});
+		const syncLookupMatchForSubdirectory = function () {
+			clearLookupPivotOnEdit();
+			const hasManualConnect =
+				select.value !== '' && select.value !== autoSelectedConnect;
+			if (!lastFoundRepository || hasManualConnect) {
+				return;
 			}
+			const match = connectLookupMatch(
+				choices(),
+				managed,
+				lastFoundRepository,
+				subdirectoryInput ? subdirectoryInput.value : ''
+			);
+			if (match?.kind === 'managed') {
+				renderManagedMatch(match);
+			}
+		};
+		subdirectoryInput?.addEventListener(
+			'input',
+			syncLookupMatchForSubdirectory,
+			{ signal }
+		);
+		subdirectoryInput?.addEventListener(
+			'change',
+			syncLookupMatchForSubdirectory,
+			{ signal }
 		);
 
 		form.addEventListener(
@@ -2624,8 +2776,11 @@
 				const hasManualConnect =
 					select.value !== '' && select.value !== autoSelectedConnect;
 				if (!detail.found) {
-					clearLookupPivotOnEdit();
+					clearLookupContextOnRepoEdit();
 					return;
+				}
+				if (detail.repository) {
+					lastFoundRepository = detail.repository;
 				}
 				if (hasManualConnect) {
 					clearLookupMatches();
@@ -2650,38 +2805,13 @@
 					clearAutoSelectedConnect();
 					return;
 				}
+				if (match.kind === 'managed') {
+					renderManagedMatch(match);
+					return;
+				}
 				const status = form.querySelector(
 					'[data-ran-booster-repository-lookup-status]'
 				);
-				if (match.kind === 'managed') {
-					clearAutoSelectedConnect();
-					applyManagedMatch(match);
-					if (
-						!status ||
-						typeof window.ranBoosterNotice?.create !== 'function'
-					) {
-						return;
-					}
-					const notice = window.ranBoosterNotice.create('info', {
-						className: 'ran-booster-repository-lookup__match',
-					});
-					const text = doc.createElement('p');
-					text.textContent =
-						__('Already managed by Booster.', 'ran-booster') + ' ';
-					const link = doc.createElement('a');
-					link.href = match.url;
-					link.textContent = sprintf(
-						/* translators: %s: plugin or theme name. */
-						_x('Manage %s', 'package name', 'ran-booster'),
-						match.name
-					);
-					text.appendChild(link);
-					notice.content.replaceChildren(text);
-					status.appendChild(notice.host);
-					status.hidden = false;
-					window.ranBoosterAnnounce?.(text.textContent, 'polite');
-					return;
-				}
 
 				clearManagedMatch();
 				autoSelectedConnect = match.identifier;

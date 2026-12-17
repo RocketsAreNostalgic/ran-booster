@@ -419,6 +419,7 @@ function buildConnectDom({
 	initialBranch = 'main',
 	branchShortCommit = '',
 	initialSubdirectory = '',
+	managedList = managed,
 	validate = null,
 } = {}) {
 	const root = new FakeNode('div');
@@ -442,7 +443,7 @@ function buildConnectDom({
 	const wrapper = new FakeNode('div', {
 		'data-ran-booster-connect': '',
 		'data-ran-booster-connect-type': type,
-		'data-ran-booster-connect-managed': JSON.stringify(managed),
+		'data-ran-booster-connect-managed': JSON.stringify(managedList),
 	});
 	const select = new FakeNode('select', {
 		'data-ran-booster-connect-select': '',
@@ -1956,4 +1957,72 @@ test('initConnectSelect hydrates server-rendered auto-selected Connect on boot a
 		).length,
 		0
 	);
+});
+
+test('initConnectSelect keeps subfolder install discoverable when root package is managed and preserves duplicate-root blocking', () => {
+	const rootManaged = [
+		{
+			provider: 'github',
+			repository_id: '777',
+			subdirectory: '',
+			name: 'Root Widget',
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=root%2Froot.php',
+		},
+	];
+	const dom = buildConnectDom({
+		managedList: rootManaged,
+		initialSubdirectory: '',
+	});
+	const disclosure = dom.form.ownerDocument.createElement('details');
+	disclosure.setAttribute('id', 'ran-booster-branch-advanced-disclosure');
+	disclosure.open = false;
+	dom.form.appendChild(disclosure);
+
+	let focused = false;
+	dom.subdirectoryInput.focus = () => {
+		focused = true;
+	};
+
+	const rootRepo = {
+		...repository,
+		provider_repository_id: '777',
+	};
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:repository-context-changed', {
+			bubbles: true,
+			detail: { reason: 'lookup', found: true, repository: rootRepo },
+		})
+	);
+
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
+	assert.equal(dom.primary.hidden, true);
+	const subfolderButton = dom.status.querySelector(
+		'[data-ran-booster-managed-match-subfolder]'
+	);
+	assert.ok(subfolderButton);
+
+	// Clicking the subfolder cue opens Advanced: branch and subfolder and focuses Repository subdirectory.
+	subfolderButton.dispatchEvent(
+		new dom.FakeEvent('click', { bubbles: true })
+	);
+	assert.equal(disclosure.open, true);
+	assert.equal(focused, true);
+
+	// Entering a subfolder clears the managed match and restores Install buttons.
+	dom.subdirectoryInput.value = 'packages/addon';
+	dom.subdirectoryInput.dispatchEvent(
+		new dom.FakeEvent('input', { bubbles: true })
+	);
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), null);
+	assert.equal(dom.primary.hidden, false);
+	assert.equal(dom.primary.disabled, false);
+
+	// Clearing the subfolder back to empty re-engages duplicate-root blocking.
+	dom.subdirectoryInput.value = '';
+	dom.subdirectoryInput.dispatchEvent(
+		new dom.FakeEvent('input', { bubbles: true })
+	);
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
+	assert.equal(dom.primary.hidden, true);
+	assert.equal(dom.primary.disabled, true);
 });

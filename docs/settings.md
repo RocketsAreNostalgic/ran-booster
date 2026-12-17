@@ -124,7 +124,10 @@ revision counter; a document
 saved before it existed reads that counter as 0. Turning it off clears cached
 plugin and theme update offers. General preferences shows it as Allow branch
 sources (Branch sources), saved on its own, and each save writes one log line
-with its outcome. An "on" switch names the address it is bound to, a lapsed one
+with its outcome. Changing Allow branch sources requires `manage_options`,
+`update_plugins` and `update_themes`, and is blocked when `DISALLOW_FILE_MODS`
+is active; other non-mutation General preferences remain available to
+`manage_options` users. An "on" switch names the address it is bound to, a lapsed one
 reads "Turned off: the site address changed.", one set by its constant is locked
 and reads "Set in configuration." On a development site it is shown on and
 locked, ahead of any constant, and a save cannot change it; the saved value is

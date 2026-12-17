@@ -54,7 +54,9 @@ $edit_projection          = isset( $package_edit_projection ) && is_array( $pack
 		isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
 		isset( $submitted_package ) && is_array( $submitted_package ) ? $submitted_package : null,
 		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null,
-		true === ( $package_repository_identity_conflict ?? false )
+		true === ( $package_repository_identity_conflict ?? false ),
+		null,
+		true === ( $package_working_copy ?? false )
 	);
 
 $provider_options                    = $edit_projection['provider_options'];
@@ -82,6 +84,9 @@ $provider_unavailable                = $edit_projection['provider_unavailable'];
 $package_provider_label              = is_string( $edit_projection['provider_label'] ?? null ) ? $edit_projection['provider_label'] : '';
 $release_managed                     = $edit_projection['release_managed'];
 $package_mutation_available          = $edit_projection['package_mutation_available'];
+$reinstall_eligibility               = is_array( $edit_projection['reinstall_eligibility'] ?? null )
+	? $edit_projection['reinstall_eligibility']
+	: null;
 $repository_branch_check_outcome     = $edit_projection['repository_branch_check_outcome'];
 $saved_update_credential_label       = $edit_projection['saved_update_credential_label'];
 $saved_branch_check_credential_label = $edit_projection['saved_branch_check_credential_label'];

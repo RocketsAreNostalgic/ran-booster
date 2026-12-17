@@ -120,6 +120,54 @@ final readonly class ProviderSettingsPresenter {
 		return $settings;
 	}
 
+	/**
+	 * Build a non-blocking warning notice when WordPress reports a non-HTTPS admin request.
+	 *
+	 * Distinguishes plain-HTTP admin URLs from reverse-proxy TLS termination where admin_url()
+	 * uses https:// while is_ssl() is false. Never blocks submissions or inbound webhooks.
+	 *
+	 * @param 'provider'|'transporter' $surface Screen wording context.
+	 * @return array{mode: 'plain_http'|'reverse_proxy', message: string}|null
+	 */
+	public static function insecure_transport_notice(
+		string $surface = 'provider',
+		?bool $is_ssl = null,
+		?string $admin_url = null
+	): ?array {
+		if ( ( null === $is_ssl && ! function_exists( 'is_ssl' ) ) || ( $is_ssl ?? is_ssl() ) ) {
+			return null;
+		}
+
+		$resolved_admin_url = $admin_url ?? self::admin_base_url();
+		if ( 0 === stripos( trim( $resolved_admin_url ), 'https://' ) ) {
+			return array(
+				'mode'    => 'reverse_proxy',
+				'message' => 'transporter' === $surface
+					? __( 'WordPress did not detect HTTPS on this admin request, even though this site’s admin URL uses HTTPS. If this site sits behind a reverse proxy or load balancer, ensure HTTPS forwarding is configured for WordPress before entering Blueprint passwords.', 'ran-booster' )
+					: __( 'WordPress did not detect HTTPS on this admin request, even though this site’s admin URL uses HTTPS. If this site sits behind a reverse proxy or load balancer, ensure HTTPS forwarding is configured for WordPress before entering provider tokens or webhook secrets.', 'ran-booster' ),
+			);
+		}
+
+		return array(
+			'mode'    => 'plain_http',
+			'message' => 'transporter' === $surface
+				? __( 'This admin page is loaded over plain HTTP. That is fine on a private local development site, but on a remote or shared network switch to HTTPS before entering Blueprint passwords or exporting credentials.', 'ran-booster' )
+				: __( 'This admin page is loaded over plain HTTP. That is fine on a private local development site, but on a remote or shared network switch to HTTPS before entering provider tokens or webhook secrets.', 'ran-booster' ),
+		);
+	}
+
+	private static function admin_base_url( string $path = '' ): string {
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
+			return network_admin_url( $path );
+		}
+
+		return function_exists( 'admin_url' ) ? admin_url( $path ) : $path;
+	}
+
+	private static function storage_settings_url(): string {
+		return self::admin_base_url( 'admin.php' ) . '?page=ran-booster-settings#ran-booster-storage';
+	}
+
 	public function provider_label( string $provider_code ): string {
 		$metadata = $this->providers->metadata()[ $provider_code ] ?? null;
 
@@ -153,6 +201,7 @@ final readonly class ProviderSettingsPresenter {
 				'public_lookup_profile'        => null,
 				'secrets_storage_unavailable'  => false,
 				'storage_setup_on_save'        => false,
+				'storage_manual_setup'         => null,
 				'webhook_assistance_readiness' => null,
 				'github_supplier'              => array(
 					'message'   => $this->github_supplier?->sentence() ?? __( 'GitHub could not load.', 'ran-booster' ),
@@ -207,12 +256,24 @@ final readonly class ProviderSettingsPresenter {
 			$storage_unavailable   = true;
 		}
 		$storage_setup_on_save = false;
+		$storage_manual_setup  = null;
 		if ( ! $storage_unavailable && null === $this->secrets->path() && ! PackageMutationGuard::file_mods_disabled() ) {
 			try {
 				$provisioner           = $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
-				$storage_setup_on_save = $provisioner->status()->can_provision_automatically();
+				$storage_status        = $provisioner->status();
+				$storage_setup_on_save = $storage_status->can_provision_automatically();
+				if ( ! $storage_setup_on_save && ! $storage_status->has_configured_path() ) {
+					$storage_manual_setup = array(
+						'message'      => $storage_status->message(),
+						'settings_url' => self::storage_settings_url(),
+					);
+				}
 			} catch ( Throwable ) {
 				$storage_setup_on_save = false;
+				$storage_manual_setup  = array(
+					'message'      => __( 'Storage status is unavailable.', 'ran-booster' ),
+					'settings_url' => self::storage_settings_url(),
+				);
 			}
 		}
 
@@ -233,6 +294,7 @@ final readonly class ProviderSettingsPresenter {
 			'public_lookup_profile'        => $public_lookup_profile,
 			'secrets_storage_unavailable'  => $storage_unavailable,
 			'storage_setup_on_save'        => $storage_setup_on_save,
+			'storage_manual_setup'         => $storage_manual_setup,
 			'webhook_assistance_readiness' => $webhook_readiness,
 		);
 	}

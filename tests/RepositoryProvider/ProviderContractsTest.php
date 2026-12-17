@@ -195,7 +195,7 @@ final class ProviderContractsTest extends TestCase {
 					str_repeat( 'a', 40 ),
 					'example-plugin',
 					'example.php',
-					'provider:v2:0123456789abcdef',
+					'v2:' . str_repeat( 'a', 64 ),
 					'asset-42',
 					str_repeat( 'a', 64 ),
 					$publication_immutable,
@@ -719,19 +719,20 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_release_inspection_evidence_is_bounded_typed_and_path_free(): void {
-		$inspection = new RepositoryReleaseInspection(
+		$fingerprint = 'v2:' . str_repeat( 'a', 64 );
+		$inspection  = new RepositoryReleaseInspection(
 			'release:42',
 			'release/v1.2.3',
 			'1.2.3',
 			'commit:0123456789abcdef',
 			'example-plugin',
 			'example.php',
-			'provider:v2:0123456789abcdef'
+			$fingerprint
 		);
 
 		self::assertSame( 'release:42', $inspection->provider_release_id );
 		self::assertSame( 'commit:0123456789abcdef', $inspection->provider_commit_id );
-		self::assertSame( 'provider:v2:0123456789abcdef', $inspection->fingerprint );
+		self::assertSame( $fingerprint, $inspection->fingerprint );
 		self::assertNull( $inspection->publication_immutable );
 		self::assertNull( $inspection->provenance_verified );
 		self::assertSame(
@@ -751,7 +752,7 @@ final class ProviderContractsTest extends TestCase {
 			str_repeat( 'a', 40 ),
 			'example',
 			'example.php',
-			'v1:' . str_repeat( 'b', 64 ),
+			'v2:' . str_repeat( 'b', 64 ),
 		);
 		$invalid_values = array(
 			0 => '',
@@ -769,6 +770,27 @@ final class ProviderContractsTest extends TestCase {
 			try {
 				new RepositoryReleaseInspection( ...$values );
 				self::fail( 'Unsafe release inspection evidence must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+
+		foreach (
+			array(
+				'v1:' . str_repeat( 'a', 64 ),
+				'v2:' . str_repeat( 'A', 64 ),
+				'v2:' . str_repeat( 'a', 63 ),
+				'v2:' . str_repeat( 'a', 65 ),
+				'provider:v2:0123456789abcdef',
+				'v2:' . str_repeat( 'a', 64 ) . "\n",
+				'',
+			) as $invalid_fingerprint
+		) {
+			$values    = $valid;
+			$values[6] = $invalid_fingerprint;
+			try {
+				new RepositoryReleaseInspection( ...$values );
+				self::fail( 'Non-v2 fingerprint must be rejected: ' . $invalid_fingerprint );
 			} catch ( \InvalidArgumentException ) {
 				self::addToAssertionCount( 1 );
 			}

@@ -89,7 +89,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			inspect: static function () use ( &$provider_calls ): RepositoryReleaseInspection {
 				++$provider_calls;
 
-				return new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+				return new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
 		$branch_store   = new SwitchFacadeInMemoryBranchEvidence();
@@ -264,7 +264,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 					throw RepositoryReleaseRejected::for_reason( 'package_asset_missing' );
 				}
 
-				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
 		$facade   = $this->make_facade( $package, $provider );
@@ -313,7 +313,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
 		// 3. Listing vs inspection identity mismatch fails closed.
 		$mismatch_provider = new SwitchFacadeReleaseProvider(
-			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'different-id', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) )
+			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'different-id', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) )
 		);
 		$mismatch          = $this->make_facade( $package, $mismatch_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $mismatch['code'] );
@@ -321,7 +321,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
 		// 4. Layout mismatch (wrong ZIP folder/main file) carries layout detail.
 		$layout_provider = new SwitchFacadeReleaseProvider(
-			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'other-folder', 'other.php', 'v1:' . str_repeat( 'b', 64 ) )
+			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'other-folder', 'other.php', 'v2:' . str_repeat( 'b', 64 ) )
 		);
 		$layout          = $this->make_facade( $package, $layout_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $layout['code'] );
@@ -762,7 +762,7 @@ final class SwitchFacadeReleaseProvider implements RepositoryProvider, Repositor
 				str_repeat( 'a', 40 ),
 				'example',
 				'example.php',
-				'v1:' . str_repeat( 'b', 64 )
+				'v2:' . str_repeat( 'b', 64 )
 			)
 			: \Closure::fromCallable( $inspect );
 	}

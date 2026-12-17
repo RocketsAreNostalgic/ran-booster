@@ -125,7 +125,7 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
-	 * Whether a repository string is a safe two-segment `owner/repository` locator
+	 * Whether a repository string is a safe multi-segment locator (`owner/repo` or `group/team/repo`)
 	 * within RepositoryLocator's bounds; submit validation still decides.
 	 */
 	public static function is_supported_repository( string $repository ): bool {
@@ -138,7 +138,7 @@ final class PackageConnectionEligibility {
 			return false;
 		}
 		$parts = explode( '/', $repository );
-		if ( 2 !== count( $parts ) ) {
+		if ( count( $parts ) < 2 ) {
 			return false;
 		}
 		foreach ( $parts as $segment ) {
@@ -222,7 +222,12 @@ final class PackageConnectionEligibility {
 			&& $checked[ $identifier ] === $installed_version;
 	}
 
-	/** @return array{provider: string, repository: string}|null */
+	/**
+	 * Match an `Update URI` against active providers' canonical bases with no vendor list;
+	 * admits `>= 2` safe segments so nested-group hosts prefill while submit validation decides.
+	 *
+	 * @return array{provider: string, repository: string}|null
+	 */
 	private function provider_repository( string $update_uri ): ?array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata's own normalisation, outside WordPress's URL wrappers.
 		$uri = parse_url( $update_uri );

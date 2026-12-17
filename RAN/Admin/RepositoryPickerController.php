@@ -741,10 +741,12 @@ final class RepositoryPickerController {
 		}
 
 		$matched_accessible = array();
-		foreach ( $accessible_result->repositories as $repository ) {
-			$repo_owner = explode( '/', $repository->locator, 2 )[0];
-			if ( 0 === strcasecmp( $repo_owner, $owner ) ) {
-				$matched_accessible[] = $repository;
+		$owner_prefix       = strtolower( trim( $owner, '/' ) ) . '/';
+		if ( '/' !== $owner_prefix ) {
+			foreach ( $accessible_result->repositories as $repository ) {
+				if ( str_starts_with( strtolower( $repository->locator ), $owner_prefix ) ) {
+					$matched_accessible[] = $repository;
+				}
 			}
 		}
 

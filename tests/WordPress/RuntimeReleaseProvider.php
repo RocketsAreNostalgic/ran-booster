@@ -47,7 +47,7 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 				str_repeat( 'a', 40 ),
 				'plugin' === $type ? 'example' : 'example-theme',
 				'plugin' === $type ? 'example.php' : 'style.css',
-				'v1:' . str_repeat( 'b', 64 )
+				'v2:' . str_repeat( 'b', 64 )
 			)
 			: \Closure::fromCallable( $inspect );
 		$this->target_factory = null === $target_factory

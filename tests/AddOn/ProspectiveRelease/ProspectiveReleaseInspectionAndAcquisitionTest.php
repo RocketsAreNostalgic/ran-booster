@@ -755,10 +755,10 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 	/** @return iterable<string, array{string, bool, string}> */
 	public static function fingerprint_parity_cases(): iterable {
 		yield 'valid v2 lowercase hex' => array( self::FINGERPRINT, true, 'release_ready' );
-		yield 'wrong prefix' => array( 'v1:' . str_repeat( 'a', 64 ), false, 'release_invalid' );
-		yield 'uppercase hex' => array( 'v2:' . str_repeat( 'A', 64 ), false, 'release_invalid' );
-		yield 'too short' => array( 'v2:' . str_repeat( 'a', 63 ), false, 'release_invalid' );
-		yield 'too long' => array( 'v2:' . str_repeat( 'a', 65 ), false, 'release_invalid' );
+		yield 'wrong prefix' => array( 'v1:' . str_repeat( 'a', 64 ), false, 'unable_to_check' );
+		yield 'uppercase hex' => array( 'v2:' . str_repeat( 'A', 64 ), false, 'unable_to_check' );
+		yield 'too short' => array( 'v2:' . str_repeat( 'a', 63 ), false, 'unable_to_check' );
+		yield 'too long' => array( 'v2:' . str_repeat( 'a', 65 ), false, 'unable_to_check' );
 		yield 'trailing newline' => array( self::FINGERPRINT . "\n", false, 'unable_to_check' );
 		yield 'empty' => array( '', false, 'unable_to_check' );
 	}

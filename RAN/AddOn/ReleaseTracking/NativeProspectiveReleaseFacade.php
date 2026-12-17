@@ -434,8 +434,7 @@ class NativeProspectiveReleaseFacade {
 			);
 
 			if ( $release_id !== $inspection->provider_release_id
-				|| ! hash_equals( $tag, $inspection->tag )
-				|| ! self::is_valid_fingerprint( $inspection->fingerprint ) ) {
+				|| ! hash_equals( $tag, $inspection->tag ) ) {
 				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			if ( ! $this->valid_package_identity( $type, $inspection->package_root, $inspection->main_file ) ) {
@@ -1056,10 +1055,6 @@ class NativeProspectiveReleaseFacade {
 						|| $expected_release_id !== $one_shot_inspection->provider_release_id
 						|| ! hash_equals( $expected_tag, $one_shot_inspection->tag ) ) {
 						$outcome = $this->refused( $type, 'release_invalid', 'release_identity_mismatch', array( 'rejection_reason' => 'release_identity_mismatch' ) );
-						break;
-					}
-					if ( ! self::is_valid_fingerprint( $one_shot_inspection->fingerprint ) ) {
-						$outcome = $this->refused( $type, 'release_invalid', 'invalid_fingerprint' );
 						break;
 					}
 					if ( ! hash_equals( $one_shot_inspection->version, $version ) ) {

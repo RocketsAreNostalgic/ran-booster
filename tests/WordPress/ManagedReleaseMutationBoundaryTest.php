@@ -340,7 +340,7 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 					str_repeat( 'a', 40 ),
 					'example',
 					'example.php',
-					'v1:' . str_repeat( 'b', 64 )
+					'v2:' . str_repeat( 'b', 64 )
 				);
 			}
 		);

@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0-beta.58](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.57...v1.0.0-beta.58) (2026-12-17)
+
+
+### Features
+
+* **logging:** expand activity and boundary telemetry ([#2005](https://github.com/RocketsAreNostalgic/ran-booster/issues/2005)) ([ed70aa2](https://github.com/RocketsAreNostalgic/ran-booster/commit/ed70aa2f62afd7b60728f516e3d4bc400cdcf1b0))
+* **portability:** add coexistence notice and conflict filter ([#2001](https://github.com/RocketsAreNostalgic/ran-booster/issues/2001)) ([e62b892](https://github.com/RocketsAreNostalgic/ran-booster/commit/e62b892b8adedb7f4d7acbc4056c34eb8c38d06e))
+* **provider:** add Support SDK, webhook factories & timeout ([#1969](https://github.com/RocketsAreNostalgic/ran-booster/issues/1969)) ([f8d369e](https://github.com/RocketsAreNostalgic/ran-booster/commit/f8d369e85e37dd15309a94a85b079402930fe650))
+* **webhooks:** add raw-hex/token schemes and webhook fixes ([#1971](https://github.com/RocketsAreNostalgic/ran-booster/issues/1971)) ([ab976f7](https://github.com/RocketsAreNostalgic/ran-booster/commit/ab976f7505881cf49a19200e061e0e859023cd40))
+
+
+### Bug Fixes
+
+* **admin-ui:** stop routing non-catalog providers to Extensions ([#2011](https://github.com/RocketsAreNostalgic/ran-booster/issues/2011)) ([820352d](https://github.com/RocketsAreNostalgic/ran-booster/commit/820352d70cb2c2f73339b99f0951032d0a54c65d))
+* **bootstrap:** guard PHP &lt;8.3, ready wakeups & runner status ([#2002](https://github.com/RocketsAreNostalgic/ran-booster/issues/2002)) ([1dc5c5b](https://github.com/RocketsAreNostalgic/ran-booster/commit/1dc5c5be9fd4ef591a4bdb137a8fde15279b1f9b))
+* **core:** isolate hooks, activity validation, and transporter ([#1974](https://github.com/RocketsAreNostalgic/ran-booster/issues/1974)) ([0be4745](https://github.com/RocketsAreNostalgic/ran-booster/commit/0be47452299a02ac0157d2f35c98dfe83fc1125e))
+* **credentials:** harden removal date validation & UTC cutoffs ([#2012](https://github.com/RocketsAreNostalgic/ran-booster/issues/2012)) ([9f2efac](https://github.com/RocketsAreNostalgic/ran-booster/commit/9f2efacddf2cec056eb0e52edd7d84d45eb6f6c0))
+* **portability:** harden storage, archive, and adoption checks ([#1968](https://github.com/RocketsAreNostalgic/ran-booster/issues/1968)) ([1a64c93](https://github.com/RocketsAreNostalgic/ran-booster/commit/1a64c93908145938ac03b5c44ce28a636ab4b89f))
+* **secrets:** harden secrets I/O, key check, and redirects ([#2003](https://github.com/RocketsAreNostalgic/ran-booster/issues/2003)) ([2b3cf60](https://github.com/RocketsAreNostalgic/ran-booster/commit/2b3cf6079b15eba0410b815b7d81c373d9854c54))
+
 ## [1.0.0-beta.57](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.56...v1.0.0-beta.57) (2026-12-16)
 
 

@@ -12,7 +12,7 @@
  * @var bool|null $webhook_at_capacity
  * @var bool|null $file_mods_disabled
  * @var bool|null $storage_setup_on_save
- * @var array{status?: string, reason_code?: string, message: string, settings_url?: string}|null $storage_manual_setup
+ * @var array{message: string, settings_url: string}|null $storage_manual_setup
  * @var list<array{id: string, label: string}>|null $delete_replacement_credentials
  * @var array<string, mixed> $provider
  * @var list<array<string, mixed>> $webhook_profiles
@@ -69,14 +69,13 @@ $shows_storage_setup_note    = isset( $storage_setup_on_save ) && true === $stor
 $storage_manual_setup_notice = ! $shows_storage_setup_note
 	&& isset( $storage_manual_setup ) && is_array( $storage_manual_setup )
 	&& is_string( $storage_manual_setup['message'] ?? null ) && '' !== trim( $storage_manual_setup['message'] )
+	&& is_string( $storage_manual_setup['settings_url'] ?? null ) && '' !== trim( $storage_manual_setup['settings_url'] )
 	? array(
 		'message'      => trim( $storage_manual_setup['message'] ),
-		'settings_url' => is_string( $storage_manual_setup['settings_url'] ?? null ) && '' !== trim( $storage_manual_setup['settings_url'] )
-			? trim( $storage_manual_setup['settings_url'] )
-			: ( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ),
+		'settings_url' => trim( $storage_manual_setup['settings_url'] ),
 	)
 	: null;
-$render_storage_manual_setup = static function ( bool $visible ) use ( $storage_manual_setup_notice ): void {
+$render_storage_manual_setup = static function ( string $id, bool $visible ) use ( $storage_manual_setup_notice ): void {
 	if ( null === $storage_manual_setup_notice ) {
 		return;
 	}
@@ -84,6 +83,7 @@ $render_storage_manual_setup = static function ( bool $visible ) use ( $storage_
 		'warning',
 		$storage_manual_setup_notice['message'],
 		array(
+			'id'         => $id,
 			'title'      => __( 'Manual storage setup required', 'ran-booster' ),
 			'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $storage_manual_setup_notice['settings_url'] ) . '">' . esc_html__( 'Review Secure credential storage in Settings', 'ran-booster' ) . '</a>',
 			'attributes' => array(
@@ -146,9 +146,11 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	$access_expires_describedby    = '' !== $access_expires_error
 		? 'ran-booster-access-expires-on-error ran-booster-expiry-removal-help'
 		: 'ran-booster-expiry-removal-help';
-	$access_secret_describedby     = '' !== $access_secret_error
-		? 'ran-booster-access-secret-error ran-booster-access-secret-help'
-		: 'ran-booster-access-secret-help';
+	$access_secret_describedby     = trim(
+		( '' !== $access_secret_error ? 'ran-booster-access-secret-error ' : '' )
+		. 'ran-booster-access-secret-help'
+		. ( null !== $storage_manual_setup_notice && '' === $credential_form['id'] ? ' ran-booster-access-storage-manual-setup' : '' )
+	);
 	$delete_credential_description =
 		/* translators: 1: credential label. */
 		__(
@@ -207,7 +209,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<?php if ( '' !== $provider_trust_notice ) { ?>
 					<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $provider_trust_notice ); ?></p>
 				<?php } ?>
-				<?php $render_storage_manual_setup( '' === $credential_form['id'] ); ?>
+				<?php $render_storage_manual_setup( 'ran-booster-access-storage-manual-setup', '' === $credential_form['id'] ); ?>
 				<div class="ran-booster-credential-modal__field">
 					<label for="ran-booster-access-label"><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-access-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>" data-error-target="ran-booster-access-label-error"<?php echo '' !== $access_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-label-error"' : ''; ?><?php echo 'label' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 					<?php $render_validity_indicator( 'ran-booster-access-label-error', 'label', $access_label_error ); ?>
@@ -609,7 +611,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 			<input type="hidden" name="ran_booster[form_source]" value="webhook_editor">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $webhook_form_id ); ?>">
-			<?php $render_storage_manual_setup( '' === $webhook_form_id ); ?>
+			<?php $render_storage_manual_setup( 'ran-booster-webhook-storage-manual-setup', '' === $webhook_form_id ); ?>
 			<div class="ran-booster-credential-modal__field">
 				<label for="ran-booster-webhook-label"><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $webhook_form_label ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"<?php echo '' !== $webhook_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-label-error"' : ''; ?><?php echo 'label' === $webhook_first_error_field ? ' autofocus' : ''; ?>></label>
 				<?php $render_validity_indicator( 'ran-booster-webhook-label-error', 'label', $webhook_label_error ); ?>
@@ -697,9 +699,11 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 				$secret_field_id              = 'ran-booster-webhook-secret';
 				$secret_field_name            = 'ran_booster[secret]';
 				$secret_field_error_target    = 'ran-booster-webhook-secret-error';
-				$secret_field_describedby     = '' !== $webhook_secret_error
-					? 'ran-booster-webhook-secret-error ran-booster-webhook-secret-guidance'
-					: 'ran-booster-webhook-secret-guidance';
+				$secret_field_describedby     = trim(
+					( '' !== $webhook_secret_error ? 'ran-booster-webhook-secret-error ' : '' )
+					. 'ran-booster-webhook-secret-guidance'
+					. ( null !== $storage_manual_setup_notice && '' === $webhook_form_id ? ' ran-booster-webhook-storage-manual-setup' : '' )
+				);
 				$secret_field_placeholder     = __( 'Long random secret', 'ran-booster' );
 				$secret_field_add_placeholder = $secret_field_placeholder;
 				$secret_field_show_generate   = true;

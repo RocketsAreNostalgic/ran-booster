@@ -37,8 +37,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		$manual->method( 'status' )->willReturn( SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', $manual_message ) );
 		$manual_data = $this->presenter( null, $manual )->build( 'fixture' );
 		self::assertFalse( $manual_data['storage_setup_on_save'] );
-		self::assertSame( 'manual_required', $manual_data['storage_manual_setup']['status'] ?? null );
-		self::assertSame( 'wp_config_not_writable', $manual_data['storage_manual_setup']['reason_code'] ?? null );
 		self::assertSame( $manual_message, $manual_data['storage_manual_setup']['message'] ?? null );
 		self::assertStringEndsWith( '?page=ran-booster-settings#ran-booster-storage', $manual_data['storage_manual_setup']['settings_url'] ?? '' );
 
@@ -72,6 +70,10 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertSame( 2, substr_count( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
 		self::assertSame( 2, substr_count( $manual_html, $reason ) );
 		self::assertSame( 2, substr_count( $manual_html, 'Review Secure credential storage in Settings' ) );
+		self::assertStringContainsString( 'id="ran-booster-access-storage-manual-setup"', $manual_html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-storage-manual-setup"', $manual_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-access-secret-help ran-booster-access-storage-manual-setup"', $manual_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-webhook-secret-guidance ran-booster-webhook-storage-manual-setup"', $manual_html );
 		self::assertStringNotContainsString( 'data-ran-booster-storage-setup-note', $manual_html );
 		self::assertLessThan( strpos( $manual_html, 'id="ran-booster-access-secret"' ), strpos( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
 		self::assertLessThan( strpos( $manual_html, 'id="ran-booster-webhook-secret"' ), strrpos( $manual_html, 'data-ran-booster-storage-manual-setup-notice' ) );
@@ -79,6 +81,8 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		$auto_html = $this->render_provider_page( 'credentials', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', true, null );
 		self::assertSame( 2, substr_count( $auto_html, 'data-ran-booster-storage-setup-note' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-storage-manual-setup-notice', $auto_html );
+		self::assertStringNotContainsString( 'ran-booster-access-storage-manual-setup', $auto_html );
+		self::assertStringNotContainsString( 'ran-booster-webhook-storage-manual-setup', $auto_html );
 	}
 
 	public function test_insecure_transport_notice_handles_https_plain_http_and_reverse_proxy(): void {
@@ -106,6 +110,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$https_webhook                         = 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture';
+		$http_webhook                          = 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture';
 		$GLOBALS['ran_booster_test_is_ssl']    = false;
 		$GLOBALS['ran_booster_test_admin_url'] = 'http://example.test/wp-admin/';
 		$provider_http                         = $this->render_provider_page( 'credentials', $https_webhook );
@@ -114,6 +119,13 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-http-transport-notice="plain_http"', $portability_http );
 		self::assertStringContainsString( 'Save credential', $provider_http );
 		self::assertStringContainsString( 'Download Blueprint', $portability_http );
+
+		$combined_secrets = $this->render_provider_page( 'signing-secrets', $http_webhook );
+		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-ui-notice-intent="warning"' ) );
+		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-http-transport-notice="plain_http"' ) );
+		self::assertSame( 1, substr_count( $combined_secrets, 'data-ran-booster-webhook-http-endpoint-notice' ) );
+		self::assertStringContainsString( 'This site’s webhook endpoint URL uses plain HTTP.', $combined_secrets );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'overview', $http_webhook, false, null, 'repo-1' ) );
 
 		$GLOBALS['ran_booster_test_admin_url'] = 'https://example.test/wp-admin/';
 		self::assertStringContainsString( 'data-ran-booster-http-transport-notice="reverse_proxy"', $this->render_provider_page( 'signing-secrets', $https_webhook ) );
@@ -124,7 +136,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-http-transport-notice', $provider_https );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $provider_https );
 		self::assertStringNotContainsString( 'data-ran-booster-http-transport-notice', $this->render_portability_page() );
-		self::assertStringContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'signing-secrets', 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture' ) );
+		self::assertStringContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'signing-secrets', $http_webhook ) );
 	}
 
 	private function presenter( ?string $secrets_path, ?SecretsStorageProvisioner $provisioner = null ): ProviderSettingsPresenter {
@@ -134,13 +146,14 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		return new ProviderSettingsPresenter( $registry, new SecretsFile( $secrets_path, array(), $policies ), new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore(), secrets_storage: $provisioner );
 	}
 
-	/** @param array{status?: string, reason_code?: string, message: string, settings_url?: string}|null $storage_manual_setup */
-	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null ): string {
+	/** @param array{message: string, settings_url: string}|null $storage_manual_setup */
+	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '' ): string {
 		$presenter = $this->presenter( '/configured/ran-booster-store.json' );
 		$data      = $presenter->build( 'fixture' ) + array(
-			'provider_view'       => $provider_view,
-			'provider_task'       => 'repositories',
-			'provider_list_state' => array_fill_keys( array( 'search', 'kind', 'scope', 'status', 'orderby', 'order' ), '' ) + array(
+			'provider_view'           => $provider_view,
+			'provider_task'           => 'repositories',
+			'requested_repository_id' => $requested_repository_id,
+			'provider_list_state'     => array_fill_keys( array( 'search', 'kind', 'scope', 'status', 'orderby', 'order' ), '' ) + array(
 				'paged'    => 1,
 				'per_page' => 20,
 			),

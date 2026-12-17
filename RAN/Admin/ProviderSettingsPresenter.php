@@ -31,7 +31,6 @@ use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
-use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
@@ -265,8 +264,6 @@ final readonly class ProviderSettingsPresenter {
 				$storage_setup_on_save = $storage_status->can_provision_automatically();
 				if ( ! $storage_setup_on_save && ! $storage_status->has_configured_path() ) {
 					$storage_manual_setup = array(
-						'status'       => $storage_status->status(),
-						'reason_code'  => $storage_status->code(),
 						'message'      => $storage_status->message(),
 						'settings_url' => self::storage_settings_url(),
 					);
@@ -274,8 +271,6 @@ final readonly class ProviderSettingsPresenter {
 			} catch ( Throwable ) {
 				$storage_setup_on_save = false;
 				$storage_manual_setup  = array(
-					'status'       => SecretsStorageProvisioningResult::UNSUPPORTED,
-					'reason_code'  => 'storage_status_unavailable',
 					'message'      => __( 'Storage status is unavailable.', 'ran-booster' ),
 					'settings_url' => self::storage_settings_url(),
 				);

@@ -246,6 +246,9 @@ final class WebhookOperationCoordinator {
 			$remote           = $provider->upsert( $repository_id, $repository, $endpoint, $credential_id, $selection['secret'] );
 		} catch ( Throwable $failure ) {
 			if ( $provider_started ) {
+				if ( null !== $replaced_secret && null !== $created_id && null !== $created_revision ) {
+					$this->state->record_upsert( $provider_code, $repository_id, $created_id, $created_revision );
+				}
 				$this->log_provider_throw( 'upsert', $provider_code, 'provider_upsert', $failure );
 				$this->complete_activity( $activity_id, 'upsert', 'setup_outcome_unknown', false, null );
 
@@ -278,6 +281,9 @@ final class WebhookOperationCoordinator {
 		}
 
 		if ( ! $remote->succeeded() ) {
+			if ( null !== $replaced_secret && null !== $created_id && null !== $created_revision ) {
+				$this->state->record_upsert( $provider_code, $repository_id, $created_id, $created_revision );
+			}
 			$this->complete_activity( $activity_id, 'upsert', $code, false, $remote );
 
 			return $this->outcome( 'upsert', $code, state: $state, remediation: $remediation, inline_safe: false );
@@ -578,7 +584,7 @@ final class WebhookOperationCoordinator {
 		string $provider_code,
 		string $repository_id,
 		string $repository,
-		?array $existing = null
+		#[\SensitiveParameter] ?array $existing = null
 	): string {
 		$secret = $this->generate_webhook_secret( $provider );
 		if ( null !== $existing && hash_equals( $existing['secret'], $secret ) ) {
@@ -625,7 +631,7 @@ final class WebhookOperationCoordinator {
 		bool $created_new,
 		?string $created_id,
 		?int $created_revision,
-		?array $replaced_secret,
+		#[\SensitiveParameter] ?array $replaced_secret,
 		?array $previous_state,
 		?RepositoryWebhookOperationResult $remote = null,
 		?string $remediation = null
@@ -635,6 +641,17 @@ final class WebhookOperationCoordinator {
 		}
 		if ( $this->rollback_prepared_secret( $provider_code, $repository_id, $created_id, $created_revision, $replaced_secret, $previous_state ) ) {
 			return null;
+		}
+		if ( null !== $replaced_secret ) {
+			$actual_revision = $created_revision;
+			try {
+				$current = $this->secrets->webhook_profiles( $provider_code )[ $created_id ] ?? null;
+				if ( is_array( $current ) && (int) ( $current['revision'] ?? 0 ) >= 1 ) {
+					$actual_revision = (int) $current['revision'];
+				}
+			} catch ( Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fall back to $created_revision if the store cannot be read after rollback failure.
+			}
+			$this->state->record_upsert( $provider_code, $repository_id, $created_id, $actual_revision );
 		}
 		$rollback_code = null !== $replaced_secret ? 'secret_rollback_failed' : 'profile_cleanup_failed';
 		$this->complete_activity( $activity_id, 'upsert', $rollback_code, false, $remote, null === $remote ? 'partial' : null );
@@ -654,7 +671,7 @@ final class WebhookOperationCoordinator {
 		string $repository_id,
 		string $profile_id,
 		int $created_revision,
-		?array $replaced_secret,
+		#[\SensitiveParameter] ?array $replaced_secret,
 		?array $previous_state
 	): bool {
 		if ( null === $replaced_secret ) {
@@ -662,6 +679,11 @@ final class WebhookOperationCoordinator {
 		}
 
 		try {
+			$current = $this->secrets->webhook_profiles( $provider_code )[ $replaced_secret['id'] ] ?? null;
+			if ( ! is_array( $current ) || (int) ( $current['revision'] ?? 0 ) !== $created_revision ) {
+				// Already deleted or modified concurrently during the remote call: leave it alone.
+				return true;
+			}
 			$this->secrets->save_webhook(
 				$provider_code,
 				$replaced_secret['id'],

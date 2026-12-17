@@ -971,18 +971,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 				ShippedSecretPolicyCatalog::create()
 			);
 			$original    = str_repeat( 'a', 64 );
-			$assisted_id = $secrets->save_webhook(
-				'gh',
-				null,
-				array(
-					'label'        => 'Repository webhook for owner/repo',
-					'scope'        => 'repository',
-					'target'       => 'owner/repo',
-					'authority_id' => '101',
-					'origin'       => 'assisted',
-				),
-				$original
-			);
+			$assisted_id = $this->seed_assisted_secret( $secrets, $original );
 			$owner_id    = $secrets->save_webhook(
 				'gh',
 				null,
@@ -1005,20 +994,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 					self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
 				)
 			);
-			$harness  = $this->fresh_storage_harness(
-				$provider,
-				$secrets,
-				$provisioner,
-				array(
-					'gh:101' => array(
-						'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-						'last_verified_at'        => '2026-12-10T00:00:00Z',
-						'last_verified_secret_id' => $assisted_id,
-						'created_secret_id'       => $assisted_id,
-						'created_secret_revision' => 1,
-					),
-				)
-			);
+			$harness  = $this->fresh_storage_harness( $provider, $secrets, $provisioner, $this->verified_assisted_state( $assisted_id ) );
 
 			// 1. Definite remote failure rolls back the in-place replacement and keeps provenance/verification consistent.
 			$failed = $harness['coordinator']->execute( 'upsert', 'gh', '101', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET );
@@ -1051,6 +1027,76 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			self::assertTrue( $switched['successful'] );
 			self::assertNull( $harness['state']->find( 'gh', '101' ) );
 			self::assertSame( array( $owner_id ), array_keys( $secrets->webhook_profiles( 'gh' ) ) );
+		} finally {
+			$this->cleanup_temp_secrets_file( $secrets_path, $directory );
+		}
+	}
+
+	/** @return array<string, array{mode: 'throw'|'ambiguous'|'partial', expected_code: string, expected_state: string}> */
+	public static function uncertain_inplace_replacement_outcomes(): array {
+		return array(
+			'provider throw'   => array(
+				'mode'           => 'throw',
+				'expected_code'  => 'setup_outcome_unknown',
+				'expected_state' => 'ambiguous',
+			),
+			'ambiguous result' => array(
+				'mode'           => 'ambiguous',
+				'expected_code'  => 'setup_failed_ambiguous',
+				'expected_state' => 'ambiguous',
+			),
+			'partial result'   => array(
+				'mode'           => 'partial',
+				'expected_code'  => 'setup_compensation_incomplete',
+				'expected_state' => 'partial',
+			),
+		);
+	}
+
+	/** @param 'throw'|'ambiguous'|'partial' $mode */
+	#[DataProvider( 'uncertain_inplace_replacement_outcomes' )]
+	public function test_uncertain_inplace_replacement_syncs_state_and_allows_clean_remove( string $mode, string $expected_code, string $expected_state ): void {
+		$directory    = sys_get_temp_dir() . '/ran-booster-webhook-uncertain-' . bin2hex( random_bytes( 8 ) );
+		$secrets_path = $directory . '/store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		try {
+			$secrets     = SecretsFileTestFactory::create(
+				$secrets_path,
+				array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'e', 36 ) ),
+				ShippedSecretPolicyCatalog::create()
+			);
+			$original    = str_repeat( 'a', 64 );
+			$assisted_id = $this->seed_assisted_secret( $secrets, $original );
+			$provisioner = $this->createStub( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::storage_healthy( $secrets_path, 'constant' ) );
+			$provider = match ( $mode ) {
+				'throw'     => new ControllerTestLifecycleProvider( upsert_throw: new \RuntimeException( 'timeout' ) ),
+				'ambiguous' => new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'ambiguous', 'setup_failed_ambiguous', 'unknown', 'unknown', null ) ),
+				'partial'   => new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'partial', 'setup_compensation_incomplete', 'unknown', 'unknown', null ) ),
+			};
+			$harness = $this->fresh_storage_harness( $provider, $secrets, $provisioner, $this->verified_assisted_state( $assisted_id ) );
+
+			$outcome = $harness['coordinator']->execute( 'upsert', 'gh', '101', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET );
+			self::assertSame( $expected_code, $outcome['code'] );
+			self::assertSame( $expected_state, $outcome['state'] );
+			self::assertFalse( $outcome['inline_safe'] );
+
+			$stored_material = $secrets->webhook_materials( 'gh' )[ $assisted_id ] ?? null;
+			self::assertIsArray( $stored_material );
+			self::assertNotSame( $original, $stored_material['secret'] );
+			$state = $harness['state']->find( 'gh', '101' );
+			self::assertIsArray( $state );
+			self::assertNull( $state['last_verified_at'] );
+			self::assertNull( $state['last_verified_secret_id'] );
+			self::assertSame( $assisted_id, $state['created_secret_id'] );
+			self::assertSame( $stored_material['revision'], $state['created_secret_revision'] );
+
+			// A subsequent Remove finds the synced revision and cleanly releases the secret without orphaning it.
+			$removed = $harness['coordinator']->execute( 'remove', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null );
+			self::assertTrue( $removed['successful'] );
+			self::assertNull( $harness['state']->find( 'gh', '101' ) );
+			self::assertSame( array(), $secrets->webhook_profiles( 'gh' ) );
 		} finally {
 			$this->cleanup_temp_secrets_file( $secrets_path, $directory );
 		}
@@ -1134,6 +1180,34 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			unset( $GLOBALS['ran_booster_activity_options'] );
 			$this->cleanup_temp_secrets_file( $secrets_path, $directory );
 		}
+	}
+
+	private function seed_assisted_secret( SecretsFile $secrets, string $secret ): string {
+		return $secrets->save_webhook(
+			'gh',
+			null,
+			array(
+				'label'        => 'Repository webhook for owner/repo',
+				'scope'        => 'repository',
+				'target'       => 'owner/repo',
+				'authority_id' => '101',
+				'origin'       => 'assisted',
+			),
+			$secret
+		);
+	}
+
+	/** @return array<string, array<string, mixed>> */
+	private function verified_assisted_state( string $assisted_id ): array {
+		return array(
+			'gh:101' => array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-12-10T00:00:00Z',
+				'last_verified_secret_id' => $assisted_id,
+				'created_secret_id'       => $assisted_id,
+				'created_secret_revision' => 1,
+			),
+		);
 	}
 
 	private function cleanup_temp_secrets_file( string $secrets_path, string $directory ): void {

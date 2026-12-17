@@ -9,10 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Troubleshooting;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PluginRepository;
@@ -1449,6 +1451,496 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( 'provider.check', $fresh_providers[1]['results'][0]['code'] );
 		self::assertStringNotContainsString( 'GitLab', $text );
 		self::assertStringNotContainsString( 'gl.repository.reachable', $text );
+	}
+
+	public function test_package_operation_traces_alias_packages_distinguish_switches_and_drop_secrets(): void {
+		$this->environment();
+		$custom                   = new SupportReportProvider( 'gl', 'GitLab Self-Managed' );
+		$registry                 = new ProviderRegistry( array( $custom ) );
+		$custom->registered       = true;
+		$plugins                  = new class() extends PluginRepository {
+			public function support_snapshot( int $limit = 100 ): array {
+				return array(
+					'available' => true,
+					'truncated' => false,
+					'records'   => array_slice(
+						array(
+							array(
+								'package'           => 'alpha-plugin/alpha.php',
+								'repository'        => 'private-org/alpha-repo',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'release_asset',
+							),
+							array(
+								'package'           => 'beta-plugin/beta.php',
+								'repository'        => 'private-org/beta-repo',
+								'branch'            => 'main',
+								'provider'          => 'gl',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => 'shared-dir/one.php',
+								'repository'        => 'private-org/shared-one',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'disabled',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => 'shared-dir/two.php',
+								'repository'        => 'private-org/shared-two',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'disabled',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => 'acme/acme.php',
+								'repository'        => 'private-org/acme-plugin',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
+						),
+						0,
+						$limit
+					),
+				);
+			}
+		};
+		$themes                   = new class() extends ThemeRepository {
+			public function support_snapshot( int $limit = 100 ): array {
+				return array(
+					'available' => true,
+					'truncated' => false,
+					'records'   => array_slice(
+						array(
+							array(
+								'package'           => 'gamma-theme',
+								'repository'        => 'private-org/gamma-theme',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => 'acme',
+								'repository'        => 'private-org/acme-theme',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => '2024',
+								'repository'        => 'private-org/theme-2024',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'release_asset',
+							),
+						),
+						0,
+						$limit
+					),
+				);
+			}
+		};
+		$connection               = new ActivityConnection();
+		$connection->read_results = array(
+			array(
+				(object) array(
+					'id'               => '101',
+					'correlation'      => str_repeat( '1', 32 ),
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha-plugin/alpha.php',
+					'operation'        => 'package.switch',
+					'status'           => 'succeeded',
+					'reason'           => 'release_enabled',
+				),
+				(object) array(
+					'id'               => '102',
+					'correlation'      => str_repeat( '2', 32 ),
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha-plugin/alpha.php',
+					'operation'        => 'package.install',
+					'status'           => 'failed',
+					'reason'           => 'installed_but_unmanaged',
+				),
+				(object) array(
+					'id'               => '103',
+					'correlation'      => str_repeat( '3', 32 ),
+					'provider'         => 'gh',
+					'subject_type'     => 'theme',
+					'subject_identity' => 'gamma-theme',
+					'operation'        => 'package.install',
+					'status'           => 'incomplete',
+					'stage'            => 'release_install.unconfirmed',
+					'reason'           => 'installation_cleanup_failed',
+				),
+				(object) array(
+					'id'               => '104',
+					'correlation'      => str_repeat( '4', 32 ),
+					'provider'         => 'gl',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'beta-plugin/beta.php',
+					'operation'        => 'package.switch',
+					'status'           => 'succeeded',
+					'reason'           => 'branch_restored',
+				),
+			),
+		);
+		$directory                = sys_get_temp_dir() . '/ran-support-op-trace-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture                                 = new TemporaryDebugCapture( $directory . '/credentials.php', static fn(): int => 1700000000 );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$capture->start();
+			BoosterLogger::configure_capture( $capture );
+			$lock_token = '1700000000.123456789012345678901234567';
+			$lines      = array(
+				array(
+					'Managed release mutation lock acquisition failed.',
+					array(
+						'operation'      => 'plugin',
+						'step'           => 'return_to_branch_lock_acquire',
+						'exception_code' => '17',
+					),
+				),
+				array(
+					'release adoption refused',
+					array(
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'operation'    => 'release_adoption',
+						'step'         => 'lock_acquire',
+						'outcome_code' => 'lock_unavailable',
+					),
+				),
+				array(
+					'updater lock owner release',
+					array(
+						'step'      => 'updater_lock_owner_release',
+						'operation' => 'deployment_attempt_99',
+						'event'     => 'released',
+					),
+				),
+				array(
+					'switch readiness check',
+					array(
+						'event'        => 'switch_readiness_check',
+						'operation'    => 'switch_readiness_check',
+						'outcome_code' => 'missing_update_uri',
+					),
+				),
+				array(
+					'native release download authorized',
+					array(
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'operation'    => 'release_switch',
+						'step'         => 'authorize_native_download',
+						'outcome_code' => 'switch_authorized',
+					),
+				),
+				array(
+					'native release mutation handoff',
+					array(
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'operation'    => 'release_switch',
+						'step'         => 'fence_native_mutation',
+						'outcome_code' => 'admitted',
+					),
+				),
+				array(
+					'release switch completed',
+					array(
+						'event'        => 'release_switch',
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'operation'    => 'release_switch',
+						'step'         => 'complete_provider_native_mutation',
+						'outcome_code' => 'release_enabled',
+					),
+				),
+				array(
+					'release switch',
+					array(
+						'event'        => 'release_switch',
+						'outcome_code' => 'release_enabled',
+						'reason'       => 'installed',
+					),
+				),
+				array(
+					'branch archive download failed',
+					array(
+						'operation'    => 'return_to_branch',
+						'provider'     => 'gl',
+						'step'         => 'prepare_archive',
+						'outcome_code' => 'archive_download_failed',
+						'reason'       => 'http_5xx',
+						'http_status'  => 502,
+						'source_code'  => 'wp_http.http_request_failed',
+					),
+				),
+				array(
+					'attempt finished',
+					array(
+						'attempt_id'     => 42,
+						'correlation_id' => str_repeat( 'c', 32 ),
+						'operation'      => 'update',
+						'transition'     => 'running->failed',
+						'outcome_code'   => 'upgrader_failed',
+						'branch_reason'  => 'core_wordpress_failed',
+						'package_slug'   => 'beta-plugin',
+						'provider'       => 'gl',
+					),
+				),
+				array(
+					'prospective release install refused',
+					array(
+						'step'         => 'prospective_release_admission',
+						'operation'    => 'theme',
+						'outcome_code' => 'release_invalid',
+						'event'        => 'archive_header_missing',
+						'package_slug' => 'gamma-theme',
+					),
+				),
+				array(
+					'prospective release install failed',
+					array(
+						'step'         => 'prospective_release_install',
+						'operation'    => 'plugin',
+						'outcome_code' => 'installed_but_unmanaged',
+						'event'        => 'destination_exists',
+						'package_slug' => 'unmanaged-prospective-canary',
+					),
+				),
+				array(
+					'package connect completed',
+					array(
+						'package_slug' => 'shared-dir',
+						'provider'     => 'gh',
+						'operation'    => 'package_connect',
+						'step'         => 'link_working_copy',
+						'outcome_code' => 'package_adopted',
+					),
+				),
+				array(
+					'repository branch check completed',
+					array(
+						'event'        => 'repository_branch_checked',
+						'operation'    => 'repository_branch_check',
+						'outcome_code' => 'verified',
+						'package_slug' => 'acme',
+						'provider'     => 'gh',
+						'step'         => 'package_branch_check',
+					),
+				),
+				array(
+					'release save check completed',
+					array(
+						'event'        => 'release_save_checked',
+						'operation'    => 'release_save_check',
+						'outcome_code' => 'release_current',
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'step'         => 'package_release_check',
+					),
+				),
+				array(
+					'repository identity confirmed',
+					array(
+						'event'        => 'repository_identity_confirmed',
+						'operation'    => 'repository_confirm',
+						'outcome_code' => 'renamed',
+						'package_slug' => 'beta-plugin',
+						'provider'     => 'gl',
+						'step'         => 'repository_confirm',
+					),
+				),
+				array(
+					'return to branch refused',
+					array(
+						'event'        => 'return_to_branch',
+						'operation'    => 'return_to_branch',
+						'outcome_code' => 'version_comparison_unavailable',
+						'package_slug' => '2024',
+						'provider'     => 'gh',
+						'step'         => 'return_to_branch_preflight',
+					),
+				),
+			);
+			foreach ( $lines as list( $message, $context ) ) {
+				self::assertTrue( BoosterLogger::log( $message, $context ) );
+			}
+			// Also append one raw adversarial line directly to prove SupportReport drops unsafe values independently.
+			self::assertTrue(
+				$capture->append(
+					'[ran-booster] release_adoption ' . wp_json_encode(
+						array(
+							'operation'       => $lock_token,
+							'event'           => 'v9.9.9-secret-tag',
+							'transition'      => 'private->canary',
+							'outcome_code'    => 'uncertain',
+							'provider'        => 'ghp_secretcanary1234567890123456',
+							'package_slug'    => $lock_token,
+							'exception_class' => 'PrivateCanaryException',
+							'branch_reason'   => '/var/www/wp-config.php',
+						),
+						JSON_UNESCAPED_SLASHES
+					)
+				)
+			);
+
+			$report = new SupportReport( new InstallationFacts( $registry ), activity: new ActivityStore( $connection ), plugins: $plugins, themes: $themes, capture: $capture, clock: static fn(): float => 1700000000.0 );
+			$text   = $report->generate( array() )['text'];
+			$data   = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
+
+			$activity = $data['sections']['activity']['data']['records'];
+			self::assertSame( array( 'release_enabled', 'installed_but_unmanaged', 'installation_cleanup_failed', 'branch_restored' ), array_column( $activity, 'reason' ) );
+			self::assertSame( array( 'Package 1', 'Package 1', 'Package 6', 'Package 2' ), array_column( $activity, 'subject' ) );
+
+			self::assertSame( 'Included', $data['sections']['logging']['state'] );
+			$entries = $data['sections']['logging']['data']['entries'];
+			self::assertSame( 0, $data['sections']['logging']['data']['omitted_by_sharing_policy'] );
+			self::assertCount( count( $lines ) + 1, $entries );
+
+			self::assertSame( 'return_to_branch_lock_acquire', $entries[0]['step'] ?? null );
+			self::assertSame( 'plugin', $entries[0]['operation'] ?? null );
+			self::assertSame( 'lock_unavailable', $entries[1]['outcome'] ?? null );
+			self::assertSame( 'Package 1', $entries[1]['package'] ?? null );
+			self::assertSame( 'GitHub', $entries[1]['provider'] ?? null );
+			self::assertSame( 'deployment_attempt_99', $entries[2]['operation'] ?? null );
+			self::assertSame( 'released', $entries[2]['event'] ?? null );
+			self::assertSame( 'missing_update_uri', $entries[3]['outcome'] ?? null );
+			self::assertSame( 'switch_readiness_check', $entries[3]['operation'] ?? null );
+			self::assertSame( 'switch_authorized', $entries[4]['outcome'] ?? null );
+			self::assertSame( 'admitted', $entries[5]['outcome'] ?? null );
+			self::assertSame( 'release switch completed', $entries[6]['message'] );
+			self::assertSame( 'release_enabled', $entries[6]['outcome'] );
+			self::assertSame( 'Package 1', $entries[6]['package'] ?? null );
+			self::assertSame( 'installed', $entries[7]['reason'] ?? null );
+			self::assertSame( 'return_to_branch', $entries[8]['operation'] ?? null );
+			self::assertSame( 'Provider 1', $entries[8]['provider'] ?? null );
+			self::assertSame( 'Package 2', $entries[9]['package'] ?? null );
+			self::assertSame( 'running->failed', $entries[9]['transition'] ?? null );
+			self::assertSame( 'core_wordpress_failed', $entries[9]['branch_reason'] ?? null );
+			self::assertSame( 'archive_header_missing', $entries[10]['event'] ?? null );
+			self::assertSame( 'Package 6', $entries[10]['package'] ?? null );
+			self::assertSame( 'installed_but_unmanaged', $entries[11]['outcome'] ?? null );
+			self::assertSame( 'Package 9', $entries[11]['package'] ?? null );
+			self::assertSame( 'PackageSlug 1', $entries[12]['package'] ?? null );
+			self::assertSame( 'PackageSlug 2', $entries[13]['package'] ?? null );
+			self::assertSame( 'verified', $entries[13]['outcome'] ?? null );
+			self::assertSame( 'release_current', $entries[14]['outcome'] ?? null );
+			self::assertSame( 'renamed', $entries[15]['outcome'] ?? null );
+			self::assertSame( 'Package 8', $entries[16]['package'] ?? null );
+			self::assertSame( 'version_comparison_unavailable', $entries[16]['outcome'] ?? null );
+			self::assertSame( 'uncertain', $entries[17]['outcome'] );
+			foreach ( array( 'operation', 'event', 'transition', 'provider', 'package', 'branch_reason' ) as $dropped ) {
+				self::assertArrayNotHasKey( $dropped, $entries[17] );
+			}
+
+			foreach ( array( 'alpha-plugin', 'beta-plugin', 'gamma-theme', 'shared-dir', 'acme', 'theme-2024', 'unmanaged-prospective-canary', 'private-org', 'GitLab', $lock_token, 'ghp_secretcanary', 'v9.9.9-secret-tag', 'PrivateCanaryException', '/var/www/wp-config.php' ) as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, $text );
+			}
+		} finally {
+			BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated capture fixture files.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $directory );
+		}
+	}
+
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: list<string>, 3: list<string>}> */
+	public static function safe_log_operation_trace_cases(): array {
+		return array(
+			'release switch completed'   => array(
+				'release switch completed',
+				array(
+					'event'        => 'release_switch',
+					'operation'    => 'release_switch',
+					'step'         => 'complete_provider_native_mutation',
+					'outcome_code' => 'outcome_uncertain',
+					'package_slug' => 'private-slug-canary',
+				),
+				array( 'outcome=outcome_uncertain', 'operation=release_switch', 'event=release_switch', 'step=complete_provider_native_mutation' ),
+				array( 'private-slug-canary' ),
+			),
+			'return to branch lock fail' => array(
+				'Managed release mutation lock acquisition failed.',
+				array(
+					'operation'      => 'theme',
+					'step'           => 'return_to_branch_lock_acquire',
+					'exception_code' => '9',
+				),
+				array( 'cause_code=9', 'operation=theme', 'step=return_to_branch_lock_acquire' ),
+				array( 'reason=' ),
+			),
+			'branch deploy transition'   => array(
+				'attempt finished',
+				array(
+					'attempt_id'     => 7,
+					'correlation_id' => str_repeat( 'd', 32 ),
+					'operation'      => 'update',
+					'transition'     => 'running->needs_attention',
+					'outcome_code'   => 'persistence_uncertain',
+					'branch_reason'  => 'adopt_failed',
+				),
+				array( 'attempt=7', 'outcome=persistence_uncertain', 'operation=update', 'transition=running->needs_attention', 'branch_reason=adopt_failed' ),
+				array(),
+			),
+			'unsafe fields fail closed'  => array(
+				'release switch',
+				array(
+					'operation'     => 'https://private.example/op',
+					'event'         => 'private_event_canary',
+					'transition'    => 'a->b',
+					'outcome_code'  => 'ghp_token1234567890123456',
+					'reason'        => '/etc/passwd',
+					'branch_reason' => 'private_branch_reason',
+				),
+				array( 'outcome=Unknown' ),
+				array( 'private.example', 'private_event_canary', 'a->b', 'ghp_', '/etc/passwd', 'private_branch_reason' ),
+			),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $context
+	 * @param list<string>         $expected_substrings
+	 * @param list<string>         $forbidden_substrings
+	 */
+	#[DataProvider( 'safe_log_operation_trace_cases' )]
+	public function test_safe_log_projects_closed_operation_fields_and_drops_unsafe_values(
+		string $message,
+		array $context,
+		array $expected_substrings,
+		array $forbidden_substrings
+	): void {
+		$projected = SupportReport::safe_log( '[ran-booster] ' . $message . ' ' . wp_json_encode( $context, JSON_UNESCAPED_SLASHES ) );
+		self::assertIsString( $projected );
+		foreach ( $expected_substrings as $expected ) {
+			self::assertStringContainsString( $expected, $projected );
+		}
+		foreach ( $forbidden_substrings as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $projected );
+		}
 	}
 
 	private function environment(): void {

@@ -821,6 +821,135 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertFalse( $lock->is_occupied() );
 	}
 
+	public function test_return_to_branch_lock_refusal_and_completion_export_in_support_report(): void {
+		$capture_dir = sys_get_temp_dir() . '/ran-booster-return-report-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $capture_dir, 0700, true ) );
+		$capture = new TemporaryDebugCapture( $capture_dir . '/capture.json' );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			$package        = $this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' );
+			$provider_calls = 0;
+			$provider       = $this->archive_provider(
+				resolved_commit: self::COMMIT_A,
+				on_prepare: static function () use ( &$provider_calls ): void {
+					++$provider_calls;
+				}
+			);
+			$lock           = new WordPressUpdaterLock();
+			$store          = new RuntimeReleaseStore();
+			$facade         = $this->build_facade( $package, $provider, $store, $this->succeeding_executor(), null, $lock );
+
+			// 1. Expired lock blocks preview with zero provider calls and unchanged storage.
+			$expired_token                                    = (string) ( time() - 7200 ) . '.' . str_repeat( '1', 27 );
+			$this->database->option_rows['auto_updater.lock'] = $expired_token;
+			$preview_refused                                  = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main' );
+			self::assertFalse( $preview_refused['successful'] );
+			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $preview_refused['code'] );
+			self::assertSame( 0, $provider_calls );
+			self::assertSame( array(), $store->transitions );
+
+			// 2. Live lock blocks execution before provider calls or file mutation.
+			$live_token                                       = (string) time() . '.' . str_repeat( '2', 27 );
+			$this->database->option_rows['auto_updater.lock'] = $live_token;
+			$exec_refused                                     = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
+			self::assertFalse( $exec_refused->successful() );
+			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $exec_refused->code() );
+			self::assertSame( 0, $provider_calls );
+			self::assertSame( array(), $store->transitions );
+
+			// 3. Clearing the lock lets return_to_branch succeed and record completion.
+			unset( $this->database->option_rows['auto_updater.lock'] );
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.2.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
+			$restored = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
+			self::assertTrue( $restored->successful(), $restored->code() );
+			self::assertSame( 'branch_restored', $restored->code() );
+
+			$plugins = new class() extends PluginRepository {
+				public function support_snapshot( int $limit = 100 ): array {
+					return array(
+						'available' => true,
+						'truncated' => false,
+						'records'   => array_slice(
+							array(
+								array(
+									'package'           => 'example/example.php',
+									'repository'        => 'acme/example',
+									'branch'            => 'main',
+									'provider'          => 'gh',
+									'deployment_policy' => 'manual',
+									'source'            => 'branch',
+								),
+							),
+							0,
+							$limit
+						),
+					);
+				}
+			};
+			$themes  = new class() extends ThemeRepository {
+				/** @phpstan-pure */
+				public function support_snapshot( int $limit = 100 ): array {
+					unset( $limit );
+					return array(
+						'available' => true,
+						'truncated' => false,
+						'records'   => array(),
+					);
+				}
+			};
+			$report  = new \RAN\Troubleshooting\SupportReport(
+				new \RAN\Troubleshooting\InstallationFacts( new ProviderRegistry() ),
+				plugins: $plugins,
+				themes: $themes,
+				capture: $capture,
+				clock: static fn (): float => 1700000000.0
+			);
+			$text    = $report->generate( array() )['text'];
+			$logging = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['logging'];
+
+			self::assertSame( 0, $logging['data']['omitted_by_sharing_policy'] );
+			$entries = $logging['data']['entries'];
+			self::assertCount( 3, $entries );
+			self::assertSame( 'return to branch refused', $entries[0]['message'] );
+			self::assertSame( 'return_to_branch_preview', $entries[0]['operation'] ?? null );
+			self::assertSame( 'return_to_branch_preflight', $entries[0]['step'] ?? null );
+			self::assertSame( 'lock_unavailable', $entries[0]['outcome'] );
+			self::assertSame( 'Package 1', $entries[0]['package'] ?? null );
+			self::assertSame( 'GitHub', $entries[0]['provider'] ?? null );
+
+			self::assertSame( 'return to branch refused', $entries[1]['message'] );
+			self::assertSame( 'return_to_branch', $entries[1]['operation'] ?? null );
+			self::assertSame( 'return_to_branch_preflight', $entries[1]['step'] ?? null );
+			self::assertSame( 'lock_unavailable', $entries[1]['outcome'] );
+			self::assertSame( 'Package 1', $entries[1]['package'] ?? null );
+
+			self::assertSame( 'return to branch completed', $entries[2]['message'] );
+			self::assertSame( 'return_to_branch', $entries[2]['operation'] ?? null );
+			self::assertSame( 'return_to_branch_transition', $entries[2]['step'] ?? null );
+			self::assertSame( 'branch_restored', $entries[2]['outcome'] );
+			self::assertSame( 'Package 1', $entries[2]['package'] ?? null );
+			self::assertSame( 'GitHub', $entries[2]['provider'] ?? null );
+
+			self::assertStringNotContainsString( $expired_token, $text );
+			self::assertStringNotContainsString( $live_token, $text );
+			self::assertStringNotContainsString( 'example/example.php', $text );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			unset( $this->database->option_rows['auto_updater.lock'] );
+			foreach ( array( $capture_dir . '/ran-booster-debug.php', $capture_dir . '/ran-booster-debug.php.lock' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated capture fixture files.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $capture_dir );
+		}
+	}
+
 	/**
 	 * @param (callable(string): ?string)|null $public_profiles
 	 */

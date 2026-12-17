@@ -774,11 +774,35 @@ final readonly class ReleaseTrackingReadService {
 	public function preview_return( string $type, string $identifier, int $expected_source_revision, Package $authorized_package, string $target_branch ): array {
 		$live = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
 		if ( null === $live ) {
+			$this->log_return_preview_refusal( $authorized_package, 'source_changed' );
+
 			return self::preview_error( 'source_changed' );
 		}
 		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $live );
+		if ( '' !== $blocker ) {
+			$this->log_return_preview_refusal( $live, $blocker );
 
-		return '' !== $blocker ? self::preview_error( $blocker ) : $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+			return self::preview_error( $blocker );
+		}
+
+		return $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+	}
+
+	private function log_return_preview_refusal( Package $package, string $outcome_code ): void {
+		BoosterLogger::log(
+			'return to branch refused',
+			array_filter(
+				array(
+					'event'        => 'return_to_branch',
+					'operation'    => 'return_to_branch_preview',
+					'step'         => 'return_to_branch_preflight',
+					'outcome_code' => $outcome_code,
+					'package_slug' => (string) $package->get_slug(),
+					'provider'     => (string) ( $package->get_provider_code() ?? '' ),
+				),
+				static fn ( string $value ): bool => '' !== $value
+			)
+		);
 	}
 
 	/**

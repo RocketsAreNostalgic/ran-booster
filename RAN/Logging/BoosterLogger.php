@@ -48,6 +48,27 @@ final class BoosterLogger {
 
 	private static ?TemporaryDebugCapture $capture = null;
 
+	/** Closed non-provider Core log reason codes admitted alongside ProviderFailure::REASONS. */
+	public const array LOG_REASONS = array(
+		'installed',
+		'failed',
+		'refused',
+		'uncertain',
+		'unsupported',
+		'runtime_busy',
+		'filesystem_unavailable',
+		'discovery_not_admitted',
+		'offer_token_unavailable',
+		'runtime_liveness_lost',
+		'release_older',
+		'confirmation_changed',
+		'candidate_descriptor_mismatch',
+		'policy_disabled',
+		'policy_forced_off',
+		'invalid_field_format',
+		'missing_identifier',
+	);
+
 	/** @var array<string, true> */
 	private const SAFE_CONTEXT_KEYS = array(
 		'attempt_id'       => true,
@@ -347,7 +368,7 @@ final class BoosterLogger {
 			'exception_class' => self::exact( '/\A(?!.*(?:gh[pousr]_|github_pat_|glpat-))(?!.*[A-Za-z0-9]{41})[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/i', $line ),
 			'exception_code' => self::exact( '/\A-?[0-9]{1,10}\z/', $line ),
 			'credential_count', 'http_status', 'plugin_count', 'retry_after', 'theme_count' => self::exact( '/\A[0-9]{1,6}\z/', $line ),
-			'reason' => in_array( $line, ProviderFailure::REASONS, true ) ? $line : null,
+			'reason' => in_array( $line, ProviderFailure::REASONS, true ) || in_array( $line, self::LOG_REASONS, true ) ? $line : null,
 			'transition' => self::transition( $line ),
 			'diagnostic_id', 'package_slug' => self::exact( self::STORED_ID, $line ),
 			'event', 'operation', 'outcome_code', 'provider', 'resolved_by', 'source', 'state', 'step' => FailureText::identifier( $line ),

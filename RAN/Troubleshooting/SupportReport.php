@@ -14,10 +14,14 @@ use RAN\Activity\ActivityStore;
 use RAN\Booster;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
@@ -127,6 +131,14 @@ final class SupportReport {
 		'release_enabled',
 		'release_switch_refused',
 		'release_switch_failed',
+		'branch_restored',
+		'branch_switch_unavailable',
+		'branch_selection_changed',
+		'invalid_branch',
+		'version_comparison_unavailable',
+		'subdirectory_not_supported',
+		'installed_but_unmanaged',
+		'installation_cleanup_failed',
 		'authority_changed',
 		'unsupported_context',
 		'upgrader_failed',
@@ -260,18 +272,59 @@ final class SupportReport {
 		'deployment execution started',
 		'attempt finished',
 		'attempt reconciled as stopped',
+		'attempt operator resolution recorded',
+		'queued attempt drained (needs_attention)',
+		'webhook target skipped (unresolved needs_attention)',
 		'mutation guard blocked deployment',
 		'branch archive preparation failed',
 		'branch provider archive request failed',
 		'branch head verification failed',
 		'branch archive redirect refused',
+		'branch archive download failed',
 		'branch archive download rate limited',
+		'branch update deferred lock release failed',
+		'artifact integrity check failed before use',
+		'artifact integrity digest check failed before use',
 		'connected package adoption failed',
 		'deployment execution threw',
 		'deployment attempt left running',
 		'background deployment failure notification unavailable',
 		'deployment worker failed',
 		'deployment worker storage failure',
+		'package installed action withheld',
+		'package installed listener failed',
+		'Package source setting unreadable; paused.',
+		'package connect refused',
+		'package connect failed',
+		'package connect completed',
+		'release adoption refused',
+		'release adoption lock release failed',
+		'release adoption failed',
+		'release adoption completed',
+		'release_adoption',
+		'package removal completed',
+		'package removal failed',
+		'repository identity confirmation failed',
+		'repository identity confirmed',
+		'repository branch check failed',
+		'repository branch check provider lookup failed',
+		'repository branch check subdirectory inspection failed',
+		'repository branch check archive cleanup failed',
+		'repository branch check evidence recording failed',
+		'repository branch check completed',
+		'release save check completed',
+		'branch change rollback skipped after uncertain deployment throw',
+		'branch change rollback failed',
+		'branch change rollback skipped due to concurrent edit',
+		'branch change rollback restored',
+		'package settings saved',
+		'package connected',
+		'package form validation failed',
+		'package repository check skipped',
+		'bulk package action rejected',
+		'bulk package action failed',
+		'prospective release candidate read failed',
+		'prospective release repository resolution failed',
 		'prospective release install failed',
 		'prospective release install refused',
 		'prospective release artifact cleanup failed',
@@ -281,7 +334,65 @@ final class SupportReport {
 		'release read failed',
 		'release candidate read failed',
 		'release inspection failed',
+		'release inspection found the other package type',
 		'release acquisition failed',
+		'managed release candidate listing failed',
+		'managed release candidate inspection failed',
+		'release preflight failed',
+		'release layout mismatch',
+		'release operation refused',
+		'anonymous release lookup skipped during rate limit',
+		'chosen release policy update',
+		'Chosen release installation failed unexpectedly.',
+		'scoped release refresh unanswered',
+		'release check not stored',
+		'Release refresh failed unexpectedly.',
+		'Release track change failed unexpectedly.',
+		'Release management request boundary failed unexpectedly.',
+		'switch readiness check',
+		'switch-to-releases check persistence failed',
+		'Release switch readiness check failed unexpectedly.',
+		'release switch pre-handoff refused',
+		'release switch pre-handoff failed',
+		'release switch withdrawn before installation',
+		'native release download authority snapshot failed',
+		'native release download guard failed',
+		'native release automatic lock check failed',
+		'native release switch lock acquisition failed',
+		'native release download authorized',
+		'native release mutation authority snapshot failed',
+		'native release mutation handoff',
+		'native release mutation refused',
+		'release switch completed',
+		'release switch refused',
+		'release switch did not complete',
+		'release switch outcome uncertain',
+		'release switch',
+		'Release switch installation failed unexpectedly.',
+		'Release switch failed unexpectedly.',
+		'native release update completed',
+		'native release update refused',
+		'native release update failed',
+		'native release update outcome uncertain',
+		'native update lock release failed',
+		'native release lock release deferred for backup restore',
+		'return to branch refused',
+		'return to branch failed',
+		'return to branch outcome uncertain',
+		'return to branch completed',
+		'Return-to-branch storage transition failed after deployment.',
+		'Return-to-branch deployment execution failed unexpectedly.',
+		'Managed release mutation lock acquisition failed.',
+		'Managed release mutation failed under updater lock.',
+		'Managed release mutation lock could not be released.',
+		'Managed release mutation lock release failed.',
+		'updater lock release failed',
+		'updater lock owner release',
+		'updater lock owner not recorded',
+		'Prospective release Activity not recorded.',
+		'Native release Activity not recorded.',
+		'Package adoption Activity not recorded.',
+		'Package removal Activity not recorded.',
 		'local diagnostic operation failed',
 		'provider diagnostic operation failed',
 		'credential validation failed',
@@ -315,11 +426,65 @@ final class SupportReport {
 		'filesystem_mutation_guard',
 		'target_count_guard',
 		'single_site_guard',
+		'branch_update_lock_release',
+		'artifact_identity_changed',
+		'artifact_digest_changed',
+		'package_installed_action',
+		'connect',
+		'link_working_copy',
+		'lock_acquire',
+		'lock_release',
+		'adopt_release',
+		'branch_change_restore',
+		'repository_confirm',
+		'branch_check',
+		'provider_lookup',
+		'subdirectory_check',
+		'archive_cleanup',
+		'record_evidence',
+		'package_branch_check',
+		'package_release_check',
+		'package_connect',
+		'package_settings',
+		'package_removal',
+		'package_form_validation',
+		'package_repository_resolve',
+		'bulk_package_action',
+		'prospective_release_list',
 		'prospective_release_admission',
 		'prospective_release_install',
 		'prospective_release_cleanup',
 		'prospective_release_lock_release',
 		'prospective_release_connect',
+		'release_tracking_list',
+		'release_tracking_inspect',
+		'release_preflight',
+		'release_switch_check',
+		'release_switch',
+		'release_switch_install',
+		'release_change_channel',
+		'release_refresh',
+		'chosen_release_install',
+		'release_management_request_boundary',
+		'admit_switch',
+		'withdraw_switch',
+		'authorize_native_download',
+		'fence_native_mutation',
+		'complete_provider_native_mutation',
+		'complete_native_mutation',
+		'install_release',
+		'native_update_lock_release',
+		'managed_release_lock_acquire',
+		'managed_release_mutation',
+		'return_to_branch_preflight',
+		'return_to_branch_lock_acquire',
+		'return_to_branch',
+		'return_to_branch_deploy',
+		'return_to_branch_transition',
+		'updater_lock_release',
+		'updater_lock_owner_release',
+		'updater_lock_owner',
+		'activity',
 		'provider_diagnostics',
 		'provider_webhook_readiness',
 		'support_report_local_diagnostics',
@@ -338,6 +503,213 @@ final class SupportReport {
 		'secrets_sidecar_validation',
 	);
 
+	/** Closed Core-owned operation identifiers projected on allowlisted log lines. */
+	private const array LOG_OPERATIONS = array(
+		'install',
+		'update',
+		'install-plugin',
+		'install-theme',
+		'update-plugin',
+		'update-theme',
+		'edit-plugin',
+		'edit-theme',
+		'unlink-plugin',
+		'unlink-theme',
+		'unlink-delete-plugin',
+		'unlink-delete-theme',
+		'manual',
+		'reinstall',
+		'push',
+		'switch',
+		'plugin',
+		'theme',
+		'release_switch',
+		'switch_readiness_check',
+		'native_release_update',
+		'return_to_branch',
+		'return_to_branch_preview',
+		'release_channel_change',
+		'release_policy_change',
+		'package_operation',
+		'package_connect',
+		'release_adoption',
+		'adopt_release',
+		'list_release_candidates',
+		'inspect_release',
+		'acquire_release',
+		'acquire_release_one_shot',
+		'resolve_repository',
+		'release_preflight',
+		'branch_check',
+		'repository_branch_check',
+		'release_save_check',
+		'repository_confirm',
+		'package.adopt',
+		'package.install',
+		'package.update',
+		'package.switch',
+		'package.unlink',
+		'package.delete',
+		'unlink',
+		'delete',
+		'recovery_unlink',
+		'edit',
+		'edit-installed',
+		'credential_validation',
+		'repository_lookup',
+		'repository_browse',
+		'background_failure_email',
+	);
+
+	/** Closed Core-owned event identifiers projected on allowlisted log lines. */
+	private const array LOG_EVENTS = array(
+		'release_switch',
+		'return_to_branch',
+		'switch_readiness_check',
+		'switch_check_store_failed',
+		'chosen_release_policy_manual',
+		'release_refresh_unanswered',
+		'release_operation_refused',
+		'release_check_unrecorded',
+		'release_layout_mismatch',
+		'anonymous_lookup_cooldown',
+		'self_update_blocked',
+		'file_mods_disabled',
+		'target_count_exceeded',
+		'multisite_blocked',
+		'archive_redirect_limit',
+		'not_released',
+		'release_failed',
+		'released',
+		'ownership_lost',
+		'write_failed',
+		'wordpress_uncertain',
+		'destination_exists',
+		'destination_check_failed',
+		'unresolved_deployment',
+		'maintenance_active',
+		'invalid_fingerprint',
+		'target_missing',
+		'working_copy_changed',
+		'package_connected',
+		'package_settings_saved',
+		'package_repository_check_skipped',
+		'package_removal_completed',
+		'package_removal_failed',
+		'repository_identity_confirmed',
+		'repository_branch_checked',
+		'release_save_checked',
+		'branch_change_rollback_failed',
+		'branch_change_rollback_restored',
+		'branch_change_rollback_skipped_conflict',
+		'branch_change_rollback_skipped_uncertain',
+		'admin_notice',
+	);
+
+	/** Closed Core-owned log outcomes beyond Activity reasons, updater codes, and execution/branch failure enums. */
+	private const array LOG_OUTCOMES = array(
+		'installed',
+		'connected',
+		'connected_unchanged',
+		'linked',
+		'uncertain',
+		'adoption_unconfirmed',
+		'connected_link_only',
+		'connected_replaced',
+		'branch_installed',
+		'edited',
+		'install_not_kept',
+		'ready',
+		'checked',
+		'cooldown_active',
+		'current',
+		'renamed',
+		'different',
+		'unavailable',
+		'switch_authorized',
+		'automatic_authorized',
+		'manual_authorized',
+		'admitted',
+		'update_completed',
+		'missing_update_uri',
+		'mismatched_update_uri',
+		'invalid_repository',
+		'invalid_package_identity',
+		'target_already_uses_ran_updater',
+		'release_current',
+		'release_update_available',
+		'refresh_newer_while_off',
+		'refresh_current_while_off',
+		'refresh_rejected',
+		'refresh_rate_limited',
+		'refresh_check_failed',
+		'refresh_skipped_disabled',
+		'refresh_skipped_forced_off',
+		'refresh_unchecked',
+		'refresh_recent',
+		'refresh_failed',
+		'release_refreshed',
+		'release_channel_changed',
+		'release_channel_current',
+		'release_switch_ineligible',
+		'unresolved_attempt',
+		'target_inactive',
+		'switch_refused',
+		'service_unavailable',
+		'release_older',
+		'release_selection_changed',
+		'release_identity_mismatch',
+		'release_version_mismatch',
+		'release_header_missing',
+		'release_header_invalid',
+		'release_archive_unreadable',
+		'invalid_release_assets',
+		'preflight_unavailable',
+		'upgrader_failed_restore_deferred',
+		'lock_release_failed',
+		'shutdown_restore_deferred',
+		'operation_returned',
+		'operation_failed',
+		'changed',
+		'unchanged',
+		'source_changed',
+		'ineligible',
+		'blocked',
+		'registration_failed',
+		'connect_ineligible',
+		'connect_release_older',
+		'connect_not_confirmed',
+		'working_copy_policy_required',
+		'confirm_older_required',
+		'confirm_replace_required',
+		'forbidden',
+		'refused',
+		'failed',
+		'unsupported',
+		'confirmation_changed',
+		'rollback_failed',
+		'rollback_skipped_conflict',
+		'rollback_restored',
+		'rollback_skipped_uncertain',
+		'no_provider',
+		'bundled_failed',
+		'provider_registration_failed',
+		'premature_seal_refused',
+		'provider_conflict',
+	);
+
+	/** Closed Core-owned deployment state transitions projected on allowlisted log lines. */
+	private const array LOG_TRANSITIONS = array(
+		'new->running',
+		'new->queued',
+		'queued->running',
+		'queued->failed',
+		'running->succeeded',
+		'running->failed',
+		'running->needs_attention',
+		'needs_attention->resolved',
+	);
+
 	/** Closed public diagnostic source codes projected on allowlisted log lines; all others are omitted. */
 	private const array LOG_SOURCE_CODES = array(
 		'github.sso_required',
@@ -348,7 +720,7 @@ final class SupportReport {
 		'wp_http.http_request_failed',
 		'wp_http.http_request_not_executed',
 	);
-	/** @var array<string,array<string,string>> */
+	/** @var array<string,array<int|string,string>> */
 	private array $identities = array();
 
 	public function __construct(
@@ -746,7 +1118,7 @@ final class SupportReport {
 		$records = array();
 		$omitted = 0;
 		foreach ( array_slice( $entries, 0, 400 ) as $entry ) {
-			$line = is_array( $entry ) && is_string( $entry['line'] ?? null ) ? self::safe_log_data( $entry['line'] ) : null;
+			$line = is_array( $entry ) && is_string( $entry['line'] ?? null ) ? $this->safe_log_entry( $entry['line'] ) : null;
 			if ( null === $line ) {
 				++$omitted;
 			} else {
@@ -769,7 +1141,7 @@ final class SupportReport {
 
 	/** Project one Booster log line into a redacted summary string, or null when omitted by the sharing policy. */
 	public static function safe_log( string $line ): ?string {
-		$data = self::safe_log_data( $line );
+		$data = self::parse_log_line( $line )['data'] ?? null;
 		if ( null === $data ) {
 			return null;
 		}
@@ -785,7 +1157,7 @@ final class SupportReport {
 		if ( 'Unknown' !== $data['cause'] ) {
 			$parts[] = 'cause_code=' . $data['cause'];
 		}
-		foreach ( array( 'reason', 'http_status', 'source_code', 'step' ) as $key ) {
+		foreach ( array( 'operation', 'event', 'transition', 'reason', 'branch_reason', 'http_status', 'source_code', 'step' ) as $key ) {
 			if ( isset( $data[ $key ] ) ) {
 				$parts[] = $key . '=' . $data[ $key ];
 			}
@@ -793,15 +1165,59 @@ final class SupportReport {
 		return implode( '; ', $parts );
 	}
 
-	/** @return array{message:string}|array{message:string,attempt:string,correlation:string,outcome:string,cause:string,reason?:string,http_status?:string,source_code?:string,step?:string}|null */
-	private static function safe_log_data( string $line ): ?array {
+	/**
+	 * Project one allowlisted Booster log line with report-local provider and package aliases.
+	 *
+	 * @return array<string,string>|null
+	 */
+	private function safe_log_entry( string $line ): ?array {
+		$parsed = self::parse_log_line( $line );
+		if ( null === $parsed ) {
+			return null;
+		}
+		$data    = $parsed['data'];
+		$context = $parsed['context'];
+		if ( null === $context ) {
+			return $data;
+		}
+		$provider = $context['provider'] ?? null;
+		if ( is_string( $provider ) && 1 !== preg_match( ActivityStore::TOKEN_SHAPE, $provider ) ) {
+			try {
+				$provider_code = ProviderCode::parse( $provider )->value;
+			} catch ( \InvalidArgumentException ) {
+				$provider_code = null;
+			}
+			if ( null !== $provider_code ) {
+				$data['provider'] = $this->provider( $provider_code );
+			}
+		}
+		$package_slug = $context['package_slug'] ?? null;
+		if ( is_string( $package_slug )
+			&& 1 === preg_match( '/\A[a-z0-9][a-z0-9._-]{0,190}\z/', $package_slug )
+			&& ! str_contains( $package_slug, '..' )
+			&& 1 !== preg_match( ActivityStore::TOKEN_SHAPE, $package_slug )
+			&& 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $package_slug ) ) {
+			$data['package'] = $this->package_slug_identity( $package_slug );
+		}
+		return $data;
+	}
+
+	/**
+	 * Parse one allowlisted Booster log line into closed scalar fields plus decoded JSON context.
+	 *
+	 * @return array{data:array<string,string>,context:array<array-key,mixed>|null}|null
+	 */
+	private static function parse_log_line( string $line ): ?array {
 		if ( strlen( $line ) > 4096 || preg_match( '//u', $line ) !== 1 ) {
 			return null;
 		}
 		foreach ( self::LOG_MESSAGES as $message ) {
 			$prefix = '[ran-booster] ' . $message;
 			if ( $line === $prefix ) {
-				return array( 'message' => $message );
+				return array(
+					'data'    => array( 'message' => $message ),
+					'context' => null,
+				);
 			}
 			if ( ! str_starts_with( $line, $prefix . ' {' ) ) {
 				continue;
@@ -814,30 +1230,32 @@ final class SupportReport {
 			if ( ! is_array( $context ) ) {
 				return null;
 			}
-			$data   = array(
+			$data     = array(
 				'message'     => $message,
 				'attempt'     => self::positive( $context['attempt_id'] ?? null ),
 				'correlation' => self::hex( $context['correlation_id'] ?? null, 32 ),
-				'outcome'     => self::reason( $context['outcome_code'] ?? null ),
+				'outcome'     => self::log_outcome( $context['outcome_code'] ?? null ),
 				'cause'       => self::cause_code( $context['exception_code'] ?? null ),
 			);
-			$reason = $context['reason'] ?? null;
-			if ( is_string( $reason ) && in_array( $reason, ProviderFailure::REASONS, true ) ) {
-				$data['reason'] = $reason;
+			$optional = array(
+				'operation'     => self::log_operation( $context['operation'] ?? null ),
+				'event'         => self::log_event( $context['event'] ?? null ),
+				'transition'    => self::closed_string( $context['transition'] ?? null, self::LOG_TRANSITIONS ),
+				'reason'        => self::closed_string( $context['reason'] ?? null, array_merge( ProviderFailure::REASONS, BoosterLogger::LOG_REASONS ) ),
+				'branch_reason' => is_string( $context['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $context['branch_reason'] ) ? $context['branch_reason'] : null,
+				'http_status'   => self::http_status( $context['http_status'] ?? null ),
+				'source_code'   => self::closed_string( $context['source_code'] ?? null, self::LOG_SOURCE_CODES ),
+				'step'          => self::closed_string( $context['step'] ?? null, self::LOG_STEPS ),
+			);
+			foreach ( $optional as $key => $value ) {
+				if ( null !== $value ) {
+					$data[ $key ] = $value;
+				}
 			}
-			$http_status = self::http_status( $context['http_status'] ?? null );
-			if ( null !== $http_status ) {
-				$data['http_status'] = $http_status;
-			}
-			$source_code = $context['source_code'] ?? null;
-			if ( is_string( $source_code ) && in_array( $source_code, self::LOG_SOURCE_CODES, true ) ) {
-				$data['source_code'] = $source_code;
-			}
-			$step = $context['step'] ?? null;
-			if ( is_string( $step ) && in_array( $step, self::LOG_STEPS, true ) ) {
-				$data['step'] = $step;
-			}
-			return $data;
+			return array(
+				'data'    => $data,
+				'context' => $context,
+			);
 		}
 		return null;
 	}
@@ -896,6 +1314,27 @@ final class SupportReport {
 		return $this->identities[ $kind ][ $value ];
 	}
 
+	/**
+	 * Map a logged package slug to the report-local Package alias when unambiguous,
+	 * or a separate PackageSlug alias when multiple known packages share that directory.
+	 */
+	private function package_slug_identity( string $slug ): string {
+		$known   = $this->identities['Package'] ?? array();
+		$matches = array();
+		foreach ( $known as $identifier => $alias ) {
+			if ( explode( '/', (string) $identifier, 2 )[0] === $slug ) {
+				$matches[] = $alias;
+			}
+		}
+		if ( 1 === count( $matches ) ) {
+			return $matches[0];
+		}
+		if ( count( $matches ) > 1 ) {
+			return $this->identity( 'PackageSlug', $slug );
+		}
+		return $this->identity( 'Package', $slug );
+	}
+
 	private function provider( mixed $code ): string {
 		$labels = self::catalogued_provider_labels();
 
@@ -941,7 +1380,12 @@ final class SupportReport {
 
 	/** @param list<string> $allowed */
 	private static function choice( mixed $value, array $allowed ): string {
-		return is_string( $value ) && in_array( $value, $allowed, true ) ? $value : 'Unknown';
+		return self::closed_string( $value, $allowed ) ?? 'Unknown';
+	}
+
+	/** @param list<string> $allowed */
+	private static function closed_string( mixed $value, array $allowed ): ?string {
+		return is_string( $value ) && in_array( $value, $allowed, true ) ? $value : null;
 	}
 
 	private static function positive( mixed $value ): string {
@@ -975,6 +1419,48 @@ final class SupportReport {
 		$unmatched = array_map( static fn ( string $code ): string => 'webhook.unmatched.' . $code, DeploymentCoordinator::UNMATCHED_REASONS );
 		$rejected  = array_map( static fn ( string $code ): string => 'webhook.rejected.' . $code, DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
 		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, ActivityStore::ADDON_REPORT_REASONS, self::ACTIVITY_REASONS ) );
+	}
+
+	/** Project only closed Core-owned log outcome codes; fail closed to 'Unknown'. */
+	private static function log_outcome( mixed $value ): string {
+		$reason = self::reason( $value );
+		if ( 'Unknown' !== $reason ) {
+			return $reason;
+		}
+		if ( ! is_string( $value ) ) {
+			return 'Unknown';
+		}
+		if ( in_array( $value, self::LOG_OUTCOMES, true )
+			|| in_array( $value, ProviderFailure::REASONS, true )
+			|| in_array( $value, self::UPDATER_CODES, true )
+			|| null !== CorePackageExecutionFailure::tryFrom( $value )
+			|| null !== FailureReason::tryFrom( $value ) ) {
+			return $value;
+		}
+		return 'Unknown';
+	}
+
+	private static function log_operation( mixed $value ): ?string {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		if ( in_array( $value, self::LOG_OPERATIONS, true )
+			|| 1 === preg_match( '/\Adeployment_attempt_[1-9][0-9]{0,18}\z/', $value ) ) {
+			return $value;
+		}
+		return null;
+	}
+
+	private static function log_event( mixed $value ): ?string {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		if ( in_array( $value, self::LOG_EVENTS, true )
+			|| in_array( $value, self::UPDATER_CODES, true )
+			|| 'Unknown' !== self::log_outcome( $value ) ) {
+			return $value;
+		}
+		return null;
 	}
 
 	private function now(): float {

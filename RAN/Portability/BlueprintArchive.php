@@ -158,7 +158,7 @@ final class BlueprintArchive {
 		return extension_loaded( 'sodium' );
 	}
 
-	private static function seal( string $json, #[\SensitiveParameter] string $password ): string {
+	private static function seal( #[\SensitiveParameter] string $json, #[\SensitiveParameter] string $password ): string {
 		if ( ! self::accepts_password( $password ) ) {
 			throw new InvalidArgumentException();
 		}

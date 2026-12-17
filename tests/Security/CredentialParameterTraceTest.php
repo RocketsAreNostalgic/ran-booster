@@ -14,7 +14,7 @@ use RAN\Admin\{CredentialProfileService, PortabilityController};
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer};
 use RAN\Portability\{BlueprintArchive, BlueprintRepositoryVerifier, PortabilityApplicationService};
 use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, WebhookRequest};
-use RAN\Secrets\SecretsDocumentCodec;
+use RAN\Secrets\{SecretsDocumentCodec, WpConfigSecretsPathWriter};
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
@@ -216,11 +216,22 @@ final class CredentialParameterTraceTest extends TestCase {
 			PortabilityController::class . '::ajax_lookup_review_nonce_action($credential)',
 			PortabilityController::class . '::lookup_review_nonce_action($credential)',
 			BlueprintArchive::class . '::accepts_password($password)',
+			BlueprintArchive::class . '::seal($json)',
 			BlueprintArchive::class . '::sealing_key($header)',
 			BlueprintRepositoryVerifier::class . '::can_transfer($credential)',
 			BlueprintRepositoryVerifier::class . '::verify($credential)',
 			PortabilityApplicationService::class . '::apply_item($credential)',
 			PortabilityApplicationService::class . '::credential_id($credential)',
+			WpConfigSecretsPathWriter::class . '::build_candidate($original)',
+			WpConfigSecretsPathWriter::class . '::build_removal_candidate($original)',
+			WpConfigSecretsPathWriter::class . '::build_retarget_candidate($original)',
+			WpConfigSecretsPathWriter::class . '::validate_candidate($candidate)',
+			WpConfigSecretsPathWriter::class . '::replace_config($candidate)',
+			WpConfigSecretsPathWriter::class . '::replace_config($original)',
+			WpConfigSecretsPathWriter::class . '::stage_temporary_config($contents)',
+			WpConfigSecretsPathWriter::class . '::stage_temporary_config($original)',
+			WpConfigSecretsPathWriter::class . '::tokens($contents)',
+			WpConfigSecretsPathWriter::class . '::write_handle($contents)',
 		) as $required ) {
 			self::assertContains( $required, $checked );
 		}
@@ -305,19 +316,37 @@ final class CredentialParameterTraceTest extends TestCase {
 		$confirmation_canary   = 'blueprint-confirmation-canary-1234567890';
 		$salt_canary           = 'blueprint-salt-canary-5555555555';
 		$header_canary         = 'webhook-shared-token-header-canary-7777777777';
+		$json_canary           = '{"credentials":{"gh":{"secret":"blueprint-json-secret-canary-4444444444"}}}';
+		$config_canary         = "<?php\ndefine('DB_PASSWORD', 'wp-config-secret-canary-6666666666');\n";
+		$writer                = new WpConfigSecretsPathWriter();
+		$snapshot              = array(
+			'contents' => $config_canary,
+			'dev'      => 1,
+			'ino'      => 1,
+			'mode'     => 0100600,
+			'uid'      => 0,
+			'gid'      => 0,
+			'nlink'    => 1,
+			'size'     => strlen( $config_canary ),
+			'mtime'    => 1,
+			'ctime'    => 1,
+		);
 		$accepts_password      = ( new ReflectionMethod( BlueprintArchive::class, 'accepts_password' ) )->getClosure();
+		$seal                  = ( new ReflectionMethod( BlueprintArchive::class, 'seal' ) )->getClosure();
 		$sealing_key           = ( new ReflectionMethod( BlueprintArchive::class, 'sealing_key' ) )->getClosure();
 		$export_password_error = ( new ReflectionMethod( PortabilityController::class, 'export_password_error' ) )->getClosure();
+		$build                 = ( new ReflectionMethod( WpConfigSecretsPathWriter::class, 'build_candidate' ) )->getClosure( $writer );
+		$tokens                = ( new ReflectionMethod( WpConfigSecretsPathWriter::class, 'tokens' ) )->getClosure( $writer );
+		$stage                 = ( new ReflectionMethod( WpConfigSecretsPathWriter::class, 'stage_temporary_config' ) )->getClosure( $writer );
+		$validate              = ( new ReflectionMethod( WpConfigSecretsPathWriter::class, 'validate_candidate' ) )->getClosure( $writer );
 
 		$cases = array(
-			array(
-				BlueprintArchive::class,
-				'accepts_password',
-				static fn () => $accepts_password( array( $password_canary ) ),
-			),
+			array( BlueprintArchive::class, 'accepts_password', array( 0 ), static fn () => $accepts_password( array( $password_canary ) ) ),
+			array( BlueprintArchive::class, 'seal', array( 0, 1 ), static fn () => $seal( $json_canary, 'short' ) ),
 			array(
 				BlueprintArchive::class,
 				'sealing_key',
+				array( 0, 1 ),
 				static fn () => $sealing_key(
 					$password_canary,
 					array(
@@ -330,19 +359,17 @@ final class CredentialParameterTraceTest extends TestCase {
 			array(
 				BlueprintArchive::class,
 				'read_from',
+				array( 1 ),
 				static fn () => ( new BlueprintArchive() )->read_from(
 					'/nonexistent-ran-booster-blueprint-' . bin2hex( random_bytes( 8 ) ) . '.zip',
 					$password_canary
 				),
 			),
-			array(
-				PortabilityController::class,
-				'export_password_error',
-				static fn () => $export_password_error( true, $password_canary, array( $confirmation_canary ) ),
-			),
+			array( PortabilityController::class, 'export_password_error', array( 1, 2 ), static fn () => $export_password_error( true, $password_canary, array( $confirmation_canary ) ) ),
 			array(
 				WebhookRequest::class,
 				'normalize_header_value',
+				array( 0 ),
 				static fn () => new WebhookRequest(
 					ProviderCode::parse( 'fixture' ),
 					'{}',
@@ -350,26 +377,47 @@ final class CredentialParameterTraceTest extends TestCase {
 					array( 'x-webhook-token' )
 				),
 			),
+			array( WpConfigSecretsPathWriter::class, 'build_candidate', array( 0 ), static fn () => $build( $config_canary, '/private/secrets/ran-booster-store.json' ) ),
+			array( WpConfigSecretsPathWriter::class, 'tokens', array( 0 ), static fn () => $tokens( $config_canary . 'function (' ) ),
+			array( WpConfigSecretsPathWriter::class, 'stage_temporary_config', array( 1, 2 ), static fn () => $stage( '/nonexistent-ran-booster-dir', $config_canary, $snapshot ) ),
+			array( WpConfigSecretsPathWriter::class, 'validate_candidate', array( 0 ), static fn () => $validate( $config_canary ) ),
+		);
+
+		$canaries = array(
+			$password_canary,
+			$confirmation_canary,
+			$salt_canary,
+			$header_canary,
+			'blueprint-json-secret-canary-4444444444',
+			'wp-config-secret-canary-6666666666',
 		);
 
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporarily enable exception frame arguments to prove #[\SensitiveParameter] redaction at runtime.
 		$previous_ignore_args = ini_set( 'zend.exception_ignore_args', '0' );
 		try {
-			foreach ( $cases as list( $expected_class, $expected_method, $invoke ) ) {
+			foreach ( $cases as list( $expected_class, $expected_method, $sensitive_indexes, $invoke ) ) {
 				try {
 					$invoke();
 					self::fail( 'Expected secret-carrying boundary call to throw for trace inspection.' );
 				} catch ( Throwable $failure ) {
 					$trace = $failure->getTrace();
-					self::assertSame( $expected_class, $trace[0]['class'] ?? null );
-					self::assertSame( $expected_method, $trace[0]['function'] ?? null );
-					$args = $trace[0]['args'] ?? array();
-					self::assertNotSame( array(), $args, 'zend.exception_ignore_args=0 must capture frame arguments.' );
-					self::assertNotSame(
-						array(),
-						array_filter( $args, static fn ( mixed $arg ): bool => $arg instanceof SensitiveParameterValue ),
-						'Sensitive parameters must appear as SensitiveParameterValue wrappers in the stack trace.'
-					);
+					$frame = null;
+					foreach ( $trace as $candidate_frame ) {
+						if ( ( $candidate_frame['class'] ?? null ) === $expected_class
+							&& ( $candidate_frame['function'] ?? null ) === $expected_method
+						) {
+							$frame = $candidate_frame;
+							break;
+						}
+					}
+					self::assertIsArray( $frame, 'Expected trace frame for ' . $expected_class . '::' . $expected_method );
+					foreach ( $sensitive_indexes as $arg_index ) {
+						self::assertInstanceOf(
+							SensitiveParameterValue::class,
+							$frame['args'][ $arg_index ] ?? null,
+							'Sensitive argument #' . $arg_index . ' of ' . $expected_class . '::' . $expected_method . '() must be redacted.'
+						);
+					}
 					if ( WebhookRequest::class === $expected_class ) {
 						self::assertSame( WebhookRequest::class, $trace[1]['class'] ?? null );
 						self::assertSame( '__construct', $trace[1]['function'] ?? null );
@@ -377,10 +425,9 @@ final class CredentialParameterTraceTest extends TestCase {
 					}
 					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
 					$serialized = var_export( $trace, true );
-					self::assertStringNotContainsString( $password_canary, $serialized );
-					self::assertStringNotContainsString( $confirmation_canary, $serialized );
-					self::assertStringNotContainsString( $salt_canary, $serialized );
-					self::assertStringNotContainsString( $header_canary, $serialized );
+					foreach ( $canaries as $canary ) {
+						self::assertStringNotContainsString( $canary, $serialized );
+					}
 				}
 			}
 		} finally {
@@ -402,6 +449,10 @@ final class CredentialParameterTraceTest extends TestCase {
 		}
 
 		return ( str_starts_with( $fqcn, 'RAN\\Secrets\\' ) && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+			|| ( BlueprintArchive::class === $fqcn && 'json' === $name )
+			|| ( WpConfigSecretsPathWriter::class === $fqcn
+				&& ( in_array( $name, array( 'original', 'candidate', 'contents', 'tokens' ), true )
+					|| 'same_snapshot' === $parameter->getDeclaringFunction()->getName() ) )
 			|| ( WebhookRequest::class === $fqcn && 'values' === $name )
 			|| 1 === preg_match( self::CARRIERS, $name );
 	}

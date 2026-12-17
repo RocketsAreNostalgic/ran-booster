@@ -1,4 +1,9 @@
 <?php
+/**
+ * Private secrets-storage location discovery and configured-path boundary validation.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -26,7 +31,8 @@ final class PrivateLocationCandidateResolver {
 	private string $temporary_root;
 
 	public function __construct( ?string $temporary_root = null ) {
-		$resolved_temporary   = realpath( $temporary_root ?? sys_get_temp_dir() );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unresolvable or open_basedir-restricted temp paths fall back cleanly without path-bearing warnings.
+		$resolved_temporary   = @realpath( $temporary_root ?? sys_get_temp_dir() );
 		$this->temporary_root = false === $resolved_temporary ? sys_get_temp_dir() : $resolved_temporary;
 	}
 
@@ -174,7 +180,8 @@ final class PrivateLocationCandidateResolver {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
-		if ( null !== $private_base && ( ! is_dir( $private_base ) || is_link( $private_base ) ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted private anchors fail closed without path-bearing warnings.
+		if ( null !== $private_base && ( ! @is_dir( $private_base ) || @is_link( $private_base ) ) ) {
 			return $this->failure( 'private_anchor_unavailable', 'The private account directory is missing, is not a directory or is a symbolic link.', $private_base );
 		}
 
@@ -182,12 +189,15 @@ final class PrivateLocationCandidateResolver {
 		$current = '';
 		foreach ( $parts as $index => $part ) {
 			$current .= '/' . $part;
-			if ( ! file_exists( $current ) && ! is_link( $current ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted path components fail closed without path-bearing warnings.
+			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				continue;
 			}
 
-			$stat = lstat( $current );
-			if ( false === $stat || is_link( $current ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed path components fail closed without path-bearing lstat warnings.
+			$stat = @lstat( $current );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently restricted components fail closed without path-bearing warnings.
+			if ( false === $stat || @is_link( $current ) ) {
 				return $this->failure( 'symlink_or_unreadable_component', 'A path component is a symbolic link or could not be inspected.', $current );
 			}
 			$is_target = array_key_last( $parts ) === $index;
@@ -220,8 +230,8 @@ final class PrivateLocationCandidateResolver {
 				return $this->failure( 'broad_private_path_permissions', 'A private path component is writable by its group or by other users.', $current );
 			}
 			if ( $current === $private_base
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks.
-				&& ( ! is_writable( $current ) || ( function_exists( 'posix_geteuid' ) && posix_geteuid() !== $stat['uid'] ) )
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks, without path-bearing warnings.
+				&& ( ! @is_writable( $current ) || ( function_exists( 'posix_geteuid' ) && posix_geteuid() !== $stat['uid'] ) )
 			) {
 				return $this->failure( 'private_anchor_not_owned', 'The private account directory is not writable and owned by the PHP process user.', $current );
 			}
@@ -249,8 +259,8 @@ final class PrivateLocationCandidateResolver {
 			&& is_array( $process_groups )
 			&& $effective_group !== $stat['gid']
 			&& ! in_array( $stat['gid'], $process_groups, true )
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks.
-			&& ! is_writable( $path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks, without path-bearing warnings.
+			&& ! @is_writable( $path );
 	}
 
 	/** @return array{code:string,message:string,component:string|null} */
@@ -292,7 +302,8 @@ final class PrivateLocationCandidateResolver {
 		$anchor         = null;
 		$current        = dirname( $candidate );
 		while ( '/' !== $current && '' !== $current ) {
-			if ( ! file_exists( $current ) && ! is_link( $current ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted ancestors fail closed without path-bearing warnings.
+			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				if ( null !== $anchor ) {
 					break;
 				}
@@ -300,13 +311,15 @@ final class PrivateLocationCandidateResolver {
 				continue;
 			}
 
-			$stat = lstat( $current );
-			if ( false === $stat || is_link( $current ) || 0040000 !== ( $stat['mode'] & 0170000 ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed ancestors fail closed without path-bearing lstat warnings.
+			$stat = @lstat( $current );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently restricted ancestors fail closed without path-bearing warnings.
+			if ( false === $stat || @is_link( $current ) || 0040000 !== ( $stat['mode'] & 0170000 ) ) {
 				return null;
 			}
 			if ( $effective_user !== $stat['uid']
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks.
-				|| ! is_writable( $current )
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The trust boundary depends on writability by the actual PHP process, including host-group ancestor checks, without path-bearing warnings.
+				|| ! @is_writable( $current )
 			) {
 				break;
 			}
@@ -405,8 +418,10 @@ final class PrivateLocationCandidateResolver {
 		}
 
 		$normalized = '/' === $path ? '/' : rtrim( $path, '/' );
-		$canonical  = realpath( $normalized );
-		if ( false === $canonical || $canonical !== $normalized || ! is_dir( $canonical ) || is_link( $canonical ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without path-bearing warnings.
+		$canonical = @realpath( $normalized );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without path-bearing warnings.
+		if ( false === $canonical || $canonical !== $normalized || ! @is_dir( $canonical ) || @is_link( $canonical ) ) {
 			return null;
 		}
 

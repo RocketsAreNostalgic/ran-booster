@@ -12,24 +12,27 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'provider-clashes-missing-suppliers',
 		title: 'Provider clashes & missing suppliers',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Conflicting provider registrations, deactivated catalog vs. non-catalog providers, API mismatches, and Troubleshooting recovery steps.',
+			'Conflicting GitHub and non-GitHub provider registrations, failing provider add-on signature, deactivated catalog vs. non-catalog providers with managed packages, Extensions mixed row states, and Troubleshooting Unavailable inline recovery steps.',
+		remaining: Object.freeze([
+			'External non-bundled provider trust notice in credential modal',
+			'Extensions incompatibility snackbar (?ran_booster_extension_result=incompatible — blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
+		]),
 	}),
 	Object.freeze({
 		id: 2,
 		slug: 'credential-storage-secret-failures',
 		title: 'Credential storage & secret failures',
-		phase: 1,
+		phase: 2,
 		status: 'partial',
 		summary:
-			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
+			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, orphaned ciphertext RESET STORAGE recovery, Adopt existing storage offer, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
 		remaining: Object.freeze([
-			'Unreadable storage / orphaned reset',
-			'Staging-copy origin mismatch',
-			'Adopt-existing-storage warning',
-			'Healthy-storage reset',
-			'Non-POSIX / unsupported host',
+			'Staging-copy origin mismatch (#1826)',
+			'Unreadable storage (distinct from missing database key)',
+			'Healthy-storage reset (not yet shipped in Core)',
+			'Non-POSIX / unsupported host (host-impossible on POSIX runner)',
 		]),
 	}),
 	Object.freeze({
@@ -37,23 +40,27 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'credential-lifecycle-validation-authority',
 		title: 'Credential lifecycle, validation & authority edge states',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Expiring-soon banners, expired credentials, missing credential profile notices, type-change re-validation failures, and dependent delete/replace dialogs.',
+			'Expiring-soon and expired credential banners & summary cards, missing credential profile notice on a managed package, pre-save provider-invalid rejection, Credential type-change re-validation failure, Validate failure alignment, and delete confirmation with explicit + implicit-fallback private dependents.',
+		remaining: Object.freeze([
+			'Public lookup error state',
+			'Credential replacement dialog with active dependents',
+			'Zero-overflow mobile (390x844) capture on GitHub -> Credentials table with saved credentials (blocked by pre-existing +10px horizontal overflow: 400px > 390px)',
+			'Inline Validate failure snackbar Axe capture (blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
+		]),
 	}),
 	Object.freeze({
 		id: 4,
 		slug: 'environment-coexistence-locks',
 		title: 'Environment & coexistence locks',
-		phase: 1,
+		phase: 2,
 		status: 'partial',
 		summary:
-			'DISALLOW_FILE_MODS locked Settings and Provider surfaces, plus WP Pusher active coexistence conflict notice.',
+			'DISALLOW_FILE_MODS locked Settings and Provider surfaces, WP Pusher active coexistence conflict notice, invalid and > 100 managed-package inventory warnings on Troubleshooting, and disabled/invalid Core self-update policy states.',
 		remaining: Object.freeze([
-			'Multisite refusal',
-			'PHP < 8.3 bootstrap guard notice',
-			'Self-update blocked / recovery states',
-			'Invalid / > 100 managed-package inventory diagnostic warning',
+			'Multisite refusal (host-impossible on single-site harness)',
+			'PHP < 8.3 bootstrap guard notice (host-impossible on PHP 8.3+ runtime)',
 		]),
 	}),
 	Object.freeze({
@@ -61,54 +68,129 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'deployments-package-safety-working-copies',
 		title: 'Deployments, package safety & working copies',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Stalled worker reconciliation, held pushes, local .git working-copy connect and Danger Zone refusals, and paused Branch sources notices.',
+			'Stalled worker (> 30 min) reconcile UI, held Needs attention push and failed attempt detail, local .git working-copy badge / connect guard / blocked Reinstall / Danger Zone delete refusal, paused Branch sources notice, and malformed add-on filter resilience.',
+		remaining: Object.freeze([
+			'Subfolder install lookup when root package is already managed',
+			'Core failure status badge on Managed Plugins list row surviving a malformed add-on filter (current test runs on production where Branch sources are paused and asserts Paused on the list row + failed attempt detail in Activity)',
+		]),
 	}),
 	Object.freeze({
 		id: 6,
 		slug: 'releases-switch-failures',
 		title: 'Releases & Switch-to-Releases failures',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Non-immutable release warnings, invalid release ZIP diagnostics, rollback dialogs, host-plan refusals, and stale Switch-to-Releases states.',
+			'Installed preview release waiting notice and excluded pre-release track status, invalid release ZIP diagnostic card on Switch to releases, and branch-to-releases retained webhook cleanup prompt.',
+		remaining: Object.freeze([
+			'Non-immutable release warning ([data-ran-booster-release-not-immutable-warning] / [data-ran-booster-create-release-not-immutable-warning])',
+			'Go-back rollback confirmation dialog',
+			'Host-plan gate refusal (plan_feature_unavailable / HTTP 402 — external Bitbucket provider add-on)',
+			'Stale Switch-to-Releases check state',
+			'Switch-to-Releases expanded disclosure mobile (390x844) capture (blocked by pre-existing #ran-booster-release-channel-ui WCAG 2.2 AA target-size defect)',
+		]),
 	}),
 	Object.freeze({
 		id: 7,
 		slug: 'webhooks-delivery-failures',
 		title: 'Webhooks & delivery failures',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Unverifiable signatures, plain-HTTP callback warnings, remote webhook management failures, and secret scope mismatch notices.',
+			'Plain-HTTP webhook endpoint warning, missing/unverified webhook secret state, DISALLOW_FILE_MODS webhook secrets refusal, and mismatched remote webhook / SSL verification off drift warning.',
+		remaining: Object.freeze([
+			'Provider webhook setup failure notice (HTTP 403/404)',
+			'DISALLOW_FILE_MODS repository webhook management detail screen (blocked by pre-existing ProviderRepositoryRowsNormalizer::package_summaries empty edit_url LogicException)',
+			'In-place Booster-created webhook secret replacement rollback / uncertain failure state (#1814)',
+		]),
 	}),
 	Object.freeze({
 		id: 8,
 		slug: 'transporter-migrator-edge-states',
 		title: 'Transporter & Migrator edge states',
 		phase: 2,
-		status: 'planned',
+		status: 'partial',
 		summary:
-			'Partial apply failures, Update URI mismatch warnings, protected/blocked rows, and Migrator API-mismatch or incomplete-adoption rows.',
+			'Wrong-password and corrupt Blueprint archive errors, management_conflict / malformed_management / repository_source_conflict / self_update_blocked review rows, opt-in unticked Adopt rows with local Name & Update URI mismatch warnings, partial apply failure, and WP Pusher coexistence conflict rows.',
+		remaining: Object.freeze([
+			'Preview time-budget exhaustion notice (#1875)',
+			'Unreviewed / non-branch commit warning (#1914)',
+			'WP Pusher Migrator API-mismatch notice & incomplete-adoption finish row (external ran-booster-wp-pusher-migrator add-on)',
+		]),
 	}),
 	Object.freeze({
 		id: 9,
 		slug: 'custom-role-restricted-capabilities',
 		title: 'Custom-role & restricted-capability states',
-		phase: 1,
+		phase: 2,
 		status: 'partial',
 		summary:
-			'Custom roles with partial capabilities (manage_options + install_plugins without update_plugins): gated Allow branch sources toggle and Transporter adopt refusal vs. fresh install allowed.',
+			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Branch & Releases connect gated without update capabilities, Danger Zone layout without delete capabilities, and Extensions permission states without install or activate capabilities.',
 		remaining: Object.freeze([
-			'Branch & Releases connect without update capabilities',
-			'Package Danger Zone without delete capabilities',
-			'Install / Extensions without install or activate capabilities',
+			'Package Danger Zone delete POST refusal without delete_plugins / delete_themes (surfaced pre-existing UI gap: views/packages/danger-zone.php still renders the "Stop managing and delete plugin" button when the role lacks delete_plugins, refusing only server-side on POST)',
+			'Install Plugin/Theme and Transporter surfaces without install_plugins / install_themes capabilities',
 		]),
 	}),
 ]);
 
-export const PHASE1_SCENARIOS = Object.freeze([
+export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
+	// Category 1: Provider clashes & missing suppliers
+	Object.freeze({
+		id: 'cat1-provider-clashes-and-troubleshooting',
+		categoryId: 1,
+		title: 'Conflicting GitHub & non-GitHub provider plugins with Troubleshooting recovery',
+		screen: 'Overview (conflict notices) & Troubleshooting -> Installation',
+		description:
+			'Activates two inert plugins claiming GitHub (supersede_github) and two claiming Bitbucket ("bb"). Verifies Overview conflict warning notices and Troubleshooting -> Installation auto-expanded Unavailable GitHub card with More than one add-on recovery steps.',
+		expectedSignals: Object.freeze([
+			'Overview displays GitHub supersede conflict warning naming both claimants',
+			'Overview displays non-GitHub provider "bb" conflict warning',
+			'Troubleshooting auto-expands #ran-booster-github-provider-diagnostics with Unavailable badge',
+			'Inline Steps to fix recovery guidance for More than one add-on',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat1-github-addon-failed-to-load',
+		categoryId: 1,
+		title: 'GitHub provider add-on incompatible API signature failure',
+		screen: 'Troubleshooting -> Installation',
+		description:
+			'Activates one inert plugin claiming GitHub with an invalid Provider API 16 factory signature. Verifies GitHub Unavailable status, Add-on failed to load supplier label, and inline recovery steps.',
+		expectedSignals: Object.freeze([
+			'GitHub provider status reports Unavailable',
+			'Supplier reports Add-on failed to load',
+			'Inline Steps to fix guidance advises deactivating or updating the failing add-on',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat1-missing-catalog-vs-non-catalog-provider',
+		categoryId: 1,
+		title: 'Deactivated catalog vs. non-catalog provider with managed packages',
+		screen: 'Managed Plugins & Package Edit',
+		description:
+			'Seeds managed plugins for deactivated catalog provider "bb" (Bitbucket) and unknown non-catalog provider "zz". Verifies both render cleanly on Managed Plugins and Edit settings, with catalog provider routing toward Extensions and non-catalog omitting Extensions routing.',
+		expectedSignals: Object.freeze([
+			'Managed Plugins renders both missing-provider rows cleanly with unavailable provider cues',
+			'Edit settings for catalog provider "bb" links to Extensions/provider restoration',
+			'Edit settings for non-catalog provider "zz" withholds Extensions link while keeping Stop managing available',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat1-extensions-mixed-states',
+		categoryId: 1,
+		title: 'Extensions catalogue mixed row states (Incompatible vs. Not installed)',
+		screen: 'Extensions',
+		description:
+			'Seeds an installed ran-booster-bitbucket plugin (requiring a different Provider API version) alongside uninstalled WP Pusher Migrator on the Extensions screen. Verifies Incompatible badge/disabled button copy and Not installed card state.',
+		expectedSignals: Object.freeze([
+			'Bitbucket card shows Incompatible badge, disabled Incompatible button, and version incompatibility copy',
+			'WP Pusher Migrator card shows Not installed badge and Install button',
+		]),
+	}),
+
+	// Category 2: Credential storage & secret failures
 	Object.freeze({
 		id: 'cat2-storage-key-without-path',
 		categoryId: 2,
@@ -178,6 +260,88 @@ export const PHASE1_SCENARIOS = Object.freeze([
 		]),
 	}),
 	Object.freeze({
+		id: 'cat2-storage-orphaned-reset',
+		categoryId: 2,
+		title: 'Orphaned encrypted storage file without database key (RESET STORAGE)',
+		screen: 'Settings -> Secure credential storage',
+		description:
+			'Provisions default encrypted storage with a saved ciphertext file and deletes ran_booster_secrets_key_v1 (storage_key_missing). Verifies Storage needs attention badge, Start over with empty credential storage recovery heading, and typed RESET STORAGE confirmation.',
+		expectedSignals: Object.freeze([
+			'Status badge: Storage needs attention (storage_key_missing)',
+			'Heading h4: Start over with empty credential storage',
+			'Typed confirmation input requiring RESET STORAGE',
+			'Reset credential storage action button visible',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat2-storage-adopt-existing',
+		categoryId: 2,
+		title: 'Adopt existing authenticated sibling storage offer',
+		screen: 'Settings -> Secure credential storage',
+		description:
+			'Provisions encrypted storage in one verified leaf under .ran-booster/, writes a valid credential, then retargets the Booster-owned wp-config.php constant to a sibling empty leaf. Verifies Existing Booster storage found heading, verified directory path, and Adopt existing storage action.',
+		expectedSignals: Object.freeze([
+			'Heading h4: Existing Booster storage found',
+			'Verified storage directory displayed',
+			'Primary Adopt existing storage button with What this check proves popover',
+		]),
+	}),
+
+	// Category 3: Credential lifecycle, validation & authority edge states
+	Object.freeze({
+		id: 'cat3-credential-expiring-and-expired-banners',
+		categoryId: 3,
+		title: 'Expiring-soon and expired credential banners & summary card',
+		screen: 'GitHub -> Credentials & Managed Plugins (expiry banner)',
+		description:
+			'Seeds an expiring-soon GitHub credential (5 days out) and an expired GitHub credential with expiry observations. Verifies the global Credential expiry reminder banner on Plugins and the Expiry summary card + row badges on GitHub -> Credentials.',
+		expectedSignals: Object.freeze([
+			'Global reminder banner [data-ran-booster-credential-expiry-notice] rendered on Managed Plugins',
+			'GitHub -> Credentials displays expired and expiring-soon summary card',
+			'Credential rows display Expired and Expiring status cues',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat3-missing-credential-profile-on-package',
+		categoryId: 3,
+		title: 'Missing credential profile notice on managed package Edit settings',
+		screen: 'Managed Plugins -> Edit settings',
+		description:
+			'Seeds a managed plugin referencing a nonexistent credential profile ID. Verifies Edit settings displays Missing profile (<id>) in the Repository access select and renders the explicit warning notice instead of silently falling back to public access.',
+		expectedSignals: Object.freeze([
+			'Repository access select preserves Missing profile (<id>) option',
+			'Warning notice [data-ran-booster-missing-credential] explains missing saved credential',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat3-credential-validation-and-type-change-errors',
+		categoryId: 3,
+		title: 'Pre-save invalid secret rejection, type-change mismatch & Validate failure',
+		screen: 'GitHub -> Credentials (Add / Edit modals & Validate)',
+		description:
+			'Exercises provider-rejected secret before save (stub /user 401), type-change mismatch when switching fine-grained credential to classic, and aligned inline Validate failure against a revoked token stub.',
+		expectedSignals: Object.freeze([
+			'Pre-save 401 rejection blocks creation with accessible error alert',
+			'Switching credential kind from fine-grained to classic surfaces explicit re-validation/kind error',
+			'Inline Validate failure surfaces aligned invalid-credential feedback',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat3-credential-delete-modal-with-dependents',
+		categoryId: 3,
+		title: 'Credential delete modal listing explicit and implicit-fallback private dependents',
+		screen: 'GitHub -> Credentials (Delete confirmation dialog)',
+		description:
+			'Saves a sole GitHub credential with two private managed plugins: one explicitly referencing the credential ID and one relying on implicit fallback. Opens Delete confirmation and verifies both dependents and the provider revocation note appear.',
+		expectedSignals: Object.freeze([
+			'Delete confirmation dialog lists explicit private dependent plugin',
+			'Delete confirmation dialog includes implicit-fallback private dependent plugin',
+			'Provider revocation guidance note is visible inside the confirmation dialog',
+		]),
+	}),
+
+	// Category 4: Environment & coexistence locks
+	Object.freeze({
 		id: 'cat4-disallow-file-mods-settings-locked',
 		categoryId: 4,
 		title: 'DISALLOW_FILE_MODS locked Settings and Provider surfaces',
@@ -204,6 +368,227 @@ export const PHASE1_SCENARIOS = Object.freeze([
 		]),
 	}),
 	Object.freeze({
+		id: 'cat4-invalid-package-inventory-troubleshooting',
+		categoryId: 4,
+		title: 'Invalid managed-package record & invalid Core self-update config on Troubleshooting',
+		screen: 'Troubleshooting -> Installation',
+		description:
+			'Seeds a malformed row in wp_ran_booster_packages alongside RAN_BOOSTER_SELF_UPDATE_MODE="invalid". Verifies auto-expanded Managed Plugins & Themes Incomplete panel with remediation steps and invalid Core updates configuration message.',
+		expectedSignals: Object.freeze([
+			'Auto-expanded #ran-booster-installation-package-inventory with Incomplete badge',
+			'Message reports saved package record has invalid settings with Steps to fix list',
+			'Booster installation card reports invalid Core updates configuration',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat4-overflow-package-inventory-troubleshooting',
+		categoryId: 4,
+		title: 'Over-100 managed-package inventory truncation warning on Troubleshooting',
+		screen: 'Troubleshooting -> Installation',
+		description:
+			'Seeds 101 managed-package rows in wp_ran_booster_packages and opens Troubleshooting -> Installation. Verifies auto-expanded Managed Plugins & Themes Incomplete panel reporting > 100 package records.',
+		expectedSignals: Object.freeze([
+			'Auto-expanded #ran-booster-installation-package-inventory with Incomplete badge',
+			'Message reports more than 100 package records exist in a table',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat4-self-update-disabled-settings',
+		categoryId: 4,
+		title: 'Core self-update programmatically disabled on Settings -> General',
+		screen: 'Settings -> General (Core updates)',
+		description:
+			'Defines RAN_BOOSTER_SELF_UPDATE_MODE="disabled" and opens Settings -> General. Verifies Check for Core updates switch and Save button are locked with constant configuration notice.',
+		expectedSignals: Object.freeze([
+			'Check for Core updates switch is disabled',
+			'Save setting button for self_update_discovery is disabled',
+			'Displays RAN_BOOSTER_SELF_UPDATE_MODE configuration notice',
+		]),
+	}),
+
+	// Category 5: Deployments, package safety & working copies
+	Object.freeze({
+		id: 'cat5-stalled-worker-reconcile-activity',
+		categoryId: 5,
+		title: 'Stalled deployment worker (> 30 min) reconcile UI in Activity detail',
+		screen: 'Troubleshooting -> Activity (detail)',
+		description:
+			'Seeds a running deployment attempt started 45 minutes ago and opens its Activity detail view. Verifies the Reconcile stopped worker confirmation checkbox and action button.',
+		expectedSignals: Object.freeze([
+			'Activity detail displays State: running',
+			'Reconcile stopped worker checkbox ("I have confirmed that the deployment worker has stopped.")',
+			'Reconcile stopped worker submit button visible',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat5-held-needs-attention-and-failed-detail',
+		categoryId: 5,
+		title: 'Held Needs attention push with Before you retry warning & Allow retry form',
+		screen: 'Troubleshooting -> Activity (detail)',
+		description:
+			'Seeds an unresolved needs_attention deployment attempt with restoration_uncertain outcome. Verifies Failure reason, Recovery steps link, Before you retry warning notice, and Allow retry confirmation form.',
+		expectedSignals: Object.freeze([
+			'Warning notice heading: Before you retry',
+			'Recovery steps documentation link',
+			'Allow retry confirmation checkbox and submit button',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat5-working-copy-danger-zone-and-reinstall-blocked',
+		categoryId: 5,
+		title: 'Local .git working copy: blocked Reinstall & Danger Zone delete refusal',
+		screen: 'Managed Plugins -> Edit settings (Danger zone expanded)',
+		description:
+			'Seeds a .git-backed working-copy managed plugin with manual updates. Verifies Working copy badge on index, disabled Reinstall on Edit settings, and Danger Zone working-copy delete refusal pointing to Stop managing plugin.',
+		expectedSignals: Object.freeze([
+			'Working copy badge and protective reason on Managed Plugins index',
+			'Reinstall disabled on Edit settings for working copy',
+			'Danger Zone renders [data-ran-booster-working-copy-delete-notice] ("Deletion unavailable for working copies")',
+			'Zero Stop managing and delete plugin button; Stop managing plugin remains available',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat5-paused-branch-sources-and-malformed-addon-badge',
+		categoryId: 5,
+		title: 'Paused Branch sources notice, failed attempt detail & malformed add-on filter resilience',
+		screen: 'Managed Plugins, Edit settings & Activity detail (production environment)',
+		description:
+			'Runs on WP_ENVIRONMENT_TYPE=production (pausing Branch sources) with a seeded failed deployment attempt and a temporary test MU-plugin returning a malformed badge array from ran_booster_admin_package_management_rows. Verifies Core Paused status on Managed Plugins, Branch sources paused warning on Edit settings, and the failed attempt detail view in Activity with zero PHP notices.',
+		expectedSignals: Object.freeze([
+			'Managed Plugins preserves Core Paused status despite malformed add-on row filter',
+			'Edit settings renders Branch sources paused warning notice',
+			'Activity detail renders the seeded failed deployment attempt cleanly with zero Axe violations',
+			'Zero PHP warnings, console errors, or Axe violations',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat5-subfolder-install-and-working-copy-connect',
+		categoryId: 5,
+		title: 'Working-copy Connect guard (.git) on Install New Plugin',
+		screen: 'Install New Plugin (Connect mode)',
+		description:
+			'Opens Install New Plugin in Connect mode for an unmanaged .git working-copy plugin on disk (alongside a managed monorepo root fixture). Verifies the working-copy protection notice ("This plugin is a working copy (.git).") renders cleanly.',
+		expectedSignals: Object.freeze([
+			'Connect screen renders #ran-booster-package-create-heading',
+			'Working-copy notice ("This plugin is a working copy (.git).") is visible',
+		]),
+	}),
+
+	// Category 6: Releases & Switch-to-Releases failures
+	Object.freeze({
+		id: 'cat6-non-immutable-release-and-rollback-dialog',
+		categoryId: 6,
+		title: 'Installed preview release notice & excluded pre-release track status',
+		screen: 'Managed Plugins -> Edit settings (Releases)',
+		description:
+			'Seeds a release-managed plugin on preview version v2.0.0-beta.1 configured for the Stable track with v2.1.0 stable and v2.0.0-beta.1 pre-release published. Verifies both the installed-preview waiting notice and the excluded pre-release listing status on Edit settings.',
+		expectedSignals: Object.freeze([
+			'Installed preview notice ("v2.0.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.") visible',
+			'Excluded pre-release listing note ("v2.0.0-beta.1: Pre-releases are excluded from the selected track.") visible',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat6-invalid-release-zip-and-switch-failure',
+		categoryId: 6,
+		title: 'Invalid release ZIP diagnostic card on Switch to releases',
+		screen: 'Managed Plugins -> Edit settings (Switch to releases)',
+		description:
+			'Seeds a branch-managed plugin whose GitHub stub serves a published release with a mismatched/invalid ZIP archive. Runs Switch to releases preflight check and captures the invalid release diagnostic card.',
+		expectedSignals: Object.freeze([
+			'Switch to releases preflight rejects the invalid release ZIP',
+			'Diagnostic guidance explains why the published release archive failed validation',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat6-branch-to-releases-webhook-cleanup',
+		categoryId: 6,
+		title: 'Branch-to-Releases retained webhook cleanup prompt',
+		screen: 'GitHub -> Repositories (repository detail)',
+		description:
+			'Seeds a release-managed plugin whose repository still has an active Booster webhook secret configured. Verifies the repository webhook management view surfaces [data-ran-booster-repository-webhook-cleanup-notice] for unused branch webhooks.',
+		expectedSignals: Object.freeze([
+			'Repository detail renders [data-ran-booster-repository-webhook-cleanup-notice] for Releases-managed repository',
+		]),
+	}),
+
+	// Category 7: Webhook management failures
+	Object.freeze({
+		id: 'cat7-webhook-http-warning-and-missing-secret',
+		categoryId: 7,
+		title: 'Plain-HTTP webhook URL warning & missing/unverified webhook secret',
+		screen: 'GitHub -> Webhook secrets & Repository detail',
+		description:
+			'Renders GitHub Webhook secrets and Repository detail over plain HTTP without a saved webhook secret. Verifies [data-ran-booster-webhook-http-endpoint-notice] and missing/unverified webhook secret management posture.',
+		expectedSignals: Object.freeze([
+			'Plain-HTTP webhook endpoint notice [data-ran-booster-webhook-http-endpoint-notice] visible on Webhook secrets',
+			'Repository detail reflects unconfigured/unverified webhook secret and plain-HTTP callback warning',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat7-webhook-disallow-file-mods-refusal',
+		categoryId: 7,
+		title: 'DISALLOW_FILE_MODS webhook secrets refusal',
+		screen: 'GitHub -> Webhook secrets (view=signing-secrets)',
+		description:
+			'Sets DISALLOW_FILE_MODS=true and opens GitHub -> Webhook secrets (view=signing-secrets) because Repository detail currently fatals with a pre-existing ProviderRepositoryRowsNormalizer::package_summaries LogicException under DISALLOW_FILE_MODS. Verifies the read-only file-mods notice and disabled secret mutations.',
+		expectedSignals: Object.freeze([
+			'Webhook secrets screen renders the read-only DISALLOW_FILE_MODS explanation cleanly',
+			'Zero PHP warnings, console errors, or Axe violations on view=signing-secrets',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat7-webhook-mismatched-remote-and-setup-failure',
+		categoryId: 7,
+		title: 'Mismatched remote webhook drift warning (SSL verification off / wrong events)',
+		screen: 'GitHub -> Repositories (repository detail)',
+		description:
+			'Configures a public HTTPS callback origin, saves management credential + webhook secret, and seeds a remote stub hook with insecure_ssl="1" and mismatched events. Runs Validate to surface remote webhook configuration drift.',
+		expectedSignals: Object.freeze([
+			'Validate surfaces explicit remote webhook readback mismatch / SSL verification configuration drift notice',
+		]),
+	}),
+
+	// Category 8: Transporter & WP Pusher Migrator edge states
+	Object.freeze({
+		id: 'cat8-transporter-wrong-password-and-corrupt-archive',
+		categoryId: 8,
+		title: 'Transporter wrong passphrase & corrupt Blueprint archive errors',
+		screen: 'Transporter -> Open a Blueprint',
+		description:
+			'Uploads a password-sealed Blueprint with a wrong runtime-generated passphrase and then uploads a corrupt non-ZIP archive. Verifies accessible error notices and disabled Apply state.',
+		expectedSignals: Object.freeze([
+			'Wrong passphrase surfaces clear decryption failure message without unlocking Apply',
+			'Corrupt Blueprint file surfaces clear archive validation error',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat8-transporter-conflict-malformed-and-adopt-mismatch-rows',
+		categoryId: 8,
+		title: 'Transporter conflict, malformed, self-update blocked & Adopt mismatch review rows',
+		screen: 'Transporter -> Open a Blueprint (review table)',
+		description:
+			'Previews a multi-package Blueprint triggering management_conflict (Releases vs Branch), malformed_management, self_update_blocked, repository_source_conflict, and an opt-in unticked Adopt row with local installed Name & Update URI mismatch warnings.',
+		expectedSignals: Object.freeze([
+			'Protected rows rendered for management_conflict and malformed_management',
+			'Blocked rows rendered for self_update_blocked and repository_source_conflict',
+			'Unticked Adopt row shows local installed Name and Update URI mismatch warning',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat8-transporter-partial-apply-failure-and-coexistence',
+		categoryId: 8,
+		title: 'Transporter partial apply failure & WP Pusher coexistence conflict row',
+		screen: 'Transporter -> Open a Blueprint (apply results & coexistence)',
+		description:
+			'Applies a two-package Blueprint where one package installs cleanly and the second fails zipball download (404), then verifies WP Pusher coexistence refusal rows when WP Pusher is active.',
+		expectedSignals: Object.freeze([
+			'Partial apply results show one installed package and one explicit failure row',
+			'Active WP Pusher produces conflicting_plugin_active blocked preview state',
+		]),
+	}),
+
+	// Category 9: Custom-role & restricted-capability states
+	Object.freeze({
 		id: 'cat9-restricted-role-general-settings',
 		categoryId: 9,
 		title: 'Restricted role: General Settings Allow branch sources gated',
@@ -229,7 +614,46 @@ export const PHASE1_SCENARIOS = Object.freeze([
 			'Zero console, page, PHP, or Axe WCAG 2.2 AA violations',
 		]),
 	}),
+	Object.freeze({
+		id: 'cat9-restricted-role-connect-without-update-caps',
+		categoryId: 9,
+		title: 'Restricted role: Branch & Releases connect gated without update capabilities',
+		screen: 'Install New Plugin (custom role without update_plugins)',
+		description:
+			'Logs in as a custom role holding manage_options + install_plugins without update_plugins/update_themes while an unmanaged plugin is installed. Verifies Connect an installed plugin controls are withheld while fresh install remains available.',
+		expectedSignals: Object.freeze([
+			'Install New Plugin screen renders cleanly with fresh install form intact',
+			'Connect an installed plugin control is withheld without update_plugins capability',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat9-restricted-role-danger-zone-without-delete-caps',
+		categoryId: 9,
+		title: 'Restricted role: Package Danger Zone without delete capabilities',
+		screen: 'Managed Plugins -> Edit settings (custom role without delete_plugins)',
+		description:
+			'Logs in as a custom role holding manage_options + update_plugins without delete_plugins. Opens Edit settings -> Danger Zone and verifies Stop managing plugin renders cleanly (recording the surfaced pre-existing UI gap that views/packages/danger-zone.php still renders the delete button and refuses only server-side on POST).',
+		expectedSignals: Object.freeze([
+			'Edit settings and Danger Zone render cleanly for custom role lacking delete_plugins',
+			'Stop managing plugin button remains visible and accessible',
+		]),
+	}),
+	Object.freeze({
+		id: 'cat9-restricted-role-extensions-without-install-caps',
+		categoryId: 9,
+		title: 'Restricted role: Extensions without install or activate capabilities',
+		screen: 'Extensions (custom role with manage_options only)',
+		description:
+			'Logs in as a custom role holding manage_options only (without install_plugins or activate_plugins) with one inactive and one uninstalled catalog extension. Verifies explicit permission notices and disabled Inactive button.',
+		expectedSignals: Object.freeze([
+			'Inactive extension shows disabled Inactive button and "You do not have permission to activate this plugin."',
+			'Uninstalled extension shows "You do not have permission to install plugins."',
+		]),
+	}),
 ]);
+
+// Backwards-compatible export alias retained for external imports.
+export const PHASE1_SCENARIOS = DEGRADED_SCREEN_SCENARIOS;
 
 /**
  * Look up a catalog scenario definition by exact scenario ID.
@@ -238,7 +662,9 @@ export const PHASE1_SCENARIOS = Object.freeze([
  * @return {Object} Matching scenario definition.
  */
 export function getScenarioDefinition(scenarioId) {
-	const found = PHASE1_SCENARIOS.find((item) => item.id === scenarioId);
+	const found = DEGRADED_SCREEN_SCENARIOS.find(
+		(item) => item.id === scenarioId
+	);
 	if (!found) {
 		throw new Error(`Unknown degraded-screen scenario ID: ${scenarioId}`);
 	}
@@ -266,6 +692,6 @@ export function summarizeCatalogCoverage() {
 		coveredCategories,
 		partialCategories,
 		plannedCategories,
-		totalScenarios: PHASE1_SCENARIOS.length,
+		totalScenarios: DEGRADED_SCREEN_SCENARIOS.length,
 	};
 }

@@ -580,4 +580,30 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-branch-settings\.is-inactive\s*\{[^}]*opacity/', $settings );
 		self::assertMatchesRegularExpression( '/\.ran-booster-branch-settings\.is-inactive\s*\.ran-booster-status-icon \{\s*opacity: 0\.58;/', $settings );
 	}
+
+	/**
+	 * The snackbar host pins full mount opacity over Framer Motion fade-ins,
+	 * supplies neutral WPDS defaults, and keeps action/link contrast across states.
+	 */
+	public function test_snackbar_host_pins_mount_opacity_neutral_defaults_and_action_contrast(): void {
+		$css = $this->asset( 'ran-booster/15-enhanced-mutations.css' );
+
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-snackbar-host\s+\.components-snackbar-list\s+:has\(\.components-snackbar-list__notice-container\)\s*\{[^}]*opacity:\s*1\s*!important;/s',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-snackbar-host \.components-snackbar \{[^}]*--ran-booster-snackbar-surface:\s*var\(\s*--wpds-color-background-surface-neutral-strong\s*\);[^}]*--ran-booster-snackbar-text:\s*var\(--wpds-color-foreground-content-neutral\);/s',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-snackbar-host \.components-snackbar \.components-snackbar__content \{[^}]*color:\s*var\(--ran-booster-snackbar-text\);/s',
+			$css
+		);
+		self::assertStringContainsString( '.components-snackbar__action.components-external-link,', $css );
+		self::assertMatchesRegularExpression(
+			'/:is\(:hover,\s*:active,\s*:focus-visible\)\s*\{\s*color:\s*var\(--ran-booster-snackbar-text\);/s',
+			$css
+		);
+	}
 }

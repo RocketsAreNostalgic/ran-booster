@@ -1,4 +1,9 @@
 <?php
+/**
+ * Shared local POSIX path, inode-identity, locking, and atomic temp-file custody primitives.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -254,7 +259,8 @@ final class PosixLockedFile {
 			return false;
 		}
 
-		$path_stat   = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		$path_stat   = @lstat( $path );
 		$handle_stat = fstat( $handle );
 		if ( false === $path_stat
 			|| false === $handle_stat
@@ -287,8 +293,8 @@ final class PosixLockedFile {
 
 		for ( $attempt = 0; $attempt < 8; ++$attempt ) {
 			$candidate = $directory . DIRECTORY_SEPARATOR . $prefix . bin2hex( random_bytes( 12 ) ) . $suffix;
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive native creation keeps the temporary file in the verified directory without tempnam() /tmp fallback.
-			$handle = fopen( $candidate, 'x+b' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Exclusive native creation keeps the temporary file in the verified directory without tempnam() /tmp fallback or leaking paths on collision or race.
+			$handle = @fopen( $candidate, 'x+b' );
 			if ( false !== $handle ) {
 				return array( $candidate, $handle );
 			}

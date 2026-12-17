@@ -349,7 +349,8 @@ final class EncryptedSecretsStore {
 		if ( ! is_string( $path ) || '' === $path || ( ! file_exists( $path ) && ! is_link( $path ) ) ) {
 			return false;
 		}
-		$stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		$stat = @lstat( $path );
 		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) || 1 !== $stat['nlink'] ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'Refusing to use an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
@@ -438,8 +439,8 @@ final class EncryptedSecretsStore {
 			$temporary = '';
 		} finally {
 			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
-				unlink( $temporary );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction without leaking paths if raced.
+				@unlink( $temporary );
 			}
 		}
 	}
@@ -672,9 +673,10 @@ final class EncryptedSecretsStore {
 			return false;
 		}
 
-		$has_file  = $this->has_file();
-		$lock      = $this->lock_path();
-		$lock_stat = file_exists( $lock ) || is_link( $lock ) ? lstat( $lock ) : false;
+		$has_file = $this->has_file();
+		$lock     = $this->lock_path();
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed lock files fail closed without emitting path-bearing lstat warnings.
+		$lock_stat = file_exists( $lock ) || is_link( $lock ) ? @lstat( $lock ) : false;
 		if ( false !== $lock_stat && ( 0100000 !== ( $lock_stat['mode'] & 0170000 ) || 1 !== $lock_stat['nlink'] ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
@@ -684,7 +686,8 @@ final class EncryptedSecretsStore {
 		}
 
 		if ( $has_file || null !== $this->load_key( $repair_autoload ) ) {
-			$lock_stat = file_exists( $lock ) || is_link( $lock ) ? lstat( $lock ) : false;
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed lock files fail closed without emitting path-bearing lstat warnings.
+			$lock_stat = file_exists( $lock ) || is_link( $lock ) ? @lstat( $lock ) : false;
 			if ( false !== $lock_stat && 0100000 === ( $lock_stat['mode'] & 0170000 ) && 1 === $lock_stat['nlink'] ) {
 				return true;
 			}
@@ -915,7 +918,8 @@ final class EncryptedSecretsStore {
 		}
 
 		$directory = dirname( $this->path );
-		$stat      = lstat( $directory );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed directories fail closed without emitting path-bearing lstat warnings.
+		$stat = @lstat( $directory );
 		if ( false === $stat
 			|| 0040000 !== ( $stat['mode'] & 0170000 )
 			|| 0700 !== ( $stat['mode'] & 0777 )
@@ -971,7 +975,9 @@ final class EncryptedSecretsStore {
 		}
 
 		clearstatcache( true, $this->path );
-		if ( 0600 === ( fileperms( $this->path ) & 0777 ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing fileperms warnings.
+		$perms = @fileperms( $this->path );
+		if ( false !== $perms && 0600 === ( $perms & 0777 ) ) {
 			return false;
 		}
 		if ( ! ( $this->change_permissions )( $this->path, 0600 ) ) {
@@ -979,7 +985,9 @@ final class EncryptedSecretsStore {
 			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 		clearstatcache( true, $this->path );
-		if ( 0600 !== ( fileperms( $this->path ) & 0777 ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing fileperms warnings.
+		$perms = @fileperms( $this->path );
+		if ( false === $perms || 0600 !== ( $perms & 0777 ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
@@ -1025,13 +1033,14 @@ final class EncryptedSecretsStore {
 			return;
 		}
 
-		$stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		$stat = @lstat( $path );
 		if ( false === $stat
 			|| 0100000 !== ( $stat['mode'] & 0170000 )
 			|| 1 !== $stat['nlink']
 			|| ! $this->owned_by_process( $stat )
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact local storage entry after ownership, type and link checks.
-			|| ! unlink( $path )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Delete only the exact local storage entry after ownership, type and link checks without leaking paths if raced.
+			|| ! @unlink( $path )
 		) {
 			throw $this->unavailable( 'Could not remove the failed encrypted Booster secrets file.' );
 		}
@@ -1051,7 +1060,8 @@ final class EncryptedSecretsStore {
 	/** @return array{dev:int,ino:int,mode:int,uid:int,nlink:int} */
 	private function deletable_file_stat( string $path, string $label ): array {
 		clearstatcache( true, $path );
-		$stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		$stat = @lstat( $path );
 		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) || 1 !== $stat['nlink'] || 0600 !== ( $stat['mode'] & 0777 ) || ! $this->owned_by_process( $stat ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal filesystem labels are fixed at each call site.
 			throw $this->unavailable( sprintf( 'Refusing to remove an invalid %s.', $label ), SecretsStorageUnavailable::REASON_FILE_UNUSABLE );

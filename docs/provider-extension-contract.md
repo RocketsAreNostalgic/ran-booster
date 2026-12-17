@@ -667,7 +667,8 @@ Provider API 16 owns shared helpers for ordinary vendor implementations:
     verification on prepare and `verify_current_head()`, keeps
     `credential_store_unavailable` distinct from `credential_missing`, throws
     `StaleDeployment`, and wires `AuthenticatedPreparedArchive` with
-    `operation_allowed` and structural redirect bounds.
+    `operation_allowed` and redirect scrubbing/target bounds whenever an
+    authorizer or operation guard is attached.
   - `PaginatedBrowser` — runs bounded browse pagination (`has_capacity()`,
     `MAX_RESULTS`, partial-reason mapping, `public_only` filtering with
     automatic `credential_id` clearing, and case-insensitive

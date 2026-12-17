@@ -365,9 +365,15 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 		self::assertSame( 'failed', $refused->state() );
 		self::assertSame( 'plan_feature_unavailable', $refused->code() );
 
-		// Mutation timeout / 5xx -> ambiguous so Core does not roll back a secret that may have been applied.
+		// Mutation timeout / TLS recv error / 408 / 303 redirect / rate-limit / 5xx -> ambiguous so Core does not roll back a secret that may have been applied.
 		foreach ( array(
 			new ProviderFailure( 'http_timeout' ),
+			new ProviderFailure( 'http_timeout', 408 ),
+			new ProviderFailure( 'http_4xx_other', 408 ),
+			new ProviderFailure( 'tls_failed' ),
+			new ProviderFailure( 'redirect_blocked', 303 ),
+			new ProviderFailure( 'rate_limited', 429 ),
+			new ProviderFailure( 'rate_limited_secondary', 403 ),
 			new ProviderFailure( 'http_5xx', 502 ),
 			new ProviderFailure( 'response_invalid' ),
 		) as $failure ) {
@@ -380,19 +386,21 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 			self::assertSame( $failure->reason, $ambiguous->code() );
 		}
 
-		// Invalid extra_state typo fails closed as unknown (never configuration_confirmed).
-		$typo = $this->runner(
-			list_hooks: fn (): array => array(
-				array(
-					'id'            => 'hook-99',
-					'url'           => self::CALLBACK,
-					'configuration' => RepositoryWebhookOperationResult::configuration( 'matched', 'matched', 'matched', 'matched' ),
-					'extra_state'   => 'mismatch',
-				),
-			)
-		)->check( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
-		self::assertSame( 'failed', $typo->state() );
-		self::assertSame( 'hook_readback_invalid', $typo->code() );
+		// Invalid or explicit null extra_state fails closed as unknown (never configuration_confirmed).
+		foreach ( array( 'mismatch', null ) as $invalid_extra_state ) {
+			$invalid_extra = $this->runner(
+				list_hooks: fn (): array => array(
+					array(
+						'id'            => 'hook-99',
+						'url'           => self::CALLBACK,
+						'configuration' => RepositoryWebhookOperationResult::configuration( 'matched', 'matched', 'matched', 'matched' ),
+						'extra_state'   => $invalid_extra_state,
+					),
+				)
+			)->check( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
+			self::assertSame( 'failed', $invalid_extra->state() );
+			self::assertSame( 'hook_readback_invalid', $invalid_extra->code() );
+		}
 
 		// OperationRefused propagates past generic readback/compensation catches.
 		$this->expectException( OperationRefused::class );

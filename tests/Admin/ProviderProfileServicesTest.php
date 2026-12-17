@@ -350,6 +350,63 @@ final class ProviderProfileServicesTest extends TestCase {
 		);
 		self::assertSame( 'cred_url', $updated_url['id'] );
 
+		// Provider policy throwing a non-InvalidCredentialInput exception on blank-secret placeholder must not break label-only edits,
+		// and raw provider exceptions on submitted secrets must be replaced with Core's fixed message.
+		$strict_code   = ProviderCode::parse( 'strict-prefix' );
+		$strict_kind   = new CredentialKindMetadata( 'pat', 'Personal token', 'Token', fields: array() );
+		$strict_policy = $this->createStub( ProviderCredentialPolicy::class );
+		$strict_policy->method( 'get_provider' )->willReturn( $strict_code );
+		$strict_policy->method( 'normalize_credential' )->willReturnCallback(
+			static function ( array $metadata, string $secret ): array {
+				if ( ! str_starts_with( $secret, 'glpat-' ) ) {
+					throw new \RuntimeException( 'Raw policy failure leaking ' . $secret );
+				}
+				return array(
+					'label'         => (string) ( $metadata['label'] ?? '' ),
+					'kind'          => (string) ( $metadata['kind'] ?? '' ),
+					'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+					'secret'        => $secret,
+				);
+			}
+		);
+		$strict_profiles = array(
+			'cred_strict' => array(
+				'label'         => 'Original',
+				'kind'          => 'pat',
+				'configuration' => array(),
+				'self_destruct' => false,
+				'destroy_on'    => null,
+				'configured'    => true,
+			),
+		);
+		$strict_secrets  = $this->createMock( SecretsFile::class );
+		$strict_secrets->method( 'credential_profiles' )->willReturnCallback(
+			static function () use ( &$strict_profiles ): array {
+				return $strict_profiles;
+			}
+		);
+		$strict_secrets->method( 'save_credential' )->willReturnCallback(
+			static function ( ProviderCode $code, ?string $id, array $metadata ) use ( &$strict_profiles ): string {
+				unset( $code );
+				$saved_id                     = $id ?? 'cred_strict';
+				$strict_profiles[ $saved_id ] = array_merge( $strict_profiles[ $saved_id ], $metadata );
+				return $saved_id;
+			}
+		);
+		$strict_service = $this->credential_profile_service(
+			new ProviderRegistry( array( $this->provider_with_admin_and_policy( $strict_code, new ProviderAdminMetadata( array( $strict_kind ), array() ), $strict_policy ) ) ),
+			$strict_secrets
+		);
+		$renamed_strict = $strict_service->save( $strict_code, 'cred_strict', 'Renamed', 'pat', array(), '' );
+		self::assertSame( 'cred_strict', $renamed_strict['id'] );
+		try {
+			$strict_service->save( $strict_code, null, 'Bad secret', 'pat', array(), 'bad-canary-token' );
+			self::fail( 'Raw provider exception on submitted secret must be replaced with Core fixed text.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'Provider credential material could not be validated.', $exception->getMessage() );
+			self::assertStringNotContainsString( 'bad-canary-token', $exception->getMessage() );
+		}
+
 		$provider = ProviderCode::parse( 'fixture' );
 		$registry = new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider ) ) );
 		$secrets  = $this->createMock( SecretsFile::class );

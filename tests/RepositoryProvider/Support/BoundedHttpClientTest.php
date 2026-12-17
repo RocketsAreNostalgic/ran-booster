@@ -224,6 +224,7 @@ final class BoundedHttpClientTest extends TestCase {
 		self::assertSame( 'owner_not_found', $owner_not_found?->reason );
 
 		self::assertSame( 'plan_feature_unavailable', BoundedHttpClient::classify_http_failure( 402 )?->reason );
+		self::assertSame( 'http_timeout', BoundedHttpClient::classify_http_failure( 408 )?->reason );
 		self::assertSame( 'ref_not_found', BoundedHttpClient::classify_http_failure( 410 )?->reason );
 		self::assertSame( 'repository_not_found', BoundedHttpClient::classify_http_failure( 410, gone_reason: 'repository_not_found' )?->reason );
 		self::assertSame( 'response_too_large', BoundedHttpClient::classify_http_failure( 413 )?->reason );
@@ -393,7 +394,7 @@ final class BoundedHttpClientTest extends TestCase {
 			BoundedHttpClient::next_link_url(
 				array(
 					'headers' => array(
-						'Link' => '<https://git.other.test/p1>; title="x; rel=next"; rel="prev", <https://git.other.test/p2>; title="say \"hi\"; rel=next"; rel="last"',
+						'Link' => '<https://git.other.test/p1>; title="x; rel=next"; rel="prev", <https://git.other.test/p2>; title="say \"hi\"; rel=next"; rel="last", <https://git.other.test/p3>; rel="prev"; rel="next"',
 					),
 				)
 			)

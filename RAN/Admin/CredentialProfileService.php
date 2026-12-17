@@ -896,7 +896,13 @@ final readonly class CredentialProfileService {
 			if ( '' === $secret && InvalidCredentialInput::INVALID_CONFIGURATION !== $failure->reason ) {
 				return $configuration;
 			}
-			throw $failure;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Rebuild the closed failure so provider arguments never cross this boundary.
+			throw new InvalidCredentialInput( $failure->reason, $failure->getMessage() );
+		} catch ( \Throwable ) {
+			if ( '' === $secret ) {
+				return $configuration;
+			}
+			throw new \RuntimeException( 'Provider credential material could not be validated.' );
 		}
 
 		return is_array( $normalized['configuration'] ?? null ) ? $normalized['configuration'] : $configuration;

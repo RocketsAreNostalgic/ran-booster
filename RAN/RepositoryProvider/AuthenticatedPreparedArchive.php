@@ -272,7 +272,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	}
 
 	/** @param array<string, mixed> $headers */
-	private function has_authorization( array $headers ): bool {
+	private function has_authorization( #[\SensitiveParameter] array $headers ): bool {
 		foreach ( array_keys( $headers ) as $name ) {
 			if ( 'authorization' === strtolower( (string) $name ) ) {
 				return true;

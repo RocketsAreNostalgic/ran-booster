@@ -92,7 +92,7 @@ final readonly class BoundedHttpClient {
 	}
 
 	/** Extract the canonical HTTPS origin (`https://host[:port]`) from an HTTPS URL (including subpath base URLs), or null. */
-	public static function extract_https_origin( string $url ): ?string {
+	public static function extract_https_origin( #[\SensitiveParameter] string $url ): ?string {
 		return self::parse_https_origin( $url, true );
 	}
 
@@ -327,6 +327,7 @@ final readonly class BoundedHttpClient {
 			402 === $status => new ProviderFailure( 'plan_feature_unavailable', 402 ),
 			403 === $status => new ProviderFailure( 'permission_denied', 403 ),
 			404 === $status => new ProviderFailure( $not_found_reason, 404 ),
+			408 === $status => new ProviderFailure( 'http_timeout', 408 ),
 			410 === $status => new ProviderFailure( $gone_reason, 410 ),
 			413 === $status => new ProviderFailure( 'response_too_large', 413 ),
 			in_array( $status, self::REDIRECT_STATUSES, true ) => new ProviderFailure( 'redirect_blocked', $status ),
@@ -505,7 +506,7 @@ final readonly class BoundedHttpClient {
 		return $decoded;
 	}
 
-	private static function parse_https_origin( string $url, bool $allow_path_and_query ): ?string {
+	private static function parse_https_origin( #[\SensitiveParameter] string $url, bool $allow_path_and_query ): ?string {
 		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $url ) || false === filter_var( $url, FILTER_VALIDATE_URL ) ) {
 			return null;
 		}
@@ -605,9 +606,9 @@ final readonly class BoundedHttpClient {
 				? (string) preg_replace( '/\\\\(.)/', '$1', $rel_matches[1] )
 				: ( $rel_matches[2] ?? '' );
 			$tokens  = preg_split( '/\s+/', strtolower( trim( $raw_rel ) ) );
-			if ( is_array( $tokens ) && in_array( 'next', $tokens, true ) ) {
-				return true;
-			}
+
+			// RFC 8288 §3.3: only the first rel parameter on a link-value is significant.
+			return is_array( $tokens ) && in_array( 'next', $tokens, true );
 		}
 
 		return false;

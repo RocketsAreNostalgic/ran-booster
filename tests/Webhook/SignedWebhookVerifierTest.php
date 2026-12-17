@@ -286,6 +286,13 @@ final class SignedWebhookVerifierTest extends TestCase {
 	}
 
 	public function test_header_and_body_budgets_reject_before_verification(): void {
+		try {
+			new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', array( 'Private-Token' => 'glpat-canary' ), array( 'private-token' ) );
+			self::fail( 'WebhookRequest must refuse sensitive Private-Token header retention.' );
+		} catch ( \InvalidArgumentException $exception ) {
+			self::assertSame( 'Webhook header policy is invalid.', $exception->getMessage() );
+		}
+
 		$this->expectException( WebhookRejected::class );
 		new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 262145 ), array(), array() );
 	}

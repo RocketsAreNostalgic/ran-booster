@@ -358,7 +358,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		$endpoint      = is_string( $hook['url'] ) ? ( hash_equals( $callback_url, $hook['url'] ) ? 'matched' : 'mismatched' ) : 'unknown';
 		$configuration = RepositoryWebhookOperationResult::configuration( $endpoint, $hook['configuration']['events'], $hook['configuration']['content_type'], $hook['configuration']['active'] );
 		$values        = array_values( $configuration );
-		if ( array_key_exists( 'extra_state', $hook ) && null !== $hook['extra_state'] ) {
+		if ( array_key_exists( 'extra_state', $hook ) ) {
 			$extra    = $hook['extra_state'];
 			$values[] = is_string( $extra ) && in_array( $extra, array( 'matched', 'mismatched', 'unknown' ), true )
 				? $extra
@@ -462,7 +462,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 	}
 
 	private static function is_definite_pre_mutation_refusal( ProviderFailure $failure ): bool {
-		if ( null !== $failure->http_status && $failure->http_status >= 500 ) {
+		if ( null !== $failure->http_status && ( $failure->http_status >= 500 || 408 === $failure->http_status ) ) {
 			return false;
 		}
 
@@ -475,8 +475,6 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 				'credential_rejected',
 				'credential_expired',
 				'permission_denied',
-				'rate_limited',
-				'rate_limited_secondary',
 				'repository_not_found_or_no_access',
 				'repository_not_found',
 				'ref_not_found',
@@ -484,9 +482,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 				'repository_identity_changed',
 				'repository_no_default_branch',
 				'dns_failed',
-				'tls_failed',
 				'blocked_by_site',
-				'redirect_blocked',
 				'plan_feature_unavailable',
 				'http_4xx_other',
 			),

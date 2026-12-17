@@ -370,8 +370,21 @@ function fixture(
 				'[data-ran-booster-branch-link-choice]': branchLinkChoice,
 				'[data-ran-booster-release-install-error]': releaseInstallError,
 				'#ran-booster-branch-paused-warning': paused ? {} : null,
-				'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)':
-					linkChoice.checked ? linkChoice : null,
+				'[data-ran-booster-connect-select]': {
+					get selectedOptions() {
+						return linkChoice.checked
+							? [
+									{
+										value: 'example/example.php',
+										getAttribute: (name) =>
+											name === 'data-working-copy'
+												? '.git'
+												: '',
+									},
+								]
+							: [{ value: '', getAttribute: () => '' }];
+					},
+				},
 			}[selector];
 		},
 		addEventListener(type, listener) {
@@ -1003,13 +1016,13 @@ test('package leave warning follows edits, submissions, failed attempts and leav
 		disabled: false,
 	};
 	const check = {
-		name: 'ran_booster[dry-run]',
+		name: 'ran_booster[confirm_replace]',
 		type: 'checkbox',
 		checked: false,
 		disabled: false,
 	};
 	const radio = {
-		name: 'ran_booster[source]',
+		name: 'ran_booster[deployment_policy]',
 		type: 'radio',
 		checked: false,
 		disabled: false,

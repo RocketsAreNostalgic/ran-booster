@@ -184,8 +184,8 @@ final class PackageAdminController {
 				return false;
 			}
 		}
-		// Only a skipped provider re-check, admitted Connect working copy, or verified confirmation set below may carry these markers; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'], $request['dry-run'], $request['exact_identifier'] );
+		// Only a skipped provider re-check, admitted Connect, or verified confirmation set below may carry these markers; never the browser.
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['connect_link_only'], $request['selected_commit'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
@@ -265,6 +265,9 @@ final class PackageAdminController {
 				$request['selected_commit'] = $connect['older_commit'];
 			}
 			$request['connect_verified'] = $connect['identifier'];
+			if ( $connect['working_copy'] ) {
+				$request['connect_link_only'] = true;
+			}
 		}
 		foreach ( self::EXPECTED_PACKAGE_FIELDS as $field ) {
 			if ( is_string( $request[ $field ] ?? null ) ) {
@@ -440,7 +443,12 @@ final class PackageAdminController {
 			if ( null === $this->operations ) {
 				throw new LogicException( 'Package operations are not configured.' );
 			}
-			$operation = PackageOperation::from_input( $action, $request );
+			// Only manage() sets these after admit_connect(), after dropping any browser-supplied copy.
+			$connect   = in_array( $action, array( 'install-plugin', 'install-theme' ), true ) && is_string( $request['connect_verified'] ?? null )
+				? $request['connect_verified']
+				: null;
+			$link_only = null !== $connect && true === ( $request['connect_link_only'] ?? null );
+			$operation = PackageOperation::from_input( $action, $request, $link_only, $link_only ? $connect : null );
 			$readopt   = 'unlink' === $operation->operation
 				&& $this->enabled( $request, 'readopt' )
 				&& PackageStatusProjection::can_readopt( $operation->package_type )
@@ -448,9 +456,7 @@ final class PackageAdminController {
 				: null;
 			$reinstall = 'edit' === $operation->operation
 				&& $this->enabled( $request, 'reinstall_after_save' );
-			// Only admit_connect() sets this, after manage() drops any browser-supplied copy.
-			$connect = 'install' === $operation->operation && is_string( $request['connect_verified'] ?? null ) ? $request['connect_verified'] : null;
-			$result  = null === $connect
+			$result    = null === $connect
 				? $this->operations->execute( $operation )
 				: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
 			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
@@ -505,10 +511,9 @@ final class PackageAdminController {
 			return $this->manual_failure( $dashboard, $add_context_message, $failure, $action );
 		}
 
-		$install_another    = 'install' === $operation->operation && $this->enabled( $request, 'install_another' );
-		$return_to_settings = $reinstall || ( 'update' === $operation->operation && $this->enabled( $request, 'return_to_settings' ) );
-		$status             = $result['status'] ?? null;
-		$branch_installed   = 'edit' === $operation->operation && 'succeeded' === $status;
+		$install_another  = 'install' === $operation->operation && $this->enabled( $request, 'install_another' );
+		$status           = $result['status'] ?? null;
+		$branch_installed = 'edit' === $operation->operation && 'succeeded' === $status;
 		if ( ( 'edited' === $status || $branch_installed ) && ( $result['package'] ?? null ) instanceof Package ) {
 			$package = $result['package'];
 			\RAN\Logging\BoosterLogger::log(
@@ -579,7 +584,7 @@ final class PackageAdminController {
 				? ( $reinstall ? 'update' : 'edit-installed' )
 				: $check_skipped;
 
-			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $result_operation, $check_branch, $rate_limit, $check_release );
+			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $reinstall || 'edited' === $status, $result_operation, $check_branch, $rate_limit, $check_release );
 		}
 		if ( in_array( $status, array( 'unlinked', 'deleted' ), true ) ) {
 
@@ -1281,7 +1286,7 @@ final class PackageAdminController {
 	 * Disabled, and any other package needs the replace-files confirmation. The service checks again under lock.
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{request: array<string, mixed>, identifier: string, older_commit: string}|null
+	 * @return array{request: array<string, mixed>, identifier: string, older_commit: string, working_copy: bool}|null
 	 */
 	private function admit_connect( Dashboard $dashboard, string $action, array $request ): ?array {
 		$type         = 'install-plugin' === $action ? 'plugin' : 'theme';
@@ -1292,7 +1297,7 @@ final class PackageAdminController {
 		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $older_commit ) ) {
 			$older_commit = '';
 		}
-		unset( $request['connect'], $request['connect_older_commit'], $request['dry-run'], $request['exact_identifier'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
+		unset( $request['connect'], $request['connect_older_commit'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
 		$facts   = PackageConnectionEligibility::connect_facts( $type, $identifier );
 		$refusal = null;
 		if ( null === $facts || null === $this->connection( $type, $identifier, $facts ) ) {
@@ -1311,16 +1316,11 @@ final class PackageAdminController {
 			$dashboard->add_message( new WP_Error( 'ran_booster_connect_refused', $refusal, self::failure_feedback( $action ) ) );
 			return null;
 		}
-		if ( $facts['working_copy'] ) {
-			$request['dry-run']                                    = '1';
-			$request['exact_identifier']                           = '1';
-			$request[ 'plugin' === $type ? 'file' : 'stylesheet' ] = $identifier;
-		}
-
 		return array(
 			'request'      => $request,
 			'identifier'   => $identifier,
 			'older_commit' => $facts['working_copy'] ? '' : $older_commit,
+			'working_copy' => $facts['working_copy'],
 		);
 	}
 

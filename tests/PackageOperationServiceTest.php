@@ -56,22 +56,16 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		self::assertNull( $command->identifier );
 		self::assertSame( 'example', PackageOperation::from_input( 'install-theme', $this->input( 'install-theme', array( 'expected_identifier' => 'example' ) ) )->expected_identifier );
 		foreach ( array(
-			array( 'install-plugin', array( 'expected_identifier' => 'other/main.php' ) ),
-			array( 'install-plugin', array( 'expected_identifier' => 'example' ) ),
-			array( 'install-theme', array( 'expected_identifier' => 'example/main.php' ) ),
-			array(
-				'install-plugin',
-				array(
-					'expected_identifier' => 'example/main.php',
-					'dry-run'             => '1',
-				),
-			),
-			array( 'edit-plugin', array( 'expected_identifier' => 'example/main.php' ) ),
-			array( 'update-plugin', array( 'expected_identifier' => 'example/main.php' ) ),
-			array( 'install-plugin', array( 'expected_identifier' => array( 'example/main.php' ) ) ),
-		) as [$action, $input] ) {
+			array( 'install-plugin', array( 'expected_identifier' => 'other/main.php' ), false ),
+			array( 'install-plugin', array( 'expected_identifier' => 'example' ), false ),
+			array( 'install-theme', array( 'expected_identifier' => 'example/main.php' ), false ),
+			array( 'install-plugin', array( 'expected_identifier' => 'example/main.php' ), true ),
+			array( 'edit-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
+			array( 'update-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
+			array( 'install-plugin', array( 'expected_identifier' => array( 'example/main.php' ) ), false ),
+		) as [$action, $input, $link_only] ) {
 			try {
-				PackageOperation::from_input( $action, $this->input( $action, $input ) );
+				PackageOperation::from_input( $action, $this->input( $action, $input ), $link_only );
 				self::fail( 'An invalid initial identity must refuse.' );
 			} catch ( \InvalidArgumentException $failure ) {
 				self::assertNotSame( '', $failure->getMessage() );
@@ -130,7 +124,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$lock             = new OperationUpdaterLock();
 		$service          = $this->service( $plugins, $themes, new OperationCoordinator(), $lock, $database );
 		try {
-			$service->execute( PackageOperation::from_input( $action, $this->input( $action, array( 'dry-run' => '1' ) ) ) );
+			$service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) );
 			self::fail( 'The destination Release owner must prevent adoption or reassignment.' );
 		} catch ( \RuntimeException $failure ) {
 			self::assertStringContainsString( 'release-owner', $failure->getMessage() );
@@ -201,7 +195,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$coordinator = new OperationCoordinator();
 		$service     = $this->service( $plugins, $themes, $coordinator );
 
-		$link = PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin', array( 'dry-run' => '1' ) ) );
+		$link = PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true );
 		self::assertSame( 'linked', $service->execute( $link )['status'] );
 		self::assertSame( 'owner/example', (string) $plugins->stored?->get_repository() );
 
@@ -223,7 +217,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$coordinator = new OperationCoordinator();
 		$service     = $this->service( $plugins, $themes, $coordinator );
 
-		$link = PackageOperation::from_input( 'install-theme', $this->input( 'install-theme', array( 'dry-run' => '1' ) ) );
+		$link = PackageOperation::from_input( 'install-theme', $this->input( 'install-theme' ), true );
 		self::assertSame( 'linked', $service->execute( $link )['status'] );
 		self::assertSame( 'owner/example', (string) $themes->stored?->get_repository() );
 
@@ -238,17 +232,19 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 	}
 
 	public function test_link_treats_the_same_release_managed_target_as_already_managed(): void {
-		$plugins                       = new OperationPluginRepository( $this->plugin() );
-		$plugins->fresh_after_mutation = $this->plugin();
-		$plugins->fresh_after_mutation->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'release', true, 'existing-access' ) );
-		$plugins->fresh_after_mutation->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
-		$plugins->fresh_after_mutation->set_source( PackageSource::RELEASE_ASSET, 7 );
-		$plugins->adoption_result = PackageMutationResult::conflict(
+		$plugins                    = new OperationPluginRepository( $this->plugin() );
+		$plugins->management_record = true;
+		$plugins->package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'release', true, 'existing-access' ) );
+		$plugins->package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$plugins->package->set_source( PackageSource::RELEASE_ASSET, 7 );
+		$plugins->fresh_after_mutation = $plugins->package;
+		$plugins->adoption_result      = PackageMutationResult::conflict(
 			PackageStorageOperation::INSERT,
 			'ran_booster_storage_adoption_conflict',
 			'Booster found existing package management data. No package changes were made.'
 		);
-		$dashboard                = new Dashboard(
+		$service                       = $this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), new OperationCoordinator() );
+		$dashboard                     = new Dashboard(
 			new Database(),
 			$plugins,
 			new Booster(),
@@ -257,12 +253,24 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
 			null,
 			null,
-			$this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), new OperationCoordinator() )
+			$service
+		);
+
+		self::assertSame(
+			'already-managed',
+			$service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) )['status']
 		);
 
 		$redirect = $dashboard->post_package_operation(
 			'install-plugin',
-			$this->input( 'install-plugin', array( 'dry-run' => '1' ) )
+			$this->input(
+				'install-plugin',
+				array(
+					'connect_verified'  => 'example/example.php',
+					'connect_link_only' => true,
+					'deployment_policy' => DeploymentPolicy::DISABLED->value,
+				)
+			)
 		);
 
 		self::assertIsString( $redirect );
@@ -308,7 +316,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 
 		try {
 			$service->execute(
-				PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin', array( 'dry-run' => '1' ) ) )
+				PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
 			);
 			self::fail( 'A mismatched managed package must not be reported as linked.' );
 		} catch ( \RAN\Storage\PackageStorageFailure $failure ) {
@@ -327,7 +335,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		);
 
 		$service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin', array( 'dry-run' => '1' ) ) )
+			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
 		);
 		$service->execute(
 			PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin' ) )
@@ -360,7 +368,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		);
 
 		try {
-			$service->execute( PackageOperation::from_input( $action, $this->input( $action, array( 'dry-run' => '1' ) ) ) );
+			$service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) );
 			self::fail( 'Lock contention must reject the package mutation.' );
 		} catch ( \RuntimeException $failure ) {
 			self::assertSame( 'Another package operation is in progress.', $failure->getMessage() );
@@ -494,7 +502,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$this->expectException( \RuntimeException::class );
 		$this->expectExceptionMessage( 'The package operation lock could not be released.' );
 		$service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin', array( 'dry-run' => '1' ) ) )
+			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
 		);
 	}
 

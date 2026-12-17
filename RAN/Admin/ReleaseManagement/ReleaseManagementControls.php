@@ -1791,9 +1791,8 @@ final class ReleaseManagementControls {
 			? sanitize_text_field( wp_unslash( $request['connect_working_copy_marker'] ) )
 			: '';
 		$connect_docs   = ReleaseSwitchWorkflowController::admin_page_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-working-copies' );
-		$dry_run        = is_scalar( $ran_booster['dry-run'] ?? null ) && '1' === (string) $ran_booster['dry-run'];
 		$other_url      = '';
-		if ( ! $connecting && ! $dry_run ) {
+		if ( ! $connecting ) {
 			$other_base = ReleaseSwitchWorkflowController::admin_page_url( 'admin.php?page=ran-booster-' . ( 'theme' === $type ? 'plugins' : 'themes' ) . '-create' );
 			$other_args = array();
 			$provider   = is_string( $ran_booster['provider'] ?? null ) ? sanitize_key( wp_unslash( $ran_booster['provider'] ) ) : '';

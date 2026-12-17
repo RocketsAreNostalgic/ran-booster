@@ -195,7 +195,7 @@ class DeploymentCoordinator {
 			}
 			PackageSourceGate::assert_allowed( $package->get_source() );
 			$request       = $this->request_from_package( $package, $user_id > 0 ? $user_id : null, $command->selected_commit );
-			$requested_ref = $command->selected_commit ?? $command->ref ?? $request->configured_branch;
+			$requested_ref = $command->selected_commit ?? $request->configured_branch;
 			$attempt       = $this->attempts->admit_and_claim_manual(
 				'update',
 				$type,

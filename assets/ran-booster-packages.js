@@ -704,10 +704,12 @@
 				};
 
 				const isLinking = function () {
+					const option = form.querySelector?.(
+						'[data-ran-booster-connect-select]'
+					)?.selectedOptions?.[0];
 					return Boolean(
-						form.querySelector(
-							'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)'
-						)
+						option?.value &&
+						option.getAttribute?.('data-working-copy')
 					);
 				};
 
@@ -784,13 +786,9 @@
 								credentialSelect.options?.[
 									credentialSelect.selectedIndex
 								];
-							const credLabel =
-								credOption?.getAttribute?.(
-									'data-credential-label'
-								) ||
-								(credOption?.textContent || '')
-									.split(' — ')[0]
-									.trim();
+							const credLabel = (credOption?.textContent || '')
+								.split(' — ')[0]
+								.trim();
 							if (credLabel) {
 								accessLabel = credLabel;
 							}

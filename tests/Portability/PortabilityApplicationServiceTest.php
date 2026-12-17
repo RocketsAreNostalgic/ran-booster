@@ -183,7 +183,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				self::assertSame( 'main', $operation->branch );
 				self::assertSame( 'packages/example', $operation->subdirectory );
 				self::assertSame( \RAN\Deployment\DeploymentPolicy::DISABLED, $operation->deployment_policy );
-				self::assertNull( $operation->ref );
 				return array(
 					'status'         => 'failed',
 					'correlation_id' => str_repeat( 'b', 32 ),

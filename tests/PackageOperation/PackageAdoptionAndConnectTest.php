@@ -44,12 +44,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-plugin',
 				array(
-					'dry-run'           => '1',
-					'exact_identifier'  => '1',
-					'file'              => 'example/example.php',
 					'deployment_policy' => 'disabled',
 				)
-			)
+			),
+			true,
+			'example/example.php'
 		);
 
 		$result = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
@@ -69,12 +68,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-plugin',
 				array(
-					'dry-run'           => '1',
-					'exact_identifier'  => '1',
-					'file'              => 'example/example.php',
 					'deployment_policy' => 'disabled',
 				)
-			)
+			),
+			true,
+			'example/example.php'
 		);
 
 		try {
@@ -94,12 +92,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-plugin',
 				array(
-					'dry-run'           => '1',
-					'exact_identifier'  => '1',
-					'file'              => 'example/example.php',
 					'deployment_policy' => 'disabled',
 				)
-			)
+			),
+			true,
+			'example/example.php'
 		);
 
 		try {
@@ -129,12 +126,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-plugin',
 				array(
-					'dry-run'           => '1',
-					'exact_identifier'  => '1',
-					'file'              => 'example/example.php',
 					'deployment_policy' => 'disabled',
 				)
-			)
+			),
+			true,
+			'example/example.php'
 		);
 
 		try {
@@ -173,11 +169,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-' . $type,
 				array(
-					'dry-run'           => '1',
-					'exact_identifier'  => '1',
 					'deployment_policy' => 'disabled',
 				)
-			)
+			),
+			true,
+			'plugin' === $type ? 'example/example.php' : 'example'
 		);
 
 		$result = $service->adopt_release(
@@ -206,10 +202,10 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$this->input(
 				'install-plugin',
 				array(
-					'dry-run'           => '1',
 					'deployment_policy' => DeploymentPolicy::DISABLED->value,
 				)
-			)
+			),
+			true
 		);
 
 		$result = $service->execute( $operation );
@@ -270,10 +266,10 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				$this->input(
 					'install-plugin',
 					array(
-						'dry-run'           => '1',
 						'deployment_policy' => DeploymentPolicy::DISABLED->value,
 					)
-				)
+				),
+				true
 			);
 
 			try {
@@ -320,17 +316,13 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$input   = $this->input(
 			$action,
 			array(
-				'dry-run'          => '1',
-				'exact_identifier' => '1',
-				'package_slug'     => $slug,
-				'subdirectory'     => $subdirectory,
-				'file'             => 'example/example.php',
-				'stylesheet'       => 'example',
+				'package_slug' => $slug,
+				'subdirectory' => $subdirectory,
 			)
 		);
 
 		try {
-			$result = $service->execute( PackageOperation::from_input( $action, $input ) );
+			$result = $service->execute( PackageOperation::from_input( $action, $input, true, 'plugin' === $type ? 'example/example.php' : 'example' ) );
 			self::assertNull( $source, 'A mismatched folder must be refused.' );
 			self::assertSame( 'linked', $result['status'] );
 		} catch ( PackageFolderMismatch $failure ) {
@@ -351,15 +343,12 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			$input   = $this->input(
 				'install-plugin',
 				array(
-					'dry-run'          => '1',
-					'exact_identifier' => '1',
-					'file'             => 'tnyGmaps/tnyGmaps.php',
-					'package_slug'     => 'tnyGmaps',
-					'subdirectory'     => 'plugins/' . $source,
+					'package_slug' => 'tnyGmaps',
+					'subdirectory' => 'plugins/' . $source,
 				)
 			);
 			try {
-				$service->execute( PackageOperation::from_input( 'install-plugin', $input ) );
+				$service->execute( PackageOperation::from_input( 'install-plugin', $input, true, 'tnyGmaps/tnyGmaps.php' ) );
 				self::assertTrue( $linked, $source );
 			} catch ( PackageFolderMismatch $failure ) {
 				self::assertFalse( $linked, $source );
@@ -376,13 +365,13 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			'plugin' => 'This plugin is in the folder example, but plugins/forms-v2 would install as forms-v2.',
 			'theme'  => 'This theme is in the folder example, but plugins/forms-v2 would install as forms-v2.',
 		) as $type => $sentence ) {
-			$dashboard = $this->dashboard( new OperationCoordinator() );
-			$input     = $this->input(
+			$coordinator          = new OperationCoordinator();
+			$coordinator->failure = new PackageFolderMismatch( 'example', 'plugins/forms-v2', 'forms-v2' );
+			$dashboard            = $this->dashboard( $coordinator );
+			$input                = $this->input(
 				'install-' . $type,
 				array(
-					'dry-run'          => '1',
-					'exact_identifier' => '1',
-					'subdirectory'     => 'plugins/forms-v2',
+					'subdirectory' => 'plugins/forms-v2',
 				)
 			);
 
@@ -403,20 +392,18 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$plugin_input = $this->input(
 			'install-plugin',
 			array(
-				'dry-run'      => '1',
 				'package_slug' => 'tnyGmaps',
 			)
 		);
 		$theme_input  = $this->input(
 			'install-theme',
 			array(
-				'dry-run'      => '1',
 				'package_slug' => 'tnyGmaps',
 			)
 		);
 
-		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-plugin', $plugin_input ) )['status'] );
-		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-theme', $theme_input ) )['status'] );
+		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-plugin', $plugin_input, true ) )['status'] );
+		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-theme', $theme_input, true ) )['status'] );
 		self::assertSame( 'tnyGmaps', $plugins->requested_slug );
 		self::assertSame( 'tnyGmaps', $themes->requested_slug );
 	}
@@ -440,12 +427,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				$input = $this->input(
 					'install-' . $type,
 					array(
-						'dry-run'      => '1',
 						'package_slug' => $source,
 					)
 				);
 				try {
-					self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-' . $type, $input ) )['status'], $type . ' ' . $installed );
+					self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-' . $type, $input, true ) )['status'], $type . ' ' . $installed );
 					self::assertSame( $found, $repository->requested_slug, $type . ' ' . $installed );
 				} catch ( PluginNotFound | ThemeNotFound ) {
 					self::assertNull( $found, $type . ' ' . $installed );
@@ -510,13 +496,9 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		);
 		$operation = PackageOperation::from_input(
 			'install-plugin',
-			$this->input(
-				'install-plugin',
-				array(
-					'dry-run'          => '1',
-					'exact_identifier' => '1',
-				)
-			)
+			$this->input( 'install-plugin' ),
+			true,
+			'example/example.php'
 		);
 
 		$this->expectException( \RuntimeException::class );
@@ -555,12 +537,11 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 						$this->input(
 							'install-plugin',
 							array(
-								'dry-run'           => '1',
-								'exact_identifier'  => '1',
-								'file'              => $identifier,
 								'deployment_policy' => 'disabled',
 							)
-						)
+						),
+						true,
+						$identifier
 					),
 					$identifier,
 					static fn (): bool => true
@@ -614,10 +595,10 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 					$this->input(
 						'install-plugin',
 						array(
-							'dry-run'      => '1',
 							'package_slug' => 'ran-booster',
 						)
-					)
+					),
+					true
 				)
 			);
 		} finally {
@@ -636,10 +617,10 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				$this->input(
 					'install-plugin',
 					array(
-						'dry-run'      => '1',
 						'package_slug' => 'ran-booster-extra',
 					)
-				)
+				),
+				true
 			)
 		);
 
@@ -753,10 +734,9 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				'deployment_policy'                   => DeploymentPolicy::DISABLED->value,
 				'package_slug'                        => 'example',
 				'subdirectory'                        => 'packages/example',
-				'dry-run'                             => '1',
-				'exact_identifier'                    => '1',
-				'file'                                => 'example/example.php',
-			)
+			),
+			true,
+			'example/example.php'
 		);
 		$transporter_operation = PackageOperation::for_package_install(
 			'plugin',
@@ -839,10 +819,9 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 					'deployment_policy'                   => DeploymentPolicy::DISABLED->value,
 					'package_slug'                        => 'example',
 					'subdirectory'                        => 'packages/example',
-					'dry-run'                             => '1',
-					'exact_identifier'                    => '1',
-					'file'                                => 'example/example.php',
-				)
+				),
+				true,
+				'example/example.php'
 			);
 			$transporter_operation = PackageOperation::for_package_install(
 				'plugin',

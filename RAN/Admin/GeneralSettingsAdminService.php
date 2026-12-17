@@ -190,17 +190,10 @@ final readonly class GeneralSettingsAdminService {
 			$lock_reason = $this->branch_sources_lock_reason();
 			if ( '' !== $lock_reason ) {
 				$this->log_general_save( 'save_branch_sources', 'capabilities' === $lock_reason ? 'forbidden' : $lock_reason );
-
-				return $this->save_outcome(
-					false,
-					array(),
-					array(),
-					$failed_scope,
-					true,
-					'file_mods_disabled' === $lock_reason
-						? __( 'This site does not allow file changes, so branch sources cannot be changed.', 'ran-booster' )
-						: __( 'You do not have sufficient permissions to change branch sources.', 'ran-booster' )
-				);
+				$message = 'file_mods_disabled' === $lock_reason
+					? __( 'This site does not allow file changes, so branch sources cannot be changed.', 'ran-booster' )
+					: __( 'You do not have sufficient permissions to change branch sources.', 'ran-booster' );
+				return $this->save_outcome( false, array(), array(), $failed_scope, true, $message );
 			}
 		}
 
@@ -441,11 +434,10 @@ final readonly class GeneralSettingsAdminService {
 
 	/** @return ''|'capabilities'|'file_mods_disabled' */
 	private function branch_sources_lock_reason(): string {
-		return match ( true ) {
-			! current_user_can( 'manage_options' ) || ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) => 'capabilities',
-			PackageMutationGuard::file_mods_disabled() => 'file_mods_disabled',
-			default => '',
-		};
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) {
+			return 'capabilities';
+		}
+		return PackageMutationGuard::file_mods_disabled() ? 'file_mods_disabled' : '';
 	}
 
 	/** One codes-only line per General Settings save; a failure to clear cached offers adds its step, class and code. */

@@ -78,6 +78,12 @@ final class ReleaseManagementControls {
 	/** @var array{type: string, identifier: string, revision: int, state: array{confirm_result: array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null, persisted_repository_id: string, stored_deployment_policy: ?string, blocked: bool, notice_id: string}}|null */
 	private ?array $request_repository_state = null;
 
+	/** @var array<string, array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease', core_release_error: bool}>> */
+	private static array $core_management_rows = array();
+
+	/** @var array<string, array<string, array<string, array<string, mixed>>>> */
+	private static array $core_management_actions = array();
+
 	/**
 	 * @param callable(string, array<string, mixed>, string): ProspectiveReleaseResult                                          $read_candidates
 	 * @param (callable(): bool)|null                                                                                           $updates_forced_off
@@ -198,40 +204,101 @@ final class ReleaseManagementControls {
 	}
 
 	/**
+	 * Consume Core's release row snapshot for a package surface so add-on filter mutations cannot drop or override it.
+	 *
+	 * @internal
+	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease', core_release_error: bool}>
+	 */
+	public static function take_core_management_rows( string $surface ): array {
+		$rows = self::$core_management_rows[ $surface ] ?? array();
+		unset( self::$core_management_rows[ $surface ] );
+		return $rows;
+	}
+
+	/**
+	 * @internal
+	 * @return array<string, array<string, mixed>>
+	 */
+	public static function take_core_management_actions( string $surface, string $identifier ): array {
+		$actions = self::$core_management_actions[ $surface ][ $identifier ] ?? array();
+		unset( self::$core_management_actions[ $surface ][ $identifier ] );
+		return $actions;
+	}
+
+	/**
 	 * @param array<string, array<string, mixed>> $rows
 	 * @param list<object>                        $packages
 	 * @return array<string, array<string, mixed>>
 	 */
-
 	public function filter_management_rows( array $rows, string $surface, array $packages ): array {
 		$coordinates = ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->management_coordinates( $surface, $rows, $packages ), array() );
 		if ( array() === $coordinates ) {
 			return $rows;
 		}
-		$statuses = ReleaseSwitchWorkflowController::request_boundary(
-			fn (): array => $this->tracking->statuses(
-				$surface,
-				$coordinates['identifiers'],
-				$coordinates['revisions'],
-				PackageSource::RELEASE_ASSET->value
-			),
+		$statuses       = ReleaseSwitchWorkflowController::request_boundary(
+			fn (): array => $this->tracking->statuses( $surface, $coordinates['identifiers'], $coordinates['revisions'], PackageSource::RELEASE_ASSET->value ),
 			array()
 		);
+		$core_presented = ReleaseSwitchWorkflowController::request_boundary(
+			fn (): array => $this->display->present_management( array_fill_keys( $coordinates['identifiers'], array() ), $surface, $packages, $statuses ),
+			array()
+		);
+		$snapshot       = array();
+		foreach ( $core_presented as $identifier => $core_row ) {
+			$core_badges = array();
+			foreach ( is_array( $core_row['badges'] ?? null ) ? $core_row['badges'] : array() as $badge ) {
+				if ( is_array( $badge ) && is_string( $badge['label'] ?? null ) && is_string( $badge['tone'] ?? null ) ) {
+					$core_badges[] = array(
+						'label' => $badge['label'],
+						'tone'  => $badge['tone'],
+					);
+				}
+			}
+			$core_status = is_string( $core_row['status'] ?? null ) ? $core_row['status'] : '';
+			$channel     = in_array( $core_row['channel'] ?? null, array( 'stable', 'prerelease' ), true ) ? $core_row['channel'] : null;
+			if ( array() === $core_badges && '' === $core_status && null === $channel ) {
+				continue;
+			}
+			$entry                   = array(
+				'badges'             => $core_badges,
+				'status'             => $core_status,
+				'core_release_error' => in_array( 'error', array_column( $core_badges, 'tone' ), true ),
+			) + ( null !== $channel ? array( 'channel' => $channel ) : array() );
+			$snapshot[ $identifier ] = $entry;
+			$merged                  = $rows[ $identifier ] ?? array();
+			if ( null !== $channel ) {
+				$merged['channel'] = $channel;
+			}
+			if ( '' !== $core_status ) {
+				$merged['status'] = $core_status;
+			}
+			$existing = is_array( $merged['badges'] ?? null ) ? $merged['badges'] : array();
+			if ( array() !== $core_badges || array() !== $existing ) {
+				$merged['badges'] = array_merge( $core_badges, $existing );
+			}
+			$rows[ $identifier ] = $merged;
+		}
+		if ( array() !== $snapshot ) {
+			self::$core_management_rows[ $surface ] = $snapshot;
+		}
 
-		return ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->display->present_management( $rows, $surface, $packages, $statuses ), $rows );
+		return $rows;
 	}
 
 	/**
 	 * @param array<string, array<string, mixed>> $actions
 	 * @return array<string, array<string, mixed>>
 	 */
-
 	public function filter_management_actions( array $actions, string $surface, object $package ): array {
-		$status = $this->package_status( $package );
-		$action = null !== $status ? $this->package_nonce_action( 'refresh', $package ) : null;
-		$nonce  = null === $action ? null : wp_create_nonce( $action );
+		$status       = $this->package_status( $package );
+		$action       = null !== $status ? $this->package_nonce_action( 'refresh', $package ) : null;
+		$nonce        = null === $action ? null : wp_create_nonce( $action );
+		$core_actions = ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->display->present_management_actions( array(), $surface, $package, $status, $nonce ), array() );
+		if ( $package instanceof PackageDisplayProjection && array() !== $core_actions ) {
+			self::$core_management_actions[ $surface ][ $package->identifier() ] = $core_actions;
+		}
 
-		return ReleaseSwitchWorkflowController::request_boundary( fn (): array => $this->display->present_management_actions( $actions, $surface, $package, $status, $nonce ), $actions );
+		return $actions + $core_actions;
 	}
 
 	/**

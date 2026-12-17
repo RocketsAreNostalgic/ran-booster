@@ -1996,6 +1996,9 @@ test('initConnectSelect keeps subfolder install discoverable when root package i
 
 	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
 	assert.equal(dom.primary.hidden, true);
+	// Blur-triggered change on repositoryInput after Enter-to-lookup with unchanged value keeps the notice and cue intact.
+	dom.repoInput.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
 	const subfolderButton = dom.status.querySelector(
 		'[data-ran-booster-managed-match-subfolder]'
 	);
@@ -2025,4 +2028,20 @@ test('initConnectSelect keeps subfolder install discoverable when root package i
 	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
 	assert.equal(dom.primary.hidden, true);
 	assert.equal(dom.primary.disabled, true);
+
+	// Subsequent change/blur with the same managed match preserves the Manage link node and avoids duplicate announcements.
+	const manageLinkBeforeChange = dom.form.querySelector(
+		'[data-ran-booster-managed-match-link]'
+	);
+	const noticesBeforeChange = dom.status.children.length;
+	const announcesBeforeChange = dom.announcements.length;
+	dom.subdirectoryInput.dispatchEvent(
+		new dom.FakeEvent('change', { bubbles: true })
+	);
+	assert.equal(
+		dom.form.querySelector('[data-ran-booster-managed-match-link]'),
+		manageLinkBeforeChange
+	);
+	assert.equal(dom.status.children.length, noticesBeforeChange);
+	assert.equal(dom.announcements.length, announcesBeforeChange);
 });

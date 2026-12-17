@@ -1059,7 +1059,9 @@ final class PackageStatusProjectionTest extends TestCase {
 		string $identifier,
 		string $source = 'release_asset',
 		string $channel = 'stable',
-		int $revision = 3
+		int $revision = 3,
+		bool $update_available = false,
+		string $failure_code = ''
 	): ReleaseTrackingStatus {
 		return new ReleaseTrackingStatus(
 			$type,
@@ -1076,16 +1078,16 @@ final class PackageStatusProjectionTest extends TestCase {
 			new ReleaseTrackingPreflight(
 				ReleaseTrackingPreflight::READY,
 				'example',
-				'1.0.0',
+				$update_available ? '1.1.0' : '1.0.0',
 				'https://github.com/owner/example/releases/tag/v1.0.0'
 			),
 			'example',
 			'1.0.0',
-			'1.0.0',
-			false,
+			$update_available ? '1.1.0' : '1.0.0',
+			$update_available,
 			'2026-07-24T20:00:00+00:00',
 			'',
-			'',
+			$failure_code,
 			$channel
 		);
 	}
@@ -2500,61 +2502,23 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertStringNotContainsString( 'Third-party add-on status override.', (string) $row['status_line'] );
 	}
 
-	public function test_malformed_addon_row_or_action_is_isolated_without_dropping_core_release_status_or_actions(): void {
-		$release_pkg  = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET );
-		$branch_pkg   = $this->make_package( 'plugin', 'br/br.php', 'Branch Plugin' );
+	/**
+	 * @param list<Package>            $packages
+	 * @param list<callable>           $row_filters
+	 * @param list<callable>           $action_filters
+	 * @return array<string, mixed>
+	 */
+	private function run_filtered_plugin_index( array $packages, array $row_filters, array $action_filters = array() ): array {
 		$prev_rows    = $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows'] ?? null;
 		$prev_actions = $GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] ?? null;
-		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows']    = array(
-			static function ( array $rows ): array {
-				$rows['rel/rel.php']     = array(
-					'badges'  => array(
-						array(
-							'label' => 'Update available',
-							'tone'  => 'pending',
-						),
-					),
-					'status'  => 'Version 1.0.0 is installed; version 1.1.0 is available.',
-					'channel' => 'stable',
-				);
-				$rows['br/br.php']       = array(
-					'badges' => array(
-						array(
-							'label' => 'Broken',
-							'tone'  => 'not-a-valid-tone',
-						),
-					),
-					'status' => 'Invalid row.',
-				);
-				$rows['rogue/rogue.php'] = array(
-					'badges' => array(),
-					'status' => 'Unexpected key.',
-				);
-				return $rows;
-			},
-		);
-		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] = array(
-			static function ( array $actions ): array {
-				$actions['release-management:refresh'] = array(
-					'label'  => 'Check releases',
-					'type'   => 'post',
-					'url'    => admin_url( 'admin-post.php' ),
-					'hidden' => array(
-						'action'   => 'ran_booster_release_refresh',
-						'_wpnonce' => 'valid-nonce',
-					),
-				);
-				$actions['bad-addon:broken']           = array(
-					'label' => '',
-					'type'  => 'invalid',
-				);
-				return $actions;
-			},
-		);
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_rows'] = $row_filters;
+		if ( array() !== $action_filters ) {
+			$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] = $action_filters;
+		}
 		try {
-			$deployments = new \RAN\Admin\DeploymentAdminPresenter( attempts: new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase() ) );
-			$index       = PackagePagePresenter::plugin()->index(
-				array( $release_pkg, $branch_pkg ),
+			$deployments = new DeploymentAdminPresenter( attempts: new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase() ) );
+			return PackagePagePresenter::plugin()->index(
+				$packages,
 				array(),
 				array(
 					'search'    => '',
@@ -2577,12 +2541,151 @@ final class PackageStatusProjectionTest extends TestCase {
 				$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_admin_package_management_actions'] = $prev_actions;
 			}
 		}
+	}
 
-		self::assertSame( 'Version 1.0.0 is installed; version 1.1.0 is available.', $index['package_extension_rows']['rel/rel.php']['status'] ?? null );
-		self::assertArrayNotHasKey( 'br/br.php', $index['package_extension_rows'] );
+	public function test_malformed_addon_row_or_action_is_isolated_without_dropping_core_release_status_or_actions(): void {
+		$release_pkg = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+		$branch_pkg  = $this->make_package( 'plugin', 'br/br.php', 'Branch Plugin' );
+		$controls    = $this->release_controls(
+			new StrictBatchReleaseTrackingFacade(
+				array(
+					'rel/rel.php' => $this->release_status( 'plugin', 'rel/rel.php', update_available: true ),
+				)
+			)
+		);
+		$index       = $this->run_filtered_plugin_index(
+			array( $release_pkg, $branch_pkg ),
+			array(
+				array( $controls, 'filter_management_rows' ),
+				static function ( array $rows ): array {
+					$rows['rel/rel.php']['badges'][] = array(
+						'label' => 'Broken badge',
+						'tone'  => 'not-a-valid-tone',
+					);
+					$rows['rel/rel.php']['badges'][] = array(
+						'label' => 'Add-on note',
+						'tone'  => 'info',
+					);
+					$rows['rel/rel.php']['extra']    = 'unexpected';
+					$rows['rel/rel.php']['status']   = 'Add-on status override.';
+					$rows['rel/rel.php']['channel']  = 'prerelease';
+					$rows['br/br.php']               = array(
+						'badges' => array(
+							array(
+								'label' => 'Broken',
+								'tone'  => 'not-a-valid-tone',
+							),
+						),
+						'status' => '',
+					);
+					$rows['rogue/rogue.php']         = array(
+						'badges' => array(),
+						'status' => 'Unexpected key.',
+					);
+					return $rows;
+				},
+			),
+			array(
+				array( $controls, 'filter_management_actions' ),
+				static function ( array $actions ): array {
+					$actions['bad-addon:broken'] = array(
+						'label' => '',
+						'type'  => 'invalid',
+					);
+					return $actions;
+				},
+			)
+		);
+
+		$rel_row = $index['package_extension_rows']['rel/rel.php'] ?? array();
+		self::assertSame( 'You have version 1.0.0. An update to version 1.1.0 is available.', $rel_row['status'] ?? null );
+		self::assertSame( 'stable', $rel_row['channel'] ?? null );
+		self::assertFalse( $rel_row['core_release_error'] ?? true );
+		self::assertSame(
+			array(
+				array(
+					'label' => 'Update available',
+					'tone'  => 'pending',
+				),
+				array(
+					'label' => 'Add-on note',
+					'tone'  => 'info',
+				),
+			),
+			$rel_row['badges'] ?? null
+		);
+		self::assertSame( array(), $index['package_extension_rows']['br/br.php']['badges'] ?? null );
 		self::assertArrayNotHasKey( 'rogue/rogue.php', $index['package_extension_rows'] );
-		self::assertArrayHasKey( 'release-management:refresh', $index['package_extension_actions']['rel/rel.php'] ?? array() );
+		self::assertArrayHasKey( 'ran-booster-release:native-update', $index['package_extension_actions']['rel/rel.php'] ?? array() );
 		self::assertArrayNotHasKey( 'bad-addon:broken', $index['package_extension_actions']['rel/rel.php'] ?? array() );
+	}
+
+	/** @return iterable<string, array{string, bool, bool, string, bool}> */
+	public static function release_core_precedence_provider(): iterable {
+		yield 'working copy keeps Core line despite add-on error badge and status' => array(
+			'',
+			true,
+			false,
+			'Working copy: Booster never overwrites these files. Updates are off.',
+			false,
+		);
+		yield 'paused release keeps Core paused line despite add-on error badge' => array(
+			'',
+			false,
+			true,
+			'Updates are paused by a',
+			false,
+		);
+		yield 'failing release keeps Core failure sentence and Advanced link despite add-on override' => array(
+			'no_matching_release',
+			false,
+			false,
+			'ran_booster_open_advanced=1#ran-booster-advanced-source-settings',
+			true,
+		);
+	}
+
+	#[DataProvider( 'release_core_precedence_provider' )]
+	public function test_addon_error_badge_and_status_do_not_suppress_working_copy_or_overwrite_core_release_failure(
+		string $failure_code,
+		bool $working_copy,
+		bool $paused,
+		string $expected_substring,
+		bool $expect_core_release_error
+	): void {
+		$release_pkg = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+		$controls    = $this->release_controls(
+			new StrictBatchReleaseTrackingFacade(
+				array(
+					'rel/rel.php' => $this->release_status( 'plugin', 'rel/rel.php', failure_code: $failure_code ),
+				)
+			)
+		);
+		$index       = $this->run_filtered_plugin_index(
+			array( $release_pkg ),
+			array(
+				static function ( array $rows ): array {
+					$rows['rel/rel.php']['status'] = 'Early add-on override.';
+					return $rows;
+				},
+				array( $controls, 'filter_management_rows' ),
+				static function ( array $rows ): array {
+					$rows['rel/rel.php']['badges'][] = array(
+						'label' => 'Add-on error',
+						'tone'  => 'error',
+					);
+					$rows['rel/rel.php']['status']   = 'Late add-on override.';
+					return $rows;
+				},
+			)
+		);
+
+		$ext_row = $index['package_extension_rows']['rel/rel.php'] ?? array();
+		self::assertSame( $expect_core_release_error, $ext_row['core_release_error'] ?? null );
+		$row = PackageStatusProjection::list_row( $release_pkg, PackagePagePresenter::plugin(), $this->provider_row( true, true, true, array() ), array(), array(), $ext_row, array(), $paused, false, $working_copy, null, null, array(), true );
+		self::assertStringContainsString( $expected_substring, (string) $row['status_line'] );
+		self::assertStringNotContainsString( 'Early add-on override.', (string) $row['status_line'] );
+		self::assertStringNotContainsString( 'Late add-on override.', (string) $row['status_line'] );
 	}
 }
 

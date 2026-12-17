@@ -1169,34 +1169,14 @@ final class RepositoryPickerController {
 		};
 	}
 
-	/**
-	 * Validate Core's provider-neutral lookup locator bounds (2+ safe slash-separated segments);
-	 * individual providers enforce their own segment rules in resolve_repository().
-	 */
+	/** Validate Core's provider-neutral lookup locator bounds (2+ safe slash-separated segments). */
 	private static function is_valid_lookup_locator( string $repository ): bool {
 		try {
 			RepositoryLocator::require_valid( $repository );
 		} catch ( InvalidArgumentException ) {
 			return false;
 		}
-		if ( trim( $repository ) !== $repository ) {
-			return false;
-		}
-		$parts = explode( '/', $repository );
-		if ( count( $parts ) < 2 ) {
-			return false;
-		}
-		foreach ( $parts as $segment ) {
-			if ( '' === $segment
-				|| '.' === $segment
-				|| '..' === $segment
-				|| 1 !== preg_match( '/\A[A-Za-z0-9._-]+\z/D', $segment )
-			) {
-				return false;
-			}
-		}
-
-		return true;
+		return 1 === preg_match( '/\A(?!\.\.?(?:\/|\z))[A-Za-z0-9._-]+(?:\/(?!\.\.?(?:\/|\z))[A-Za-z0-9._-]+)+\z/D', $repository );
 	}
 
 	/** @return array{success: false, status: int, data: array{reason: string, field: string, message: string}} */

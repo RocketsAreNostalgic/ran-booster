@@ -1706,7 +1706,8 @@
 				? initialAutoSelectedConnect
 				: '';
 		let autoPivoting = false;
-		let lastFoundRepository = null;
+		let lastFoundContext = null;
+		let activeManagedMatchKey = '';
 
 		const isReleasesSelected = function () {
 			return (
@@ -1805,6 +1806,7 @@
 		};
 
 		const clearManagedMatch = function () {
+			activeManagedMatchKey = '';
 			const hadManaged =
 				form.getAttribute?.('data-ran-booster-managed-match') === '1' ||
 				Boolean(
@@ -2602,7 +2604,7 @@
 			);
 		}
 
-		const openSubfolderField = function () {
+		const openSubfolderField = () => {
 			if (isReleasesSelected()) {
 				form.querySelector?.(
 					'[data-ran-booster-source-choice="branch"]'
@@ -2610,14 +2612,12 @@
 			}
 			const host =
 				subdirectoryInput?.closest?.(
-					'[data-ran-booster-ui-disclosure="package-branch-advanced"], [data-ran-booster-ui-disclosure="package-branch-settings"]'
+					'[data-ran-booster-ui-disclosure]'
 				) ||
 				form.querySelector?.(
 					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
 				);
-			const trigger = host?.querySelector?.(
-				'[role="button"][aria-expanded], button[aria-expanded]'
-			);
+			const trigger = host?.querySelector?.('[aria-expanded]');
 			if (trigger?.getAttribute?.('aria-expanded') === 'false') {
 				trigger.click?.();
 			} else if (!trigger) {
@@ -2626,7 +2626,7 @@
 					form.querySelector?.(
 						'#ran-booster-branch-advanced-disclosure'
 					);
-				if (details && !details.open) {
+				if (details) {
 					details.open = true;
 				}
 			}
@@ -2636,9 +2636,7 @@
 				doc.activeElement !== subdirectoryInput &&
 				typeof window.requestAnimationFrame === 'function'
 			) {
-				window.requestAnimationFrame(function () {
-					subdirectoryInput.focus?.();
-				});
+				window.requestAnimationFrame(() => subdirectoryInput.focus?.());
 			}
 			window.ranBoosterAnnounce?.(
 				__(
@@ -2649,7 +2647,17 @@
 			);
 		};
 
-		const renderManagedMatch = function (match) {
+		const managedMatchKey = (match) => `${match.name}\0${match.url}`;
+		const hasMatchingManagedDom = (key) =>
+			activeManagedMatchKey === key &&
+			form.getAttribute?.('data-ran-booster-managed-match') === '1';
+
+		const renderManagedMatch = (match) => {
+			const nextKey = managedMatchKey(match);
+			if (hasMatchingManagedDom(nextKey)) {
+				return;
+			}
+			activeManagedMatchKey = nextKey;
 			clearAutoSelectedConnect();
 			applyManagedMatch(match);
 			const status = form.querySelector(
@@ -2670,8 +2678,11 @@
 			const link = doc.createElement('a');
 			link.href = match.url;
 			link.textContent = sprintf(
-				/* translators: %s: plugin or theme name. */
-				_x('Manage %s', 'package name', 'ran-booster'),
+				/* translators: %s: plugin or theme name. */ _x(
+					'Manage %s',
+					'package name',
+					'ran-booster'
+				),
 				match.name
 			);
 			text.appendChild(link);
@@ -2692,11 +2703,11 @@
 					'ran-booster'
 				);
 				openButton.addEventListener('click', openSubfolderField);
-				cue.appendChild(openButton);
 				const suffix = doc.createElement('span');
 				suffix.textContent =
 					' ' +
 					__('to enter a repository subdirectory.', 'ran-booster');
+				cue.appendChild(openButton);
 				cue.appendChild(suffix);
 				nodes.push(cue);
 			}
@@ -2711,63 +2722,65 @@
 
 		form.addEventListener(
 			'click',
-			function (event) {
-				const target = event.target?.closest?.(
-					'a[data-ran-booster-managed-match-subfolder]'
-				);
-				if (!target) {
-					return;
+			(event) => {
+				if (
+					event.target?.closest?.(
+						'a[data-ran-booster-managed-match-subfolder]'
+					)
+				) {
+					event.preventDefault();
+					openSubfolderField();
 				}
-				event.preventDefault();
-				openSubfolderField();
 			},
 			{ signal }
 		);
 
-		const clearLookupPivotOnEdit = function () {
+		const clearLookupPivotOnEdit = () => {
 			clearLookupMatches();
 			clearAutoSelectedConnect();
 			clearManagedMatch();
 		};
-		const clearLookupContextOnRepoEdit = function () {
-			lastFoundRepository = null;
-			clearLookupPivotOnEdit();
-		};
-		[repositoryInput, providerInput].forEach(function (control) {
-			control?.addEventListener('input', clearLookupContextOnRepoEdit, {
-				signal,
-			});
-			control?.addEventListener('change', clearLookupContextOnRepoEdit, {
-				signal,
-			});
-		});
-		const syncLookupMatchForSubdirectory = function () {
-			clearLookupPivotOnEdit();
-			const hasManualConnect =
-				select.value !== '' && select.value !== autoSelectedConnect;
-			if (!lastFoundRepository || hasManualConnect) {
+		const clearLookupContextOnRepoEdit = () => {
+			if (
+				lastFoundContext &&
+				(repositoryInput?.value || '').trim() ===
+					lastFoundContext.repoValue &&
+				(providerInput?.value || '') === lastFoundContext.providerValue
+			) {
 				return;
 			}
-			const match = connectLookupMatch(
-				choices(),
-				managed,
-				lastFoundRepository,
-				subdirectoryInput ? subdirectoryInput.value : ''
-			);
-			if (match?.kind === 'managed') {
-				renderManagedMatch(match);
-			}
+			lastFoundContext = null;
+			clearLookupPivotOnEdit();
 		};
-		subdirectoryInput?.addEventListener(
-			'input',
-			syncLookupMatchForSubdirectory,
-			{ signal }
-		);
-		subdirectoryInput?.addEventListener(
-			'change',
-			syncLookupMatchForSubdirectory,
-			{ signal }
-		);
+		const syncLookupMatchForSubdirectory = () => {
+			const hasManualConnect =
+				select.value !== '' && select.value !== autoSelectedConnect;
+			const match =
+				lastFoundContext && !hasManualConnect
+					? connectLookupMatch(
+							choices(),
+							managed,
+							lastFoundContext.repository,
+							subdirectoryInput ? subdirectoryInput.value : ''
+						)
+					: null;
+			if (match?.kind === 'managed') {
+				if (!hasMatchingManagedDom(managedMatchKey(match))) {
+					clearLookupMatches();
+					renderManagedMatch(match);
+				}
+				return;
+			}
+			clearLookupPivotOnEdit();
+		};
+		[
+			[repositoryInput, clearLookupContextOnRepoEdit],
+			[providerInput, clearLookupContextOnRepoEdit],
+			[subdirectoryInput, syncLookupMatchForSubdirectory],
+		].forEach(([control, handler]) => {
+			control?.addEventListener('input', handler, { signal });
+			control?.addEventListener('change', handler, { signal });
+		});
 
 		form.addEventListener(
 			'ran-booster:repository-context-changed',
@@ -2776,11 +2789,16 @@
 				const hasManualConnect =
 					select.value !== '' && select.value !== autoSelectedConnect;
 				if (!detail.found) {
-					clearLookupContextOnRepoEdit();
+					lastFoundContext = null;
+					clearLookupPivotOnEdit();
 					return;
 				}
 				if (detail.repository) {
-					lastFoundRepository = detail.repository;
+					lastFoundContext = {
+						repository: detail.repository,
+						repoValue: (repositoryInput?.value || '').trim(),
+						providerValue: providerInput?.value || '',
+					};
 				}
 				if (hasManualConnect) {
 					clearLookupMatches();
@@ -2790,16 +2808,19 @@
 				if (!detail.repository) {
 					return;
 				}
-				clearLookupMatches();
-				const subdirectory = form.querySelector(
-					'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
-				);
 				const match = connectLookupMatch(
 					choices(),
 					managed,
 					detail.repository,
-					subdirectory ? subdirectory.value : ''
+					subdirectoryInput ? subdirectoryInput.value : ''
 				);
+				if (
+					match?.kind === 'managed' &&
+					hasMatchingManagedDom(managedMatchKey(match))
+				) {
+					return;
+				}
+				clearLookupMatches();
 				if (!match) {
 					clearManagedMatch();
 					clearAutoSelectedConnect();

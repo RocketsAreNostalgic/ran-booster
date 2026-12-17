@@ -9,6 +9,7 @@ use LogicException;
 use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\AdminPackageSourceChoiceNormalizer;
 use RAN\Admin\Component\StatusBadge;
+use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
@@ -1111,7 +1112,7 @@ final class PackagePagePresenter {
 
 	/**
 	 * @param array<string, Package>|list<Package> $packages
-	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease'}>
+	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease', core_release_error?: bool}>
 	 */
 	private function extension_rows( array $packages ): array {
 		if ( array() === $packages ) {
@@ -1131,43 +1132,64 @@ final class PackagePagePresenter {
 			}
 		}
 
+		ReleaseManagementControls::take_core_management_rows( $this->type );
+		$presented = null;
 		try {
-			$presented = apply_filters(
-				'ran_booster_admin_package_management_rows',
-				$base_rows,
-				$this->type,
-				$projections
-			);
+			$presented = apply_filters( 'ran_booster_admin_package_management_rows', $base_rows, $this->type, $projections );
 		} catch ( Throwable $failure ) {
 			$this->log_failure( 'package management filter unavailable', 'package_management_filter', $failure );
-			return array();
+		}
+		$core_rows = ReleaseManagementControls::take_core_management_rows( $this->type );
+		$valid_map = is_array( $presented );
+		if ( ( ! $valid_map && null !== $presented ) || ( $valid_map && array_diff_key( $presented, $base_rows ) !== array() ) ) {
+			$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management rows must preserve projected keys.' ) );
 		}
 
-		if ( ! is_array( $presented ) ) {
-			$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management rows must be a keyed array.' ) );
-			return array();
-		}
-
-		if ( array_diff_key( $presented, $base_rows ) !== array() ) {
-			$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management filters must preserve every projected package row.' ) );
-		}
-
-		// Isolate validation per projected package so one malformed add-on row never drops Core's release rows.
+		// Isolate add-on mutations per field and badge, keeping Core's release row authoritative over add-ons.
 		$normalized = array();
 		foreach ( $projections as $identifier => $projection ) {
-			if ( ! array_key_exists( $identifier, $presented ) ) {
-				$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management filters must preserve every projected package row.' ) );
-				continue;
+			$core_row = null;
+			if ( isset( $core_rows[ $identifier ] ) ) {
+				try {
+					$core_input                     = array_intersect_key( $core_rows[ $identifier ], array_flip( array( 'badges', 'status', 'channel' ) ) );
+					$core_row                       = $this->normalize_extension_rows( array( $identifier => $core_input ), $projections, array( $identifier => $base_rows[ $identifier ] ) )[ $identifier ];
+					$core_row['core_release_error'] = $core_rows[ $identifier ]['core_release_error'];
+				} catch ( Throwable $failure ) {
+					$this->log_failure( 'package management filter unavailable', 'package_management_filter', $failure );
+				}
 			}
-			try {
-				$single                    = $this->normalize_extension_rows(
-					array( $identifier => $presented[ $identifier ] ),
-					array( $identifier => $projection ),
-					array( $identifier => $base_rows[ $identifier ] )
+
+			$addon_row = null;
+			if ( $valid_map ) {
+				if ( ! array_key_exists( $identifier, $presented ) ) {
+					$this->log_failure( 'package management filter unavailable', 'package_management_filter', new LogicException( 'Package management filters must preserve every projected package row.' ) );
+				} else {
+					$addon_row = $this->normalize_extension_row( $presented[ $identifier ], false );
+				}
+			}
+
+			if ( null !== $core_row ) {
+				$merged_badges = $core_row['badges'];
+				foreach ( $addon_row['badges'] ?? array() as $badge ) {
+					if ( count( $merged_badges ) < 20 && ! in_array( $badge, $merged_badges, true ) ) {
+						$merged_badges[] = $badge;
+					}
+				}
+				$merged  = array(
+					'badges'             => $merged_badges,
+					'status'             => '' !== $core_row['status'] ? $core_row['status'] : ( $addon_row['status'] ?? '' ),
+					'core_release_error' => $core_row['core_release_error'],
 				);
-				$normalized[ $identifier ] = $single[ $identifier ];
-			} catch ( Throwable $failure ) {
-				$this->log_failure( 'package management filter unavailable', 'package_management_filter', $failure );
+				$channel = $core_row['channel'] ?? ( $addon_row['channel'] ?? null );
+				if ( null !== $channel ) {
+					$merged['channel'] = $channel;
+				}
+				$normalized[ $identifier ] = $merged;
+			} elseif ( null !== $addon_row ) {
+				if ( PackageSource::RELEASE_ASSET->value === $projection->source() ) {
+					$addon_row['core_release_error'] = false;
+				}
+				$normalized[ $identifier ] = $addon_row;
 			}
 		}
 
@@ -1187,33 +1209,31 @@ final class PackagePagePresenter {
 				continue;
 			}
 			$projection = $this->projection( $package );
+			$identifier = $projection->identifier();
+			ReleaseManagementControls::take_core_management_actions( $this->type, $identifier );
+			$presented = null;
 			try {
-				$presented = apply_filters(
-					'ran_booster_admin_package_management_actions',
-					array(),
-					$this->type,
-					$projection
-				);
+				$presented = apply_filters( 'ran_booster_admin_package_management_actions', array(), $this->type, $projection );
 			} catch ( Throwable $failure ) {
 				$this->log_failure( 'package management actions unavailable', 'package_management_actions', $failure );
-				continue;
 			}
-
-			if ( ! is_array( $presented ) ) {
+			$core_actions = ReleaseManagementControls::take_core_management_actions( $this->type, $identifier );
+			if ( null !== $presented && ! is_array( $presented ) ) {
 				$this->log_failure( 'package management actions unavailable', 'package_management_actions', new LogicException( 'Administration actions must be a keyed array.' ) );
-				continue;
 			}
 
-			// Isolate validation per action entry so one malformed add-on action never drops Core's release actions.
+			// Isolate validation per action entry and keep Core's release actions authoritative over add-ons.
 			$normalized = array();
-			foreach ( $presented as $action_key => $action_entry ) {
+			foreach ( $core_actions + ( is_array( $presented ) ? $presented : array() ) as $action_key => $action_entry ) {
 				try {
 					$normalized += $normalizer->normalize( array( $action_key => $action_entry ) );
 				} catch ( Throwable $failure ) {
 					$this->log_failure( 'package management actions unavailable', 'package_management_actions', $failure );
 				}
 			}
-			$actions[ $projection->identifier() ] = $normalized;
+			if ( array() !== $normalized || is_array( $presented ) ) {
+				$actions[ $identifier ] = $normalized;
+			}
 		}
 
 		return $actions;
@@ -1236,19 +1256,46 @@ final class PackagePagePresenter {
 
 		$normalized = array();
 		foreach ( $presented as $identifier => $row ) {
-			if ( ! is_string( $identifier ) || ! isset( $projections[ $identifier ] ) || ! is_array( $row ) ) {
+			if ( ! is_string( $identifier ) || ! isset( $projections[ $identifier ] ) ) {
 				throw new LogicException( 'Package management rows may address only projected packages.' );
 			}
-			if ( array_diff( array_keys( $row ), array( 'badges', 'status', 'channel' ) ) !== array() ) {
-				throw new LogicException( 'Package management rows may contain only badges, status and channel.' );
-			}
+			$normalized[ $identifier ] = $this->normalize_extension_row( $row, true );
+		}
 
-			$badges           = array();
-			$presented_badges = $row['badges'] ?? array();
-			if ( ! is_array( $presented_badges ) || count( $presented_badges ) > 20 ) {
-				throw new LogicException( 'Package management badges must be a bounded list.' );
+		return $normalized;
+	}
+
+	/**
+	 * Normalize one management row; strict mode throws LogicException, isolated mode logs and drops only the invalid entry.
+	 *
+	 * @return ($strict is true ? array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease'} : array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease'}|null)
+	 */
+	private function normalize_extension_row( mixed $row, bool $strict ): ?array {
+		$fail = function ( string $message ) use ( $strict ): void {
+			$error = new LogicException( $message );
+			if ( $strict ) {
+				throw $error;
 			}
+			$this->log_failure( 'package management filter unavailable', 'package_management_filter', $error );
+		};
+		if ( ! is_array( $row ) ) {
+			$fail( 'Package management rows may address only projected packages.' );
+			return null;
+		}
+		if ( array_diff( array_keys( $row ), array( 'badges', 'status', 'channel' ) ) !== array() ) {
+			$fail( 'Package management rows may contain only badges, status and channel.' );
+		}
+
+		$badges           = array();
+		$presented_badges = $row['badges'] ?? array();
+		if ( ! is_array( $presented_badges ) || count( $presented_badges ) > 20 ) {
+			$fail( 'Package management badges must be a bounded list.' );
+		}
+		if ( is_array( $presented_badges ) ) {
 			foreach ( $presented_badges as $badge ) {
+				if ( count( $badges ) >= 20 ) {
+					break;
+				}
 				if ( ! is_array( $badge )
 					|| ! is_string( $badge['label'] ?? null )
 					|| '' === trim( $badge['label'] )
@@ -1256,39 +1303,40 @@ final class PackagePagePresenter {
 					|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $badge['label'] )
 					|| ! is_string( $badge['tone'] ?? null )
 					|| ! isset( StatusBadge::INTENTS[ $badge['tone'] ] ) ) {
-					throw new LogicException( 'Package management badges must be bounded display values.' );
+					$fail( 'Package management badges must be bounded display values.' );
+					continue;
 				}
 				$badges[] = array(
 					'label' => $badge['label'],
 					'tone'  => $badge['tone'],
 				);
 			}
-
-			if ( isset( $row['status'] ) && ! is_string( $row['status'] ) ) {
-				throw new LogicException( 'Package management status must be a string.' );
-			}
-			$status = trim( $row['status'] ?? '' );
-			if ( strlen( $status ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $status ) ) {
-				throw new LogicException( 'Package management status must be bounded.' );
-			}
-			$channel = null;
-			if ( array_key_exists( 'channel', $row ) && '' !== $row['channel'] && null !== $row['channel'] ) {
-				if ( ! is_string( $row['channel'] ) || ! in_array( $row['channel'], array( 'stable', 'prerelease' ), true ) ) {
-					throw new LogicException( 'Package management channel must be a known release track.' );
-				}
-				$channel = $row['channel'];
-			}
-			$normalized_row = array(
-				'badges' => $badges,
-				'status' => $status,
-			);
-			if ( null !== $channel ) {
-				$normalized_row['channel'] = $channel;
-			}
-			$normalized[ $identifier ] = $normalized_row;
 		}
 
-		return $normalized;
+		$status = '';
+		if ( isset( $row['status'] ) ) {
+			if ( ! is_string( $row['status'] ) ) {
+				$fail( 'Package management status must be a string.' );
+			} elseif ( strlen( trim( $row['status'] ) ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', trim( $row['status'] ) ) ) {
+				$fail( 'Package management status must be bounded.' );
+			} else {
+				$status = trim( $row['status'] );
+			}
+		}
+
+		$normalized_row = array(
+			'badges' => $badges,
+			'status' => $status,
+		);
+		if ( array_key_exists( 'channel', $row ) && '' !== $row['channel'] && null !== $row['channel'] ) {
+			if ( is_string( $row['channel'] ) && in_array( $row['channel'], array( 'stable', 'prerelease' ), true ) ) {
+				$normalized_row['channel'] = $row['channel'];
+			} else {
+				$fail( 'Package management channel must be a known release track.' );
+			}
+		}
+
+		return $normalized_row;
 	}
 
 	private function projection( Package $package ): AdminPackageProjection {

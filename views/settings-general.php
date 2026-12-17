@@ -496,24 +496,12 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		default => null,
 	};
 	$source_unavailable = ! $source['locked'] && ! $source_editable
-		? match ( $source_lock_reason ) {
-			'file_mods_disabled' => __( 'This site does not allow file changes, so branch sources cannot be changed here.', 'ran-booster' ),
-			default              => __( 'Changing branch sources requires permission to update plugins and themes.', 'ran-booster' ),
-		}
+		? ( 'file_mods_disabled' === $source_lock_reason
+			? __( 'This site does not allow file changes, so branch sources cannot be changed here.', 'ran-booster' )
+			: __( 'Changing branch sources requires permission to update plugins and themes.', 'ran-booster' ) )
 		: null;
 	$source_help_intent = ! $development_site && 'code' !== $source['source'] && 'address_changed' === $source['error'] ? 'warning' : 'info';
-	$source_described   = trim(
-		implode(
-			' ',
-			array_filter(
-				array(
-					null === $source_help ? '' : $source_id . '-help',
-					null === $source_unavailable ? '' : $source_id . '-unavailable',
-					null === $field_error( $source_scope ) ? '' : $source_id . '-error',
-				)
-			)
-		)
-	);
+	$source_described   = implode( ' ', array_filter( array( null === $source_help ? '' : $source_id . '-help', null === $source_unavailable ? '' : $source_id . '-unavailable', null === $field_error( $source_scope ) ? '' : $source_id . '-error' ) ) );
 	$open_scope( $source_scope );
 	?>
 	<fieldset class="ran-booster-settings__group">

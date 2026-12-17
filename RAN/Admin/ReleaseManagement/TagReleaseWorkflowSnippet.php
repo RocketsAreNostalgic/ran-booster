@@ -1,4 +1,9 @@
 <?php
+/**
+ * Standalone tag-triggered GitHub Actions release workflow snippet builder and dialog renderer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -142,9 +147,11 @@ final class TagReleaseWorkflowSnippet {
 					<p>
 						<?php
 						printf(
-							/* translators: %s: workflow file path in the repository. */
-							esc_html__( 'Commit this standalone workflow to %s to build, verify and publish a release ZIP whenever you push a version tag. It packages committed files only; adapt the build step if your package needs Composer dependencies or compiled assets.', 'ran-booster' ),
-							'<code>' . esc_html( self::WORKFLOW_FILENAME ) . '</code>'
+							/* translators: 1: workflow file path in the repository, 2: git archive command, 3: zip command. */
+							esc_html__( 'Commit this standalone workflow to %1$s to build, verify and publish a release ZIP whenever you push a version tag. %2$s packages committed files only and ignores untracked or generated build output: if you add a Composer or asset build step, replace %2$s by staging and zipping the built directory (for example with %3$s).', 'ran-booster' ),
+							'<code>' . esc_html( self::WORKFLOW_FILENAME ) . '</code>',
+							'<code>git archive</code>',
+							'<code>zip</code>'
 						);
 						?>
 					</p>
@@ -195,7 +202,8 @@ final class TagReleaseWorkflowSnippet {
 				'          VERSION="${GITHUB_REF_NAME#v}"',
 				"          SLUG='" . $slug . "'",
 				'          ZIP="${SLUG}-${VERSION}.zip"',
-				'          # Packages committed files only; adapt this step if your package requires Composer or a build step.',
+				'          # Packages committed files only and ignores untracked/generated build output.',
+				'          # If you add Composer or JS/CSS build steps, replace git archive by staging and zipping the built directory (e.g., zip).',
 				'          git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD',
 				'          STAGE="$(mktemp -d)"',
 				'          unzip -q "$ZIP" -d "$STAGE"',

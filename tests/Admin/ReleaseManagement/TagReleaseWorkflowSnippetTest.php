@@ -43,7 +43,8 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( "on:\n  push:\n    tags:\n      - 'v*'", $yaml );
 		self::assertStringContainsString( 'runs-on: ubuntu-24.04', $yaml );
 		self::assertStringContainsString( "SLUG='my-plugin'", $yaml );
-		self::assertStringContainsString( 'Packages committed files only', $yaml );
+		self::assertStringContainsString( 'Packages committed files only and ignores untracked/generated build output.', $yaml );
+		self::assertStringContainsString( 'replace git archive by staging and zipping the built directory (e.g., zip).', $yaml );
 		self::assertStringContainsString( 'git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD', $yaml );
 		self::assertStringContainsString( '${STAGE}/${SLUG}/my-plugin.php', $yaml );
 		self::assertStringContainsString( "'https://github.com/acme-org/my-plugin'", $yaml );
@@ -240,6 +241,8 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertSame( 3, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
 		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
+		self::assertStringContainsString( '<code>git archive</code> packages committed files only and ignores untracked or generated build output', $html );
+		self::assertStringContainsString( 'replace <code>git archive</code> by staging and zipping the built directory (for example with <code>zip</code>).', $html );
 		self::assertStringContainsString(
 			'href="https://github.com/acme-org/example-plugin/new/trunk?filename=.github/workflows/release.yml"',
 			$html

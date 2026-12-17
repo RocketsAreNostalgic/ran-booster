@@ -179,10 +179,13 @@ final class ReleaseManagementDisplay {
 		$refresh_enabled            = null !== $refresh_nonce_action && ! $repository_blocked;
 		$browser_enabled            = ! $repository_changed_blocked && ! $working_copy_blocked && self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
 		$status_notice_visible      = $status_available && '' !== $failure_code && ! $repository_blocked && ! $this->diagnostics->eligibility_explains_failure( $status );
+		$metadata_gates             = array( 'repository_access', 'installed_identity', 'published_releases', 'single_zip' );
 		$readiness_context          = array(
 			'repository_blocker'     => $repository_blocker,
 			'updates_forced_off'     => $updates_forced_off,
 			'manage_credentials_url' => $manage_credentials_url,
+			// Check now inspects release metadata only; ZIP folder, header, and compatibility gates stay pending until ZIP inspection runs.
+			'checked_through'        => $metadata_gates[ count( $metadata_gates ) - 1 ],
 		);
 		$package_policy             = $status_available
 			? $status->deployment_policy()
@@ -197,7 +200,18 @@ final class ReleaseManagementDisplay {
 			$release_immutable,
 			$readiness_context
 		);
-		$readiness_open             = ! $readiness['is_ready'] || null !== $repository_confirm_notice || $repository_changed_blocked;
+		$passed_metadata_gates      = array_filter(
+			$readiness['gates'],
+			static fn ( array $gate ): bool => $gate['passed'] && in_array( $gate['key'], $metadata_gates, true )
+		);
+		$has_gate_issue             = array() !== array_filter(
+			$readiness['gates'],
+			static fn ( array $gate ): bool => in_array( $gate['state'], array( 'is-error', 'is-warning' ), true )
+		);
+		$checked_gates_ready        = array() === $readiness['warnings']
+			&& ! $has_gate_issue
+			&& count( $passed_metadata_gates ) === count( $metadata_gates );
+		$readiness_open             = ! $checked_gates_ready || null !== $repository_confirm_notice || $repository_changed_blocked;
 		$readiness_session_key      = 'release:' . $package->type() . ':' . $package->identifier();
 		$checked_html               = $this->checked_time_html( $readiness['checked_at'] );
 		$subdirectory_status_notice = $status_notice_visible && $subdirectory_incompatible && 'subdirectory_not_supported' === $failure_code;

@@ -644,13 +644,16 @@ final class ManagedReleaseTargetRegistrar {
 		$single_target_bulk = $bulk
 			&& 1 === ( $upgrader->update_count ?? null )
 			&& 1 === ( $upgrader->update_current ?? null );
+		$multi_target_bulk  = $bulk
+			&& is_int( $upgrader->update_count ?? null )
+			&& $upgrader->update_count > 1;
 		$target             = $this->native_target( $hook_extra, $bulk );
 		if ( null === $target ) {
 			return $reply;
 		}
 		$key = self::key( $target['type'], $target['identifier'] );
 		if ( $this->self_update_executed ) {
-			return $this->post_self_update_guard( $reply, $target, $key );
+			return $this->post_self_update_guard( $reply, $target, $key, $multi_target_bulk );
 		}
 		if ( $this->is_self_plugin_target( $target ) && ! $this->has_native_target_state( $key ) ) {
 			return $reply;
@@ -707,7 +710,14 @@ final class ManagedReleaseTargetRegistrar {
 			return $this->refuse_native_update( $target, $authority, $is_switch, 'authorize_native_download', 'authority_changed', log: false );
 		}
 		if ( $bulk && ! $single_target_bulk ) {
-			return $this->refuse_native_update( $target, $authority, $is_switch, 'authorize_native_download', 'unsupported_context' );
+			return $this->refuse_native_update(
+				$target,
+				$authority,
+				$is_switch,
+				'authorize_native_download',
+				'unsupported_context',
+				message: $multi_target_bulk ? self::multi_target_bulk_refusal_message() : null
+			);
 		}
 		$automatic = isset( $upgrader->skin )
 			&& is_object( $upgrader->skin )
@@ -2178,14 +2188,18 @@ final class ManagedReleaseTargetRegistrar {
 	 *
 	 * @param array{type: 'plugin'|'theme', identifier: string} $target
 	 */
-	private function post_self_update_guard( mixed $reply, array $target, string $key ): mixed {
+	private function post_self_update_guard( mixed $reply, array $target, string $key, bool $multi_target_bulk = false ): mixed {
 		if ( $reply instanceof \WP_Error ) {
 			return $reply;
 		}
+		if ( ! $this->is_post_self_update_blocked( $target['type'], $target['identifier'], $key ) ) {
+			return $reply;
+		}
+		$message = $multi_target_bulk && ! $this->is_self_plugin_target( $target )
+			? self::multi_target_bulk_refusal_message()
+			: null;
 
-		return $this->is_post_self_update_blocked( $target['type'], $target['identifier'], $key )
-			? $this->native_update_error( 'unsupported_context' )
-			: $reply;
+		return $this->native_update_error( 'unsupported_context', $message );
 	}
 
 	/**
@@ -2200,7 +2214,8 @@ final class ManagedReleaseTargetRegistrar {
 		bool $is_switch,
 		string $step,
 		string $reason,
-		bool $log = true
+		bool $log = true,
+		?string $message = null
 	): \WP_Error {
 		$provider = is_string( $authority['provider'] ?? null ) ? $authority['provider'] : null;
 		if ( $log ) {
@@ -2218,7 +2233,7 @@ final class ManagedReleaseTargetRegistrar {
 		}
 		$this->record_native_activity( $is_switch ? 'package.switch' : 'package.update', $target['type'], $target['identifier'], $authority, 'rejected', $reason );
 
-		return $this->native_update_error( $reason );
+		return $this->native_update_error( $reason, $message );
 	}
 
 	private function refuse_switch_pre_handoff( string $type, string $identifier, string $provider, string $outcome_code ): void {
@@ -2374,11 +2389,21 @@ final class ManagedReleaseTargetRegistrar {
 		);
 	}
 
-	private function native_update_error( string $reason ): \WP_Error {
+	private function native_update_error( string $reason, ?string $message = null ): \WP_Error {
+		$default = function_exists( '__' )
+			? __( 'The managed package update is no longer authorized.', 'ran-booster' )
+			: 'The managed package update is no longer authorized.';
+
 		return new \WP_Error(
 			'ran_booster_native_update_' . $reason,
-			'The managed package update is no longer authorized.'
+			$message ?? $default
 		);
+	}
+
+	private static function multi_target_bulk_refusal_message(): string {
+		return function_exists( '__' )
+			? __( 'Booster-managed release packages must be updated one at a time rather than in a bulk update.', 'ran-booster' )
+			: 'Booster-managed release packages must be updated one at a time rather than in a bulk update.';
 	}
 
 	private function configuration_matches_package(

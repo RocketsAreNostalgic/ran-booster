@@ -608,7 +608,11 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		$package       = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL );
 		[ $registrar ] = $this->native_plugin_registrar( $package );
 
-		foreach ( array( array( 2, 1 ), array( '1', 1 ), array( 1, null ) ) as $state ) {
+		foreach ( array(
+			array( 2, 1, 'Booster-managed release packages must be updated one at a time rather than in a bulk update.' ),
+			array( '1', 1, 'The managed package update is no longer authorized.' ),
+			array( 1, null, 'The managed package update is no longer authorized.' ),
+		) as $state ) {
 			$result = $registrar->authorize_native_download(
 				false,
 				'package.zip',
@@ -622,6 +626,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 
 			self::assertInstanceOf( \WP_Error::class, $result );
 			self::assertSame( 'ran_booster_native_update_unsupported_context', $result->get_error_code() );
+			self::assertSame( $state[2], $result->get_error_message() );
 		}
 	}
 
@@ -926,6 +931,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 				} else {
 					self::assertInstanceOf( \WP_Error::class, $download, 'Managed Releases package must fail closed in mixed bulk runs.' );
 					self::assertSame( 'ran_booster_native_update_unsupported_context', $download->get_error_code() );
+					self::assertSame( 'Booster-managed release packages must be updated one at a time rather than in a bulk update.', $download->get_error_message() );
 				}
 			}
 
@@ -960,6 +966,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			);
 			self::assertInstanceOf( \WP_Error::class, $single_managed );
 			self::assertSame( 'ran_booster_native_update_unsupported_context', $single_managed->get_error_code() );
+			self::assertSame( 'The managed package update is no longer authorized.', $single_managed->get_error_message() );
 			self::assertInstanceOf( \WP_Error::class, $single_branch );
 			self::assertSame( 'ran_booster_native_update_unsupported_context', $single_branch->get_error_code() );
 			self::assertInstanceOf( \WP_Error::class, $pre_install );

@@ -81,7 +81,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( '&lt;GitHub&gt;</a>: GitHub is unavailable because &lt;alpha&gt; could not load.', $onboarding_html );
 		self::assertStringContainsString( '&lt;storage failure&gt;', $onboarding_html );
 
-		$records              = array_fill(
+		$records                        = array_fill(
 			0,
 			6,
 			array(
@@ -90,8 +90,35 @@ final class OnboardingViewTest extends TestCase {
 				'sort_at'   => '<time>',
 			)
 		);
-		$records[0]['status'] = 'failed';
-		$dashboard_html       = $this->render_view(
+		$records[0]['status']           = 'failed';
+		$credential_expiry              = array(
+			'status' => 'captured',
+			'total'  => 1,
+			'items'  => array(
+				array(
+					'provider'             => 'gh',
+					'provider_label'       => '<GitHub>',
+					'label'                => '<credential>',
+					'badge_label'          => '<Expires soon>',
+					'stage'                => 'warning',
+					'effective_expires_at' => '<2026-11-02>',
+					'source'               => 'private-source-canary',
+					'observed_at'          => 'observed-canary',
+					'url'                  => '/credentials',
+				),
+			),
+		);
+		$dashboard_attention            = self::attention_for( $credential_expiry );
+		$dashboard_attention['items'][] = array(
+			'type'     => 'failed',
+			'label'    => 'Attention <script>alert("attn")</script>',
+			'badge'    => 'Failed',
+			'time'     => '"><img src=x onerror=alert("time")>',
+			'url'      => '/activity',
+			'critical' => true,
+		);
+		$dashboard_attention['total']   = count( $dashboard_attention['items'] );
+		$dashboard_html                 = $this->render_view(
 			null,
 			null,
 			array(
@@ -102,43 +129,38 @@ final class OnboardingViewTest extends TestCase {
 				'provider_summaries' => array(
 					array(
 						'code'        => 'gh',
-						'label'       => 'GitHub',
+						'label'       => 'GitHub "><img src=x onerror=alert("dash")>',
 						'url'         => '/github',
 						'admitted'    => true,
 						'message'     => null,
 						'source_kind' => 'replacement',
 						'source_name' => '<Selected Plugin>',
 					),
+					array(
+						'code'     => 'bb',
+						'label'    => 'Bitbucket <script>alert("prov")</script>',
+						'url'      => '/bitbucket',
+						'admitted' => false,
+						'message'  => 'Provider failed "><img src=x onerror=alert("msg")>',
+					),
 				),
 				'activity'           => array(
 					'available' => true,
 					'records'   => $records,
 				),
-				'credential_expiry'  => array(
-					'status' => 'captured',
-					'total'  => 1,
-					'items'  => array(
-						array(
-							'provider'             => 'gh',
-							'provider_label'       => '<GitHub>',
-							'label'                => '<credential>',
-							'badge_label'          => '<Expires soon>',
-							'stage'                => 'warning',
-							'effective_expires_at' => '<2026-11-02>',
-							'source'               => 'private-source-canary',
-							'observed_at'          => 'observed-canary',
-							'url'                  => '/credentials',
-						),
-					),
-				),
+				'credential_expiry'  => $credential_expiry,
+				'attention'          => $dashboard_attention,
 			)
 		);
 
 		self::assertSame( 5, substr_count( $dashboard_html, '&lt;operation&gt;' ), 'Recent activity must stay bounded to 5 escaped rows.' );
-		foreach ( array( '<operation>', '<Selected Plugin>', '<GitHub>', '<credential>', 'private-source-canary', 'observed-canary' ) as $forbidden ) {
+		foreach ( array( '<operation>', '<Selected Plugin>', '<GitHub>', '<credential>', '<script>', '"><img', 'private-source-canary', 'observed-canary' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $dashboard_html );
 		}
+		self::assertStringContainsString( 'GitHub &quot;&gt;&lt;img src=x onerror=alert(&quot;dash&quot;)&gt;', $dashboard_html );
 		self::assertStringContainsString( 'Provider extension: &lt;Selected Plugin&gt;', $dashboard_html );
+		self::assertStringContainsString( 'Bitbucket &lt;script&gt;alert(&quot;prov&quot;)&lt;/script&gt;</a>: Provider failed &quot;&gt;&lt;img src=x onerror=alert(&quot;msg&quot;)&gt;', $dashboard_html );
+		self::assertStringContainsString( '&quot;&gt;&lt;img src=x onerror=alert(&quot;time&quot;)&gt;', $dashboard_html );
 		self::assertStringContainsString( '&lt;time&gt;', $dashboard_html );
 
 		$discarded_html = $this->render_view(
@@ -338,6 +360,43 @@ final class OnboardingViewTest extends TestCase {
 		);
 		self::assertStringContainsString( 'value="ran-booster-reset-database-key"', $html );
 		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
+		self::assertStringNotContainsString( 'do not copy or reset only one half', $html );
+		self::assertStringContainsString( 'use Reset database key above to start fresh with isolated storage', $html );
+
+		$invalid_html  = $this->render_view(
+			null,
+			$service->storage_setup_payload(
+				SecretsStorageProvisioningResult::manual_required( 'storage_reset_request_invalid', 'Invalid confirmation.' ),
+				'/admin',
+				$root,
+				true
+			)
+		);
+		$invalid_xpath = $this->storage_xpath( $invalid_html );
+		self::assertSame( 1.0, $invalid_xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true" and @autofocus and @aria-describedby="ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help"])' ) );
+		self::assertStringContainsString( 'Type ' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . ' exactly to confirm resetting the database key.', $invalid_html );
+
+		$failed_html  = $this->render_view(
+			null,
+			$service->storage_setup_payload(
+				SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'The database encryption key could not be reset safely.' ),
+				'/admin',
+				$root,
+				true
+			),
+			array(),
+			array(
+				'key'     => 'storage_reset_failed',
+				'message' => 'The database encryption key could not be reset safely.',
+			)
+		);
+		$failed_xpath = $this->storage_xpath( $failed_html );
+		self::assertSame( 1.0, $failed_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="reset-database-key"]]/button[@type="submit" and .="Reset database key"])' ) );
+		self::assertSame( 0.0, $failed_xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true"])' ) );
+		self::assertSame(
+			1.0,
+			$failed_xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open]/div[@data-ran-booster-ui-disclosure-content]//*[@id="ran-booster-storage-error" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="storage_reset_failed" and @role="alert"])' )
+		);
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$disabled_html  = $this->render_view( null, $service->storage_setup_payload( $status, '/admin', $root, true ) );
@@ -739,8 +798,9 @@ final class OnboardingViewTest extends TestCase {
 	 * @param list<array{label: string, url: string}>|null $provider_links Provider settings links.
 	 * @param array<string, mixed>|null                    $secrets_storage Protected storage setup payload.
 	 * @param array<string, mixed>                         $extra Additional Overview fixture payload.
+	 * @param array{key: string, message: string}|null     $secrets_storage_error Inline storage action error.
 	 */
-	private function render_view( ?array $provider_links = null, ?array $secrets_storage = null, array $extra = array() ): string {
+	private function render_view( ?array $provider_links = null, ?array $secrets_storage = null, array $extra = array(), ?array $secrets_storage_error = null ): string {
 		$onboarding = array(
 			'provider_links'      => $provider_links ?? array(
 				array(
@@ -764,6 +824,9 @@ final class OnboardingViewTest extends TestCase {
 		}
 		if ( null !== $secrets_storage ) {
 			$onboarding['secrets_storage'] = $secrets_storage;
+		}
+		if ( null !== $secrets_storage_error ) {
+			$onboarding['secrets_storage_error'] = $secrets_storage_error;
 		}
 
 		ob_start();

@@ -112,6 +112,11 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					'Marker commit' => '<commit>',
 				),
 			),
+			'package_inventory'    => array(
+				'state'   => 'incomplete',
+				'message' => 'Inventory <script>alert("inv")</script>',
+				'steps'   => array( 'Fix "><img src=x onerror=alert("step")>' ),
+			),
 		);
 
 		ob_start();
@@ -123,7 +128,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		self::assertStringNotContainsString( 'value="recover-github-native"', $html );
 		self::assertStringNotContainsString( 'value="run-troubleshooting"', $html );
 
-		foreach ( array( '<wordpress>', '<runtime>', '<database>', '<server>', '<storage>', '<constant>', '<location>', '<file>', '<alpha>', '<component-implementation>', '<unsafe>', '<commit>' ) as $raw ) {
+		foreach ( array( '<wordpress>', '<runtime>', '<database>', '<server>', '<storage>', '<constant>', '<location>', '<file>', '<alpha>', '<component-implementation>', '<unsafe>', '<commit>', 'Inventory <script>alert("inv")</script>', 'Fix "><img src=x onerror=alert("step")>' ) as $raw ) {
 			self::assertStringNotContainsString( $raw, $html );
 			self::assertStringContainsString( htmlspecialchars( $raw, ENT_QUOTES ), $html );
 		}

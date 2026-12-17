@@ -66,6 +66,53 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringNotContainsString( 'Bad <Slug>', $html );
 	}
 
+	public function test_unconfirmed_activity_row_omits_completed_timestamp_while_completed_row_renders_it(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '101',
+					'created_at'         => '2026-11-11 08:14:00',
+					'completed_at'       => '2026-11-11 08:15:00',
+					'state'              => 'succeeded',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'completed/plugin.php',
+					'operation'          => 'branch.check',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '102',
+					'created_at'         => '2026-11-11 09:29:00',
+					'completed_at'       => '2026-11-11 09:30:00',
+					'state'              => 'incomplete',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'unconfirmed/plugin.php',
+					'operation'          => 'branch.check',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//tbody[@data-ran-booster-activity-row="101"]//dt[normalize-space(.)="Completed (UTC)"]/following-sibling::dd[normalize-space(.)="2026-11-11 08:15:00"])' )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//tbody[@data-ran-booster-activity-row="102"]//dt[normalize-space(.)="Completed (UTC)"])' )
+		);
+		self::assertStringContainsString( 'Unconfirmed', $html );
+		self::assertStringNotContainsString( '2026-11-11 09:30:00', $html );
+	}
+
 	public function test_activity_pagination_encodes_selected_package_json_before_escaping_urls(): void {
 		$package              = '["gh","plugin","example/a&b=1?x#quote\\".php"]';
 		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';

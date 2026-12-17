@@ -84,7 +84,7 @@ final class PortabilityViewTest extends TestCase {
 	public function test_import_review_escapes_untrusted_values_redacts_secrets_and_enforces_safe_defaults(): void {
 		$html = $this->render_view(
 			array(
-				$this->row( 'Install me', 'plugin/install.php', 'install', 'Not installed' ),
+				$this->row( 'Install "><img src=x onerror=alert("pkg")>', 'plugin/"><script>alert("id")</script>.php', 'install', 'Not installed' ),
 				$this->row( 'Adopt me', 'plugin/adopt.php', 'adopt', 'Installed outside Booster' ),
 				array(
 					'name'               => '<Private & Forms>',
@@ -111,7 +111,7 @@ final class PortabilityViewTest extends TestCase {
 			credential_rows: array(
 				array(
 					'ordinal'           => 0,
-					'provider_label'    => 'Provider <Cloud>',
+					'provider_label'    => 'Provider <script>alert("pl")</script>',
 					'label'             => 'Imported <Credential>',
 					'kind'              => 'token',
 					'decision_required' => true,
@@ -148,11 +148,14 @@ final class PortabilityViewTest extends TestCase {
 		self::assertTrue( array_key_exists( 0, $card ) );
 		self::assertStringNotContainsString( ' checked=', $card[0] );
 
+		self::assertStringContainsString( 'Install &quot;&gt;&lt;img src=x onerror=alert(&quot;pkg&quot;)&gt;', $html );
+		self::assertStringContainsString( 'plugin/&quot;&gt;&lt;script&gt;alert(&quot;id&quot;)&lt;/script&gt;.php', $html );
+		self::assertStringContainsString( 'Provider &lt;script&gt;alert(&quot;pl&quot;)&lt;/script&gt;', $html );
 		self::assertStringContainsString( '&lt;Private &amp; Forms&gt;', $html );
 		self::assertStringContainsString( 'Repository &lt;access&gt; required', $html );
 		self::assertStringContainsString( 'Imported &lt;Credential&gt;', $html );
 		self::assertStringContainsString( 'Saved &lt;Profile&gt;', $html );
-		foreach ( array( '<Private & Forms>', '<Credential>', 'view-secret-canary', 'choice-secret-canary', 'credential-secret-canary', 'cred-row-secret-canary', 'configuration-canary', 'source-id-canary' ) as $forbidden ) {
+		foreach ( array( '"><img', '<script>', '<Private & Forms>', '<Credential>', 'view-secret-canary', 'choice-secret-canary', 'credential-secret-canary', 'cred-row-secret-canary', 'configuration-canary', 'source-id-canary' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $html );
 		}
 	}

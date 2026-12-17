@@ -6,23 +6,27 @@ const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-packages.js', import.meta.url),
 	'utf8'
 );
+const enhancedMutationsSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-enhanced-mutations.js', import.meta.url),
+	'utf8'
+);
 
-function loadFunction(name, dependencies = {}) {
+function loadFunction(name, dependencies = {}, scriptSource = source) {
 	const signature = `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
+	const start = scriptSource.indexOf(signature);
 
 	assert.notEqual(start, -1, `The ${name} function must exist.`);
 
 	let depth = 0;
 	let end = -1;
 	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
+		let index = scriptSource.indexOf('{', start);
+		index < scriptSource.length;
 		index++
 	) {
-		if (source[index] === '{') {
+		if (scriptSource[index] === '{') {
 			depth += 1;
-		} else if (source[index] === '}') {
+		} else if (scriptSource[index] === '}') {
 			depth -= 1;
 			if (depth === 0) {
 				end = index + 1;
@@ -35,7 +39,7 @@ function loadFunction(name, dependencies = {}) {
 
 	return Function(
 		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end)});`
+		`"use strict"; return (${scriptSource.slice(start, end)});`
 	)(...Object.values(dependencies));
 }
 
@@ -257,10 +261,14 @@ test('row update buttons only blur on pointer clicks so keyboard focus survives 
 			blurs += 1;
 		},
 	};
-	const handleClick = loadFunction('handlePackageReinstallClick', {
-		confirmPackageReinstall: () => 'proceed',
-		markPackageUpdateSubmitting: () => true,
-	});
+	const handleClick = loadFunction(
+		'handlePackageReinstallClick',
+		{
+			confirmPackageReinstall: () => 'proceed',
+			markPackageUpdateSubmitting: () => true,
+		},
+		enhancedMutationsSource
+	);
 
 	handleClick({ target: button, detail: 0 });
 	assert.equal(blurs, 0);

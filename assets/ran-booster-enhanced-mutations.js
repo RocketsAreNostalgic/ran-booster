@@ -1,6 +1,7 @@
 /**
  * HTMX mutation request lifecycle, scoped swap tracking, busy-state, and feedback coordination.
- * Owns `[data-ran-booster-enhanced-mutation]` forms and `[data-ran-booster-general-form]` swap targets.
+ * Owns `[data-ran-booster-enhanced-mutation]` forms, `[data-ran-booster-general-form]` swap targets,
+ * and `[data-reinstall-confirm-message]` / `.button-update-package` click confirmation.
  */
 (function () {
 	'use strict';
@@ -18,6 +19,10 @@
 
 	onDomReady(initEnhancedMutationFeedback);
 	initSubmitBusy();
+	if (!window.ranBoosterActionConfirmInitialized) {
+		window.ranBoosterActionConfirmInitialized = true;
+		document.addEventListener('click', handlePackageReinstallClick, true);
+	}
 	initReasonTooltip();
 
 	/**
@@ -86,6 +91,116 @@
 		if (status) {
 			status.textContent = '';
 		}
+	}
+
+	function confirmPackageReinstall(button, onConfirm) {
+		const message =
+			button.getAttribute('data-reinstall-confirm-message') || '';
+		if (!message) {
+			return 'proceed';
+		}
+		let title = button.getAttribute('data-reinstall-confirm-title') || '';
+		if (button.hasAttribute?.('data-ran-booster-settings-reinstall')) {
+			const branchInput = button.ownerDocument?.querySelector?.(
+				'#ran-booster-repository-branch'
+			);
+			if (branchInput && typeof branchInput.value === 'string') {
+				const liveBranch = branchInput.value.trim();
+				title =
+					liveBranch !== ''
+						? wp.i18n.sprintf(
+								/* translators: %s: repository branch name. */
+								wp.i18n.__('Reinstall from %s?', 'ran-booster'),
+								liveBranch
+							)
+						: wp.i18n.__(
+								'Reinstall from the default branch?',
+								'ran-booster'
+							);
+			}
+		}
+		const context =
+			button.getAttribute('data-reinstall-confirm-context') || '';
+		const confirmButtonText =
+			button.getAttribute('data-reinstall-confirm-action') || '';
+		if (
+			title &&
+			window.ranBoosterOpenDialog?.confirm?.(
+				button,
+				title,
+				message,
+				() => onConfirm?.(),
+				() => {},
+				{
+					context,
+					confirmButtonText,
+				}
+			)
+		) {
+			return 'dialog';
+		}
+
+		const fallbackMessage = [title, context, message]
+			.filter(Boolean)
+			.join('\n\n');
+		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
+		return window.confirm(fallbackMessage) ? 'proceed' : 'cancel';
+	}
+
+	function handlePackageReinstallClick(event) {
+		const button =
+			event.target?.closest?.('.button-update-package') ||
+			event.target?.closest?.('button[data-reinstall-confirm-message]');
+		if (!button) {
+			return;
+		}
+		const bypassed =
+			handlePackageReinstallClick.bypassed ||
+			(handlePackageReinstallClick.bypassed = new WeakSet());
+		if (bypassed.has(button)) {
+			bypassed.delete(button);
+			if (!markPackageUpdateSubmitting(button)) {
+				event.preventDefault();
+				event.stopPropagation?.();
+			}
+			if (event.detail > 0) {
+				button.blur?.();
+			}
+			return;
+		}
+		if (
+			button.getAttribute('aria-disabled') === 'true' ||
+			!markPackageUpdateSubmitting(button)
+		) {
+			event.preventDefault();
+			event.stopPropagation?.();
+			if (event.detail > 0) {
+				button.blur?.();
+			}
+			return;
+		}
+		const decision = confirmPackageReinstall(button, () => {
+			if (
+				button.isConnected === false ||
+				button.disabled ||
+				button.getAttribute('aria-disabled') === 'true'
+			) {
+				return;
+			}
+			bypassed.add(button);
+			button.click();
+		});
+		if (decision !== 'proceed') {
+			event.preventDefault();
+			event.stopPropagation?.();
+		}
+		if (decision !== 'dialog' && event.detail > 0) {
+			button.blur?.();
+		}
+	}
+
+	function markPackageUpdateSubmitting(button) {
+		return button.getAttribute('aria-busy') !== 'true';
 	}
 
 	/**

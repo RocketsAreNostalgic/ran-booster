@@ -2180,18 +2180,6 @@ label + .ran-booster-secret-field {
 		border-width: 2px;
 		border-color: Highlight;
 	}
-
-	/* Draw onboarding progress segments with system borders so completed vs incomplete stays distinct in forced-colors mode. */
-	.ran-booster-admin .ran-booster-onboarding__progress-segment {
-		border: 1px solid CanvasText;
-		border-radius: var(--ran-booster-radius-control);
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
-		box-sizing: border-box;
-		border: 3px solid Highlight;
-		border-radius: var(--ran-booster-radius-control);
-	}
 }
 
 .ran-booster-admin .ran-booster-onboarding__stack {
@@ -2241,6 +2229,7 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin .ran-booster-onboarding__progress-segment {
+	box-sizing: border-box;
 	block-size: var(--ran-booster-space-6);
 	border-radius: var(--ran-booster-radius-control);
 	background: var(--ran-booster-color-neutral-200);
@@ -2255,6 +2244,23 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
 	border: 0;
 	background: var(--ran-booster-status-ok);
+}
+
+/* Draw onboarding progress segments with system borders after base rules so forced-colors overrides border: 0. */
+@media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-onboarding__progress-segment {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-control);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__progress-segment--optional {
+		border-style: dashed;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
+		border: 3px solid Highlight;
+		border-radius: var(--ran-booster-radius-control);
+	}
 }
 
 .ran-booster-admin .ran-booster-onboarding__steps {

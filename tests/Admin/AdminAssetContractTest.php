@@ -691,6 +691,12 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( 'margin-inline-start:', $documentation );
 		self::assertStringContainsString( '@media screen and (max-width: 600px)', $documentation );
 		self::assertStringContainsString( '@media screen and (max-width: 782px)', $onboarding );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-onboarding__progress-segment \{\s*box-sizing: border-box;/', $onboarding );
+		$base_complete          = strpos( $onboarding, ".ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {\n\tborder: 0;" );
+		$forced_colors_complete = strpos( $onboarding, ".ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {\n\t\tborder: 3px solid Highlight;" );
+		self::assertIsInt( $base_complete );
+		self::assertIsInt( $forced_colors_complete );
+		self::assertGreaterThan( $base_complete, $forced_colors_complete, 'Forced-colors onboarding progress rules must appear after the base border: 0 rule.' );
 		self::assertStringContainsString( 'class="ran-booster-footer"', $base );
 		self::assertStringContainsString( "__( 'Copyright © %s', 'ran-booster' )", $base );
 		self::assertStringNotContainsString( 'style="text-align: center;', $base );

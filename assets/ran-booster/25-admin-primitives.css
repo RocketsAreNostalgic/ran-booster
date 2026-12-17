@@ -1,8 +1,9 @@
 /*
  * Shared Booster admin primitives: page shells, Cards, Disclosures, Notices,
  * Dialogs, Popovers, status icons, and surface-radius ownership. Loaded after
- * 00-foundations.css and ran-booster-wp-ui-static.css inside .ran-booster-admin
- * (and standalone on non-Booster wp-admin screens for owned global Notices).
+ * 00-foundations.css inside .ran-booster-admin (where ran-booster-wp-ui-static.css
+ * loads via 80-responsive.css), and after ran-booster-wp-ui-static.css standalone
+ * on non-Booster wp-admin screens for owned global Notices.
  */
 
 /*

@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use Throwable;
@@ -58,7 +59,7 @@ final readonly class WebhookProcessor {
 			$normalizer           = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
 			$policy               = $normalizer->get_webhook_policy();
 			$input                = $request();
-			$webhook              = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $policy->get_retained_headers() );
+			$webhook              = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $this->retained_headers_for( $policy ) );
 			$verified             = $this->verifier->verify_with_claim( $webhook, $policy );
 			$verification         = $verified['verification'];
 			$release_replay_claim = $verified['release_claim'];
@@ -89,21 +90,24 @@ final readonly class WebhookProcessor {
 				return $this->response( 202, 'Webhook event ignored.' );
 			}
 
+			$verified_deliveries = array();
 			foreach ( $envelope->get_events() as $event ) {
+				$managed_locators = $this->managed_repository_locators( $provider_code, $event->provider_repository_id );
+				if ( array() !== $managed_locators ) {
+					$authorizing_ids = $this->authorize_managed_locators( $verification, $policy, $event->provider_repository_id, $managed_locators );
+					if ( array() === $authorizing_ids ) {
+						throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
+					}
+					$verified_deliveries[] = array( $event->provider_repository_id, $authorizing_ids );
+					continue;
+				}
 
-				$authorized = $policy->authorize_webhook( $verification, $event->provider_repository_id, $event->repository );
-				if ( ! $authorized ) {
+				if ( ! $policy->authorize_webhook( $verification, $event->provider_repository_id, $event->repository ) ) {
 					throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
 				}
 			}
-			foreach ( $envelope->get_events() as $event ) {
-				if ( ! empty( $this->managed_repository_locators( $provider_code, $event->provider_repository_id ) ) ) {
-					$this->mark_delivery_verified(
-						$verification,
-						$event->provider_repository_id,
-						$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
-					);
-				}
+			foreach ( $verified_deliveries as list( $repository_id, $authorizing_ids ) ) {
+				$this->mark_delivery_verified( $verification, $repository_id, $authorizing_ids );
 			}
 			$entered_admission = true;
 			$result            = $this->coordinator->accept_webhook(
@@ -155,6 +159,17 @@ final readonly class WebhookProcessor {
 			BoosterLogger::capture_webhook( 'processing_failure' );
 			return $this->response( 500, 'Webhook processing failed.' );
 		}
+	}
+
+	/** @return list<string> */
+	private function retained_headers_for( ProviderWebhookPolicy $policy ): array {
+		$headers          = $policy->get_retained_headers();
+		$signature_header = str_replace( '_', '-', strtolower( trim( $policy->get_signature_header() ) ) );
+		if ( '' !== $signature_header && ! in_array( $signature_header, $headers, true ) ) {
+			$headers[] = $signature_header;
+		}
+
+		return $headers;
 	}
 
 	/**
@@ -216,8 +231,12 @@ final readonly class WebhookProcessor {
 			return array();
 		}
 
-		$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
-		if ( null === $managed_locators || array() === $managed_locators ) {
+		try {
+			$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
+		} catch ( DeploymentStorageFailure ) {
+			return array();
+		}
+		if ( array() === $managed_locators ) {
 			return array();
 		}
 		if ( null !== $payload_repository ) {
@@ -233,7 +252,24 @@ final readonly class WebhookProcessor {
 			}
 		}
 
-		// Always authorize probes against Core's trusted managed locator(s), never an unverified payload locator.
+		return $this->authorize_managed_locators( $verification, $policy, $repository_id, $managed_locators );
+	}
+
+	/**
+	 * Authorize a verified delivery against every trusted managed repository
+	 * locator and return every matched secret ID that individually authorizes all
+	 * of them, or an empty list when authorization fails.
+	 *
+	 * @param non-empty-list<string> $managed_locators
+	 * @return list<string>
+	 */
+	private function authorize_managed_locators(
+		SignedWebhookVerification $verification,
+		ProviderWebhookPolicy $policy,
+		string $repository_id,
+		array $managed_locators
+	): array {
+		// Always authorize managed deliveries against Core's trusted managed locator(s), never an unverified payload locator.
 		foreach ( $managed_locators as $locator ) {
 			if ( ! $policy->authorize_webhook( $verification, $repository_id, $locator ) ) {
 				return array();
@@ -246,25 +282,28 @@ final readonly class WebhookProcessor {
 	/**
 	 * Resolve every trusted managed-package repository locator bound to this
 	 * provider and stable repository ID from Core storage, preserving exact
-	 * provider locators verbatim and returning null if storage cannot be read.
+	 * provider locators verbatim.
 	 *
-	 * @return list<string>|null
+	 * @return list<string>
+	 * @throws DeploymentStorageFailure When managed-package storage cannot be read.
 	 */
-	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): ?array {
+	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): array {
 		$packages = array();
-		if ( null !== $this->plugins ) {
-			try {
+		try {
+			if ( null !== $this->plugins ) {
 				$packages = array_merge( $packages, $this->plugins->all_deployment_plugins() );
-			} catch ( Throwable ) {
-				return null;
 			}
-		}
-		if ( null !== $this->themes ) {
-			try {
+			if ( null !== $this->themes ) {
 				$packages = array_merge( $packages, $this->themes->all_deployment_themes() );
-			} catch ( Throwable ) {
-				return null;
 			}
+		} catch ( Throwable $failure ) {
+			if ( ( $failure instanceof PackageStorageFailure || $failure instanceof DeploymentStorageFailure )
+				&& $failure->is_database_unsupported()
+			) {
+				throw DeploymentStorageFailure::unsupported_database();
+			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+			throw DeploymentStorageFailure::unavailable( $failure );
 		}
 
 		$locators = array();

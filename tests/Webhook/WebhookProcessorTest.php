@@ -29,6 +29,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Webhook\WebhookProcessor;
@@ -1954,7 +1955,7 @@ final class WebhookProcessorTest extends TestCase {
 						array(
 							new WebhookProcessorProvider(
 								static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
-								$this->scheme_policy( 'gh', 'shared-token' )
+								$this->scheme_policy( 'gh', 'hmac-sha512' )
 							),
 						)
 					),
@@ -2407,11 +2408,457 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
+	public function test_processor_auto_retains_signature_header_when_omitted_from_retained_headers(): void {
+		$secret = 'auto-retain-signature-header-secret-01';
+		$body   = '{"ref":"refs/heads/main"}';
+
+		foreach ( array(
+			'hub-hmac omitted lowercase'       => array(
+				WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+				'x-hub-signature-256',
+				array( 'x-github-event', 'x-github-delivery' ),
+				array(
+					'X-GitHub-Event'      => 'push',
+					'X-GitHub-Delivery'   => 'delivery-hub-omitted',
+					'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'hub-hmac mixed case already kept' => array(
+				WebhookVerificationSchemePolicy::HUB_HMAC_SHA256,
+				'X-Hub-Signature-256',
+				array( 'x-github-event', 'x-hub-signature-256' ),
+				array(
+					'X-GitHub-Event'      => 'push',
+					'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'raw-hmac omitted mixed case'      => array(
+				WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
+				'X-Forgejo-Signature',
+				array( 'x-forgejo-event' ),
+				array(
+					'X-Forgejo-Event'     => 'push',
+					'X-Forgejo-Signature' => hash_hmac( 'sha256', $body, $secret ),
+				),
+			),
+			'shared-token omitted mixed case'  => array(
+				WebhookVerificationSchemePolicy::SHARED_TOKEN,
+				'X-Gitlab-Token',
+				array( 'x-gitlab-event' ),
+				array(
+					'X-Gitlab-Event' => 'Push Hook',
+					'X-Gitlab-Token' => $secret,
+				),
+			),
+		) as $case => list( $scheme, $signature_header, $retained_headers, $request_headers ) ) {
+			$policy          = $this->custom_scheme_policy( 'gh', $scheme, $signature_header, $retained_headers );
+			$normalizer_runs = 0;
+			$spy             = new WebhookProcessorCoordinatorSpy();
+			$processor       = new WebhookProcessor(
+				new ProviderRegistry(
+					array(
+						new WebhookProcessorProvider(
+							static function ( WebhookRequest $request ) use ( &$normalizer_runs, $case ): WebhookEnvelope {
+								unset( $request );
+								++$normalizer_runs;
+
+								return WebhookEnvelope::events(
+									new PushEvent(
+										ProviderCode::parse( 'gh' ),
+										'owner/repository',
+										'1001',
+										'main',
+										str_repeat( 'a', 40 ),
+										'delivery-' . md5( $case )
+									)
+								);
+							},
+							$policy
+						),
+					)
+				),
+				new WebhookProcessorCoordinator( null, $spy ),
+				new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+			);
+
+			$response = $processor->handle( 'gh', $this->request( $body, $request_headers ) );
+
+			self::assertSame( 202, $response->get_status(), $case );
+			self::assertSame( 1, $normalizer_runs, $case );
+			self::assertSame( 1, $spy->calls, $case );
+		}
+	}
+
+	public function test_processor_rejects_sensitive_signature_header_even_when_auto_retained(): void {
+		$secret    = 'sensitive-signature-header-secret-0001';
+		$policy    = $this->custom_scheme_policy( 'gh', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'Authorization', array( 'x-gitlab-event' ) );
+		$spy       = new WebhookProcessorCoordinatorSpy();
+		$processor = new WebhookProcessor(
+			new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider(
+						static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
+						$policy
+					),
+				)
+			),
+			new WebhookProcessorCoordinator( null, $spy ),
+			new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+		);
+
+		$response = $processor->handle(
+			'gh',
+			$this->request(
+				'{}',
+				array(
+					'X-Gitlab-Event' => 'Push Hook',
+					'Authorization'  => $secret,
+				)
+			)
+		);
+
+		self::assertSame( 400, $response->get_status() );
+		self::assertSame( 0, $spy->calls );
+	}
+
+	public function test_processor_enforces_scope_and_fail_closed_checks_for_raw_hmac_and_shared_token(): void {
+		$secret = 'processor-new-schemes-webhook-secret-1';
+		$body   = '{"object_kind":"push"}';
+
+		foreach ( array(
+			'raw-hmac'     => array(
+				WebhookVerificationSchemePolicy::RAW_HMAC_SHA256,
+				'x-forgejo-signature',
+				hash_hmac( 'sha256', $body, $secret ),
+				str_repeat( '0', 64 ),
+				'sha256=' . hash_hmac( 'sha256', $body, $secret ),
+			),
+			'shared-token' => array(
+				WebhookVerificationSchemePolicy::SHARED_TOKEN,
+				'x-gitlab-token',
+				$secret,
+				str_repeat( 'z', strlen( $secret ) ),
+				'too-short-token',
+			),
+		) as $case => list( $scheme, $header, $valid_value, $wrong_value, $malformed_value ) ) {
+			$policy          = $this->custom_scheme_policy( 'gh', $scheme, $header, array( 'x-event' ) );
+			$normalizer_runs = 0;
+			$spy             = new WebhookProcessorCoordinatorSpy();
+			$processor       = new WebhookProcessor(
+				new ProviderRegistry(
+					array(
+						new WebhookProcessorProvider(
+							static function () use ( &$normalizer_runs ): WebhookEnvelope {
+								++$normalizer_runs;
+
+								return WebhookEnvelope::events(
+									new PushEvent(
+										ProviderCode::parse( 'gh' ),
+										'owner/other-repo',
+										'9999',
+										'main',
+										str_repeat( 'b', 40 ),
+										'delivery-scope-check'
+									)
+								);
+							},
+							$policy
+						),
+					)
+				),
+				new WebhookProcessorCoordinator( null, $spy ),
+				new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ) )
+			);
+
+			// Wrong or malformed credentials fail closed with 401 before normalization.
+			foreach ( array( $wrong_value, $malformed_value ) as $bad_value ) {
+				$rejected = $processor->handle( 'gh', $this->request( $body, array( $header => $bad_value ) ) );
+				self::assertSame( 401, $rejected->get_status(), $case );
+				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $rejected->get_data(), $case );
+			}
+			self::assertSame( 0, $normalizer_runs, $case );
+
+			// Empty header fails closed before verification.
+			$empty = $processor->handle( 'gh', $this->request( $body, array( $header => '' ) ) );
+			self::assertSame( 400, $empty->get_status(), $case );
+			self::assertSame( 0, $normalizer_runs, $case );
+
+			// Valid credential for another repository fails closed with 401 scope_mismatch.
+			$out_of_scope = $processor->handle( 'gh', $this->request( $body, array( $header => $valid_value ) ) );
+			self::assertSame( 401, $out_of_scope->get_status(), $case );
+			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $out_of_scope->get_data(), $case );
+			self::assertSame( 1, $normalizer_runs, $case );
+			self::assertSame( 0, $spy->calls, $case );
+		}
+
+		// Shared-token header boundary: 256 bytes verifies through WebhookRequest, while 257 bytes fails closed as 400 invalid_request.
+		$max_token       = str_repeat( 't', 256 );
+		$token_policy    = $this->custom_scheme_policy( 'gh', WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-event' ) );
+		$token_spy       = new WebhookProcessorCoordinatorSpy();
+		$token_processor = new WebhookProcessor(
+			new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider(
+						static fn (): WebhookEnvelope => WebhookEnvelope::events(
+							new PushEvent(
+								ProviderCode::parse( 'gh' ),
+								'owner/repository',
+								'1001',
+								'main',
+								str_repeat( 'c', 40 ),
+								'delivery-token-cap'
+							)
+						),
+						$token_policy
+					),
+				)
+			),
+			new WebhookProcessorCoordinator( null, $token_spy ),
+			new SignedWebhookVerifier( $this->standard_webhook_secrets( $max_token ) )
+		);
+		self::assertSame( 202, $token_processor->handle( 'gh', $this->request( $body, array( 'X-Gitlab-Token' => $max_token ) ) )->get_status() );
+		self::assertSame( 1, $token_spy->calls );
+		self::assertSame( 400, $token_processor->handle( 'gh', $this->request( $body, array( 'X-Gitlab-Token' => $max_token . 'x' ) ) )->get_status() );
+		self::assertSame( 1, $token_spy->calls );
+	}
+
+	public function test_push_authorizes_against_managed_locators_for_id_matched_packages(): void {
+		$body             = '{"ref":"refs/heads/main"}';
+		$owner_a_secret   = str_repeat( 'a', 40 );
+		$new_owner_secret = str_repeat( 'n', 40 );
+		$materials        = array(
+			'owner_a_profile'   => array(
+				'scope'        => 'owner',
+				'target'       => 'owner-a',
+				'authority_id' => '',
+				'secret'       => $owner_a_secret,
+			),
+			'new_owner_profile' => array(
+				'scope'        => 'owner',
+				'target'       => 'new-owner',
+				'authority_id' => '',
+				'secret'       => $new_owner_secret,
+			),
+		);
+		$managed          = array(
+			array(
+				'repository_id' => '9999',
+				'repository'    => 'owner-b/victim-repo',
+			),
+			array(
+				'repository_id' => '123',
+				'repository'    => 'owner-a/old-name',
+			),
+			array(
+				'repository_id' => '456',
+				'repository'    => 'old-owner/repo',
+			),
+		);
+		$directory        = sys_get_temp_dir() . '/ran-webhook-push-scope-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$now     = time();
+		$capture = new \RAN\Logging\TemporaryDebugCapture(
+			$directory . '/secrets.json',
+			static function () use ( &$now ): int {
+				$now += 5;
+				return $now;
+			}
+		);
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			// 1. Owner-A secret + spoofed payload name "owner-a/anything" + Owner-B's provider_repository_id fails closed with 401 scope_mismatch, 0 coordinator calls, and 0 passive verification writes.
+			$spoof_event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner-a/anything', '9999', 'main', str_repeat( '1', 40 ), 'delivery-spoof' );
+			$spoof_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $spoof_event ) ) ) );
+			$spoof_spy   = new WebhookProcessorCoordinatorSpy();
+			$spoof_store = $this->state_store();
+			$capture->start();
+			$spoof_response = $this->processor( $spoof_reg, new WebhookProcessorCoordinator( null, $spoof_spy ), $materials, $spoof_store['store'], $managed )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 401, $spoof_response->get_status() );
+			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $spoof_response->get_data() );
+			self::assertSame( 0, $spoof_spy->calls );
+			self::assertSame( 0, ( $spoof_store['writes'] )() );
+			self::assertNull( $spoof_store['store']->find( 'gh', '9999' ) );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"scope_mismatch"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
+
+			// 2. Owner-A secret + legitimately renamed repository (owner-a/old-name stored with ID 123, payload owner-a/new-name with ID 123) succeeds, dispatches deployment, and records passive verification under owner_a_profile.
+			$renamed_event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner-a/new-name', '123', 'main', str_repeat( '2', 40 ), 'delivery-renamed' );
+			$renamed_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $renamed_event ) ) ) );
+			$renamed_spy   = new WebhookProcessorCoordinatorSpy();
+			$renamed_store = $this->state_store();
+			$renamed_resp  = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $renamed_spy ), $materials, $renamed_store['store'], $managed )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 202, $renamed_resp->get_status() );
+			self::assertSame( 1, $renamed_spy->calls );
+			self::assertCount( 1, $renamed_spy->events );
+			self::assertSame( '123', $renamed_spy->events[0]->provider_repository_id );
+			self::assertSame( 1, ( $renamed_store['writes'] )() );
+			self::assertSame( 'owner_a_profile', $renamed_store['store']->find( 'gh', '123' )['last_verified_secret_id'] ?? null );
+
+			// 3. Cross-owner transfer / rename (old-owner/repo stored with ID 456, secret scoped only to new-owner/*, payload new-owner/repo with ID 456) fails closed with 401 scope_mismatch until re-scoped/updated.
+			$transfer_event = new PushEvent( ProviderCode::parse( 'gh' ), 'new-owner/repo', '456', 'main', str_repeat( '3', 40 ), 'delivery-transfer' );
+			$transfer_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $transfer_event ) ) ) );
+			$transfer_spy   = new WebhookProcessorCoordinatorSpy();
+			$transfer_store = $this->state_store();
+			$capture->start();
+			$transfer_resp = $this->processor( $transfer_reg, new WebhookProcessorCoordinator( null, $transfer_spy ), $materials, $transfer_store['store'], $managed )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $new_owner_secret ) ) );
+			self::assertSame( 401, $transfer_resp->get_status() );
+			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $transfer_resp->get_data() );
+			self::assertSame( 0, $transfer_spy->calls );
+			self::assertSame( 0, ( $transfer_store['writes'] )() );
+			self::assertNull( $transfer_store['store']->find( 'gh', '456' ) );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"scope_mismatch"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
+
+			// 4. Multi-event envelope containing an authorized event followed by a spoofed event writes zero passive verification and makes zero coordinator calls.
+			$mixed_reg   = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $renamed_event, $spoof_event ) ) ) );
+			$mixed_spy   = new WebhookProcessorCoordinatorSpy();
+			$mixed_store = $this->state_store();
+			$mixed_resp  = $this->processor( $mixed_reg, new WebhookProcessorCoordinator( null, $mixed_spy ), $materials, $mixed_store['store'], $managed )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 401, $mixed_resp->get_status() );
+			self::assertSame( 0, $mixed_spy->calls );
+			self::assertSame( 0, ( $mixed_store['writes'] )() );
+			self::assertNull( $mixed_store['store']->find( 'gh', '123' ) );
+
+			// 5. Managed-package storage read failures on push fail closed with retryable 500/503 before coordinator admission or passive verification.
+			$failing_plugins = $this->createStub( PluginRepository::class );
+			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
+			$storage_spy   = new WebhookProcessorCoordinatorSpy();
+			$storage_store = $this->state_store();
+			$capture->start();
+			$storage_resp = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $storage_spy ), $materials, $storage_store['store'], array(), $failing_plugins )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 500, $storage_resp->get_status() );
+			self::assertSame( array( 'message' => 'Webhook processing failed.' ), $storage_resp->get_data() );
+			self::assertSame( 0, $storage_spy->calls );
+			self::assertSame( 0, ( $storage_store['writes'] )() );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"storage_failure"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
+
+			$unsupported_themes = $this->createStub( ThemeRepository::class );
+			$unsupported_themes->method( 'all_deployment_themes' )->willThrowException( PackageStorageFailure::unsupported_database() );
+			$unsupported_spy   = new WebhookProcessorCoordinatorSpy();
+			$unsupported_store = $this->state_store();
+			$capture->start();
+			$unsupported_resp = $this->processor( $renamed_reg, new WebhookProcessorCoordinator( null, $unsupported_spy ), $materials, $unsupported_store['store'], array(), null, $unsupported_themes )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
+			self::assertSame( 503, $unsupported_resp->get_status() );
+			self::assertSame( array( 'message' => 'Webhook processing is temporarily unavailable.' ), $unsupported_resp->get_data() );
+			self::assertSame( 0, $unsupported_spy->calls );
+			self::assertSame( 0, ( $unsupported_store['writes'] )() );
+			self::assertSame(
+				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"database_unsupported"}' ),
+				array_column( $capture->snapshot()['entries'], 'line' )
+			);
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $directory . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $directory . $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
+
+	public function test_standard_webhooks_scope_lookup_storage_failure_releases_replay_claim_for_retry(): void {
+		$this->with_replay_database(
+			function ( OptionsLeaseDatabase $database ): void {
+				$now      = 1700000000;
+				$secret   = $this->standard_webhook_secret( 'processor-scope-retry-key-000032' );
+				$body     = '{"ref":"refs/heads/main"}';
+				$policy   = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$secrets  = $this->standard_webhook_secrets( $secret );
+				$verifier = new SignedWebhookVerifier( $secrets, static fn (): int => $now );
+
+				$cases = array(
+					'storage_unavailable'  => array( new RuntimeException( 'database offline' ), 500 ),
+					'unsupported_database' => array( PackageStorageFailure::unsupported_database(), 503 ),
+				);
+
+				foreach ( $cases as $label => [ $failure, $expected_status ] ) {
+					$database->rows  = array();
+					$webhook_id      = 'msg_scope_retry_' . $label;
+					$headers         = array(
+						'webhook-id'        => $webhook_id,
+						'webhook-timestamp' => (string) $now,
+						'webhook-signature' => $this->standard_webhook_signature( $webhook_id, (string) $now, $body, $secret ),
+					);
+					$normalizer_runs = 0;
+					$provider        = $this->standard_webhook_provider( $policy, $normalizer_runs );
+					$failing_plugins = $this->createStub( PluginRepository::class );
+					$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( $failure );
+					$spy   = new WebhookProcessorCoordinatorSpy();
+					$store = $this->state_store();
+
+					$failing = new WebhookProcessor(
+						new ProviderRegistry( array( $provider ) ),
+						new WebhookProcessorCoordinator( null, $spy ),
+						$verifier,
+						$store['store'],
+						$failing_plugins
+					);
+					$failed  = $failing->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( $expected_status, $failed->get_status(), $label );
+					self::assertSame( 0, $spy->calls, $label );
+					self::assertSame( 0, ( $store['writes'] )(), $label );
+					self::assertSame( array(), $database->rows, $label . ' must release its replay claim.' );
+
+					// Once managed-package storage recovers, a retry with the exact same delivery ID succeeds with 202.
+					$healthy_plugins = $this->createStub( PluginRepository::class );
+					$healthy_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+					$recovered = new WebhookProcessor(
+						new ProviderRegistry( array( $provider ) ),
+						new WebhookProcessorCoordinator( null, $spy ),
+						$verifier,
+						$store['store'],
+						$healthy_plugins
+					);
+					$retried   = $recovered->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( 202, $retried->get_status(), $label . ' retry must succeed.' );
+					self::assertSame( 1, $spy->calls, $label );
+					self::assertCount( 1, $database->rows, $label . ' accepted retry must retain its replay claim.' );
+				}
+			}
+		);
+	}
+
 	private function scheme_policy( string $provider, string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
-		return new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+		return $this->custom_scheme_policy(
+			$provider,
+			$scheme,
+			'webhook-signature',
+			array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' )
+		);
+	}
+
+	/** @param list<string> $retained_headers */
+	private function custom_scheme_policy(
+		string $provider,
+		string $scheme,
+		string $signature_header,
+		array $retained_headers
+	): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return new class( $provider, $scheme, $signature_header, $retained_headers ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			/** @param list<string> $retained_headers */
 			public function __construct(
 				private string $provider,
-				private string $scheme
+				private string $scheme,
+				private string $signature_header,
+				private array $retained_headers
 			) {
 			}
 
@@ -2420,11 +2867,11 @@ final class WebhookProcessorTest extends TestCase {
 			}
 
 			public function get_retained_headers(): array {
-				return array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+				return $this->retained_headers;
 			}
 
 			public function get_signature_header(): string {
-				return 'webhook-signature';
+				return $this->signature_header;
 			}
 
 			public function get_verification_scheme(): string {

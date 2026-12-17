@@ -6,23 +6,27 @@ const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-packages.js', import.meta.url),
 	'utf8'
 );
+const enhancedMutationsSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-enhanced-mutations.js', import.meta.url),
+	'utf8'
+);
 
-function loadFunction(name) {
+function loadFunction(name, scriptSource = source) {
 	const signature = `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
+	const start = scriptSource.indexOf(signature);
 
 	assert.notEqual(start, -1, `The ${name} function must exist.`);
 
 	let depth = 0;
 	let end = -1;
 	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
+		let index = scriptSource.indexOf('{', start);
+		index < scriptSource.length;
 		index++
 	) {
-		if (source[index] === '{') {
+		if (scriptSource[index] === '{') {
 			depth += 1;
-		} else if (source[index] === '}') {
+		} else if (scriptSource[index] === '}') {
 			depth -= 1;
 			if (depth === 0) {
 				end = index + 1;
@@ -33,19 +37,20 @@ function loadFunction(name) {
 
 	assert.notEqual(end, -1, `The ${name} function must be complete.`);
 
+	const __ = (message) => message;
+	const sprintf = (template, ...values) => {
+		let index = 0;
+		return template.replace(/%(?:\d+\$)?[ds]/g, () =>
+			String(values[index++])
+		);
+	};
+
 	return Function(
 		'__',
 		'sprintf',
-		`"use strict"; return (${source.slice(start, end)});`
-	)(
-		(message) => message,
-		(template, ...values) => {
-			let index = 0;
-			return template.replace(/%(?:\d+\$)?[ds]/g, () =>
-				String(values[index++])
-			);
-		}
-	);
+		'wp',
+		`"use strict"; return (${scriptSource.slice(start, end)});`
+	)(__, sprintf, { i18n: { __, sprintf } });
 }
 
 function element(initialAttributes = {}) {
@@ -956,7 +961,10 @@ test('manual update leaves busy ownership to the shared runtime', () => {
 	button.disabled = false;
 	button.querySelector = (selector) =>
 		selector === '[data-ran-booster-update-label]' ? label : null;
-	const markSubmitting = loadFunction('markPackageUpdateSubmitting');
+	const markSubmitting = loadFunction(
+		'markPackageUpdateSubmitting',
+		enhancedMutationsSource
+	);
 
 	assert.equal(markSubmitting(button), true);
 	assert.equal(button.disabled, false);
@@ -1002,7 +1010,10 @@ test('branch reinstall opens AlertDialog with title, installed context, overwrit
 	};
 
 	try {
-		const confirmReinstall = loadFunction('confirmPackageReinstall');
+		const confirmReinstall = loadFunction(
+			'confirmPackageReinstall',
+			enhancedMutationsSource
+		);
 
 		assert.equal(
 			confirmReinstall(button, () => {
@@ -1051,7 +1062,10 @@ test('branch reinstall falls back to window.confirm with title and description w
 	};
 
 	try {
-		const confirmReinstall = loadFunction('confirmPackageReinstall');
+		const confirmReinstall = loadFunction(
+			'confirmPackageReinstall',
+			enhancedMutationsSource
+		);
 
 		assert.equal(confirmReinstall(button), 'cancel');
 		assert.deepEqual(messages, [
@@ -1096,7 +1110,10 @@ test('package-page reinstall reads live edited branch input so dirty branch name
 	};
 
 	try {
-		const confirmReinstall = loadFunction('confirmPackageReinstall');
+		const confirmReinstall = loadFunction(
+			'confirmPackageReinstall',
+			enhancedMutationsSource
+		);
 
 		assert.equal(confirmReinstall(button), 'dialog');
 		assert.equal(dialogs[0].title, 'Reinstall from develop?');
@@ -1129,22 +1146,26 @@ test('capture-phase reinstall click handler blocks HTMX on cancel, resumes once 
 	};
 
 	try {
-		const confirmPackageReinstall = loadFunction('confirmPackageReinstall');
+		const confirmPackageReinstall = loadFunction(
+			'confirmPackageReinstall',
+			enhancedMutationsSource
+		);
 		const markPackageUpdateSubmitting = loadFunction(
-			'markPackageUpdateSubmitting'
+			'markPackageUpdateSubmitting',
+			enhancedMutationsSource
 		);
 		const signature = '\tfunction handlePackageReinstallClick(';
-		const start = source.indexOf(signature);
+		const start = enhancedMutationsSource.indexOf(signature);
 		let depth = 0;
 		let end = -1;
 		for (
-			let index = source.indexOf('{', start);
-			index < source.length;
+			let index = enhancedMutationsSource.indexOf('{', start);
+			index < enhancedMutationsSource.length;
 			index++
 		) {
-			if (source[index] === '{') {
+			if (enhancedMutationsSource[index] === '{') {
 				depth += 1;
-			} else if (source[index] === '}') {
+			} else if (enhancedMutationsSource[index] === '}') {
 				depth -= 1;
 				if (depth === 0) {
 					end = index + 1;
@@ -1155,7 +1176,7 @@ test('capture-phase reinstall click handler blocks HTMX on cancel, resumes once 
 		const handleClick = Function(
 			'confirmPackageReinstall',
 			'markPackageUpdateSubmitting',
-			`"use strict"; return (${source.slice(start, end)});`
+			`"use strict"; return (${enhancedMutationsSource.slice(start, end)});`
 		)(confirmPackageReinstall, markPackageUpdateSubmitting);
 
 		const button = element({
@@ -1614,22 +1635,26 @@ test('confirm message handler attaches to add-on action buttons without busy_lab
 	};
 
 	try {
-		const confirmPackageReinstall = loadFunction('confirmPackageReinstall');
+		const confirmPackageReinstall = loadFunction(
+			'confirmPackageReinstall',
+			enhancedMutationsSource
+		);
 		const markPackageUpdateSubmitting = loadFunction(
-			'markPackageUpdateSubmitting'
+			'markPackageUpdateSubmitting',
+			enhancedMutationsSource
 		);
 		const signature = '\tfunction handlePackageReinstallClick(';
-		const start = source.indexOf(signature);
+		const start = enhancedMutationsSource.indexOf(signature);
 		let depth = 0;
 		let end = -1;
 		for (
-			let index = source.indexOf('{', start);
-			index < source.length;
+			let index = enhancedMutationsSource.indexOf('{', start);
+			index < enhancedMutationsSource.length;
 			index++
 		) {
-			if (source[index] === '{') {
+			if (enhancedMutationsSource[index] === '{') {
 				depth += 1;
-			} else if (source[index] === '}') {
+			} else if (enhancedMutationsSource[index] === '}') {
 				depth -= 1;
 				if (depth === 0) {
 					end = index + 1;
@@ -1640,7 +1665,7 @@ test('confirm message handler attaches to add-on action buttons without busy_lab
 		const handleClick = Function(
 			'confirmPackageReinstall',
 			'markPackageUpdateSubmitting',
-			`"use strict"; return (${source.slice(start, end)});`
+			`"use strict"; return (${enhancedMutationsSource.slice(start, end)});`
 		)(confirmPackageReinstall, markPackageUpdateSubmitting);
 
 		const button = element({

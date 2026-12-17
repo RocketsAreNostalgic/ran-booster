@@ -705,11 +705,12 @@ final class RepositoryDetailRenderer {
 		<?php foreach ( $actions as $action ) { ?>
 			<?php $described_by = is_string( $action['described_by'] ?? null ) ? $action['described_by'] : ''; ?>
 			<?php if ( 'post' === ( $action['type'] ?? null ) ) { ?>
+				<?php $confirm = is_string( $action['confirm'] ?? null ) ? $action['confirm'] : ''; ?>
 				<form method="post" action="<?php echo esc_url( (string) ( $action['url'] ?? '' ) ); ?>">
 				<?php foreach ( is_array( $action['hidden'] ?? null ) ? $action['hidden'] : array() as $name => $value ) { ?>
 					<input type="hidden" name="<?php echo esc_attr( (string) $name ); ?>" value="<?php echo htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like hidden action values such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 				<?php } ?>
-					<button type="submit" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>"<?php disabled( true === ( $action['disabled'] ?? false ) ); ?><?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>
+					<button type="submit" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>"<?php disabled( true === ( $action['disabled'] ?? false ) ); ?><?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?><?php echo '' !== $confirm ? ' data-reinstall-confirm-message="' . esc_attr( $confirm ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>
 				</form>
 			<?php } elseif ( true === ( $action['disabled'] ?? false ) ) { ?>
 				<button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"<?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>

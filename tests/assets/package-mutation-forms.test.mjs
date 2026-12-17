@@ -1,28 +1,33 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 
 const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-packages.js', import.meta.url),
 	'utf8'
 );
+const enhancedMutationsSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-enhanced-mutations.js', import.meta.url),
+	'utf8'
+);
 
-function loadFunction(name, dependencies = {}) {
+function loadFunction(name, dependencies = {}, scriptSource = source) {
 	const signature = `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
+	const start = scriptSource.indexOf(signature);
 
 	assert.notEqual(start, -1, `The ${name} function must exist.`);
 
 	let depth = 0;
 	let end = -1;
 	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
+		let index = scriptSource.indexOf('{', start);
+		index < scriptSource.length;
 		index++
 	) {
-		if (source[index] === '{') {
+		if (scriptSource[index] === '{') {
 			depth += 1;
-		} else if (source[index] === '}') {
+		} else if (scriptSource[index] === '}') {
 			depth -= 1;
 			if (depth === 0) {
 				end = index + 1;
@@ -35,7 +40,7 @@ function loadFunction(name, dependencies = {}) {
 
 	return Function(
 		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end)});`
+		`"use strict"; return (${scriptSource.slice(start, end)});`
 	)(...Object.values(dependencies));
 }
 
@@ -257,14 +262,127 @@ test('row update buttons only blur on pointer clicks so keyboard focus survives 
 			blurs += 1;
 		},
 	};
-	const handleClick = loadFunction('handlePackageReinstallClick', {
-		confirmPackageReinstall: () => 'proceed',
-		markPackageUpdateSubmitting: () => true,
-	});
+	const handleClick = loadFunction(
+		'handlePackageReinstallClick',
+		{
+			confirmPackageReinstall: () => 'proceed',
+			markPackageUpdateSubmitting: () => true,
+		},
+		enhancedMutationsSource
+	);
 
 	handleClick({ target: button, detail: 0 });
 	assert.equal(blurs, 0);
 
 	handleClick({ target: button, detail: 1 });
 	assert.equal(blurs, 1);
+});
+
+test('delegated confirm handler fires with only enhanced-mutations.js and never double-prompts', () => {
+	function boot({ loadPackages = false, confirmImpl }) {
+		const clicks = [];
+		const doc = {
+			readyState: 'loading',
+			documentElement: { clientWidth: 1280 },
+			addEventListener: (type, handler, capture) =>
+				type === 'click' && capture && clicks.push(handler),
+			querySelector: () => null,
+			querySelectorAll: () => [],
+			dispatchEvent: () => true,
+		};
+		const win = {
+			innerHeight: 800,
+			confirm: confirmImpl,
+			addEventListener() {},
+			CustomEvent: class CustomEvent {},
+		};
+		const ctx = vm.createContext({
+			window: win,
+			document: doc,
+			wp: {
+				i18n: {
+					__: (s) => s,
+					_n: (a) => a,
+					_x: (s) => s,
+					sprintf: (s) => s,
+				},
+			},
+			CustomEvent: win.CustomEvent,
+			WeakMap,
+			WeakSet,
+			Map,
+			Set,
+		});
+		vm.runInContext(enhancedMutationsSource, ctx);
+		if (loadPackages) {
+			vm.runInContext(source, ctx);
+		}
+		return {
+			ctx,
+			click(target, detail = 0) {
+				const ev = {
+					target,
+					detail,
+					defaultPrevented: false,
+					stopped: false,
+					preventDefault() {
+						this.defaultPrevented = true;
+					},
+					stopPropagation() {
+						this.stopped = true;
+					},
+				};
+				clicks.forEach((fn) => fn(ev));
+				return ev;
+			},
+		};
+	}
+
+	let answer = false;
+	const prompts = [];
+	const providerButton = {
+		getAttribute: (name) =>
+			name === 'data-reinstall-confirm-message'
+				? 'Remove this webhook?'
+				: null,
+		closest: (sel) =>
+			sel === 'button[data-reinstall-confirm-message]'
+				? providerButton
+				: null,
+	};
+	const providerOnly = boot({
+		confirmImpl: (msg) => {
+			prompts.push(msg);
+			return answer;
+		},
+	});
+	const cancelled = providerOnly.click(providerButton);
+	assert.equal(cancelled.defaultPrevented, true);
+	assert.equal(cancelled.stopped, true);
+	answer = true;
+	const accepted = providerOnly.click(providerButton);
+	assert.equal(accepted.defaultPrevented, false);
+	assert.equal(accepted.stopped, false);
+	assert.deepEqual(prompts, ['Remove this webhook?', 'Remove this webhook?']);
+
+	prompts.length = 0;
+	const packageButton = {
+		...providerButton,
+		closest: (sel) =>
+			sel === '.button-update-package' ||
+			sel === 'button[data-reinstall-confirm-message]'
+				? packageButton
+				: null,
+	};
+	const bothScripts = boot({
+		loadPackages: true,
+		confirmImpl: (msg) => {
+			prompts.push(msg);
+			return true;
+		},
+	});
+	bothScripts.click(packageButton, 1);
+	vm.runInContext(enhancedMutationsSource, bothScripts.ctx);
+	bothScripts.click(packageButton, 0);
+	assert.deepEqual(prompts, ['Remove this webhook?', 'Remove this webhook?']);
 });

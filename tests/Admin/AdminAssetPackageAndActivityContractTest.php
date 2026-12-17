@@ -475,8 +475,9 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 		self::assertStringContainsString( 'data-reinstall-confirm-message=', $view );
 		self::assertStringContainsString( 'data-reinstall-confirm-singular=', $view );
 		self::assertStringContainsString( 'data-reinstall-confirm-plural=', $view );
-		self::assertStringContainsString( 'confirmPackageReinstall(button', $script );
-		self::assertStringContainsString( 'handlePackageReinstallClick', $script );
+		$mutations = $this->asset( 'ran-booster-enhanced-mutations.js' );
+		self::assertStringContainsString( 'confirmPackageReinstall(button', $mutations );
+		self::assertStringContainsString( 'handlePackageReinstallClick', $mutations );
 		self::assertStringNotContainsString( "label.textContent = 'Working…';", $script );
 		self::assertStringContainsString( 'ran-booster-update-is-active', $view );
 		self::assertStringNotContainsString( 'data-ran-booster-update-icon', $view );

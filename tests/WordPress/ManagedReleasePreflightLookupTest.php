@@ -65,7 +65,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				if ( 'package-profile' === $repository->credential_id ) {
 					throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
 				}
-				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
 		$facade                                   = $this->facade(
@@ -157,7 +157,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 					}
 				}
 
-				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
 		$facade = $this->facade(
@@ -319,7 +319,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				++$reason->inspections;
 				$failure = 'public-profile' === $repository->credential_id ? $reason->fallback ?? $reason->value : $reason->value;
 				if ( 'none' === $failure && 'plugin' === $type ) {
-					return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+					return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 				}
 				throw new ProviderRequestFailed( new ProviderFailure( $failure, 'http_5xx' === $failure ? 502 : 429 ) );
 			}
@@ -598,7 +598,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 					str_repeat( 'a', 40 ),
 					'package_root' === $mode->value ? 'other' : 'example',
 					'main_file' === $mode->value ? 'other.php' : 'example.php',
-					'v1:' . str_repeat( 'b', 64 )
+					'v2:' . str_repeat( 'b', 64 )
 				);
 			}
 		);
@@ -722,7 +722,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 						default => 'example',
 					},
 					'main' === $shape ? 'other.php' : 'example.php',
-					'v1:' . str_repeat( 'b', 64 )
+					'v2:' . str_repeat( 'b', 64 )
 				);
 			}
 		);

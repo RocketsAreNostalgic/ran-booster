@@ -544,16 +544,19 @@ final readonly class ProviderRepositoryInventoryPresenter {
 	}
 
 	private function repository_url( RepositoryProvider $provider, string $locator ): ?string {
-		$parts = explode( '/', trim( $locator, '/' ), 2 );
-		if ( 2 !== count( $parts ) || '' === $parts[0] || '' === $parts[1] ) {
+		$segments = explode( '/', trim( $locator, '/' ) );
+		if ( count( $segments ) < 2 ) {
 			return null;
+		}
+		foreach ( $segments as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+				return null;
+			}
 		}
 
 		return rtrim( $provider->get_metadata()->repository_url_base, '/' )
 			. '/'
-			. rawurlencode( $parts[0] )
-			. '/'
-			. rawurlencode( $parts[1] );
+			. implode( '/', array_map( 'rawurlencode', $segments ) );
 	}
 
 	private function repository_webhook_settings_url( RepositoryProvider $provider, string $locator ): ?string {

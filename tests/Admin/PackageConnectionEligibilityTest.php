@@ -32,7 +32,8 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'w.org'                                   => array( 'w.org/plugin/akismet', null ),
 			'vendor site'                             => array( 'https://vendor.example/updates/my-plugin', null ),
 			'GitHub owner only'                       => array( 'https://github.com/owner', null ),
-			'GitHub deeper path'                      => array( 'https://github.com/owner/repo/releases', null ),
+			'nested group path'                       => array( 'https://github.com/group/team/site', self::match( 'gh', 'group/team/site' ) ),
+			'GitHub dot-segment deeper path'          => array( 'https://github.com/owner/repo/../releases', null ),
 			'GitHub lookalike host'                   => array( 'https://github.com.example/owner/repo', null ),
 			'GitHub subdomain'                        => array( 'https://www.github.com/owner/repo', null ),
 			'GitHub with query'                       => array( 'https://github.com/owner/repo?x=1', null ),
@@ -220,8 +221,10 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		$long_repo = 'owner/' . str_repeat( 'r', 120 );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'owner/repo.name_1' ) );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'github/.github' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'group/team/site' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'org/dept/team/project' ) );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( $long_repo ) );
-		foreach ( array( 'owner', 'owner/repo/extra', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
+		foreach ( array( 'owner', 'owner//repo', 'group/./repo', 'group/../repo', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
 		}
 	}

@@ -125,7 +125,7 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
-	 * Whether a repository string is a safe two-segment `owner/repository` locator
+	 * Whether a repository string is a safe multi-segment locator (`owner/repo` or `group/team/repo`)
 	 * within RepositoryLocator's bounds; submit validation still decides.
 	 */
 	public static function is_supported_repository( string $repository ): bool {
@@ -138,7 +138,7 @@ final class PackageConnectionEligibility {
 			return false;
 		}
 		$parts = explode( '/', $repository );
-		if ( 2 !== count( $parts ) ) {
+		if ( count( $parts ) < 2 ) {
 			return false;
 		}
 		foreach ( $parts as $segment ) {

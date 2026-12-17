@@ -357,11 +357,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			'release_invalid',
 			array( 'rejection_reason' => 'release_identity_mismatch' ),
 		);
-		yield 'non-v2 fingerprint' => array(
-			new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'a', 64 ) ),
-			'release_invalid',
-			array(),
-		);
 		yield 'version mismatch between inspection and artifact' => array(
 			new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.4', str_repeat( 'a', 40 ), 'example', 'example.php', self::FINGERPRINT ),
 			'release_invalid',

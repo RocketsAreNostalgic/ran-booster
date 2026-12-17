@@ -1021,7 +1021,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$provider->method( 'inspect_release' )->willReturnCallback(
 			static function () use ( &$revoked, $mode ): RepositoryReleaseInspection {
 				$revoked = 'revoked' === $mode;
-				return new RepositoryReleaseInspection( '1', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) );
+				return new RepositoryReleaseInspection( '1', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
 		$provider->method( 'has_registered_native_target' )->willReturn( false );

@@ -137,7 +137,7 @@ support-report sections omit `source_code` altogether.
 | Packages | at most 100 rows, scalar type/provider/source/policy and package/repository/ref identities replaced consistently; counts describe included window | One advisory is_ready read and SQL with explicit LEFT-clipped columns, no hydration/require_ready/schema changes; no new aggregate |
 | Activity | at most 100 rows: numeric ID, hex correlation, UTC timestamps, fixed operation/status/effect/reason/stage codes, placeholder subject identity, known provider or placeholder | Explicit scalar SQL projection with field clipping, existing history scope; omit all message/remediation/context/actor/adoption token/raw facts; no pruning |
 | Diagnostics | at most 8 rows per run: fixed status and reviewed code, code-derived safe detail/remediation; booleans for credential/repository scope; completion/expiry, provider implementation attribution | Server-produced only; unknown arbitrary provider prose omitted explicitly; latest per provider/current administrator/site |
-| Logging | existing state/active-until/expiry; at most 400 entries / 256 KiB, each 4096 bytes; fixed reviewed message templates and scalar safe code/correlation context only | Existing snapshot and lazy expiry cleanup; unrecognized lines omitted with coverage; no external logs or capture start |
+| Logging | existing state/active-until/expiry; at most 400 entries / 256 KiB, each 4096 bytes; fixed reviewed message templates, closed operation/event/transition/outcome/reason/branch_reason/step/public source_code codes, bounded HTTP status, numeric attempt/cause, 32-hex correlation, and report-local provider/package aliases | Existing snapshot and lazy expiry cleanup; unrecognized lines omitted with coverage; no external logs or capture start |
 
 Strings use field-specific positive syntax or fixed enum membership. Private
 identities are replaced with encounter-order placeholders, never predictable-name
@@ -319,9 +319,15 @@ sample. There is no separate rate state, per-class fairness or complete ledger.
 The support report's existing log projection may omit this new record; this
 slice adds no report exporter or durable diagnostic entry.
 
-Provider failure logs may contain a screened optional `source_code` alongside
-existing provider and operation context. Allowlisted log entries in the support
-report project closed `reason`, bounded `http_status`, closed `step`, and only
-the closed public `source_code` vocabulary listed above (omitting unlisted or
-unsafe values even when they pass screening); non-log report sections (Activity
-facts and diagnostic results) omit `source_code`.
+Provider failure and package operation logs may contain screened optional
+context alongside existing attempt and correlation identifiers. Allowlisted log
+entries in the support report project closed `operation` (including
+`deployment_attempt_<id>` lock-owner operations), `event`, `transition`,
+`outcome`, `reason`, `branch_reason`, bounded `http_status`, closed `step`,
+only the closed public `source_code` vocabulary listed above (omitting unlisted
+or unsafe values even when they pass screening), catalogued or report-local
+`provider` aliases, and report-local `package` aliases (matching unambiguous
+managed/activity package aliases and separating ambiguous shared directories as
+`PackageSlug N`). Token-shaped values, updater lock tokens, paths, URLs, tags,
+exception classes, and unscreened prose are dropped; non-log report sections
+(Activity facts and diagnostic results) omit `source_code`.

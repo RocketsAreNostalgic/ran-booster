@@ -1,4 +1,9 @@
 <?php
+/**
+ * Lock-protected encrypted secrets document repository, recovery reset, and uninstall deletion.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -80,6 +85,11 @@ final class EncryptedSecretsStore {
 
 		return $this->has_managed_material( false )
 			&& $this->inspect_locked_storage( LOCK_SH, false, false );
+	}
+
+	/** Report whether a site encryption key already exists in the database without repairing autoload. */
+	public function has_site_key(): bool {
+		return null !== $this->load_key( false );
 	}
 
 	public function can_reset_orphaned_key_at( string $expected_path ): bool {
@@ -716,8 +726,8 @@ final class EncryptedSecretsStore {
 			throw $this->path_not_configured();
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
-		$handle = fopen( $this->path, 'rb' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Native read handles permit bounded reads and handle/path inode validation without leaking paths if raced or unreadable.
+		$handle = @fopen( $this->path, 'rb' );
 		if ( false === $handle ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );

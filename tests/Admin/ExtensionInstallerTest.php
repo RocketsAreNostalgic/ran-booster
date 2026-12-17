@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -87,7 +88,11 @@ final class ExtensionInstallerTest extends TestCase {
 			$GLOBALS['ran_booster_extension_test_temp_dir'],
 			$GLOBALS['ran_booster_extension_test_temp_paths'],
 			$GLOBALS['ran_booster_extension_test_status'],
-			$GLOBALS['ran_booster_extension_test_wp_error']
+			$GLOBALS['ran_booster_extension_test_wp_error'],
+			$GLOBALS['ran_booster_extension_test_requests'],
+			$GLOBALS['ran_booster_extension_test_responses'],
+			$GLOBALS['ran_booster_extension_test_url'],
+			$GLOBALS['ran_booster_extension_test_limit']
 		);
 		$this->stop_log_capture();
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->directory, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
@@ -115,6 +120,119 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( array(), $this->temp_files() );
 		self::assertFileExists( WP_PLUGIN_DIR . '/example/example.php' );
 		self::assertSame( PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES + 1, $GLOBALS['ran_booster_extension_test_limit'] );
+		$requests = $this->recorded_requests();
+		self::assertCount( 1, $requests );
+		self::assertSame( $this->entry['asset_url'], $requests[0]['url'] );
+		self::assertSame( 0, $requests[0]['args']['redirection'] ?? null );
+		self::assertTrue( $requests[0]['args']['reject_unsafe_urls'] ?? false );
+	}
+
+	public function test_single_https_redirect_succeeds_and_preserves_sha256_verification(): void {
+		$redirect_target                                 = 'https://release-assets.githubusercontent.com/assets/example-1.2.3.zip';
+		$this->executor->install                         = true;
+		$GLOBALS['ran_booster_extension_test_plugins']   = array( 'example/example.php' => array( 'Version' => '1.2.3' ) );
+		$GLOBALS['ran_booster_extension_test_responses'] = array(
+			self::response( 302, array( 'Location' => $redirect_target ), 'redirect' ),
+			self::response( 200, array(), $GLOBALS['ran_booster_extension_test_download'] ),
+		);
+
+		self::assertSame( 'installed', $this->installer()->install( 'example' ) );
+		self::assertSame( 1, $this->executor->calls );
+		self::assertSame( array(), $this->captured_log_lines() );
+		self::assertSame( array(), $this->temp_files() );
+		$requests = $this->recorded_requests();
+		self::assertSame( array( $this->entry['asset_url'], $redirect_target ), array_column( $requests, 'url' ) );
+		foreach ( $requests as $request ) {
+			self::assertSame( 0, $request['args']['redirection'] ?? null );
+			self::assertTrue( $request['args']['reject_unsafe_urls'] ?? false );
+		}
+	}
+
+	/**
+	 * @param list<array{code: int, headers?: array<string, string|list<string>>, body?: string}> $responses
+	 * @param list<string>                                                                        $expected_urls
+	 */
+	#[DataProvider( 'download_redirect_refusal_cases' )]
+	public function test_download_redirect_and_url_refusals_fail_closed_and_clean_temp(
+		?string $initial_url,
+		array $responses,
+		array $expected_urls,
+		?string $expected_event,
+		?int $expected_status,
+		string $forbidden_canary
+	): void {
+		if ( null !== $initial_url ) {
+			$this->entry['asset_url'] = $initial_url;
+		}
+		$GLOBALS['ran_booster_extension_test_responses'] = $responses;
+		$expected_request_urls                           = array_map(
+			fn ( string $url ): string => '__INITIAL__' === $url ? (string) $this->entry['asset_url'] : $url,
+			$expected_urls
+		);
+
+		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->lock->acquires );
+		self::assertSame( 0, $this->executor->calls );
+		self::assertSame( array(), $this->temp_files() );
+		self::assertSame( $expected_request_urls, array_column( $this->recorded_requests(), 'url' ) );
+
+		$lines = $this->captured_log_lines();
+		if ( null !== $expected_event ) {
+			self::assertCount( 1, $lines );
+			self::assertStringContainsString( '"step":"download"', $lines[0] );
+			self::assertStringContainsString( '"event":"' . $expected_event . '"', $lines[0] );
+			if ( null !== $expected_status ) {
+				self::assertStringContainsString( '"http_status":' . $expected_status, $lines[0] );
+				self::assertStringContainsString( '"reason":"redirect_blocked"', $lines[0] );
+			}
+			if ( '' !== $forbidden_canary ) {
+				self::assertStringNotContainsString( $forbidden_canary, $lines[0] );
+			}
+		}
+	}
+
+	/** @return iterable<string, array{?string, list<array{code: int, headers?: array<string, string|list<string>>, body?: string}>, list<string>, ?string, ?int, string}> */
+	public static function download_redirect_refusal_cases(): iterable {
+		$ok = self::response( 200, array(), 'tampered-bytes' );
+		yield 'non-https initial url' => array( 'http://insecure.example.test/example.zip', array(), array(), 'invalid_asset_url', null, 'insecure.example.test' );
+		yield 'tampered payload after valid redirect' => array( null, array( self::response( 302, array( 'Location' => 'https://release-assets.githubusercontent.com/assets/example-1.2.3.zip' ) ), $ok ), array( '__INITIAL__', 'https://release-assets.githubusercontent.com/assets/example-1.2.3.zip' ), null, null, '' );
+		yield 'http downgrade 302' => array( null, array( self::response( 302, array( 'location' => 'http://downgrade.example.test/example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, 'downgrade.example.test' );
+		yield 'http downgrade 301' => array( null, array( self::response( 301, array( 'Location' => 'http://permanent-downgrade.example.test/example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 301, 'permanent-downgrade.example.test' );
+		yield 'non-http scheme 303' => array( null, array( self::response( 303, array( 'location' => 'ftp://ftp.example.test/example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 303, 'ftp.example.test' );
+		yield 'relative location 307' => array( null, array( self::response( 307, array( 'location' => '/releases/download/example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 307, 'releases/download' );
+		yield 'userinfo in location 308' => array( null, array( self::response( 308, array( 'location' => 'https://user:secret@userinfo.example.test/example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 308, 'userinfo.example.test' );
+		yield 'fragment in location' => array( null, array( self::response( 302, array( 'location' => 'https://fragment.example.test/example.zip#frag' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, 'fragment.example.test' );
+		yield 'missing host' => array( null, array( self::response( 302, array( 'location' => 'https:///example.zip' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, 'example.zip' );
+		yield 'missing location header' => array( null, array( self::response( 302 ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, '' );
+		yield 'empty location header' => array( null, array( self::response( 302, array( 'location' => '' ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, '' );
+		yield 'duplicate location headers' => array( null, array( self::response( 302, array( 'location' => array( 'https://first.example.test/a.zip', 'https://second.example.test/b.zip' ) ) ), $ok ), array( '__INITIAL__' ), 'invalid_redirect_location', 302, 'first.example.test' );
+		yield 'exceeds 1 redirect hop limit' => array(
+			null,
+			array(
+				self::response( 302, array( 'location' => 'https://hop-one.example.test/example.zip' ) ),
+				self::response( 307, array( 'location' => 'https://hop-two.example.test/example.zip' ) ),
+				$ok,
+			),
+			array( '__INITIAL__', 'https://hop-one.example.test/example.zip' ),
+			'archive_redirect_limit',
+			307,
+			'hop-two.example.test',
+		);
+	}
+
+	/**
+	 * @param array<string, string|list<string>> $headers
+	 * @return array{code: int, headers: array<string, string|list<string>>, body?: string}
+	 */
+	private static function response( int $code, array $headers = array(), ?string $body = null ): array {
+		$response = array(
+			'code'    => $code,
+			'headers' => $headers,
+		);
+		if ( null !== $body ) {
+			$response['body'] = $body;
+		}
+		return $response;
 	}
 
 	public function test_guard_refusal_before_download_does_not_download_and_logs_codes_only(): void {
@@ -326,6 +444,24 @@ final class ExtensionInstallerTest extends TestCase {
 		sort( $files );
 
 		return $files;
+	}
+
+	/** @return list<array{url: string, args: array<string, mixed>}> */
+	private function recorded_requests(): array {
+		$requests = $GLOBALS['ran_booster_extension_test_requests'] ?? array();
+		self::assertIsArray( $requests );
+		$typed = array();
+		foreach ( $requests as $request ) {
+			self::assertIsArray( $request );
+			self::assertIsString( $request['url'] ?? null );
+			self::assertIsArray( $request['args'] ?? null );
+			$typed[] = array(
+				'url'  => $request['url'],
+				'args' => $request['args'],
+			);
+		}
+
+		return $typed;
 	}
 }
 

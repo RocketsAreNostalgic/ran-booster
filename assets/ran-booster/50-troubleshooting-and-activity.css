@@ -1,9 +1,9 @@
 /*
- * Troubleshooting and Deployment Activity styles for Booster admin screens.
- *
- * Depends on 00-foundations.css and 25-admin-primitives.css for design tokens,
- * disclosure primitives, and section heading rhythm. Overrides prominent
- * disclosure fallback padding so Installation entries never shift on mount.
+ * Troubleshooting (Installation, Diagnostics, Logging / Debug Capture) and
+ * Deployment Activity styles for Booster admin screens. Loaded after
+ * 00-foundations.css, 25-admin-primitives.css, and 40-tables-and-pills.css
+ * inside .ran-booster-admin; overrides disclosure fallback padding so entries
+ * never shift on mount.
  */
 
 /*
@@ -298,7 +298,7 @@
 
 .ran-booster-admin .ran-booster-troubleshooting__form {
 	background: var(--ran-booster-surface);
-	border: 1px solid var(--ran-booster-border);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
 	margin-block: var(--ran-booster-space-20);
 	margin-inline: 0;
 	padding: var(--ran-booster-space-20);
@@ -505,7 +505,7 @@
 	margin-block: 0 var(--ran-booster-space-20);
 	margin-inline: 0;
 	padding: var(--ran-booster-space-18);
-	border: 1px solid var(--ran-booster-border);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
 	background: var(--ran-booster-surface);
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 0 var(--ran-booster-space-24);
@@ -532,14 +532,6 @@
 	background: var(--ran-booster-surface);
 }
 
-.ran-booster-admin .ran-booster-attempt-list > thead > tr > th {
-	border-block-end: 1px solid var(--ran-booster-border);
-	background: transparent;
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: 600;
-	text-align: start;
-}
-
 .ran-booster-admin .ran-booster-attempt-table__time {
 	inline-size: calc(142px + 2 * var(--ran-booster-table-cell-padding-inline));
 }
@@ -554,41 +546,6 @@
 
 .ran-booster-admin .ran-booster-attempt-table__activity {
 	inline-size: 13%;
-}
-
-/*
- * Each record is its own row group: the summary row, then a full-width
- * details row. The group owns the divider and alternating surface so the
- * pair reads as one record, and the generic grouped-table rules do not apply.
- */
-
-.ran-booster-admin .ran-booster-attempt-list > tbody {
-	border-block-end: 1px solid var(--ran-booster-divider);
-}
-
-.ran-booster-admin .ran-booster-attempt-list > tbody:last-child {
-	border-block-end: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-attempt-list
-	> tbody
-	+ tbody
-	> tr:first-child
-	> * {
-	border-block-start: 0;
-}
-
-.ran-booster-admin .ran-booster-attempt-list > tbody:nth-of-type(odd) > tr > * {
-	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin
-	.ran-booster-attempt-list
-	> tbody:nth-of-type(even)
-	> tr
-	> * {
-	background: transparent;
 }
 
 .ran-booster-admin .ran-booster-attempt-row__summary > td {
@@ -743,6 +700,123 @@
 /* The results Card follows the form Card at the shared Card gap. */
 .ran-booster-admin .ran-booster-troubleshooting__results-card {
 	margin-block-start: var(--ran-booster-card-gap);
+}
+
+/* Troubleshooting Logging (temporary debug capture). */
+.ran-booster-admin .ran-booster-debug-capture {
+	max-inline-size: 1120px;
+}
+
+.ran-booster-admin .ran-booster-debug-capture > p {
+	margin-block: 0 var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__wordpress-help {
+	margin-block-start: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin
+	.ran-booster-debug-capture__wordpress-help
+	> .ran-booster-disclosure__body {
+	display: grid;
+	gap: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin
+	.ran-booster-debug-capture__wordpress-help
+	> .ran-booster-disclosure__body
+	> * {
+	margin: 0;
+}
+
+/* The example grows to fit its wrapped lines, so narrow screens show no scrollbar. */
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="troubleshooting-logging"]
+	.ran-booster-setup-snippet
+	textarea {
+	field-sizing: content;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__panel {
+	margin-block-start: var(--ran-booster-card-heading-gap);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__header,
+.ran-booster-admin .ran-booster-debug-capture__primary-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	.ran-booster-debug-capture__header
+	.ran-booster-section__title {
+	margin: 0;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__deadline {
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__body {
+	padding: 0;
+}
+
+/*
+ * The capture actions are the Card's footer band: 'Logging details' sits 16px
+ * under the events field and 24px above the band, the replacement note between.
+ */
+
+.ran-booster-admin .ran-booster-card-footer.ran-booster-debug-capture__footer {
+	margin-block-start: var(--ran-booster-card-gap);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__body > .description {
+	margin-block: var(--ran-booster-space-12) 0;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__body > p:first-child {
+	margin-block: 0;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__events {
+	margin-block-start: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__events-header {
+	margin-block-end: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__events-header h4,
+.ran-booster-admin .ran-booster-debug-capture__events-header p {
+	margin-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-debug-capture__events-header h4 {
+	margin-block-end: var(--ran-booster-space-3);
+	font-size: var(--ran-booster-font-size-md);
+}
+
+.ran-booster-admin .ran-booster-debug-capture__events textarea {
+	display: block;
+	box-sizing: border-box;
+	inline-size: 100%;
+	max-inline-size: none;
+	block-size: 15rem;
+	padding: var(--ran-booster-space-12);
+	background: var(--ran-booster-surface-subtle);
+	line-height: 1.55;
+	resize: vertical;
+}
+
+@media screen and (max-width: 600px) {
+	.ran-booster-admin
+		.ran-booster-card-footer.ran-booster-debug-capture__footer {
+		box-sizing: border-box;
+		min-block-size: 8.125rem;
+		align-content: flex-start;
+	}
 }
 
 @media screen and (max-width: 782px) {

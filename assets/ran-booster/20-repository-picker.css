@@ -14,7 +14,12 @@
 	margin-block-start: var(--ran-booster-space-8);
 }
 
-.ran-booster-repository-lookup__status[hidden] {
+/* Override author display declarations so hidden picker/status nodes stay non-tabbable. */
+.ran-booster-repository-lookup__status[hidden],
+.ran-booster-repository-picker[hidden],
+.ran-booster-repository-picker__repository[hidden],
+.ran-booster-branch-lookup__status[hidden],
+.ran-booster-branch-switch-actions[hidden] {
 	display: none;
 }
 
@@ -38,10 +43,6 @@
 	padding: var(--ran-booster-space-12);
 	border: 1px solid var(--ran-booster-border);
 	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-repository-picker[hidden] {
-	display: none;
 }
 
 .ran-booster-repository-picker__toolbar {
@@ -126,13 +127,10 @@
 	text-align: start;
 }
 
-/* Override author display: flex so filtered-out picker rows stay visually hidden and non-tabbable. */
-.ran-booster-repository-picker__repository[hidden] {
-	display: none;
-}
-
 .ran-booster-repository-picker__repository:focus,
-.ran-booster-repository-picker__repository:hover {
+.ran-booster-repository-picker__repository:hover,
+.ran-booster-branch-picker__item:focus,
+.ran-booster-branch-picker__item:hover {
 	position: relative;
 	z-index: 1;
 	background: var(--ran-booster-surface-info);
@@ -198,10 +196,6 @@
 	font-size: var(--ran-booster-font-size-md);
 }
 
-.ran-booster-branch-lookup__status[hidden] {
-	display: none;
-}
-
 .ran-booster-branch-lookup__status.is-ok {
 	color: var(--ran-booster-status-ok);
 	font-weight: var(--ran-booster-font-weight-semibold);
@@ -252,16 +246,6 @@
 	text-align: start;
 }
 
-.ran-booster-branch-picker__item:focus,
-.ran-booster-branch-picker__item:hover {
-	position: relative;
-	z-index: 1;
-	background: var(--ran-booster-surface-info);
-	color: var(--ran-booster-link-strong);
-	outline: 2px solid var(--ran-booster-link);
-	outline-offset: -2px;
-}
-
 .ran-booster-branch-picker__name {
 	display: flex;
 	flex-wrap: wrap;
@@ -278,8 +262,4 @@
 
 .ran-booster-branch-switch-actions {
 	margin-block-start: var(--ran-booster-space-10);
-}
-
-.ran-booster-branch-switch-actions[hidden] {
-	display: none;
 }

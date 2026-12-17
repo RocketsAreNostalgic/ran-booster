@@ -44,7 +44,8 @@
 	margin-block: var(--ran-booster-space-18) var(--ran-booster-space-10);
 }
 
-.ran-booster-admin .ran-booster-package-list-filters {
+.ran-booster-admin .ran-booster-package-list-filters,
+.ran-booster-admin .ran-booster-bulk-actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -86,14 +87,6 @@
 	height: auto;
 	min-block-size: 32px;
 	margin-block: var(--ran-booster-space-10) 4px;
-}
-
-.ran-booster-admin .ran-booster-bulk-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-	margin: 0;
 }
 
 /* Bulk actions require JavaScript for selection and Apply state; hide them without JS so no dead controls remain. */

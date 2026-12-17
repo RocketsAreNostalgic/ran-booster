@@ -31,10 +31,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			'--ran-booster-status-pending: var(--ran-booster-link-strong);',
 			$css
 		);
-		self::assertStringContainsString(
-			'--ran-booster-status-neutral: var(--ran-booster-text-muted);',
-			$css
-		);
+		self::assertStringNotContainsString( '--ran-booster-status-neutral:', $css );
 		self::assertStringContainsString(
 			'--ran-booster-color-neutral-300: #c3c4c7;',
 			$css
@@ -43,10 +40,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			'--ran-booster-border: var(--ran-booster-color-neutral-300);',
 			$css
 		);
-		self::assertStringContainsString(
-			'--ran-booster-danger: var(--ran-booster-color-red-200);',
-			$css
-		);
+		self::assertStringNotContainsString( '--ran-booster-danger:', $css );
 		self::assertStringContainsString( ':root {', $css );
 		self::assertStringContainsString(
 			'--ran-booster-surface-subtle: var(--ran-booster-color-neutral-100);',
@@ -56,29 +50,20 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			'--ran-booster-surface-info: var(--ran-booster-color-blue-100);',
 			$css
 		);
-		self::assertStringContainsString(
-			'--ran-booster-danger-strong: var(--ran-booster-color-red-300);',
-			$css
-		);
-		self::assertStringContainsString(
-			'--ran-booster-text-success: var(--ran-booster-color-green-400);',
-			$css
-		);
+		self::assertStringNotContainsString( '--ran-booster-danger-strong:', $css );
+		self::assertStringNotContainsString( '--ran-booster-text-success:', $css );
 		self::assertStringNotContainsString( '--ran-booster-color-neutral-25:', $css );
 		self::assertStringNotContainsString( '--ran-booster-color-neutral-50:', $css );
 		self::assertStringNotContainsString( '--ran-booster-color-blue-50:', $css );
 		self::assertStringNotContainsString( '--ran-booster-color-blue-75:', $css );
 		self::assertStringNotContainsString( '--ran-booster-color-green-600:', $css );
 		self::assertStringContainsString( '--ran-booster-color-red-500: #a00;', $css );
-		self::assertStringContainsString( '--ran-booster-color-red-600: #761c19;', $css );
+		self::assertStringNotContainsString( '--ran-booster-color-red-600:', $css );
 		self::assertStringContainsString(
 			'--ran-booster-table-cell-padding-block: var(--ran-booster-space-8);',
 			$css
 		);
-		self::assertStringContainsString(
-			'--ran-booster-overlay: var(--ran-booster-color-black-a60);',
-			$css
-		);
+		self::assertStringNotContainsString( '--ran-booster-overlay:', $css );
 		self::assertSame( 1, substr_count( $css, 'rgb(0 0 0 / 60%)' ) );
 		self::assertStringContainsString( '[data-ran-booster-badge]', $css );
 		self::assertStringNotContainsString( '.ran-booster-badge--error', $css );
@@ -467,7 +452,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\t\+ \.ran-booster-troubleshooting__installation-entry \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
 			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\t\.ran-booster-troubleshooting__installation-entry\n\t\+ \.ran-booster-troubleshooting__installation-entry \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \[aria-labelledby="ran-booster-components-heading"\] \{', 'var(--ran-booster-card-gap) + var(--ran-booster-space-8)' ),
-			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-debug-capture__panel \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
+			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \.ran-booster-debug-capture__panel \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
 			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__mode-options \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
 			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__flow-header > p \{', 'margin-block-start: 0;' ),
 		);
@@ -479,8 +464,9 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			self::assertDoesNotMatchRegularExpression( '/(?:margin|padding)[a-z-]*:[^;]*space-20/', $m[1], $owner[0] );
 		}
 
-		// The Logging heading no longer carries the paragraph's 16px bottom margin.
-		self::assertStringNotContainsString( '.ran-booster-debug-capture > h3', $this->asset( 'ran-booster-onboarding.css' ) );
+		// The Logging heading no longer carries the paragraph's 16px bottom margin, and Debug Capture rules live in Troubleshooting.
+		self::assertStringNotContainsString( '.ran-booster-debug-capture > h3', $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' ) );
+		self::assertStringNotContainsString( '.ran-booster-debug-capture', $this->asset( 'ran-booster-onboarding.css' ) );
 
 		// Bare Card headings take the shared title role, so the WordPress h3 margin never applies.
 		foreach ( array(
@@ -674,9 +660,11 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '--ran-booster-layer-modal: 100000;', $css );
 		self::assertStringContainsString( '--ran-booster-shadow-surface:', $css );
 		self::assertStringContainsString( '--ran-booster-shadow-modal:', $css );
-		self::assertStringContainsString( '--ran-booster-shadow-delete-button:', $css );
-		self::assertStringContainsString( '--ran-booster-danger-strong:', $css );
-		self::assertStringContainsString( '--ran-booster-danger-hover-border:', $css );
+		self::assertStringNotContainsString( '--ran-booster-shadow-delete-button:', $css );
+		self::assertStringNotContainsString( '--ran-booster-danger-strong:', $css );
+		self::assertStringNotContainsString( '--ran-booster-danger-hover-border:', $css );
+		self::assertStringNotContainsString( '--ran-booster-radius-surface:', $css );
+		self::assertStringNotContainsString( '--ran-booster-radius-badge:', $css );
 		self::assertStringNotContainsString( '--ran-booster-surface-muted:', $css );
 		self::assertStringNotContainsString( '--ran-booster-code-surface:', $css );
 		self::assertStringNotContainsString( '--ran-booster-surface-info-hover:', $css );

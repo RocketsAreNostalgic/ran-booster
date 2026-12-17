@@ -1,8 +1,8 @@
 /*
- * Shared Booster admin primitives.
- *
- * These classes communicate reusable visual roles. Feature classes remain
- * responsible for placement, content, state and interaction hooks.
+ * Shared Booster admin primitives: page shells, Cards, Disclosures, Notices,
+ * Dialogs, Popovers, status icons, and surface-radius ownership. Loaded after
+ * 00-foundations.css and ran-booster-wp-ui-static.css inside .ran-booster-admin
+ * (and standalone on non-Booster wp-admin screens for owned global Notices).
  */
 
 /*
@@ -461,17 +461,11 @@
 
 .ran-booster-admin
 	[data-ran-booster-ui-button="overview-presentation"]
-	> [data-ran-booster-ui-button-fallback]:focus:not(:active) {
+	> [data-ran-booster-ui-button-fallback]:focus-visible {
 	outline: solid;
 	outline-width: var(--wpds-border-width-focus);
 	outline-color: var(--wpds-color-stroke-focus);
 	outline-offset: var(--wpds-border-width-focus);
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-button="overview-presentation"]
-	> [data-ran-booster-ui-button-fallback]:active {
-	outline: none;
 }
 
 .ran-booster-admin .ran-booster-panel,
@@ -496,12 +490,13 @@
  * raw radius length outside its allowlist.
  */
 
-.ran-booster-admin :is(.ran-booster-settings-section, .ran-booster-disclosure) {
+.ran-booster-admin
+	:where(.ran-booster-settings-section, .ran-booster-disclosure) {
 	border-radius: var(--ran-booster-radius-card);
 }
 
 .ran-booster-admin
-	:is(
+	:where(
 		.ran-booster-status-summary,
 		.ran-booster-provider-empty-actions,
 		.ran-booster-provider-task-panel,
@@ -521,26 +516,11 @@
 	border-radius: var(--ran-booster-radius-inset);
 }
 
-/*
- * Framed surfaces draw the same stroke as the public Card. The doubled wrapper
- * class lifts this above each component's own legacy border colour.
- */
-
-.ran-booster-admin.ran-booster-admin
+/* Match the public Card stroke on the earlier-loaded repository picker surfaces. */
+.ran-booster-admin
 	:is(
-		.ran-booster-settings-section,
-		.ran-booster-status-summary,
-		.ran-booster-provider-empty-actions,
-		.ran-booster-provider-task-panel,
-		.ran-booster-repository-list,
-		.ran-booster-data-table-wrap,
-		.ran-booster-activity__details,
-		.ran-booster-troubleshooting__form,
-		.ran-booster-portability__credential-guidance,
 		.ran-booster-repository-picker,
-		.ran-booster-repository-picker__repository,
-		.ran-booster-public-lookup-profile__panel,
-		.ran-booster-package-danger-zone__actions > form
+		.ran-booster-repository-picker__repository
 	) {
 	border-color: var(--wpds-color-stroke-surface-neutral);
 }

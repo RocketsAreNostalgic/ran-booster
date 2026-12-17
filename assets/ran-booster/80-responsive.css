@@ -124,6 +124,16 @@
 	}
 }
 
+@media screen and (max-width: 960px) {
+	.ran-booster-admin .ran-booster-repository-detail__layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ran-booster-admin .ran-booster-repository-detail__sidebar {
+		position: static;
+	}
+}
+
 @media screen and (max-width: 782px) {
 	.ran-booster-admin
 		.ran-booster-provider-management-table--access
@@ -194,40 +204,13 @@
 		text-align: start;
 	}
 
-	/* Stacked records keep one divider per group, as on wide screens. */
-	.ran-booster-admin
-		.ran-booster-data-table.ran-booster-provider-management-table
-		> tbody
-		+ tbody {
-		border-block-start: 0;
-	}
-
-	.ran-booster-admin
-		.ran-booster-data-table.ran-booster-provider-management-table
-		> tbody
-		> tr {
-		border-block-end: 0;
-	}
-
 	/* A block cell keeps the Notice's margin on the record's surface. */
 	.ran-booster-admin
 		.ran-booster-data-table
 		.ran-booster-provider-management-table__result-cell {
 		display: flow-root;
 	}
-}
 
-@media screen and (max-width: 960px) {
-	.ran-booster-admin .ran-booster-repository-detail__layout {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-admin .ran-booster-repository-detail__sidebar {
-		position: static;
-	}
-}
-
-@media screen and (max-width: 782px) {
 	.ran-booster-admin .ran-booster-status-summary,
 	.ran-booster-admin .ran-booster-status-summary__actions,
 	.ran-booster-admin .ran-booster-provider-management__header,
@@ -444,11 +427,26 @@
 		grid-template-columns: 1fr;
 	}
 
-	.ran-booster-admin .ran-booster-attempt-list > tbody + tbody {
+	/* Stacked grouped-record tables keep one 1px divider per group, as on wide screens. */
+	.ran-booster-admin
+		.ran-booster-data-table:is(
+			.ran-booster-provider-management-table,
+			.ran-booster-attempt-list,
+			.ran-booster-portability__table
+		)
+		> tbody
+		+ tbody {
 		border-block-start: 0;
 	}
 
-	.ran-booster-admin .ran-booster-attempt-list > tbody > tr {
+	.ran-booster-admin
+		.ran-booster-data-table:is(
+			.ran-booster-provider-management-table,
+			.ran-booster-attempt-list,
+			.ran-booster-portability__table
+		)
+		> tbody
+		> tr {
 		border-block-end: 0;
 	}
 

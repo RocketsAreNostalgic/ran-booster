@@ -39,12 +39,6 @@ $portability_native_apply_ready             = $portability_has_native_review && 
 );
 $portability_import_url                     = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-transporter#ran-booster-portability-import';
 $portability_export_package_count           = count( $portability_export_rows );
-/* translators: %d: number of selected managed packages. */
-$portability_package_plural = __( '%d packages', 'ran-booster' );
-/* translators: %d: number of selected repository credential profiles. */
-$portability_credential_plural = __( '%d credentials', 'ran-booster' );
-/* translators: 1: selected package count and noun. 2: selected credential-profile count and noun. */
-$portability_protected_summary = __( '%1$s, %2$s. Credential permissions have not been assessed.', 'ran-booster' );
 /* translators: %s: selected package count and noun. */
 $portability_package_only_summary = __( '%s, no repository credentials.', 'ran-booster' );
 /* translators: %d: number of selected managed packages. */
@@ -544,7 +538,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 		?>
 		<div class="ran-booster-card-footer ran-booster-portability__export-footer">
 			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-portability-export-submit<?php disabled( $portability_export_unavailable || array() === $portability_export_rows ); ?>><?php esc_html_e( 'Download Blueprint', 'ran-booster' ); ?></button>
-			<p class="ran-booster-portability__export-summary" data-portability-export-summary data-package-singular="<?php esc_attr_e( '1 package', 'ran-booster' ); ?>" data-package-plural="<?php echo esc_attr( $portability_package_plural ); ?>" data-credential-singular="<?php esc_attr_e( '1 credential', 'ran-booster' ); ?>" data-credential-plural="<?php echo esc_attr( $portability_credential_plural ); ?>" data-protected-template="<?php echo esc_attr( $portability_protected_summary ); ?>" data-package-only-template="<?php echo esc_attr( $portability_package_only_summary ); ?>" aria-live="polite"><?php echo esc_html( sprintf( $portability_package_only_summary, $portability_initial_package_count ) ); ?></p>
+			<p class="ran-booster-portability__export-summary" data-portability-export-summary aria-live="polite"><?php echo esc_html( sprintf( $portability_package_only_summary, $portability_initial_package_count ) ); ?></p>
 		</div>
 		</form>
 	</div></div></section>

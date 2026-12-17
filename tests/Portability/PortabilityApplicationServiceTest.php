@@ -68,6 +68,8 @@ require_once __DIR__ . '/WpPusherCoexistenceWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+// Load the elected ReleaseVersion contract so ReleaseTrackingReadService::release_adoption_ready() matches runtime behavior when this file runs standalone.
+require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 
 final class PortabilityApplicationServiceTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.

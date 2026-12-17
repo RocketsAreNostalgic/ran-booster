@@ -27,7 +27,7 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\Deployment\DeploymentStorageFailure;
 use RuntimeException;
 
-/** Contract tests for single-pass WP-Cron deployment worker execution and wakeup gating. */
+/** Contract tests for bounded-budget WP-Cron deployment worker draining and wakeup gating. */
 final class DeploymentWorkerTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
@@ -78,9 +78,66 @@ final class DeploymentWorkerTest extends TestCase {
 		self::assertSame( 0, $this->coordinator->calls );
 	}
 
-	public function test_one_cron_pass_claims_and_processes_only_the_first_attempt(): void {
+	public function test_one_cron_pass_drains_multiple_queued_attempts_within_budget_without_scheduling_wakeup(): void {
+		$first  = $this->admit( 'first' );
+		$second = $this->admit( 'second' );
+		$third  = $this->admit( 'third' );
+
+		$result = $this->worker_with_step_clock( 4.0, 15.0 )->run_once();
+
+		self::assertSame( 'processed', $result['status'] );
+		if ( ! array_key_exists( 'correlation_id', $result ) ) {
+			self::fail( 'Expected correlation_id in the successful result.' );
+		}
+		self::assertSame( $third->get_correlation_id(), $result['correlation_id'] );
+		self::assertSame( 'not_required', $result['runner_status'] );
+		self::assertSame( array( $first->get_id(), $second->get_id(), $third->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( 'running', $this->database->rows[0]['state'] );
+		self::assertSame( 'running', $this->database->rows[1]['state'] );
+		self::assertSame( 'running', $this->database->rows[2]['state'] );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_cron_pass_stops_before_claiming_when_budget_is_reached_and_schedules_one_wakeup(): void {
+		$first  = $this->admit( 'first' );
+		$second = $this->admit( 'second' );
+		$this->admit( 'third' );
+
+		$result = $this->worker_with_step_clock( 8.0, 15.0 )->run_once();
+
+		self::assertSame( 'processed', $result['status'] );
+		if ( ! array_key_exists( 'correlation_id', $result ) ) {
+			self::fail( 'Expected correlation_id in the successful result.' );
+		}
+		self::assertSame( $second->get_correlation_id(), $result['correlation_id'] );
+		self::assertSame( 'scheduled', $result['runner_status'] );
+		self::assertSame( array( $first->get_id(), $second->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( 'running', $this->database->rows[0]['state'] );
+		self::assertSame( 'running', $this->database->rows[1]['state'] );
+		self::assertSame( 'queued', $this->database->rows[2]['state'] );
+		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_cron_pass_does_not_schedule_wakeup_when_budget_is_reached_with_empty_queue(): void {
 		$first = $this->admit( 'first' );
-		$this->admit( 'second' );
+
+		$result = $this->worker_with_step_clock( 20.0, 15.0 )->run_once();
+
+		self::assertSame( 'processed', $result['status'] );
+		if ( ! array_key_exists( 'correlation_id', $result ) ) {
+			self::fail( 'Expected correlation_id in the successful result.' );
+		}
+		self::assertSame( $first->get_correlation_id(), $result['correlation_id'] );
+		self::assertSame( 'not_required', $result['runner_status'] );
+		self::assertSame( array( $first->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_cron_worker_selects_manual_and_webhook_attempts_in_fifo_order(): void {
+		$this->attempts->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_manual', $this->request( 'manual' ), 'main', 'branch', 1 );
+		$this->database->rows[0]['state'] = DeploymentState::QUEUED->value;
+		$manual_correlation               = $this->database->rows[0]['correlation_id'];
+		$webhook                          = $this->admit( 'webhook' );
 
 		$result = $this->worker()->run_once();
 
@@ -88,31 +145,15 @@ final class DeploymentWorkerTest extends TestCase {
 		if ( ! array_key_exists( 'correlation_id', $result ) ) {
 			self::fail( 'Expected correlation_id in the successful result.' );
 		}
-		self::assertSame( $first->get_correlation_id(), $result['correlation_id'] );
-		self::assertSame( 'scheduled', $result['runner_status'] );
-		self::assertSame( array( $first->get_id() ), $this->coordinator->attempt_ids );
-		self::assertSame( 'running', $this->database->rows[0]['state'] );
-		self::assertSame( 'queued', $this->database->rows[1]['state'] );
-		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
-	}
-
-	public function test_cron_worker_selects_manual_and_webhook_attempts_in_fifo_order(): void {
-		$this->attempts->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_manual', $this->request( 'manual' ), 'main', 'branch', 1 );
-		$this->database->rows[0]['state'] = DeploymentState::QUEUED->value;
-		$manual_correlation               = $this->database->rows[0]['correlation_id'];
-		$this->admit( 'webhook' );
-
-		$result = $this->worker()->run_once();
-
-		if ( ! array_key_exists( 'correlation_id', $result ) ) {
-			self::fail( 'Expected correlation_id in the successful result.' );
-		}
-		self::assertSame( $manual_correlation, $result['correlation_id'] );
-		self::assertSame( array( 1 ), $this->coordinator->attempt_ids );
+		self::assertSame( $webhook->get_correlation_id(), $result['correlation_id'] );
+		self::assertSame( 'not_required', $result['runner_status'] );
+		self::assertSame( array( 1, 2 ), $this->coordinator->attempt_ids );
 		self::assertSame( 'manual', $this->database->rows[0]['source'] );
 		self::assertSame( 'running', $this->database->rows[0]['state'] );
 		self::assertSame( $manual_correlation, $this->database->rows[0]['correlation_id'] );
-		self::assertSame( 'queued', $this->database->rows[1]['state'] );
+		self::assertSame( 'webhook', $this->database->rows[1]['source'] );
+		self::assertSame( 'running', $this->database->rows[1]['state'] );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
 	}
 
 	public function test_empty_cron_pass_returns_without_scheduling(): void {
@@ -242,36 +283,104 @@ final class DeploymentWorkerTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
 		$connection->read_results                = array(
-			array(
-				(object) array(
-					'correlation'      => str_repeat( 'a', 32 ),
-					'operation'        => 'update',
-					'provider'         => 'gh',
-					'subject_type'     => 'plugin',
-					'subject_identity' => 'first',
-					'status'           => 'succeeded',
-					'stage'            => '',
-					'reason'           => 'deployed',
-					'actor'            => '0',
-					'started_at'       => '2026-07-19 00:00:00',
-					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
-					'facts'            => '[]',
-					'provenance'       => 'core',
-				),
-			),
+			array( $this->activity_row( str_repeat( 'a', 32 ), 'first' ) ),
 		);
 		$this->coordinator->stores_outcome       = static fn (): bool => ( new \RAN\Activity\ActivityStore( $connection ) )->complete( 1, 'succeeded', 'deployed' );
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): never {
 			throw new \DomainException( 'Listener failure after ' . count( WordPressWorkerWakeupCron::$events ) . ' wakeup.' );
 		};
 		try {
-			$this->worker()->run_once();
+			$this->worker_with_step_clock( 20.0, 15.0 )->run_once();
 			self::fail( 'The listener exception must reach the cron caller.' );
 		} catch ( \DomainException $failure ) {
 			self::assertSame( 'Listener failure after 1 wakeup.', $failure->getMessage() );
 		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_fired'] );
 		}
+	}
+
+	public function test_multi_attempt_drain_announces_each_activity_outcome_in_order_after_the_loop(): void {
+		$first                                   = $this->admit( 'first' );
+		$second                                  = $this->admit( 'second' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$connection->read_results                = array(
+			array( $this->activity_row( $first->get_correlation_id(), 'first' ) ),
+			array( $this->activity_row( $second->get_correlation_id(), 'second' ) ),
+		);
+		$announced                               = array();
+		$announced_during_execution              = array();
+		$this->coordinator->stores_outcome       = static function ( DeploymentAttempt $attempt ) use ( $connection, &$announced, &$announced_during_execution ): bool {
+			$announced_during_execution[] = count( $announced );
+
+			return ( new \RAN\Activity\ActivityStore( $connection ) )->complete( $attempt->get_id(), 'succeeded', 'deployed' );
+		};
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$announced ): void {
+			$announced[] = $record['subject_identity'];
+		};
+		try {
+			$result = $this->worker_with_step_clock( 4.0, 15.0 )->run_once();
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_fired'] );
+		}
+
+		self::assertSame( 'processed', $result['status'] );
+		self::assertSame( 'not_required', $result['runner_status'] );
+		self::assertSame( array( $first->get_id(), $second->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( array( 0, 0 ), $announced_during_execution );
+		self::assertSame( array( 'first', 'second' ), $announced );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_contention_schedules_single_wakeup_when_queued_work_remains(): void {
+		$first = $this->admit( 'first' );
+		$this->admit( 'second' );
+		$this->coordinator->failure = DeploymentStorageFailure::contention(
+			array(
+				'id'             => $first->get_id(),
+				'correlation_id' => $first->get_correlation_id(),
+				'state'          => 'running',
+				'package_type'   => 'plugin',
+				'package_slug'   => 'first',
+			)
+		);
+
+		$result = $this->worker()->run_once();
+
+		self::assertSame(
+			array(
+				'status'         => 'contended',
+				'runner_status'  => 'scheduled',
+				'correlation_id' => $first->get_correlation_id(),
+			),
+			$result
+		);
+		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_contention_does_not_schedule_wakeup_when_no_unblocked_queued_work_remains(): void {
+		$first                      = $this->admit( 'first' );
+		$this->coordinator->failure = DeploymentStorageFailure::contention(
+			array(
+				'id'             => $first->get_id(),
+				'correlation_id' => $first->get_correlation_id(),
+				'state'          => 'running',
+				'package_type'   => 'plugin',
+				'package_slug'   => 'first',
+			)
+		);
+
+		$result = $this->worker()->run_once();
+
+		self::assertSame(
+			array(
+				'status'         => 'contended',
+				'runner_status'  => 'not_required',
+				'correlation_id' => $first->get_correlation_id(),
+			),
+			$result
+		);
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
 	}
 
 	public function test_coordinator_throwable_leaves_the_running_attempt_protected(): void {
@@ -332,6 +441,41 @@ final class DeploymentWorkerTest extends TestCase {
 		return new DeploymentWorker( $this->attempts, $this->coordinator, new WordPressWorkerWakeup( $this->attempts ) );
 	}
 
+	private function worker_with_step_clock( float $step_seconds, float $budget_seconds ): DeploymentWorker {
+		$now                           = 100.0;
+		$this->coordinator->on_execute = static function () use ( &$now, $step_seconds ): void {
+			$now += $step_seconds;
+		};
+
+		return new DeploymentWorker(
+			$this->attempts,
+			$this->coordinator,
+			new WordPressWorkerWakeup( $this->attempts ),
+			static function () use ( &$now ): float {
+				return $now;
+			},
+			$budget_seconds
+		);
+	}
+
+	private function activity_row( string $correlation, string $slug ): object {
+		return (object) array(
+			'correlation'      => $correlation,
+			'operation'        => 'update',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => $slug,
+			'status'           => 'succeeded',
+			'stage'            => '',
+			'reason'           => 'deployed',
+			'actor'            => '0',
+			'started_at'       => '2026-07-19 00:00:00',
+			'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+			'facts'            => '[]',
+			'provenance'       => 'core',
+		);
+	}
+
 	private function admit( string $slug, ?string $delivery_id = null ): DeploymentAttempt {
 		$delivery = $delivery_id ?? 'delivery-' . $slug;
 		return $this->attempts->admit_webhook_batch(
@@ -379,6 +523,7 @@ final class WorkerCoordinator extends DeploymentCoordinator {
 	public array $attempt_ids        = array();
 	public ?\Throwable $failure      = null;
 	public ?\Closure $stores_outcome = null;
+	public ?\Closure $on_execute     = null;
 
 	public function __construct() {
 	}
@@ -386,8 +531,11 @@ final class WorkerCoordinator extends DeploymentCoordinator {
 	public function execute_claimed( DeploymentAttempt $attempt ): DeploymentOutcome {
 		++$this->calls;
 		$this->attempt_ids[] = $attempt->get_id();
+		if ( null !== $this->on_execute ) {
+			( $this->on_execute )( $attempt );
+		}
 		if ( null !== $this->stores_outcome ) {
-			( $this->stores_outcome )();
+			( $this->stores_outcome )( $attempt );
 		}
 		if ( null !== $this->failure ) {
 			throw $this->failure;

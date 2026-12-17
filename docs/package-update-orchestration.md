@@ -261,7 +261,7 @@ behaviour.
 | Shared GitHub release updater | Implements the bundled GitHub provider's release discovery and archive checks, owns native release caching and its provider-owned WordPress target runtime, and retains exact archive custody until typed handoff. |
 | Repository provider           | Owns provider-bound credentials, release candidate ordering, exact release inspection and acquisition, optional native-target construction/status/refresh, plus branch or webhook revision resolution and authenticated archive access. |
 | WordPress Core                | Triggers native checks and automatic updates, stores update transients, invokes the upgrader, extracts and replaces files, reports completion, and performs native restoration.                                                               |
-| Booster deployment worker     | Claims at most one queued branch attempt during a real WP-Cron run and invokes the same coordinator used by synchronous manual deployment.                                                                                                    |
+| Booster deployment worker     | Drains queued branch attempts one at a time during a real WP-Cron run within a 15-second elapsed-time budget, invoking the same coordinator used by synchronous manual deployment and requesting one follow-up wakeup when eligible queued work remains. |
 
 The word **Core** below means Booster Core unless the text says **WordPress
 Core**.
@@ -368,8 +368,8 @@ suppresses the managed release offer.
 | Trigger                                   | Initiator                      | Admission and execution                                                                              | Can change files immediately?         |
 | ----------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------- |
 | Single **Reinstall**                      | Administrator in Booster       | One attempt is inserted and claimed, then the request executes the coordinator synchronously         | Yes                                   |
-| Bulk **Reinstall selected branches**      | Administrator in Booster       | Eligible attempts are inserted as `queued`; WP-Cron claims and executes one per run                  | No; execution is deferred             |
-| Push-to-Deploy                            | Authenticated provider webhook | Matching Automatic branch packages are inserted as `queued`; WP-Cron claims and executes one per run | No; execution is deferred             |
+| Bulk **Reinstall selected branches**      | Administrator in Booster       | Eligible attempts are inserted as `queued`; WP-Cron drains them one at a time within a bounded elapsed-time budget                  | No; execution is deferred             |
+| Push-to-Deploy                            | Authenticated provider webhook | Matching Automatic branch packages are inserted as `queued`; WP-Cron drains them one at a time within a bounded elapsed-time budget | No; execution is deferred             |
 | **Run deployment worker** recovery action | Administrator in Booster       | Re-prompts WP-Cron for already queued work                                                           | No new attempt and no direct mutation |
 
 **Manual** permits explicit branch Reinstall but rejects Push-to-Deploy.
@@ -670,21 +670,27 @@ sequenceDiagram
         B->>C: Schedule one-shot ran_booster_run_deployment
         R-->>G: 202 accepted
     end
-    C->>D: Claim oldest queued attempt as running
-    C->>B: Execute claimed attempt
-    B->>P: Prepare authenticated immutable archive
-    P-->>B: URL, auth, resolved ref, and expected-head verifier
-    B->>B: Download once, preflight, and make the last branch-head observation
-    B->>B: Lock, then recheck target, downgrade, artifact and maintenance
-    B->>W: Local ZIP through Branch WordPressCorePackageExecutor
-    W-->>B: Upgrader result and completion callback
-    B->>D: Persist terminal outcome
-    B->>C: Schedule next run if queued work remains
+    loop while queue has eligible work and elapsed time is under 15s before next claim
+        C->>D: Claim oldest eligible queued attempt as running
+        C->>B: Execute claimed attempt
+        B->>P: Prepare authenticated immutable archive
+        P-->>B: URL, auth, resolved ref, and expected-head verifier
+        B->>B: Download once, preflight, and make the last branch-head observation
+        B->>B: Lock, then recheck target, downgrade, artifact and maintenance
+        B->>W: Local ZIP through Branch WordPressCorePackageExecutor
+        W-->>B: Upgrader result and completion callback
+        B->>D: Persist terminal outcome
+    end
+    opt budget reached or contention
+        C->>C: Request one follow-up wakeup if eligible queued work remains
+    end
 ```
 
 The webhook response acknowledges durable admission, not successful
-deployment. Execution happens later in real WP-Cron and processes at most one
-attempt per run.
+deployment. Execution happens later in real WP-Cron, draining queued attempts
+one at a time within a 15-second elapsed-time budget checked before each
+subsequent claim and requesting one follow-up wakeup when eligible queued work
+remains.
 
 Signature verification proves the webhook request. It does not by itself
 authorize a package mutation. Booster additionally requires an exact stable
@@ -785,9 +791,11 @@ optimization candidates; it is not a runtime profile.
 - Push-to-Deploy verifies the provider branch head once more just before it
   takes the updater lock. This additional provider lookup prevents a delayed authenticated delivery
   from deploying a commit that is no longer current.
-- The branch worker processes one attempt per real WP-Cron run. This limits
-  request duration and serializes filesystem mutation, but can increase bulk
-  queue latency.
+- The branch worker drains queued attempts one at a time during a real WP-Cron
+  run, checking a 15-second elapsed-time budget before each further claim (an
+  attempt already started may finish past it) and requesting one follow-up
+  wakeup if eligible queued work remains. This limits request duration and
+  serializes filesystem mutation while avoiding quiet-site queue stalls.
 
 ### Request pooling and reuse decisions
 

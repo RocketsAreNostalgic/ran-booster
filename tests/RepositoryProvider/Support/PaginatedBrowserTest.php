@@ -17,6 +17,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\Support\OperationRefused;
 use RAN\RepositoryProvider\Support\PaginatedBrowser;
 use RuntimeException;
 
@@ -224,6 +225,48 @@ final class PaginatedBrowserTest extends TestCase {
 		self::assertSame(
 			RepositoryBrowseResult::PROVIDER,
 			PaginatedBrowser::partial_reason( new RuntimeException( 'Upstream', 502 ) )
+		);
+	}
+
+	public function test_public_only_clears_credential_id_and_rethrows_operation_refused(): void {
+		$browser = new PaginatedBrowser();
+		$result  = $browser->browse(
+			RepositoryBrowseRequest::public_owner( 'acme', 'lookup-cred' ),
+			static fn (): array => array(
+				'items'    => array(
+					new RepositoryDescriptor(
+						ProviderCode::parse( 'example' ),
+						'acme/public-plugin',
+						'public-plugin',
+						'id-1',
+						false,
+						'main',
+						'lookup-cred'
+					),
+				),
+				'has_more' => false,
+			),
+			public_only: true
+		);
+
+		self::assertCount( 1, $result->repositories );
+		self::assertNull( $result->repositories[0]->credential_id );
+
+		$this->expectException( OperationRefused::class );
+		$browser->browse(
+			RepositoryBrowseRequest::accessible( 'cred-1' ),
+			function ( int $page, ?string $cursor, RepositoryBrowseRequest $req ): array {
+				unset( $cursor );
+				$req->claim_remote_call();
+				if ( 1 === $page ) {
+					return array(
+						'items'    => array( $this->descriptor( 'acme/one', false ) ),
+						'has_more' => true,
+					);
+				}
+
+				throw new OperationRefused( 'Operation revoked mid-browse.' );
+			}
 		);
 	}
 

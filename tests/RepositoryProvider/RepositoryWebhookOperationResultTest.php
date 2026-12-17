@@ -201,5 +201,11 @@ final class RepositoryWebhookOperationResultTest extends TestCase {
 
 		self::assertTrue( $result->succeeded() );
 		self::assertSame( '12', $result->hook_id() );
+
+		$at_cap = RepositoryWebhookOperationResult::failed( 'permission_denied', rtrim( str_repeat( 'ok ', 85 ) ) . '.', observed_at: self::TIMESTAMP );
+		self::assertSame( 255, strlen( $at_cap->to_array()['remediation'] ) );
+
+		$this->expectException( InvalidArgumentException::class );
+		RepositoryWebhookOperationResult::failed( 'permission_denied', str_repeat( 'ok ', 86 ), observed_at: self::TIMESTAMP );
 	}
 }

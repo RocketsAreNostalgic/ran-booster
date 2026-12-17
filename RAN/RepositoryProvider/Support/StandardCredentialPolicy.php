@@ -73,11 +73,10 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 
 		$validated_constants = array();
 		foreach ( $constant_names as $name ) {
-			$trimmed = trim( $name );
-			if ( '' === $trimmed || 1 === preg_match( '/[\x00-\x1F\x7F]/', $trimmed ) ) {
-				throw new InvalidArgumentException( 'Credential constant names must be non-empty strings without control characters.' );
+			if ( 1 !== preg_match( '/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D', $name ) ) {
+				throw new InvalidArgumentException( 'Credential constant names must match RAN_BOOSTER_[A-Z0-9_]{1,64}.' );
 			}
-			$validated_constants[ $trimmed ] = true;
+			$validated_constants[ $name ] = true;
 		}
 
 		$this->kinds                = $indexed_kinds;
@@ -121,9 +120,11 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 			throw new RuntimeException( 'Credential configuration is invalid or contains unsupported fields.' );
 		}
 
-		$normalized = array();
+		$normalized      = array();
+		$kind_field_keys = array();
 		foreach ( $this->kinds[ $kind ]->fields as $field ) {
-			$raw = $configuration[ $field->key ] ?? '';
+			$kind_field_keys[ $field->key ] = true;
+			$raw                            = $configuration[ $field->key ] ?? '';
 			if ( ! is_string( $raw ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason and fixed administrator-safe copy verified by InvalidCredentialInput.
 				throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Credential configuration fields must be single-line text without control characters.' );
@@ -133,15 +134,26 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason and fixed administrator-safe copy verified by InvalidCredentialInput.
 				throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Enter all required credential settings and try again.' );
 			}
+			if ( 'url' === $field->type && '' !== $value ) {
+				$canonical_url = self::normalize_https_base_url( $value );
+				if ( null === $canonical_url ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason and fixed administrator-safe copy verified by InvalidCredentialInput.
+					throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Enter a valid HTTPS URL without credentials or query parameters.' );
+				}
+				$value = $canonical_url;
+			}
 			$normalized[ $field->key ] = $value;
 		}
 
 		$validated = null !== $this->host_validator ? ( $this->host_validator )( $kind, $normalized ) : null;
+		if ( null !== $validated ) {
+			$normalized = self::validate_host_configuration( $validated, $kind_field_keys );
+		}
 
 		return array(
 			'label'         => $label,
 			'kind'          => $kind,
-			'configuration' => is_array( $validated ) ? $validated : $normalized,
+			'configuration' => $normalized,
 			'secret'        => $secret,
 		);
 	}
@@ -167,6 +179,69 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 		if ( null !== $this->submission_validator ) {
 			( $this->submission_validator )( $metadata, $secret );
 		}
+	}
+
+	/**
+	 * Normalize a canonical HTTPS base URL allowing an optional clean subpath prefix (e.g. `https://example.com/gitlab`).
+	 */
+	private static function normalize_https_base_url( string $value ): ?string {
+		if ( '' === $value || strlen( $value ) > 2048 || 1 !== preg_match( '//u', $value ) || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $value ) ) {
+			return null;
+		}
+		if ( false === filter_var( $value, FILTER_VALIDATE_URL ) ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone Support SDK helper operates without requiring WordPress bootstrap.
+		$parts = parse_url( $value );
+		if ( ! is_array( $parts )
+			|| 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			|| '' === ( $parts['host'] ?? '' )
+			|| isset( $parts['user'] )
+			|| isset( $parts['pass'] )
+			|| isset( $parts['query'] )
+			|| isset( $parts['fragment'] )
+		) {
+			return null;
+		}
+		$port = $parts['port'] ?? null;
+		if ( null !== $port && ( $port < 1 || $port > 65535 ) ) {
+			return null;
+		}
+		$origin   = 'https://' . strtolower( $parts['host'] ) . ( null === $port || 443 === $port ? '' : ':' . $port );
+		$raw_path = (string) ( $parts['path'] ?? '' );
+		if ( '' === $raw_path || '/' === $raw_path ) {
+			return $origin;
+		}
+		$trimmed_path = rtrim( $raw_path, '/' );
+		if ( '' === $trimmed_path || str_contains( $trimmed_path, '//' ) ) {
+			return null;
+		}
+		$segments = explode( '/', ltrim( $trimmed_path, '/' ) );
+		foreach ( $segments as $segment ) {
+			$decoded = rawurldecode( $segment );
+			if ( '' === $segment || '.' === $segment || '..' === $segment || '.' === $decoded || '..' === $decoded || str_contains( $decoded, '/' ) || str_contains( $decoded, '\\' ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $decoded ) ) {
+				return null;
+			}
+		}
+
+		return $origin . '/' . implode( '/', $segments );
+	}
+
+	/**
+	 * @param array<array-key, mixed> $validated
+	 * @param array<string, true>     $allowed_keys
+	 * @return array<string, string>
+	 */
+	private static function validate_host_configuration( array $validated, array $allowed_keys ): array {
+		$clean = array();
+		foreach ( $validated as $key => $value ) {
+			if ( ! is_string( $key ) || ! isset( $allowed_keys[ $key ] ) || ! is_string( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+				throw new RuntimeException( 'Credential host validator returned an invalid configuration.' );
+			}
+			$clean[ $key ] = $value;
+		}
+
+		return $clean;
 	}
 
 	private function required_clean_string( mixed $value, string $name ): string {

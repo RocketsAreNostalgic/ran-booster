@@ -43,6 +43,9 @@ final readonly class ArchivePreparationFlow {
 	/** @var Closure(RepositoryReference, string): string */
 	private Closure $build_archive_url;
 
+	/** @var list<string>|Closure(RepositoryReference): list<string> */
+	private array|Closure $allowed_origins;
+
 	/** @var (Closure(RepositoryReference): ?Closure)|null */
 	private ?Closure $build_authorizer;
 
@@ -53,22 +56,24 @@ final readonly class ArchivePreparationFlow {
 	private array $allowed_commit_lengths;
 
 	/**
-	 * @param callable(RepositoryReference): string          $resolve_repository_id  Returns the current permanent provider repository ID.
-	 * @param callable(RepositoryReference, string): string  $resolve_branch_head    Returns the current commit SHA for an expected branch.
-	 * @param callable(RepositoryReference, string): string  $resolve_immutable_ref  Resolves a branch, tag, or commit to an immutable commit SHA.
-	 * @param callable(RepositoryReference, string): string  $build_archive_url      Builds the HTTPS archive URL for the resolved commit SHA.
-	 * @param (callable(RepositoryReference): ?Closure)|null $build_authorizer       Optional factory returning a one-request archive authorizer closure.
-	 * @param (callable(): bool)|null                        $operation_allowed      Optional fresh host operation guard wired to `AuthenticatedPreparedArchive`.
-	 * @param ProviderCredentialStore|null                   $credentials            Optional credential store used to pin default private credential identity on historical requests.
-	 * @param list<int>                                      $allowed_commit_lengths Permitted hex commit lengths (`40` and/or `64`).
-	 * @param bool                                           $supports_historical    Whether archive API v2 `selected_commit` requests are supported.
-	 * @throws InvalidArgumentException When allowed commit lengths are empty or unsupported.
+	 * @param callable(RepositoryReference): string                         $resolve_repository_id  Returns the current permanent provider repository ID.
+	 * @param callable(RepositoryReference, string): string                 $resolve_branch_head    Returns the current commit SHA for an expected branch.
+	 * @param callable(RepositoryReference, string): string                 $resolve_immutable_ref  Resolves a branch, tag, or commit to an immutable commit SHA.
+	 * @param callable(RepositoryReference, string): string                 $build_archive_url      Builds the HTTPS archive URL for the resolved commit SHA.
+	 * @param list<string>|callable(RepositoryReference): list<string>      $allowed_origins        Static HTTPS origin/base-URL allowlist or per-repository supplier.
+	 * @param (callable(RepositoryReference): ?Closure)|null                $build_authorizer       Optional factory returning a one-request archive authorizer closure.
+	 * @param (callable(): bool)|null                                       $operation_allowed      Optional fresh host operation guard wired to `AuthenticatedPreparedArchive`.
+	 * @param ProviderCredentialStore|null                                  $credentials            Optional credential store used to pin default private credential identity on historical requests.
+	 * @param list<int>                                                     $allowed_commit_lengths Permitted hex commit lengths (`40` and/or `64`).
+	 * @param bool                                                          $supports_historical    Whether archive API v2 `selected_commit` requests are supported.
+	 * @throws InvalidArgumentException When allowed origins or commit lengths are empty or unsupported.
 	 */
 	public function __construct(
 		callable $resolve_repository_id,
 		callable $resolve_branch_head,
 		callable $resolve_immutable_ref,
 		callable $build_archive_url,
+		array|callable $allowed_origins,
 		?callable $build_authorizer = null,
 		?callable $operation_allowed = null,
 		private ?ProviderCredentialStore $credentials = null,
@@ -90,6 +95,9 @@ final readonly class ArchivePreparationFlow {
 		$this->resolve_branch_head    = Closure::fromCallable( $resolve_branch_head );
 		$this->resolve_immutable_ref  = Closure::fromCallable( $resolve_immutable_ref );
 		$this->build_archive_url      = Closure::fromCallable( $build_archive_url );
+		$this->allowed_origins        = is_array( $allowed_origins )
+			? self::normalize_allowed_origins( $allowed_origins )
+			: Closure::fromCallable( $allowed_origins );
 		$this->build_authorizer       = null === $build_authorizer ? null : Closure::fromCallable( $build_authorizer );
 		$this->operation_allowed      = null === $operation_allowed ? null : Closure::fromCallable( $operation_allowed );
 		$this->allowed_commit_lengths = array_keys( $validated_lengths );
@@ -149,8 +157,9 @@ final readonly class ArchivePreparationFlow {
 		}
 
 		$this->assert_operation_allowed();
-		$url = ( $this->build_archive_url )( $repository, $resolved_ref );
-		if ( ! self::is_safe_archive_url( $url ) ) {
+		$origins = $this->resolve_allowed_origins( $repository );
+		$url     = ( $this->build_archive_url )( $repository, $resolved_ref );
+		if ( ! self::is_safe_archive_url( $url, $origins ) ) {
 			throw new RuntimeException( 'The prepared archive URL is invalid.' );
 		}
 
@@ -178,11 +187,19 @@ final readonly class ArchivePreparationFlow {
 			return $repository;
 		}
 		$this->assert_operation_allowed();
-		$credential = $this->credentials->credential_material( null );
+		try {
+			$credential = $this->credentials->credential_material( null );
+		} catch ( OperationRefused | ProviderRequestFailed $failure ) {
+			throw $failure;
+		} catch ( Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed closed ProviderFailure carrier; never rendered directly.
+			throw new ProviderRequestFailed( new ProviderFailure( 'credential_store_unavailable' ) );
+		}
 		$this->assert_operation_allowed();
 		$id = $credential['id'] ?? null;
 		if ( ! is_string( $id ) || '' === trim( $id ) ) {
-			throw new RuntimeException( 'The selected provider credential identity is unavailable.' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed closed ProviderFailure carrier; never rendered directly.
+			throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
 		}
 
 		return $repository->with_credential( $id );
@@ -205,8 +222,50 @@ final readonly class ArchivePreparationFlow {
 			$allowed = false;
 		}
 		if ( ! $allowed ) {
-			throw new RuntimeException( 'The provider archive operation is unavailable.' );
+			throw new OperationRefused( 'The provider archive operation is unavailable.' );
 		}
+	}
+
+	/** @return list<string> */
+	private function resolve_allowed_origins( RepositoryReference $repository ): array {
+		if ( is_array( $this->allowed_origins ) ) {
+			return $this->allowed_origins;
+		}
+		$resolved = ( $this->allowed_origins )( $repository );
+		if ( ! is_array( $resolved ) ) {
+			throw new RuntimeException( 'The prepared archive URL is invalid.' );
+		}
+
+		try {
+			return self::normalize_allowed_origins( $resolved );
+		} catch ( InvalidArgumentException ) {
+			throw new RuntimeException( 'The prepared archive URL is invalid.' );
+		}
+	}
+
+	/**
+	 * Normalize canonical HTTPS origins or HTTPS base URLs (with optional subpath) into `https://host[:port]` origins.
+	 *
+	 * @param array<array-key, mixed> $allowed_origins
+	 * @return list<string>
+	 */
+	private static function normalize_allowed_origins( array $allowed_origins ): array {
+		$normalized = array();
+		foreach ( $allowed_origins as $entry ) {
+			if ( ! is_string( $entry ) || str_contains( $entry, '?' ) ) {
+				throw new InvalidArgumentException( 'Archive allowed origins must be valid HTTPS origins or base URLs without queries or credentials.' );
+			}
+			$origin = BoundedHttpClient::extract_https_origin( $entry );
+			if ( null === $origin ) {
+				throw new InvalidArgumentException( 'Archive allowed origins must be valid HTTPS origins or base URLs without queries or credentials.' );
+			}
+			$normalized[ $origin ] = true;
+		}
+		if ( array() === $normalized ) {
+			throw new InvalidArgumentException( 'Archive preparation requires at least one allowed HTTPS origin.' );
+		}
+
+		return array_keys( $normalized );
 	}
 
 	private function require_valid_commit( string $commit ): string {
@@ -223,13 +282,10 @@ final readonly class ArchivePreparationFlow {
 			&& 1 === preg_match( $case_insensitive ? '/\A[0-9a-f]+\z/iD' : '/\A[0-9a-f]+\z/D', $commit );
 	}
 
-	private static function is_safe_archive_url( string $url ): bool {
-		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $url ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone Support SDK helper operates without requiring WordPress bootstrap.
-		$parts = parse_url( $url );
+	/** @param list<string> $allowed_origins */
+	private static function is_safe_archive_url( string $url, array $allowed_origins ): bool {
+		$origin = BoundedHttpClient::extract_https_origin( $url );
 
-		return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && '' !== ( $parts['host'] ?? '' ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! isset( $parts['fragment'] );
+		return null !== $origin && in_array( $origin, $allowed_origins, true );
 	}
 }

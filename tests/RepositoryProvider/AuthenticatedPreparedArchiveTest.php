@@ -9,6 +9,8 @@ require_once __DIR__ . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
 use Closure;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
+use RAN\RepositoryProvider\Support\OperationRefused;
+use ReflectionMethod;
 use RuntimeException;
 
 final class AuthenticatedPreparedArchiveTest extends TestCase {
@@ -623,6 +625,57 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 	/** @return list<array{callback: callable, priority: int, accepted_args: int}> */
 	private function actions(): array {
 		return \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK );
+	}
+
+	public function test_redirect_rejects_unsafe_targets_enforces_hop_cap_and_marks_authenticate_request_sensitive(): void {
+		$method     = new ReflectionMethod( AuthenticatedPreparedArchive::class, 'authenticate_request' );
+		$parameters = $method->getParameters();
+		self::assertNotEmpty( $parameters[0]->getAttributes( \SensitiveParameter::class ) );
+
+		$url     = 'https://archives.example.test/strict-redirect.zip';
+		$archive = new AuthenticatedPreparedArchive(
+			$url,
+			self::REF,
+			$this->authorizer( 'Bearer hop-canary' ),
+			operation_guard: static fn (): bool => true
+		);
+		$hooks   = new \stdClass();
+		$scrub   = $this->actions()[0]['callback'];
+
+		foreach ( array(
+			'http://insecure.example.test/archive.zip',
+			'https://user:pass@cdn.example.test/archive.zip',
+			'https://cdn.example.test/archive.zip#frag',
+			'/relative/path.zip',
+		) as $bad_target ) {
+			$headers = array( 'Authorization' => 'Bearer hop-canary' );
+			try {
+				$scrub( $bad_target, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
+				self::fail( 'Unsafe redirect target must be rejected: ' . $bad_target );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'Provider archive redirect target is invalid.', $exception->getMessage() );
+				self::assertSame( array(), $headers );
+			}
+		}
+
+		// Exceeding MAX_REDIRECT_HOPS fails closed after 5 valid HTTPS hops.
+		$location = 'https://cdn.example.test/hop.zip';
+		for ( $hop = 1; $hop <= 5; ++$hop ) {
+			$headers = array( 'Authorization' => 'Bearer hop-canary' );
+			$scrub( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => 1 === $hop ? $url : $location ) );
+			self::assertSame( array(), $headers );
+		}
+		try {
+			$headers = array();
+			$scrub( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $location ) );
+			self::fail( 'Sixth redirect hop must exceed hop cap.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Provider archive redirect limit exceeded.', $exception->getMessage() );
+		}
+
+		$archive->cleanup();
+		$this->expectException( OperationRefused::class );
+		$archive->get_url();
 	}
 
 	private function assert_no_hooks(): void {

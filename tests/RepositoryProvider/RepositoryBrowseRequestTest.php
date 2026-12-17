@@ -30,6 +30,8 @@ final class RepositoryBrowseRequestTest extends TestCase {
 
 	public function test_per_response_and_aggregate_byte_limits_are_enforced(): void {
 		$per_response = RepositoryBrowseRequest::accessible( 'profile' );
+		self::assertSame( RepositoryBrowseRequest::PER_RESPONSE_BYTES + 1, $per_response->get_response_size_limit() );
+		self::assertSame( RepositoryBrowseRequest::PER_RESPONSE_BYTES, $per_response->get_maximum_response_bytes() );
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionCode( 413 );
 		$per_response->accept_response_body( str_repeat( 'x', RepositoryBrowseRequest::PER_RESPONSE_BYTES + 1 ) );

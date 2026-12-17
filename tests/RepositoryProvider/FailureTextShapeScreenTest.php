@@ -149,14 +149,25 @@ final class FailureTextShapeScreenTest extends TestCase {
 		$credential = new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $at_limit );
 		self::assertSame( $at_limit, $credential->getMessage() );
 
-		$configuration = array(
+		$configuration      = array(
 			'endpoint'     => 'matched',
 			'events'       => 'matched',
 			'content_type' => 'matched',
 			'active'       => 'matched',
 		);
-		$webhook       = new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $at_limit );
-		self::assertSame( $at_limit, $webhook->to_array()['remediation'] );
+		$webhook_at_limit   = str_repeat( 'Plain prose. ', 19 ) . 'Ok fine.';
+		$webhook_over_limit = $webhook_at_limit . '.';
+		self::assertSame( RepositoryWebhookOperationResult::MAX_REMEDIATION_BYTES, strlen( $webhook_at_limit ) );
+		$webhook = new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $webhook_at_limit );
+		self::assertSame( $webhook_at_limit, $webhook->to_array()['remediation'] );
+
+		$webhook_rejected = false;
+		try {
+			new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $webhook_over_limit );
+		} catch ( InvalidArgumentException ) {
+			$webhook_rejected = true;
+		}
+		self::assertTrue( $webhook_rejected, '256-byte remediation must be rejected by RepositoryWebhookOperationResult.' );
 
 		$this->assert_over_length_rejected_by_sinks( $over_limit );
 	}

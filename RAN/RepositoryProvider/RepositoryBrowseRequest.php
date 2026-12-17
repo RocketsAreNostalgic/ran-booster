@@ -91,8 +91,14 @@ final class RepositoryBrowseRequest {
 	}
 
 
+	/** Return the +1 byte transport limit for truncation detection with WordPress HTTP directly. */
 	public function get_response_size_limit(): int {
 		return self::PER_RESPONSE_BYTES + 1;
+	}
+
+	/** Return the exact per-response byte ceiling for callers such as BoundedHttpClient that add +1 internally. */
+	public function get_maximum_response_bytes(): int {
+		return self::PER_RESPONSE_BYTES;
 	}
 
 

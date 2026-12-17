@@ -153,19 +153,19 @@ final class StandardCredentialPolicyTest extends TestCase {
 					);
 				}
 			},
-			constant_names: array( 'EXAMPLE_TOKEN' ),
-			from_constants: static fn ( array $constants ): ?array => is_string( $constants['EXAMPLE_TOKEN'] ?? null )
+			constant_names: array( 'RAN_BOOSTER_EXAMPLE_TOKEN' ),
+			from_constants: static fn ( array $constants ): ?array => is_string( $constants['RAN_BOOSTER_EXAMPLE_TOKEN'] ?? null )
 				? array(
 					'label'         => 'Constant',
 					'kind'          => 'personal',
 					'configuration' => array(),
-					'secret'        => $constants['EXAMPLE_TOKEN'],
+					'secret'        => $constants['RAN_BOOSTER_EXAMPLE_TOKEN'],
 				)
 				: null
 		);
 
-		self::assertSame( array( 'EXAMPLE_TOKEN' ), $policy->get_constant_names() );
-		self::assertSame( 'legacy-token', $policy->credential_from_constants( array( 'EXAMPLE_TOKEN' => 'legacy-token' ) )['secret'] ?? null );
+		self::assertSame( array( 'RAN_BOOSTER_EXAMPLE_TOKEN' ), $policy->get_constant_names() );
+		self::assertSame( 'legacy-token', $policy->credential_from_constants( array( 'RAN_BOOSTER_EXAMPLE_TOKEN' => 'legacy-token' ) )['secret'] ?? null );
 
 		$policy->validate_submitted_credential( array( 'kind' => 'personal' ), 'pat_valid' );
 
@@ -185,6 +185,76 @@ final class StandardCredentialPolicyTest extends TestCase {
 		$kind = new CredentialKindMetadata( 'personal', 'Personal token', 'Token' );
 		$this->expectException( InvalidArgumentException::class );
 		new StandardCredentialPolicy( ProviderCode::parse( 'example' ), array( $kind, $kind ) );
+	}
+
+	public function test_validates_https_subpath_url_fields_revalidates_host_validator_and_enforces_constant_names(): void {
+		$policy = $this->policy();
+
+		$normalized = $policy->normalize_credential(
+			array(
+				'label'         => 'Self-hosted',
+				'kind'          => 'self-hosted',
+				'configuration' => array( 'api_url' => 'https://GitLab.Example.Test:443/gitlab/' ),
+			),
+			'token-value'
+		);
+		self::assertSame( 'https://gitlab.example.test/gitlab', $normalized['configuration']['api_url'] );
+
+		$root_normalized = $policy->normalize_credential(
+			array(
+				'label'         => 'Self-hosted root',
+				'kind'          => 'self-hosted',
+				'configuration' => array( 'api_url' => 'https://Git.Example.Test:8443/' ),
+			),
+			'token-value'
+		);
+		self::assertSame( 'https://git.example.test:8443', $root_normalized['configuration']['api_url'] );
+
+		foreach ( array(
+			'http://gitlab.example.test/gitlab',
+			'https://user:pass@gitlab.example.test',
+			'https://gitlab.example.test/gitlab?x=1',
+			'https://gitlab.example.test/gitlab#frag',
+			'https://gitlab.example.test/gitlab/../other',
+			'https://gitlab.example.test/gitlab/%2e%2e/other',
+			'https://gitlab.example.test/gitlab//sub',
+		) as $bad_url ) {
+			try {
+				$policy->normalize_credential(
+					array(
+						'label'         => 'Bad URL',
+						'kind'          => 'self-hosted',
+						'configuration' => array( 'api_url' => $bad_url ),
+					),
+					'token-value'
+				);
+				self::fail( 'Invalid HTTPS base URL must be rejected: ' . $bad_url );
+			} catch ( InvalidCredentialInput $exception ) {
+				self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $exception->reason );
+			}
+		}
+
+		// Host validator returning undeclared key or non-string value fails closed.
+		$bad_validator = $this->policy(
+			host_validator: static fn (): array => array( 'injected_key' => 'evil' )
+		);
+		try {
+			$bad_validator->normalize_credential(
+				array(
+					'label'         => 'Bad validator',
+					'kind'          => 'workspace',
+					'configuration' => array( 'workspace' => 'acme' ),
+				),
+				'token-value'
+			);
+			self::fail( 'Host validator returning undeclared keys must throw RuntimeException.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertStringContainsString( 'invalid configuration', $exception->getMessage() );
+		}
+
+		// Invalid constant name rejected at construction.
+		$this->expectException( InvalidArgumentException::class );
+		$this->policy( constant_names: array( 'INVALID_CONST' ) );
 	}
 
 	/**

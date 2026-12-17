@@ -410,7 +410,7 @@ final class BoosterLoggerTest extends TestCase {
 			self::assertStringNotContainsString( 'branch_refusal', $this->last_line() );
 			self::assertStringNotContainsString( 'canary', $this->last_line() );
 		}
-		self::assertCount( 60, ProviderFailure::REASONS );
+		self::assertCount( 61, ProviderFailure::REASONS );
 	}
 
 	private function last_line(): string {

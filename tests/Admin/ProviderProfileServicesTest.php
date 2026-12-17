@@ -17,6 +17,7 @@ use RAN\Admin\{CredentialProfileService, CredentialRequestException, ManagedPack
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PublicRepositoryBrowseMetadata, RepositoryBrowser, RepositoryBrowseRequest, RepositoryBrowseResult, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
 use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, WebhookScopeMetadata};
+use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Support\{InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
@@ -271,9 +272,83 @@ final class ProviderProfileServicesTest extends TestCase {
 	public function test_credential_profile_service_validates_urls_and_saves_public_lookup_headlessly(): void {
 		self::assertTrue( CredentialProfileService::is_valid_credential_url( 'https://git.example.com/api/v3' ) );
 		self::assertTrue( CredentialProfileService::is_valid_credential_url( 'https://git.example.com/org%20space' ) );
+		self::assertFalse( CredentialProfileService::is_valid_credential_url( 'http://git.example.com/api/v3' ) );
 		self::assertFalse( CredentialProfileService::is_valid_credential_url( 'https://user:pass@git.example.com' ) );
 		self::assertFalse( CredentialProfileService::is_valid_credential_url( 'ftp://git.example.com' ) );
 		self::assertFalse( CredentialProfileService::is_valid_credential_url( '' ) );
+
+		// Normalized URL fields must pass host-determining, access-change, and post-save verification checks.
+		$self_hosted_code = ProviderCode::parse( 'gl-fixture' );
+		$self_hosted_kind = new CredentialKindMetadata(
+			'self-hosted',
+			'Self-hosted token',
+			'Token',
+			fields: array( new CredentialFieldMetadata( 'api_url', 'Instance URL', 'url', true ) )
+		);
+		$policy           = new StandardCredentialPolicy( $self_hosted_code, array( $self_hosted_kind ) );
+		$url_admin        = new ProviderAdminMetadata( array( $self_hosted_kind ), array() );
+		$url_provider     = $this->provider_with_admin_and_policy( $self_hosted_code, $url_admin, $policy );
+		$url_registry     = new ProviderRegistry( array( $url_provider ) );
+		$stored_profiles  = array();
+		$url_secrets      = $this->createMock( SecretsFile::class );
+		$url_secrets->method( 'save_credential' )->willReturnCallback(
+			static function ( ProviderCode $code, ?string $id, array $metadata ) use ( &$stored_profiles, $policy ): string {
+				unset( $code );
+				$saved_id                     = $id ?? 'cred_url';
+				$normalized                   = $policy->normalize_credential( $metadata, 'retained-secret' );
+				$stored_profiles[ $saved_id ] = array(
+					'label'         => $normalized['label'],
+					'kind'          => $normalized['kind'],
+					'configuration' => $normalized['configuration'],
+					'self_destruct' => $metadata['self_destruct'],
+					'destroy_on'    => $metadata['destroy_on'],
+					'configured'    => true,
+				);
+
+				return $saved_id;
+			}
+		);
+		$url_secrets->method( 'credential_profiles' )->willReturnCallback(
+			static function () use ( &$stored_profiles ): array {
+				return $stored_profiles;
+			}
+		);
+		$url_evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$url_evidence->expects( self::never() )->method( 'bump_profile_generation' );
+		$url_lock = $this->createStub( WordPressUpdaterLock::class );
+		$url_lock->method( 'acquire' )->willReturn( 'lock-token' );
+		$url_lock->method( 'release' )->willReturn( true );
+		$url_service = new CredentialProfileService(
+			$url_registry,
+			$url_secrets,
+			$url_lock,
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$url_evidence
+		);
+
+		$created_url = $url_service->save(
+			$self_hosted_code,
+			null,
+			'Self-hosted',
+			'self-hosted',
+			array( 'api_url' => 'https://GIT.EXAMPLE.COM:443/gitlab/' ),
+			'glpat-secret-value'
+		);
+		self::assertSame( 'cred_url', $created_url['id'] );
+		self::assertSame( 'https://git.example.com/gitlab', $stored_profiles['cred_url']['configuration']['api_url'] );
+
+		// Re-saving with equivalent unnormalized URL and empty secret must not require secret re-entry or bump evidence.
+		$updated_url = $url_service->save(
+			$self_hosted_code,
+			'cred_url',
+			'Self-hosted renamed',
+			'self-hosted',
+			array( 'api_url' => 'https://Git.Example.Com/gitlab/' ),
+			''
+		);
+		self::assertSame( 'cred_url', $updated_url['id'] );
 
 		$provider = ProviderCode::parse( 'fixture' );
 		$registry = new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider ) ) );
@@ -650,6 +725,50 @@ final class ProviderProfileServicesTest extends TestCase {
 			new InMemoryCredentialExpiryObservationStore(),
 			$this->createStub( RepositoryBranchCheckEvidenceStore::class )
 		);
+	}
+
+	private function provider_with_admin_and_policy(
+		ProviderCode $code,
+		ProviderAdminMetadata $admin,
+		ProviderCredentialPolicy $credential_policy
+	): RepositoryProvider {
+		$diagnostics = $this->createStub( ProviderDiagnostics::class );
+
+		return new class( $code, $admin, $credential_policy, $diagnostics ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			public function __construct(
+				private readonly ProviderCode $code,
+				private readonly ProviderAdminMetadata $admin,
+				private readonly ProviderCredentialPolicy $credential_policy,
+				private readonly ProviderDiagnostics $diagnostics
+			) {}
+
+			#[\Override]
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( $this->code, 'GitLab Fixture', 'https://git.example.com', 'Group', $this->admin );
+			}
+
+			#[\Override]
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return $this->diagnostics;
+			}
+
+			#[\Override]
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->credential_policy;
+			}
+
+			#[\Override]
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+
+			#[\Override]
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new \LogicException( 'Not used in unit test.' );
+			}
+		};
 	}
 
 	/** @param list<CredentialKindMetadata> $credential_kinds */

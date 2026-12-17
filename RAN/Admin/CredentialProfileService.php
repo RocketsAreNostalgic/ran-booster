@@ -12,7 +12,7 @@ namespace RAN\Admin;
 use RAN\Activity\{ActivityRequest, ActivityStore};
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialExpiryReport, CredentialValidationResult, CredentialValidator, ProviderCode, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability};
+use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialExpiryReport, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, ProviderCode, ProviderCredentialPolicySupplier, ProviderRegistry, RepositoryBrowser, UnsupportedProviderCapability};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
@@ -40,7 +40,7 @@ final readonly class CredentialProfileService {
 	) {}
 
 	/**
-	 * Validate a non-empty HTTP(S) credential field URL without percent-stripping sanitize_text_field().
+	 * Validate a non-empty HTTPS credential field URL without percent-stripping sanitize_text_field().
 	 *
 	 * @internal Shared between credential validation, native error drafts, and profile projections.
 	 */
@@ -55,7 +55,7 @@ final readonly class CredentialProfileService {
 
 		return false !== filter_var( $value, FILTER_VALIDATE_URL )
 			&& is_array( $parts )
-			&& in_array( strtolower( (string) ( $parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true )
+			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
 			&& '' !== (string) ( $parts['host'] ?? '' );
 	}
 
@@ -128,6 +128,7 @@ final readonly class CredentialProfileService {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( $secret_error, field: 'secret' );
 		}
+		$configuration = $this->normalize_submitted_configuration( $provider, $label, $kind, $configuration, $secret );
 		$manual_expiry = null;
 		if ( $manual_expiry_submitted ) {
 			if ( ! is_string( $raw_expires_on ) ) {
@@ -864,8 +865,46 @@ final readonly class CredentialProfileService {
 	}
 
 	/**
-	 * @param array<string, mixed>  $existing_profile
+	 * Normalize submitted credential configuration once through the registered provider policy so
+	 * host-determining checks, access-change checks, and post-save verification compare canonical values.
+	 *
 	 * @param array<string, string> $configuration
+	 * @return array<string, mixed>
+	 */
+	private function normalize_submitted_configuration(
+		ProviderCode $provider,
+		string $label,
+		string $kind,
+		array $configuration,
+		#[\SensitiveParameter] string $secret
+	): array {
+		$registered = $this->providers->get( $provider );
+		if ( ! $registered instanceof ProviderCredentialPolicySupplier ) {
+			return $configuration;
+		}
+
+		try {
+			$normalized = $registered->get_credential_policy()->normalize_credential(
+				array(
+					'label'         => '' !== trim( $label ) ? $label : 'placeholder',
+					'kind'          => $kind,
+					'configuration' => $configuration,
+				),
+				'' !== $secret ? $secret : 'placeholder'
+			);
+		} catch ( InvalidCredentialInput $failure ) {
+			if ( '' === $secret && InvalidCredentialInput::INVALID_CONFIGURATION !== $failure->reason ) {
+				return $configuration;
+			}
+			throw $failure;
+		}
+
+		return is_array( $normalized['configuration'] ?? null ) ? $normalized['configuration'] : $configuration;
+	}
+
+	/**
+	 * @param array<string, mixed> $existing_profile
+	 * @param array<string, mixed> $configuration
 	 */
 	private function host_determining_fields_changed( ProviderAdminMetadata $admin, array $existing_profile, string $kind, array $configuration ): bool {
 		$existing_kind   = is_string( $existing_profile['kind'] ?? null ) ? $existing_profile['kind'] : '';

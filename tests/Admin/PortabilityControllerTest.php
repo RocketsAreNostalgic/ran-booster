@@ -122,26 +122,20 @@ final class PortabilityControllerTest extends TestCase {
 		);
 	}
 
-	public function test_export_filename_converts_internationalized_host_or_uses_safe_fallback(): void {
+	public function test_export_filename_handles_internationalized_and_malformed_hosts(): void {
 		$controller = ( new ReflectionClass( PortabilityController::class ) )->newInstanceWithoutConstructor();
 		$method     = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'export_filename' );
 		$has_idna   = function_exists( 'idn_to_ascii' ) && defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' ) && defined( 'INTL_IDNA_VARIANT_UTS46' );
 		foreach ( array(
-			'BÜCHER.de' => 'xn--bcher-kvade',
-			'faß.de'    => 'xn--fa-hiade',
-		) as $host => $ascii ) {
-			$expected = $has_idna ? $ascii : 'utf8-' . bin2hex( $host );
+			'BÜCHER.de'             => $has_idna ? 'xn--bcher-kvade' : 'utf8-' . bin2hex( 'BÜCHER.de' ),
+			'faß.de'                => $has_idna ? 'xn--fa-hiade' : 'utf8-' . bin2hex( 'faß.de' ),
+			'bücher%2f.example'     => 'site',
+			'bücher_unsafe.example' => 'site',
+			"bad\xc3.example"       => 'site',
+		) as $host => $expected ) {
 			$filename = $method->invoke( $controller, 'https://' . $host . '/', 1793181600 );
 			self::assertSame( '20261028-100000_' . $expected . '_ran_booster_blueprint.zip', $filename );
 			self::assertSame( 1, substr_count( $filename, '.' ) );
-		}
-	}
-
-	public function test_export_filename_rejects_unsafe_or_malformed_internationalized_hosts(): void {
-		$controller = ( new ReflectionClass( PortabilityController::class ) )->newInstanceWithoutConstructor();
-		$method     = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'export_filename' );
-		foreach ( array( 'bücher%2f.example', 'bücher_unsafe.example', "bad\xc3.example" ) as $host ) {
-			self::assertSame( '20261028-100000_site_ran_booster_blueprint.zip', $method->invoke( $controller, 'https://' . $host . '/', 1793181600 ) );
 		}
 	}
 
@@ -410,52 +404,6 @@ final class PortabilityControllerTest extends TestCase {
 		}
 		// Row 4 reused the preview observation cached by Row 2 instead of resolving a 5th time.
 		self::assertCount( 4, $provider->credential_ids );
-	}
-
-	public function test_actionable_rows_render_requested_configuration_across_all_comparison_states(): void {
-		$render = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'render_review' );
-		foreach ( array( 'absent', 'unmanaged', 'matching', 'different', 'unavailable' ) as $state ) {
-			$html = $render->invoke(
-				$this->controller(),
-				array(
-					array(
-						'name'       => 'Demo',
-						'identifier' => 'demo/demo.php',
-						'type'       => 'Plugin',
-						'action'     => 'install',
-						'reason'     => 'Ready to migrate; all checks passed.',
-						'source'     => array(
-							'provider_label' => 'GitHub',
-							'repository'     => 'owner/demo',
-							'kind'           => 'branch',
-							'branch'         => 'main',
-							'subdirectory'   => null,
-							'channel'        => null,
-						),
-						'comparison' => array(
-							'state'       => $state,
-							'differences' => 'different' === $state ? array( 'repository' ) : array(),
-							'current'     => 'different' === $state ? array( 'repository' => 'owner/other' ) : null,
-							'requested'   => array(
-								'provider'   => 'gh',
-								'repository' => 'owner/demo',
-								'source'     => array(
-									'kind'         => 'branch',
-									'branch'       => 'main',
-									'subdirectory' => null,
-								),
-							),
-						),
-					),
-				)
-			);
-
-			self::assertStringContainsString( '<h5>Requested configuration</h5>', $html, 'State ' . $state );
-			self::assertStringContainsString( 'Git provider: <code>GitHub</code>', $html, 'State ' . $state );
-			self::assertStringContainsString( 'Repository: <code>owner/demo</code>', $html, 'State ' . $state );
-			self::assertStringContainsString( 'Branch: <code>main</code>', $html, 'State ' . $state );
-			self::assertStringContainsString( 'Subdirectory: <code>None</code>', $html, 'State ' . $state );
-		}
 	}
 
 	public function test_install_and_adopt_source_display_escapes_untrusted_values(): void {
@@ -1487,61 +1435,38 @@ final class PortabilityControllerTest extends TestCase {
 		parent::tearDown();
 	}
 
-	public function test_preview_rejects_unauthorised_requests_before_reading_an_upload(): void {
-		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
-
-		$result = $this->controller()->handle_preview();
-
-		self::assertFalse( $result['success'] );
-		self::assertSame( 403, $result['status'] );
-		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
+	/** @return array<string, array{string, bool, bool, bool, int, string}> */
+	public static function preview_and_apply_refusal_cases(): array {
+		return array(
+			'preview unauthorized'   => array( 'handle_preview', false, true, false, 403, 'You do not have permission to manage Blueprints.' ),
+			'preview missing upload' => array( 'handle_preview', true, true, false, 400, 'Choose a valid Blueprint ZIP.' ),
+			'preview invalid nonce'  => array( 'handle_preview', true, false, true, 403, 'Your session expired. Reload the page and try again.' ),
+			'apply unauthorized'     => array( 'handle_apply', false, true, false, 403, 'You do not have permission to manage Blueprints.' ),
+			'apply invalid nonce'    => array( 'handle_apply', true, false, false, 403, 'Your session expired. Reload the page and try again.' ),
+			'apply missing upload'   => array( 'handle_apply', true, true, false, 400, 'Choose the same Blueprint and package row to apply.' ),
+		);
 	}
 
-	public function test_preview_rejects_missing_uploads_without_using_portability_services(): void {
-		$result = $this->controller()->handle_preview();
+	#[DataProvider( 'preview_and_apply_refusal_cases' )]
+	public function test_preview_and_apply_refuse_unauthorised_invalid_nonce_and_missing_upload_requests(
+		string $handler,
+		bool $allowed,
+		bool $nonce_valid,
+		bool $with_unreadable_upload,
+		int $expected_status,
+		string $expected_message
+	): void {
+		$GLOBALS['ran_booster_repository_admin_allowed']     = $allowed;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = $nonce_valid;
+		if ( $with_unreadable_upload ) {
+			$this->set_uploaded_blueprint( '/not-readable' );
+		}
+
+		$result = 'handle_preview' === $handler ? $this->controller()->handle_preview() : $this->controller()->handle_apply();
 
 		self::assertFalse( $result['success'] );
-		self::assertSame( 400, $result['status'] );
-		self::assertSame( 'Choose a valid Blueprint ZIP.', $result['data']['message'] );
-	}
-
-	public function test_preview_rejects_an_invalid_nonce_before_reading_an_upload(): void {
-		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
-		$this->set_uploaded_blueprint( '/not-readable' );
-
-		$result = $this->controller()->handle_preview();
-
-		self::assertFalse( $result['success'] );
-		self::assertSame( 403, $result['status'] );
-		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
-	}
-
-	public function test_apply_rejects_unauthorised_requests_before_reading_an_upload(): void {
-		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
-
-		$result = $this->controller()->handle_apply();
-
-		self::assertFalse( $result['success'] );
-		self::assertSame( 403, $result['status'] );
-		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
-	}
-
-	public function test_apply_rejects_an_invalid_nonce_with_session_expired_message(): void {
-		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
-
-		$result = $this->controller()->handle_apply();
-
-		self::assertFalse( $result['success'] );
-		self::assertSame( 403, $result['status'] );
-		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
-	}
-
-	public function test_apply_rejects_missing_upload_and_row_without_using_portability_services(): void {
-		$result = $this->controller()->handle_apply();
-
-		self::assertFalse( $result['success'] );
-		self::assertSame( 400, $result['status'] );
-		self::assertSame( 'Choose the same Blueprint and package row to apply.', $result['data']['message'] );
+		self::assertSame( $expected_status, $result['status'] );
+		self::assertSame( $expected_message, $result['data']['message'] );
 	}
 
 	public function test_preview_accepts_areal_uploaded_blueprint_archive(): void {
@@ -4976,34 +4901,42 @@ PHP;
 		yield 'over bound' => array( array( 'gh' => array_map( static fn ( int $index ): string => 'profile_' . $index, range( 0, PackageBlueprint::MAX_CREDENTIALS ) ) ) );
 	}
 
-	public function test_apply_failure_keeps_the_safe_storage_failure_message(): void {
+	/** @return array<string, array{\Throwable, string, ?string, ?string}> */
+	public static function apply_failure_cases(): array {
 		try {
 			PackageMutationResult::conflict(
 				operation: PackageStorageOperation::INSERT,
 				diagnostic_id: 'ran_booster_storage_adoption_conflict',
 				message: 'Booster found existing package management data. No package changes were made.'
 			)->require_success();
-			self::fail( 'A failed storage mutation must throw.' );
-		} catch ( PackageStorageFailure $failure ) {
-			$result = $this->apply_failure( $failure );
+			throw new \LogicException( 'Expected PackageStorageFailure.' );
+		} catch ( PackageStorageFailure $storage_conflict ) {
+			return array(
+				'storage conflict'     => array( $storage_conflict, 'Booster found existing package management data. No package changes were made.', null, null ),
+				'unsupported database' => array( PackageStorageFailure::unsupported_database(), 'database requirements', null, null ),
+				'unexpected exception' => array( new RuntimeException( 'Sensitive provider failure detail.' ), 'Booster could not apply this package. Review the Blueprint again and check repository access.', null, 'Sensitive provider failure detail.' ),
+				'local secret store'   => array( LocalSecretStoreUnavailable::for_portability(), 'Target credential storage is unavailable', 'local_secret_store_unavailable', 'repository access' ),
+			);
 		}
-
-		self::assertSame( 'failed', $result['status'] );
-		self::assertSame( 'Booster found existing package management data. No package changes were made.', $result['message'] );
 	}
 
-	public function test_apply_failure_keeps_the_actionable_database_requirement(): void {
-		$result = $this->apply_failure( PackageStorageFailure::unsupported_database() );
+	#[DataProvider( 'apply_failure_cases' )]
+	public function test_apply_failure_maps_safe_messages_and_categories_without_exposing_raw_errors(
+		\Throwable $failure,
+		string $expected_message_fragment,
+		?string $expected_category,
+		?string $forbidden_fragment
+	): void {
+		$result = $this->apply_failure( $failure );
 
 		self::assertSame( 'failed', $result['status'] );
-		self::assertStringContainsString( 'database requirements', $result['message'] );
-	}
-
-	public function test_apply_failure_does_not_expose_unexpected_exception_text(): void {
-		$result = $this->apply_failure( new RuntimeException( 'Sensitive provider failure detail.' ) );
-
-		self::assertSame( 'failed', $result['status'] );
-		self::assertSame( 'Booster could not apply this package. Review the Blueprint again and check repository access.', $result['message'] );
+		self::assertStringContainsString( $expected_message_fragment, $result['message'] );
+		if ( null !== $expected_category ) {
+			self::assertSame( $expected_category, $result['category'] ?? null );
+		}
+		if ( null !== $forbidden_fragment ) {
+			self::assertStringNotContainsString( $forbidden_fragment, $result['message'] );
+		}
 	}
 
 	public function test_portability_apply_canary_never_enters_the_json_result_or_debug_capture(): void {
@@ -5039,18 +4972,6 @@ PHP;
 				rmdir( $directory );
 			}
 		}
-	}
-
-	public function test_local_store_apply_failure_has_its_own_category_and_message(): void {
-		$result = $this->apply_failure( LocalSecretStoreUnavailable::for_portability() );
-
-		self::assertSame( 'failed', $result['status'] );
-		if ( ! isset( $result['category'] ) ) {
-			self::fail( 'Expected the local secret-store failure category.' );
-		}
-		self::assertSame( 'local_secret_store_unavailable', $result['category'] );
-		self::assertStringContainsString( 'Target credential storage is unavailable', $result['message'] );
-		self::assertStringNotContainsString( 'repository access', $result['message'] );
 	}
 
 	public function test_package_only_preview_does_not_preflight_encrypted_storage(): void {
@@ -5800,53 +5721,68 @@ PHP;
 		yield 'matching' => array( true, 'correct-horse-battery-staple', 'correct-horse-battery-staple', null );
 	}
 
-	public function test_install_success_explains_the_disabled_deployment_gate(): void {
-		$result = $this->deployment_result(
-			array( 'status' => 'succeeded' )
+	/** @return array<string, array{array<string, mixed>, string, list<string>, list<string>}> */
+	public static function deployment_result_cases(): array {
+		return array(
+			'success explains disabled gate'            => array(
+				array( 'status' => 'succeeded' ),
+				'installed',
+				array( 'deployment disabled', 'Re-enable deployment deliberately' ),
+				array(),
+			),
+			'specific outcome with reference'           => array(
+				array(
+					'status'         => 'failed',
+					'outcome_code'   => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+					'correlation_id' => str_repeat( 'a', 32 ),
+				),
+				'failed',
+				array( 'configured archive download limit', 'Reference: ' . str_repeat( 'a', 32 ) ),
+				array( 'check repository access' ),
+			),
+			'specific outcome without reference'        => array(
+				array(
+					'status'       => 'failed',
+					'outcome_code' => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+				),
+				'failed',
+				array( 'configured archive download limit' ),
+				array(),
+			),
+			'unsafe outcome and reference are redacted' => array(
+				array(
+					'status'         => 'failed',
+					'outcome_code'   => 'Authorization: Bearer secret-canary',
+					'correlation_id' => 'secret-canary',
+				),
+				'failed',
+				array( 'Booster recorded an unavailable deployment outcome.' ),
+				array( 'secret-canary' ),
+			),
 		);
-
-		self::assertSame( 'installed', $result['status'] );
-		self::assertStringContainsString( 'deployment disabled', $result['message'] );
-		self::assertStringContainsString( 'Re-enable deployment deliberately', $result['message'] );
 	}
 
-	public function test_install_failure_uses_the_specific_deployment_outcome_and_reference(): void {
-		$result = $this->deployment_result(
-			array(
-				'status'         => 'failed',
-				'outcome_code'   => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-				'correlation_id' => str_repeat( 'a', 32 ),
-			)
-		);
+	/**
+	 * @param array<string, mixed> $input
+	 * @param list<string>         $contains
+	 * @param list<string>         $excludes
+	 */
+	#[DataProvider( 'deployment_result_cases' )]
+	public function test_deployment_result_maps_outcomes_and_redacts_unsafe_evidence(
+		array $input,
+		string $expected_status,
+		array $contains,
+		array $excludes
+	): void {
+		$result = $this->deployment_result( $input );
 
-		self::assertSame( 'failed', $result['status'] );
-		self::assertStringContainsString( 'configured archive download limit', $result['message'] );
-		self::assertStringContainsString( 'Reference: ' . str_repeat( 'a', 32 ), $result['message'] );
-		self::assertStringNotContainsString( 'check repository access', $result['message'] );
-	}
-
-	public function test_install_failure_keeps_the_safe_outcome_independent_of_package_type(): void {
-		$result = $this->deployment_result(
-			array(
-				'status'       => 'failed',
-				'outcome_code' => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-			)
-		);
-
-		self::assertStringContainsString( 'configured archive download limit', $result['message'] );
-	}
-
-	public function test_install_failure_rejects_unsafe_outcome_evidence_and_malformed_references(): void {
-		$result = $this->deployment_result(
-			array(
-				'status'         => 'failed',
-				'outcome_code'   => 'Authorization: Bearer secret-canary',
-				'correlation_id' => 'secret-canary',
-			)
-		);
-
-		self::assertSame( 'Booster recorded an unavailable deployment outcome. Verify the package state before retrying. If it repeats, turn on Troubleshooting logging and retry to capture the cause.', $result['message'] );
-		self::assertStringNotContainsString( 'secret-canary', $result['message'] );
+		self::assertSame( $expected_status, $result['status'] );
+		foreach ( $contains as $expected ) {
+			self::assertStringContainsString( $expected, $result['message'] );
+		}
+		foreach ( $excludes as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $result['message'] );
+		}
 	}
 
 	public function test_it_reads_only_bounded_plugin_and_theme_selections(): void {

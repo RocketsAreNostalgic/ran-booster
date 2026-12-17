@@ -505,7 +505,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 	public static function save_check_outcomes(): array {
 		return array(
 			'missing branch'           => array( 'branch_unavailable', '<a href="{href}">The saved branch could not be found.</a> Check the branch name on the provider.' ),
-			'redirected branch'        => array( 'branch_redirected', '<a href="{href}">The branch lookup was redirected.</a> The branch may have been renamed or the repository moved. Check the current name on the provider.' ),
+			'redirected branch'        => array( 'branch_redirected', '<a href="{href}">The repository or branch lookup was redirected.</a> If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.' ),
 			'unavailable provider'     => array( 'provider_unavailable', '<a href="{href}">The saved Git provider is unavailable, so Booster could not check the repository and branch.</a>' ),
 			'unable to check'          => array( 'unable_to_check', '<a href="{href}">Booster could not access the saved repository and branch.</a> Check the branch name and repository access, then try again.' ),
 			'missing subdirectory'     => array( 'subdirectory_unavailable', '<a href="{href}">The saved branch is accessible, but Booster could not find the configured subdirectory.</a> Check the path and try again.' ),

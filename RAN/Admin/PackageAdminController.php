@@ -3292,7 +3292,10 @@ final class PackageAdminController {
 
 		return match ( $outcome ) {
 			'branch_unavailable' => array( __( 'The saved branch could not be found.', 'ran-booster' ), __( 'Check the branch name on the provider.', 'ran-booster' ) ),
-			'branch_redirected' => array( __( 'The branch lookup was redirected.', 'ran-booster' ), __( 'The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ) ),
+			'branch_redirected' => array(
+				__( 'The repository or branch lookup was redirected.', 'ran-booster' ),
+				__( 'If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.', 'ran-booster' ),
+			),
 			'provider_unavailable' => array( __( 'The saved Git provider is unavailable, so Booster could not check the repository and branch.', 'ran-booster' ) ),
 			'unable_to_check' => array( __( 'Booster could not access the saved repository and branch.', 'ran-booster' ), __( 'Check the branch name and repository access, then try again.', 'ran-booster' ) ),
 			'subdirectory_unavailable' => array( __( 'The saved branch is accessible, but Booster could not find the configured subdirectory.', 'ran-booster' ), __( 'Check the path and try again.', 'ran-booster' ) ),

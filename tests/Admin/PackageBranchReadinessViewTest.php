@@ -1230,7 +1230,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 	public static function branch_notice_states(): iterable {
 		$states = array(
 			'branch_unavailable'       => 'The saved branch could not be found. Check the branch name on the provider.',
-			'branch_redirected'        => 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.',
+			'branch_redirected'        => 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.',
 			'provider_unavailable'     => 'The saved Git provider is unavailable, so Booster could not check the repository and branch.',
 			'unable_to_check'          => 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.',
 			'credential_rejected'      => 'The Git provider rejected the selected credential. Replace or update it.',

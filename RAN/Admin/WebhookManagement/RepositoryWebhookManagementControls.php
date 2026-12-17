@@ -803,6 +803,7 @@ final class RepositoryWebhookManagementControls {
 		}
 	}
 
+	/** Enqueue webhook management styles on provider/package screens and the delivery script on provider screens. */
 	public function enqueue_admin_assets( string $hook_suffix ): void {
 		$query           = wp_unslash( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only asset routing.
 		$provider_code   = is_array( $query ) && is_string( $query['tab'] ?? null ) ? trim( $query['tab'] ) : '';
@@ -838,7 +839,7 @@ final class RepositoryWebhookManagementControls {
 			wp_enqueue_script(
 				self::DELIVERY_SCRIPT_HANDLE,
 				$this->plugin_url . 'assets/ran-booster-webhook-delivery.js',
-				array( 'ran-booster-htmx', 'ran-booster-enhanced-mutations' ),
+				array( 'ran-booster-htmx', 'ran-booster-enhanced-mutations', 'wp-dom-ready' ),
 				file_exists( $script_path ) ? (string) filemtime( $script_path ) : null,
 				true
 			);

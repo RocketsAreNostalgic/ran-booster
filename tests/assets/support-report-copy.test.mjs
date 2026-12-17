@@ -8,19 +8,32 @@ const source = fs.readFileSync(
 	'utf8'
 );
 
+function domReadyFor(doc) {
+	return function domReady(callback) {
+		if (doc.readyState === 'loading') {
+			doc.addEventListener('DOMContentLoaded', callback, { once: true });
+			return;
+		}
+		callback();
+	};
+}
+
 function fixture(clipboard) {
 	const listeners = new Map();
 	const timers = new Map();
 	let nextTimer = 0;
-	vm.runInNewContext(source, {
-		wp: { i18n: {} },
-		document: {
-			readyState: 'loading',
-			addEventListener(name, callback) {
-				listeners.set(name, callback);
-			},
+	const document = {
+		readyState: 'loading',
+		addEventListener(name, callback) {
+			listeners.set(name, callback);
 		},
+	};
+	const wp = { domReady: domReadyFor(document), i18n: {} };
+	vm.runInNewContext(source, {
+		wp,
+		document,
 		window: {
+			wp,
 			navigator: { clipboard },
 			setTimeout(callback, delay) {
 				assert.equal(delay, 2000);
@@ -299,24 +312,29 @@ test('download uses the current UTF-8 report, validates its filename and cleans 
 						: current.status,
 			}),
 		};
+		const document = {
+			readyState: 'loading',
+			addEventListener: (name, callback) => listeners.set(name, callback),
+			body: { appendChild: (link) => links.push(link) },
+			createElement: () => ({
+				click() {
+					this.clicked = true;
+				},
+				remove() {
+					this.removed = true;
+				},
+			}),
+		};
+		const wp = {
+			domReady: domReadyFor(document),
+			i18n: { __: (value) => value },
+		};
 		vm.runInNewContext(source, {
-			wp: { i18n: { __: (value) => value } },
+			wp,
 			Blob,
-			document: {
-				readyState: 'loading',
-				addEventListener: (name, callback) =>
-					listeners.set(name, callback),
-				body: { appendChild: (link) => links.push(link) },
-				createElement: () => ({
-					click() {
-						this.clicked = true;
-					},
-					remove() {
-						this.removed = true;
-					},
-				}),
-			},
+			document,
 			window: {
+				wp,
 				URL: {
 					createObjectURL: (blob) => {
 						blobs.push(blob);
@@ -361,14 +379,20 @@ test('download failure selects the report and announces manual save', async () =
 					: current.status,
 		}),
 	};
+	const document = {
+		readyState: 'loading',
+		addEventListener: (name, callback) => listeners.set(name, callback),
+	};
+	const wp = {
+		domReady: domReadyFor(document),
+		i18n: { __: (value) => value },
+	};
 	vm.runInNewContext(source, {
-		wp: { i18n: { __: (value) => value } },
+		wp,
 		Blob,
-		document: {
-			readyState: 'loading',
-			addEventListener: (name, callback) => listeners.set(name, callback),
-		},
+		document,
 		window: {
+			wp,
 			URL: {
 				createObjectURL() {
 					throw new Error();
@@ -433,15 +457,20 @@ test('download failure replaces pending or confirmed copy feedback and remains v
 				})[selector],
 		};
 		current.copy.closest = () => root;
+		const document = {
+			readyState: 'loading',
+			addEventListener: (name, callback) => listeners.set(name, callback),
+		};
+		const wp = {
+			domReady: domReadyFor(document),
+			i18n: { __: (value) => value },
+		};
 		vm.runInNewContext(source, {
-			wp: { i18n: { __: (value) => value } },
+			wp,
 			Blob,
-			document: {
-				readyState: 'loading',
-				addEventListener: (name, callback) =>
-					listeners.set(name, callback),
-			},
+			document,
 			window: {
+				wp,
 				navigator: {
 					clipboard: {
 						writeText: () =>

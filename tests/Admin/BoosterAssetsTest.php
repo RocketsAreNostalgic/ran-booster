@@ -155,7 +155,7 @@ final class BoosterAssetsTest extends TestCase {
 		);
 		// The Extensions result is a feedback item, so the host and its component dependencies load there.
 		self::assertSame(
-			array( 'wp-a11y', 'wp-i18n', 'wp-element', 'wp-components' ),
+			array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n', 'wp-element', 'wp-components' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-feedback']['dependencies']
 		);
 		self::assertContains(
@@ -169,7 +169,7 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( array( 'wp-a11y' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-announce']['dependencies'] );
 		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-extensions']['footer'] );
 		self::assertSame(
-			array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ),
+			array( 'wp-element', 'react-jsx-runtime', 'wp-dom-ready', 'wp-i18n', 'wp-a11y' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['dependencies']
 		);
 		self::assertArrayHasKey( 'ran-booster-55-extensions', $GLOBALS['ran_booster_asset_test_registered_styles'] );
@@ -201,7 +201,7 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( $expected || 'booster_page_ran-booster-themes' === $hook, isset( $GLOBALS['ran_booster_asset_test_enqueued_modules']['ran-booster-ui'] ) );
 		if ( $expected ) {
 			self::assertContains( 'wp-components', $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
-			self::assertSame( array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['dependencies'] );
+			self::assertSame( array( 'wp-element', 'react-jsx-runtime', 'wp-dom-ready', 'wp-i18n', 'wp-a11y' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['dependencies'] );
 			self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['footer'] );
 		}
 	}
@@ -246,7 +246,7 @@ final class BoosterAssetsTest extends TestCase {
 		$popover = in_array( $hook, array( 'booster_page_ran-booster-settings', 'booster_page_ran-booster-transporter' ), true ) || ( 'toplevel_page_ran-booster' === $hook && 'troubleshooting' === $tab );
 		self::assertSame( $popover, in_array( 'ran-booster-popover', $GLOBALS['ran_booster_asset_test_enqueued_scripts'], true ) );
 		if ( $popover ) {
-			self::assertSame( array( 'wp-element' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['dependencies'] );
+			self::assertSame( array( 'wp-element', 'wp-dom-ready' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['dependencies'] );
 			self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['footer'] );
 			self::assertStringEndsWith( '/assets/ran-booster-popover.js', $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['source'] );
 		}
@@ -673,7 +673,7 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-i18n', 'ran-booster-rate-limit' ),
+			array( 'ran-booster-htmx', 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-js']['dependencies']
 		);
 		self::assertSame(
@@ -686,7 +686,7 @@ final class BoosterAssetsTest extends TestCase {
 		);
 		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-htmx']['footer'] );
 		self::assertSame(
-			array( 'ran-booster-js', 'wp-i18n' ),
+			array( 'ran-booster-js', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-secure-inputs']['dependencies']
 		);
 		self::assertStringEndsWith(
@@ -695,11 +695,11 @@ final class BoosterAssetsTest extends TestCase {
 		);
 		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-secure-inputs']['footer'] );
 		self::assertSame(
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ),
+			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-enhanced-mutations']['dependencies']
 		);
 		self::assertSame(
-			array( 'wp-a11y', 'wp-i18n', 'wp-element', 'wp-components' ),
+			array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n', 'wp-element', 'wp-components' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-feedback']['dependencies']
 		);
 		self::assertStringEndsWith(
@@ -769,7 +769,7 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertLessThan( $translated_at, $registered_at );
 		}
 		self::assertSame(
-			array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n', 'ran-booster-cards' ),
+			array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-packages']['dependencies']
 		);
 		self::assertStringEndsWith(
@@ -778,10 +778,10 @@ final class BoosterAssetsTest extends TestCase {
 		);
 		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-packages']['footer'] );
 		self::assertSame(
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-i18n' ),
+			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-repository-picker']['dependencies']
 		);
-		self::assertSame( array( 'wp-i18n' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-rate-limit']['dependencies'] );
+		self::assertSame( array( 'wp-dom-ready', 'wp-i18n' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-rate-limit']['dependencies'] );
 		self::assertStringEndsWith( '/assets/ran-booster-rate-limit.js', $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-rate-limit']['source'] );
 		self::assertStringEndsWith(
 			'/assets/ran-booster-repository-picker.js',
@@ -820,6 +820,10 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertSame(
 				'nonce-for-' . hash( 'sha256', PackageUpdateProgressController::NONCE_ACTION ),
 				$GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-packages']['ranBoosterPackageProgress']['nonce']
+			);
+			self::assertArrayNotHasKey(
+				'labels',
+				$GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-packages']['ranBoosterPackageProgress']
 			);
 		} else {
 			self::assertArrayNotHasKey(
@@ -932,11 +936,11 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-i18n', 'ran-booster-rate-limit' ),
+			array( 'ran-booster-htmx', 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-js']['dependencies']
 		);
 		self::assertSame(
-			array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n' ),
+			array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-portability']['dependencies']
 		);
 		self::assertStringEndsWith(
@@ -1049,11 +1053,11 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-i18n', 'ran-booster-rate-limit' ),
+			array( 'ran-booster-htmx', 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-js']['dependencies']
 		);
 		self::assertSame(
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ),
+			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-enhanced-mutations']['dependencies']
 		);
 		self::assertStringEndsWith(
@@ -1095,11 +1099,11 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
-			array( 'wp-i18n', 'ran-booster-rate-limit' ),
+			array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-js']['dependencies']
 		);
 		self::assertSame(
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ),
+			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-enhanced-mutations']['dependencies']
 		);
 		self::assertArrayNotHasKey( 'ran-booster-htmx', $GLOBALS['ran_booster_asset_test_registered_scripts'] );
@@ -1125,11 +1129,11 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-i18n', 'ran-booster-rate-limit' ),
+			array( 'ran-booster-htmx', 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-js']['dependencies']
 		);
 		self::assertSame(
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ),
+			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ),
 			$GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-enhanced-mutations']['dependencies']
 		);
 		self::assertArrayHasKey( 'ranBoosterDevelopmentSafetyNotice', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference'] );

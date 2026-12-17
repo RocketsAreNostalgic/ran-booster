@@ -148,6 +148,17 @@ function install({
 		},
 	};
 	const window = {
+		wp: {
+			domReady(callback) {
+				if (document.readyState === 'loading') {
+					document.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+		},
 		setTimeout(callback, delay) {
 			timers.push({ id: ++timerId, at: clock + delay, delay, callback });
 			return timerId;

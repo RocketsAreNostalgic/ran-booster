@@ -283,7 +283,18 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 		),
 	};
 	const window = {
-		wp: { element },
+		wp: {
+			domReady(callback) {
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+			element,
+		},
 		ranBoosterUI: runtime
 			? {
 					Button: 'Button',

@@ -90,7 +90,7 @@ function pickerFixture() {
 }
 
 test('repository picker initializes only from its dedicated asset', () => {
-	assert.match(source, /onDomReady\(initRepositoryPicker\)/);
+	assert.match(source, /window\.wp\.domReady\(initRepositoryPicker\)/);
 	assert.doesNotMatch(legacySource, /initRepositoryPicker/);
 });
 

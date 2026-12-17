@@ -6346,7 +6346,7 @@ function initializeCreateReleaseWorkflow() {
 				template = wp.i18n.__('Follows branch %s', 'ran-booster');
 			}
 			const marker = '__RAN_BRANCH__';
-			const parts = template.replace('%s', marker).split(marker);
+			const parts = wp.i18n.sprintf(template, marker).split(marker);
 			if (
 				typeof document?.createElement === 'function' &&
 				typeof branchDescription.replaceChildren === 'function'
@@ -6359,8 +6359,8 @@ function initializeCreateReleaseWorkflow() {
 					parts[1] || ''
 				);
 			} else {
-				branchDescription.textContent = template.replace(
-					'%s',
+				branchDescription.textContent = wp.i18n.sprintf(
+					template,
 					branchName
 				);
 			}

@@ -118,6 +118,17 @@ function setup({ withNavigation = false } = {}) {
 		dispatchEvent: () => true,
 	};
 	const window = {
+		wp: {
+			domReady(callback) {
+				if (document.readyState === 'loading') {
+					document.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+		},
 		addEventListener: (type, handler) => {
 			listeners.window[type] = handler;
 		},

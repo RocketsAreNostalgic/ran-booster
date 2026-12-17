@@ -20,6 +20,15 @@ const load = (elements = []) => {
 		},
 	};
 	const wp = {
+		domReady(callback) {
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
 		i18n: {
 			__: (text) => text,
 			sprintf: (template, ...values) => {

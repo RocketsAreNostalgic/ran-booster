@@ -54,7 +54,21 @@ function setup() {
 			return true;
 		},
 	};
-	const window = { innerHeight: 800, addEventListener() {} };
+	const window = {
+		innerHeight: 800,
+		addEventListener() {},
+		wp: {
+			domReady(callback) {
+				if (document.readyState === 'loading') {
+					document.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+		},
+	};
 	Function('window', 'document', source)(window, document);
 	return { listeners, bubble, control, outside, dispatched };
 }

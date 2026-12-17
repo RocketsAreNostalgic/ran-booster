@@ -286,6 +286,7 @@ test('delegated confirm handler fires with only enhanced-mutations.js and never 
 			documentElement: { clientWidth: 1280 },
 			addEventListener: (type, handler, capture) =>
 				type === 'click' && capture && clicks.push(handler),
+			getElementById: () => null,
 			querySelector: () => null,
 			querySelectorAll: () => [],
 			dispatchEvent: () => true,
@@ -296,22 +297,34 @@ test('delegated confirm handler fires with only enhanced-mutations.js and never 
 			addEventListener() {},
 			CustomEvent: class CustomEvent {},
 		};
+		const wp = {
+			domReady(callback) {
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+			i18n: {
+				__: (s) => s,
+				_n: (a) => a,
+				_x: (s) => s,
+				sprintf: (s) => s,
+			},
+		};
+		win.wp = wp;
 		const ctx = vm.createContext({
 			window: win,
 			document: doc,
-			wp: {
-				i18n: {
-					__: (s) => s,
-					_n: (a) => a,
-					_x: (s) => s,
-					sprintf: (s) => s,
-				},
-			},
+			wp,
 			CustomEvent: win.CustomEvent,
 			WeakMap,
 			WeakSet,
 			Map,
 			Set,
+			queueMicrotask,
 		});
 		vm.runInContext(enhancedMutationsSource, ctx);
 		if (loadPackages) {
@@ -385,4 +398,196 @@ test('delegated confirm handler fires with only enhanced-mutations.js and never 
 	vm.runInContext(enhancedMutationsSource, bothScripts.ctx);
 	bothScripts.click(packageButton, 0);
 	assert.deepEqual(prompts, ['Remove this webhook?', 'Remove this webhook?']);
+});
+
+test('enhanced-mutations boots via wp.domReady to produce submitter and announcement feedback and rejects a disabled ready callback', () => {
+	function runStartup(readyEnabled) {
+		const docListeners = new Map();
+		const busyStatus = { textContent: '' };
+		const attrs = new Map([
+			['data-ran-booster-busy-label', 'Saving…'],
+			['data-ran-booster-busy-message', 'Saving package settings.'],
+		]);
+		const submitter = {
+			disabled: false,
+			isConnected: true,
+			style: { minInlineSize: '' },
+			classList: {
+				names: new Set(),
+				add(...list) {
+					list.forEach((name) => this.names.add(name));
+				},
+				remove(...list) {
+					list.forEach((name) => this.names.delete(name));
+				},
+				contains(name) {
+					return this.names.has(name);
+				},
+			},
+			_text: 'Save',
+			children: [],
+			get textContent() {
+				return this.children.length
+					? this.children.map((c) => c.textContent).join('')
+					: this._text;
+			},
+			set textContent(value) {
+				this._text = value;
+				this.children = [];
+			},
+			get childNodes() {
+				return this.children.length
+					? [...this.children]
+					: [{ textContent: this._text }];
+			},
+			replaceChildren(...nodes) {
+				this._text = '';
+				this.children = nodes;
+			},
+			append(child) {
+				this.children.push(child);
+			},
+			getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+			hasAttribute: (name) => attrs.has(name),
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			getBoundingClientRect: () => ({ width: 88 }),
+			closest: () => null,
+			matches: () => false,
+		};
+		const formAttrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		const targetForm = {
+			isConnected: true,
+			dataset: {},
+			elements: Object.assign([submitter], { namedItem: () => null }),
+			classList: { add() {}, remove() {}, contains: () => false },
+			getAttribute: (name) =>
+				formAttrs.has(name) ? formAttrs.get(name) : null,
+			hasAttribute: (name) => formAttrs.has(name),
+			setAttribute: (name, value) => formAttrs.set(name, String(value)),
+			removeAttribute: (name) => formAttrs.delete(name),
+			getElementById: () => null,
+			querySelector: (selector) => {
+				if (selector === '[type="submit"]:not([disabled])') {
+					return submitter;
+				}
+				if (selector === '[data-ran-booster-submit-busy-status]') {
+					return busyStatus;
+				}
+				return null;
+			},
+			querySelectorAll: () => [],
+			closest: (selector) =>
+				selector.includes('data-ran-booster-enhanced-mutation')
+					? targetForm
+					: null,
+			contains: (node) => node === submitter,
+			matches: (selector) =>
+				selector.includes('data-ran-booster-enhanced-mutation'),
+		};
+		submitter.form = targetForm;
+		const doc = {
+			readyState: 'loading',
+			activeElement: submitter,
+			documentElement: { clientWidth: 1280 },
+			addEventListener(type, fn) {
+				const list = docListeners.get(type) ?? [];
+				list.push(fn);
+				docListeners.set(type, list);
+			},
+			createElement: () => ({
+				attrs: new Map(),
+				textContent: '',
+				classList: { add() {}, remove() {} },
+				setAttribute(name, value) {
+					this.attrs.set(name, String(value));
+				},
+				append(child) {
+					this.textContent += child.textContent ?? '';
+				},
+			}),
+			getElementById: () => null,
+			querySelector: () => null,
+			querySelectorAll: () => [],
+			dispatchEvent: () => true,
+		};
+		const wp = {
+			domReady(callback) {
+				if (!readyEnabled) {
+					return;
+				}
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+			i18n: { __: (s) => s, sprintf: (s) => s },
+		};
+		const win = {
+			wp,
+			innerHeight: 800,
+			addEventListener() {},
+			CustomEvent: class CustomEvent {
+				constructor(type, init = {}) {
+					this.type = type;
+					this.detail = init.detail;
+				}
+			},
+		};
+		const ctx = vm.createContext({
+			window: win,
+			document: doc,
+			wp,
+			CustomEvent: win.CustomEvent,
+			WeakMap,
+			WeakSet,
+			Map,
+			Set,
+			queueMicrotask,
+		});
+		vm.runInContext(enhancedMutationsSource, ctx);
+		assert.equal(
+			win.ranBoosterEnhancedMutationFeedbackInitialized,
+			undefined,
+			'Must wait for wp.domReady before registering HTMX mutation feedback.'
+		);
+		doc.readyState = 'interactive';
+		(docListeners.get('DOMContentLoaded') ?? []).forEach((fn) => fn());
+		const xhr = { addEventListener() {} };
+		const detail = {
+			elt: targetForm,
+			target: targetForm,
+			xhr,
+			requestConfig: { elt: targetForm, triggerEvent: { submitter } },
+		};
+		(docListeners.get('htmx:beforeRequest') ?? []).forEach((fn) =>
+			fn({ target: targetForm, detail })
+		);
+		(docListeners.get('htmx:beforeSend') ?? []).forEach((fn) =>
+			fn({ target: targetForm, detail })
+		);
+		return { win, submitter, busyStatus };
+	}
+
+	const booted = runStartup(true);
+	assert.equal(
+		booted.win.ranBoosterEnhancedMutationFeedbackInitialized,
+		true
+	);
+	assert.equal(booted.submitter.textContent, 'Saving…');
+	assert.equal(booted.busyStatus.textContent, 'Saving package settings.');
+
+	const disabled = runStartup(false);
+	assert.equal(
+		disabled.win.ranBoosterEnhancedMutationFeedbackInitialized,
+		undefined
+	);
+	assert.equal(disabled.submitter.textContent, 'Save');
+	assert.equal(disabled.busyStatus.textContent, '');
 });

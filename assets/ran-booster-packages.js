@@ -139,18 +139,7 @@
 		}
 	});
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
-	onDomReady(function () {
+	window.wp.domReady(function () {
 		consumeAdvancedSettingsOpenRequest();
 		initPackageAdmin();
 	});
@@ -1900,12 +1889,7 @@
 		initPackageUpdateProgress.activePoll?.stop();
 		initPackageUpdateProgress.activePoll = null;
 		const settings = window.ranBoosterPackageProgress || {};
-		if (
-			!settings.ajaxUrl ||
-			!settings.action ||
-			!settings.nonce ||
-			!settings.labels
-		) {
+		if (!settings.ajaxUrl || !settings.action || !settings.nonce) {
 			return;
 		}
 
@@ -1952,15 +1936,6 @@
 				}
 			});
 
-		function summaryText(template, values) {
-			return Object.entries(values).reduce(function (
-				message,
-				[name, value]
-			) {
-				return message.replaceAll('{' + name + '}', String(value));
-			}, template);
-		}
-
 		function updateSummary() {
 			if (!summary || !summaryMessage) {
 				return;
@@ -1983,12 +1958,25 @@
 					? 'warning'
 					: 'success'
 			);
-			summaryMessage.textContent = summaryText(
-				tracked.size
-					? settings.labels.summaryActive
-					: settings.labels.summaryFinished,
-				tracked.size ? { queued, running, skipped } : { skipped }
-			);
+			summaryMessage.textContent = tracked.size
+				? sprintf(
+						/* translators: 1: number of queued reinstalls, 2: number of running reinstalls, 3: number of skipped reinstalls. */
+						__(
+							'Booster reinstalls are in progress. Queued: %1$d. Reinstalling: %2$d. Skipped: %3$d.',
+							'ran-booster'
+						),
+						queued,
+						running,
+						skipped
+					)
+				: sprintf(
+						/* translators: %d: number of skipped reinstalls. */
+						__(
+							'Booster reinstalls have finished. Review the package statuses below. Skipped: %d.',
+							'ran-booster'
+						),
+						skipped
+					);
 		}
 
 		if (!tracked.size) {
@@ -2001,6 +1989,10 @@
 
 		updateSummary();
 
+		const progressUnavailableMessage = __(
+			'Live reinstall progress is unavailable. Refresh this page to check the latest state.',
+			'ran-booster'
+		);
 		const interval = Math.max(1000, Number(settings.interval) || 3000);
 		const maxPolls = Math.max(1, Number(settings.maxPolls) || 200);
 		let failures = 0;
@@ -2055,14 +2047,14 @@
 
 		function updateRow(row, item) {
 			const state = item.state;
-			const labels = settings.labels;
+			const needsAttentionLabel = __('Needs attention', 'ran-booster');
 			const stateLabels = {
-				queued: labels.queued,
-				running: labels.running,
-				succeeded: labels.succeeded,
-				failed: labels.failed,
-				skipped: labels.skipped,
-				needs_attention: labels.needsAttention,
+				queued: __('Queued', 'ran-booster'),
+				running: __('Running', 'ran-booster'),
+				succeeded: __('Succeeded', 'ran-booster'),
+				failed: __('Failed', 'ran-booster'),
+				skipped: __('Skipped', 'ran-booster'),
+				needs_attention: needsAttentionLabel,
 			};
 			const stateIntents = {
 				queued: 'informational',
@@ -2208,13 +2200,10 @@
 			}
 			if (buttonLabel) {
 				if (inProgress) {
-					const activeLabel =
+					buttonLabel.textContent =
 						state === 'running'
-							? labels.updatingButton
-							: labels.queuedButton;
-					if (activeLabel) {
-						buttonLabel.textContent = activeLabel;
-					}
+							? __('Reinstall in progress…', 'ran-booster')
+							: __('Reinstall queued', 'ran-booster');
 				} else {
 					let nextLabel =
 						button?.getAttribute('data-idle-label') || '';
@@ -2226,23 +2215,30 @@
 							button?.getAttribute('data-update-can-run') === '1'
 						)
 					) {
-						nextLabel = labels.needsAttention;
+						nextLabel = needsAttentionLabel;
 					}
 					buttonLabel.textContent = nextLabel;
 				}
 			}
+			const successMessage = __('Package reinstalled.', 'ran-booster');
 			if (message) {
 				const stateMessages = {
-					succeeded: labels.successMessage,
-					failed: labels.failureMessage,
-					needs_attention: labels.attentionMessage,
+					succeeded: successMessage,
+					failed: __(
+						'Package reinstall failed. Review deployment activity.',
+						'ran-booster'
+					),
+					needs_attention: __(
+						'Package reinstall needs attention. Review deployment activity before retrying.',
+						'ran-booster'
+					),
 				};
 				message.textContent = stateMessages[state] || '';
 			}
 			if (state === 'failed' || state === 'needs_attention') {
 				observedFailure = true;
 			} else if (state === 'succeeded') {
-				announceSuccess(labels.successMessage);
+				announceSuccess(successMessage);
 			}
 
 			return !inProgress;
@@ -2256,7 +2252,7 @@
 			if (tracked.size && polls < maxPolls) {
 				timerId = window.setTimeout(poll, interval);
 			} else if (tracked.size) {
-				stopWithMessage(settings.labels.unavailableMessage);
+				stopWithMessage(progressUnavailableMessage);
 			} else {
 				stopPolling();
 			}
@@ -2359,7 +2355,7 @@
 					}
 					++failures;
 					if (failures >= 3) {
-						stopWithMessage(settings.labels.unavailableMessage);
+						stopWithMessage(progressUnavailableMessage);
 					}
 					schedule();
 					return;

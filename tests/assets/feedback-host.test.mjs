@@ -138,6 +138,15 @@ function build(options = {}) {
 			timers.delete(id);
 		},
 		wp: {
+			domReady(callback) {
+				if (document.readyState === 'loading') {
+					document.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
 			i18n: { __: (text) => text },
 			element: {
 				createElement: (component, props) => ({ component, props }),

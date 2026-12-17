@@ -287,6 +287,11 @@ function createFixture({
 		},
 		location: { hash },
 		IntersectionObserver: observer ? IntersectionObserver : undefined,
+		wp: {
+			domReady(callback) {
+				callback();
+			},
+		},
 	};
 	function initialize() {
 		Function(

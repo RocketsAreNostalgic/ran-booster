@@ -4,20 +4,9 @@
  */
 (function () {
 	'use strict';
-	const { __, sprintf } = wp.i18n;
+	const { __, _nx, sprintf } = wp.i18n;
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
-	onDomReady(function () {
+	window.wp.domReady(function () {
 		initPortabilityModeChooser();
 		initPortabilityExportDownload();
 		initPortabilityExportSelection();
@@ -100,22 +89,41 @@
 				(choice) => choice.checked && !choice.disabled
 			).length;
 			if (summary) {
-				const packages = (
-					selected.length === 1
-						? summary.dataset.packageSingular
-						: summary.dataset.packagePlural
-				).replace('%d', selected.length);
-				const credentials = (
-					credentialCount === 1
-						? summary.dataset.credentialSingular
-						: summary.dataset.credentialPlural
-				).replace('%d', credentialCount);
+				const packages = sprintf(
+					/* translators: %d: number of selected managed packages. */
+					_nx(
+						'%d package',
+						'%d packages',
+						selected.length,
+						'Selected managed packages',
+						'ran-booster'
+					),
+					selected.length
+				);
+				const credentials = sprintf(
+					/* translators: %d: number of selected repository credential profiles. */
+					_nx(
+						'%d credential',
+						'%d credentials',
+						credentialCount,
+						'Selected repository credentials',
+						'ran-booster'
+					),
+					credentialCount
+				);
 				summary.textContent = credentialCount
-					? summary.dataset.protectedTemplate
-							.replace('%1$s', packages)
-							.replace('%2$s', credentials)
-					: summary.dataset.packageOnlyTemplate.replace(
-							'%s',
+					? sprintf(
+							/* translators: 1: selected package count and noun. 2: selected credential-profile count and noun. */
+							__(
+								'%1$s, %2$s. Credential permissions have not been assessed.',
+								'ran-booster'
+							),
+							packages,
+							credentials
+						)
+					: sprintf(
+							/* translators: %s: selected package count and noun. */
+							__('%s, no repository credentials.', 'ran-booster'),
 							packages
 						);
 			}

@@ -67,11 +67,24 @@ function fixture(clipboard, text = '/private/proposed path') {
 			return id;
 		},
 	};
+	const wp = {
+		domReady(callback) {
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+		i18n: { __: (message) => message },
+	};
+	window.wp = wp;
 	value.ownerDocument = { ...document, defaultView: window };
 	vm.runInNewContext(source, {
 		document,
 		window,
-		wp: { i18n: { __: (message) => message } },
+		wp,
 	});
 	const event = {
 		target: {

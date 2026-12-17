@@ -619,6 +619,30 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] );
 	}
 
+	public function test_enqueue_admin_assets_enqueues_delivery_script_with_wp_dom_ready_on_provider_screen(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry );
+		$controls->register();
+
+		$_GET = array(
+			'page' => 'ran-booster',
+			'tab'  => 'gh',
+		);
+		$controls->enqueue_admin_assets( 'toplevel_page_ran-booster' );
+
+		self::assertCount( 1, $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+		self::assertCount( 1, $GLOBALS['ran_booster_repository_webhook_management_scripts'] );
+		self::assertSame(
+			'ran-booster-webhook-delivery',
+			$GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['handle']
+		);
+		self::assertSame(
+			array( 'ran-booster-htmx', 'ran-booster-enhanced-mutations', 'wp-dom-ready' ),
+			$GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['dependencies']
+		);
+		self::assertTrue( $GLOBALS['ran_booster_repository_webhook_management_scripts'][0]['in_footer'] );
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enqueue_admin_assets_follows_translated_wordpress_menu_hook_prefix(): void {

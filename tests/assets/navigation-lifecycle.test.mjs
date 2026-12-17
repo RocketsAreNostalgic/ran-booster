@@ -185,6 +185,17 @@ function fixture({ fail = false } = {}) {
 	}
 	const original = [...host.children];
 	const window = {
+		wp: {
+			domReady(callback) {
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+		},
 		ranBoosterUI: {
 			createSectionNavigation(track) {
 				created.push(track);

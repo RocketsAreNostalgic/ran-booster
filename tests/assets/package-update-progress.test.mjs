@@ -199,24 +199,6 @@ function environment(rows, responses) {
 		interval: 1000,
 		maxPolls: 10,
 		nonce: 'nonce',
-		labels: {
-			attentionMessage: 'Needs attention.',
-			failed: 'Failed',
-			failureMessage: 'Reinstall failed.',
-			needsAttention: 'Needs attention',
-			queued: 'Queued',
-			queuedButton: 'Reinstall queued',
-			running: 'Running',
-			skipped: 'Skipped',
-			succeeded: 'Succeeded',
-			successMessage: 'Package reinstalled.',
-			summaryActive:
-				'Booster reinstalls are in progress. Queued: {queued}. Reinstalling: {running}. Skipped: {skipped}.',
-			summaryFinished:
-				'Booster reinstalls have finished. Skipped: {skipped}.',
-			unavailableMessage: 'Refresh to check progress.',
-			updatingButton: 'Reinstall in progress…',
-		},
 	};
 	const document = {
 		dispatchEvent(event) {
@@ -387,7 +369,10 @@ test('only a correlated terminal success updates the native live region once', a
 		assert.deepEqual(fixture.speech, []);
 		assert.deepEqual(success.messageUpdates, ['Package reinstalled.']);
 		assert.equal(success.message.textContent, 'Package reinstalled.');
-		assert.equal(failure.message.textContent, 'Reinstall failed.');
+		assert.equal(
+			failure.message.textContent,
+			'Package reinstall failed. Review deployment activity.'
+		);
 		assert.equal(fixture.events.length, 1);
 	} finally {
 		delete globalThis.document;
@@ -460,7 +445,7 @@ test('running update becomes a visible success and restores its button', async (
 		assert.equal(row.message.textContent, 'Package reinstalled.');
 		assert.equal(
 			fixture.summaryMessage.textContent,
-			'Booster reinstalls have finished. Skipped: 0.'
+			'Booster reinstalls have finished. Review the package statuses below. Skipped: 0.'
 		);
 		assert.equal(
 			fixture.summary.classList.contains('notice-success'),
@@ -569,10 +554,16 @@ test('failure is retryable while needs-attention remains blocked', async () => {
 		await runTimer(fixture.timers);
 
 		assert.equal(failed.button.disabled, false);
-		assert.equal(failed.message.textContent, 'Reinstall failed.');
+		assert.equal(
+			failed.message.textContent,
+			'Package reinstall failed. Review deployment activity.'
+		);
 		assert.equal(attention.button.disabled, true);
 		assert.equal(attention.label.textContent, 'Needs attention');
-		assert.equal(attention.message.textContent, 'Needs attention.');
+		assert.equal(
+			attention.message.textContent,
+			'Package reinstall needs attention. Review deployment activity before retrying.'
+		);
 		assert.equal(
 			fixture.summary.classList.contains('notice-warning'),
 			true
@@ -866,7 +857,10 @@ for (const [resolution, canRun, label] of [
 			canRun ? null : 'true'
 		);
 		assert.equal(row.label.textContent, label);
-		assert.equal(row.message.textContent, 'Needs attention.');
+		assert.equal(
+			row.message.textContent,
+			'Package reinstall needs attention. Review deployment activity before retrying.'
+		);
 	});
 }
 
@@ -921,7 +915,7 @@ test('a run the pause refused is skipped, not a failure', async () => {
 		);
 		assert.equal(
 			fixture.summaryMessage.textContent,
-			'Booster reinstalls have finished. Skipped: 1.'
+			'Booster reinstalls have finished. Review the package statuses below. Skipped: 1.'
 		);
 		assert.equal(fixture.timers.length, 0);
 	} finally {
@@ -946,7 +940,10 @@ test('repeated transport failure stops polling with an honest status', async () 
 		await runTimer(fixture.timers);
 
 		assert.equal(row.button.disabled, true);
-		assert.equal(row.message.textContent, 'Refresh to check progress.');
+		assert.equal(
+			row.message.textContent,
+			'Live reinstall progress is unavailable. Refresh this page to check the latest state.'
+		);
 		assert.equal(fixture.timers.length, 0);
 		assert.equal(fixture.events.length, 0);
 	} finally {
@@ -1338,7 +1335,8 @@ test('a later chunk failure retains earlier success and stops before remaining c
 				.every(
 					(row) =>
 						row.message.textContent ===
-							'Refresh to check progress.' && row.button.disabled
+							'Live reinstall progress is unavailable. Refresh this page to check the latest state.' &&
+						row.button.disabled
 				)
 		);
 		assert.equal(
@@ -1380,7 +1378,8 @@ test('pending successful chunks do not reset repeated later-chunk failures', asy
 		assert.ok(
 			rows.every(
 				(row) =>
-					row.message.textContent === 'Refresh to check progress.'
+					row.message.textContent ===
+					'Live reinstall progress is unavailable. Refresh this page to check the latest state.'
 			)
 		);
 	} finally {
@@ -1409,7 +1408,8 @@ test('hidden time consumes no poll budget and one visible poll covers every chun
 		assert.ok(
 			rows.every(
 				(row) =>
-					row.message.textContent === 'Refresh to check progress.'
+					row.message.textContent ===
+					'Live reinstall progress is unavailable. Refresh this page to check the latest state.'
 			)
 		);
 	} finally {
@@ -1479,7 +1479,7 @@ for (const [terminal, skipped, intent] of [
 			assert.equal(fixture.intents.at(-1).intent, intent);
 			assert.equal(
 				fixture.summaryMessage.textContent,
-				`Booster reinstalls have finished. Skipped: ${skipped}.`
+				`Booster reinstalls have finished. Review the package statuses below. Skipped: ${skipped}.`
 			);
 			assert.deepEqual(fixture.noticeUpdates, []);
 			assert.equal(

@@ -593,8 +593,6 @@
 	// claimed at once rather than after the rest of the page has parsed.
 	scan(document);
 	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', () => scan(document), {
-			once: true,
-		});
+		window.wp.domReady(() => scan(document));
 	}
 })();

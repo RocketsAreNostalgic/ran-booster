@@ -255,18 +255,31 @@ function environment(responses, parsedRoots = [], htmxEnabled = true) {
 }
 
 function initialize(fixture) {
+	const wp = {
+		domReady(callback) {
+			if (fixture.document.readyState === 'loading') {
+				fixture.document.addEventListener(
+					'DOMContentLoaded',
+					callback,
+					{ once: true }
+				);
+				return;
+			}
+			callback();
+		},
+		i18n: {
+			__(text) {
+				return text;
+			},
+		},
+	};
+	fixture.window.wp = wp;
 	const context = {
 		DOMParser: fixture.DOMParser,
 		URL,
 		document: fixture.document,
 		window: fixture.window,
-		wp: {
-			i18n: {
-				__(text) {
-					return text;
-				},
-			},
-		},
+		wp,
 	};
 	if (fixture.htmx) {
 		context.htmx = fixture.htmx;

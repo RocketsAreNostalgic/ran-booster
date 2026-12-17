@@ -237,11 +237,5 @@
 		initialize(document)
 	);
 	window.addEventListener('load', () => initialize(document));
-	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', () =>
-			initialize(document)
-		);
-	} else {
-		initialize(document);
-	}
+	window.wp.domReady(() => initialize(document));
 })();

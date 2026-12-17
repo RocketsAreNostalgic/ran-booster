@@ -94,7 +94,7 @@ $portability_selected_rows        = is_array( $portability_selected_rows ?? null
 	: null;
 $portability_row_is_selected      = static fn( int $row_index, array $row ): bool => ( in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false ) )
 	&& ( null === $portability_selected_rows
-		? 'adopt' !== $row['action'] && 'outside_branch' !== ( $row['commit_branch_status'] ?? null )
+		? 'adopt' !== $row['action']
 		: in_array( $row_index, $portability_selected_rows, true ) );
 $portability_review_selected      = count(
 	array_filter(
@@ -429,7 +429,22 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				$comparison                        = is_array( $row['comparison'] ?? null ) ? $row['comparison'] : null;
 				$requirement_check_exceptions      = is_array( $requirements ) ? array_filter( $requirements['checks'] ?? array(), static fn( string $state ): bool => in_array( $state, array( 'failed', 'not_supplied', 'not_checked' ), true ) ) : array();
 				$requirement_dependency_exceptions = is_array( $requirements ) ? array_filter( $requirements['dependencies'] ?? array(), static fn( string $state ): bool => ! in_array( $state, array( 'active', 'present' ), true ) ) : array();
-				$source_summary                    = '';
+				$has_repository_conflict           = true === ( $row['repository_conflict'] ?? false );
+				$update_uri_warning                = is_string( $row['update_uri_warning'] ?? null ) ? $row['update_uri_warning'] : '';
+				$repository_conflict_id            = 'ran-booster-portability-review-repository-conflict-' . $row_index;
+				$update_uri_warning_id             = 'ran-booster-portability-review-update-uri-warning-' . $row_index;
+				$row_warning_ids                   = array();
+				if ( $has_repository_conflict ) {
+					$row_warning_ids[] = $repository_conflict_id;
+				}
+				if ( '' !== $update_uri_warning ) {
+					$row_warning_ids[] = $update_uri_warning_id;
+				}
+				$row_checkbox_describedby = implode( ' ', $row_warning_ids );
+				$row_apply_label_text     = true === ( $row['credential_recovery'] ?? false )
+					? __( 'Import credential only', 'ran-booster' )
+					: $portability_action_labels[ $review_action ][1];
+				$source_summary           = '';
 				if ( is_array( $row['source'] ?? null ) ) {
 					$source_parts    = array();
 					$source_provider = is_string( $row['source']['provider_label'] ?? null ) ? $row['source']['provider_label'] : '';
@@ -503,14 +518,11 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						<?php /* translators: 1: reviewed release version, 2: reviewed release tag. */ ?>
 						<p class="description"><?php echo esc_html( sprintf( __( 'Reviewed release %1$s (%2$s). Booster installs the Git provider’s first candidate, which may not be the newest. The package stays inactive with deployment Disabled.', 'ran-booster' ), (string) ( $release_review['version'] ?? '' ), (string) ( $release_review['tag'] ?? '' ) ) ); ?></p>
 					<?php endif; ?>
-					<?php if ( true === ( $row['repository_conflict'] ?? false ) ) : ?>
-						<p><?php esc_html_e( 'This Blueprint proposes conflicting sources for this repository. Select multiple branch packages or one release package, not both.', 'ran-booster' ); ?></p>
+					<?php if ( $has_repository_conflict ) : ?>
+						<p id="<?php echo esc_attr( $repository_conflict_id ); ?>"><?php esc_html_e( 'This Blueprint proposes conflicting sources for this repository. Select multiple branch packages or one release package, not both.', 'ran-booster' ); ?></p>
 					<?php endif; ?>
-					<?php if ( is_string( $row['update_uri_warning'] ?? null ) && '' !== $row['update_uri_warning'] ) : ?>
-						<p class="ran-booster-portability__requirements-exceptions"><?php echo esc_html( $row['update_uri_warning'] ); ?></p>
-					<?php endif; ?>
-					<?php if ( is_string( $row['commit_branch_notice'] ?? null ) && '' !== $row['commit_branch_notice'] ) : ?>
-						<p class="<?php echo esc_attr( 'in_branch' === ( $row['commit_branch_status'] ?? null ) ? 'description' : 'ran-booster-portability__requirements-exceptions' ); ?>"><?php echo esc_html( $row['commit_branch_notice'] ); ?></p>
+					<?php if ( '' !== $update_uri_warning ) : ?>
+						<p id="<?php echo esc_attr( $update_uri_warning_id ); ?>" class="ran-booster-portability__requirements-exceptions"><?php echo esc_html( $update_uri_warning ); ?></p>
 					<?php endif; ?>
 					<?php if ( array() !== $requirement_check_exceptions || array() !== $requirement_dependency_exceptions ) : ?>
 						<ul class="ran-booster-portability__requirements-exceptions">
@@ -557,10 +569,8 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<?php endif; ?>
 					</td>
 					<td data-label="<?php esc_attr_e( 'Apply plan', 'ran-booster' ); ?>">
-					<?php if ( true === ( $row['credential_recovery'] ?? false ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php esc_html_e( 'Import credential only', 'ran-booster' ); ?></label>
-					<?php elseif ( in_array( $review_action, array( 'install', 'adopt' ), true ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?></label>
+					<?php if ( true === ( $row['credential_recovery'] ?? false ) || in_array( $review_action, array( 'install', 'adopt' ), true ) ) : ?>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]"<?php echo '' !== $row_checkbox_describedby ? ' aria-describedby="' . esc_attr( $row_checkbox_describedby ) . '"' : ''; ?> data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php echo esc_html( $row_apply_label_text ); ?><?php echo '' !== $package_name ? '<span class="screen-reader-text">: ' . esc_html( $package_name ) . '</span>' : ''; ?></label>
 					<?php else : ?>
 						<?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?>
 					<?php endif; ?>

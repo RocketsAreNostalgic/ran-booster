@@ -5218,11 +5218,16 @@ PHP;
 			$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, array(), array() );
 
 			self::assertStringContainsString( 'Installed on this site: ' . htmlspecialchars( $installed_name, ENT_QUOTES, 'UTF-8' ), $html );
+			self::assertStringContainsString( 'Adopt with Booster<span class="screen-reader-text">: Blueprint Label</span>', $html );
 			self::assertStringNotContainsString( '<script>', $html );
 			if ( $expect_warning ) {
+				self::assertStringContainsString( 'id="ran-booster-portability-review-update-uri-warning-0"', $html );
+				self::assertStringContainsString( 'aria-describedby="ran-booster-portability-review-update-uri-warning-0" data-portability-select value="0">', $html );
 				self::assertStringContainsString( 'Warning: the installed package’s Update URI (', $html );
 				self::assertStringContainsString( 'points to a different source than owner/repository.', $html );
 			} else {
+				self::assertStringNotContainsString( 'ran-booster-portability-review-update-uri-warning-0', $html );
+				self::assertStringNotContainsString( 'aria-describedby=', $html );
 				self::assertStringNotContainsString( 'Warning: the installed package’s Update URI', $html );
 			}
 		} finally {
@@ -5237,76 +5242,8 @@ PHP;
 		yield 'plugin Update URI false' => array( 'plugin', 'example/example.php', 'Local Plugin', 'false', false );
 		yield 'plugin empty Update URI' => array( 'plugin', 'example/example.php', 'Local Plugin', '', false );
 		yield 'plugin mismatched repo Update URI' => array( 'plugin', 'example/example.php', 'Local <script>Plugin</script>', 'https://provider.example.test/other/repo', true );
+		yield 'plugin long multibyte Update URI' => array( 'plugin', 'example/example.php', 'Local Plugin', 'https://updates.example.test/' . str_repeat( 'é', 140 ), true );
 		yield 'theme mismatched host Update URI' => array( 'theme', 'example', 'Local Theme', 'https://wordpress.org/themes/example', true );
-	}
-
-	#[DataProvider( 'pinned_commit_review_cases' )]
-	public function test_pinned_commit_review_distinguishes_branch_ancestry_and_opt_in_state(
-		?bool $in_branch,
-		bool $provider_supports_ancestry,
-		bool $expected_checked,
-		string $expected_copy
-	): void {
-		$diagnostics = $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class );
-		if ( $provider_supports_ancestry ) {
-			$provider = new class( $in_branch, $diagnostics ) implements \RAN\RepositoryProvider\RepositoryProvider {
-				public function __construct( private ?bool $in_branch, private \RAN\RepositoryProvider\ProviderDiagnostics $diagnostics ) {}
-				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-					return new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
-				}
-				public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
-					return $this->diagnostics;
-				}
-				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-					return new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id );
-				}
-				public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-					unset( $request );
-					throw new \LogicException();
-				}
-				public function commit_in_branch_history( \RAN\RepositoryProvider\RepositoryReference $repository, string $branch, string $commit ): ?bool {
-					unset( $repository, $branch, $commit );
-					return $this->in_branch;
-				}
-			};
-		} else {
-			$stub = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
-			$stub->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ) );
-			$stub->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
-			$provider = $stub;
-		}
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$secrets    = new PortabilityReadinessSpySecretsFile( true );
-		$registry   = new ProviderRegistry( array( $provider ) );
-		$controller = new PortabilityController(
-			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
-			new BlueprintArchive(),
-			new PortabilityApplicationService(
-				new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) ),
-				new BlueprintRepositoryVerifier( $registry, $secrets ),
-				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
-				$secrets
-			),
-			new ProviderSettingsPresenter( $registry, $secrets, ( new ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor() )
-		);
-		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null, null, array( 'commit' => 'abcdef0123456789abcdef0123456789abcdef01' ) );
-		$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, new PackageBlueprint( array( $package ) ), array(), array() );
-
-		self::assertStringContainsString( $expected_copy, $html );
-		if ( $expected_checked ) {
-			self::assertStringContainsString( 'data-portability-select value="0" checked', $html );
-		} else {
-			self::assertStringContainsString( 'data-portability-select value="0">', $html );
-		}
-	}
-
-	/** @return iterable<string, array{?bool, bool, bool, string}> */
-	public static function pinned_commit_review_cases(): iterable {
-		yield 'verified in branch history' => array( true, true, true, 'Pinned commit abcdef012345 verified in branch main’s history.' );
-		yield 'outside branch history unticked with warning' => array( false, true, false, 'Warning: pinned commit abcdef012345 is not in branch main’s history.' );
-		yield 'provider without ancestry check' => array( null, false, true, 'Notice: the active Git provider could not confirm whether pinned commit abcdef012345 belongs to branch main’s history.' );
 	}
 
 	public function test_apply_recognises_amanaged_package_without_mutation(): void {

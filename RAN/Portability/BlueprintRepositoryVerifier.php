@@ -15,8 +15,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
-use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\Secrets\SecretsFile;
 use Throwable;
@@ -29,9 +27,6 @@ final class BlueprintRepositoryVerifier {
 
 	/** @var array<string, true> */
 	private array $limited_scopes = array();
-
-	/** @var array<string, string> */
-	private array $commit_ancestry = array();
 
 	private float $preview_started = 0.0;
 
@@ -276,10 +271,7 @@ final class BlueprintRepositoryVerifier {
 		if ( ! $matches ) {
 			return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_IDENTITY_MISMATCH );
 		}
-		$commit_branch_status = TargetPackageAction::INSTALL === $item->action && null !== $package->selection && null === $package->release_configuration
-			? $this->verify_pinned_commit_branch( $adapter, $package, $observation, $credential_id, $scope )
-			: null;
-		$verified             = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'], $commit_branch_status );
+		$verified = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'] );
 		if ( null === $release_reviewer ) {
 			return $verified;
 		}
@@ -292,56 +284,6 @@ final class BlueprintRepositoryVerifier {
 
 	private function preview_budget_exhausted(): bool {
 		return null !== $this->observations && hrtime( true ) / 1e9 - $this->preview_started >= 8.0;
-	}
-
-	/**
-	 * Checks whether a pinned Branch commit belongs to the configured branch's history when the provider supports it.
-	 *
-	 * @param array{id:string,private:bool,locator:string} $observation
-	 */
-	private function verify_pinned_commit_branch(
-		RepositoryProvider $adapter,
-		BlueprintPackage $package,
-		array $observation,
-		?string $credential_id,
-		?string $scope
-	): string {
-		$commit  = is_string( $package->selection['commit'] ?? null ) ? $package->selection['commit'] : '';
-		$checker = array( $adapter, 'commit_in_branch_history' );
-		if ( '' === $commit || ! is_callable( $checker ) ) {
-			return BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED;
-		}
-		$cache_key = null !== $scope ? hash( 'sha256', $scope . ':' . $observation['locator'] . ':' . $package->branch . ':' . $commit ) : null;
-		if ( null !== $cache_key && isset( $this->commit_ancestry[ $cache_key ] ) ) {
-			return $this->commit_ancestry[ $cache_key ];
-		}
-		if ( $this->preview_budget_exhausted() ) {
-			return BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED;
-		}
-		$reference = new RepositoryReference(
-			$observation['locator'],
-			$observation['id'],
-			$observation['private'],
-			$credential_id
-		);
-		try {
-			$in_branch = $checker( $reference, $package->branch, $commit );
-		} catch ( Throwable $failure ) {
-			if ( null !== $scope && $this->is_rate_limited( $failure ) ) {
-				$this->limited_scopes[ $scope ] = true;
-			}
-			return BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED;
-		}
-		$status = match ( $in_branch ) {
-			true    => BlueprintPlanItem::COMMIT_BRANCH_IN_BRANCH,
-			false   => BlueprintPlanItem::COMMIT_BRANCH_OUTSIDE_BRANCH,
-			default => BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED,
-		};
-		if ( null !== $cache_key && BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED !== $status ) {
-			$this->commit_ancestry[ $cache_key ] = $status;
-		}
-
-		return $status;
 	}
 
 	private function is_rate_limited( Throwable $failure ): bool {

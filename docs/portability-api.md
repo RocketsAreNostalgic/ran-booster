@@ -123,12 +123,15 @@ Review returns one of:
 - `adopt`: installed and unmanaged;
 - `managed`: already managed with the exact expected tuple;
 - `protected`: conflicting, stale, or malformed management exists; or
-- `blocked`: identity, provider, credential, destination, capability, nonce, or
-  runtime checks prevent safe adoption, or site policy pauses the package's
-  source: on a site that is not a development site, branch sources and Preview
-  tracks are paused until the site allows them (reason `forbidden`, see
-  [General settings](settings.md)). Apply on a paused site returns the same
-  `blocked` result.
+- `blocked`: identity, provider, credential, destination, capability, nonce,
+  coexistence, layout, source-conflict, or runtime checks prevent safe adoption,
+  or site policy pauses the package's source: on a site that is not a
+  development site, branch sources and Preview tracks are paused until the site
+  allows them (reason `forbidden`, see [General settings](settings.md)). When
+  WP Pusher or any plugin declared via `ran_booster_conflicting_plugins` is
+  active (or active plugin state cannot be verified), both `review()` and
+  `apply()` return `blocked` with reason `conflicting_plugin_active`. Apply on
+  a paused or conflicting site returns the same `blocked` result.
 
 The facade never returns `install`. Apply returns `adopted`, `unchanged`,
 `blocked`, or `failed`. `target_verified` is true only for `adopted` or
@@ -195,8 +198,9 @@ add_filter(
 - **Runtime scope:** Enforcement is active-check only (site-active or
   network-active) with zero persisted state. Every valid active entry receives
   the same coexistence boundary as WP Pusher: `activate_plugin` block, package
-  mutation refusal, queued `DeploymentWorker` pause, and Booster's persistent
-  admin warning notice.
+  mutation refusal, Portability API 5 `review()` and `apply()` blocking
+  (`conflicting_plugin_active`), queued `DeploymentWorker` pause, and Booster's
+  persistent admin warning notice.
 
 ## Source bridge and operator ownership
 

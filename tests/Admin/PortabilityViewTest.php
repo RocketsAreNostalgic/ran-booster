@@ -422,8 +422,10 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-select value="1">', $html );
 		self::assertStringNotContainsString( 'data-portability-select value="1" checked', $html );
 		self::assertStringNotContainsString( 'data-portability-adopt', $html );
-		self::assertStringContainsString( 'Install package', $html );
-		self::assertStringContainsString( 'Adopt with Booster', $html );
+		self::assertStringContainsString( 'Install package<span class="screen-reader-text">: Install me</span>', $html );
+		self::assertStringContainsString( 'Adopt with Booster<span class="screen-reader-text">: Adopt me</span>', $html );
+		self::assertStringNotContainsString( 'aria-describedby="ran-booster-portability-review-update-uri-warning-', $html );
+		self::assertStringNotContainsString( 'aria-describedby="ran-booster-portability-review-repository-conflict-', $html );
 		self::assertStringContainsString( 'No change', $html );
 		self::assertStringContainsString( 'Leave unchanged', $html );
 		self::assertStringContainsString( 'Cannot apply', $html );
@@ -440,6 +442,19 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringNotContainsString( 'view-secret-canary', $html );
 		self::assertStringNotContainsString( 'choice-secret-canary', $html );
 		self::assertStringNotContainsString( 'credential-secret-canary', $html );
+
+		$warned_html = $this->render_view(
+			array(
+				$this->row( 'Adopt <Plugin>', 'plugin/adopt.php', 'adopt', 'Ready' ) + array(
+					'repository_conflict' => true,
+					'update_uri_warning'  => 'Update URI mismatch warning',
+				),
+			)
+		);
+		self::assertStringContainsString( 'id="ran-booster-portability-review-repository-conflict-0"', $warned_html );
+		self::assertStringContainsString( 'id="ran-booster-portability-review-update-uri-warning-0"', $warned_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-portability-review-repository-conflict-0 ran-booster-portability-review-update-uri-warning-0" data-portability-select value="0">', $warned_html );
+		self::assertStringContainsString( 'Adopt with Booster<span class="screen-reader-text">: Adopt &lt;Plugin&gt;</span>', $warned_html );
 	}
 
 	public function test_package_only_credentials_are_explicit_and_survive_a_successful_review(): void {

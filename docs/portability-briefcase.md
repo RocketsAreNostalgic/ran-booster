@@ -253,14 +253,22 @@ The actions are:
 
 - `install`: the package is absent locally and has no management record.
 - `adopt`: the package exists locally but is not yet managed by Booster.
-- `managed`: the package is already managed and matches the exported package.
-- `protected`: the package has stale, malformed, or conflicting management data.
-- `blocked`: the package cannot be verified because credentials, repository
-  access, provider availability, or destination policy failed.
+- `managed`: the package is already managed (Branch or Releases) and matches
+  the exported package.
+- `protected`: the package has stale, malformed, or conflicting management data
+  (including a Releases package managed with a different track, package root,
+  metadata file, or source mode).
+- `blocked`: the package cannot be verified or applied because credentials,
+  repository access, provider availability, coexistence policy (an active
+  conflicting deployment plugin), self-update protection, unsupported package
+  layout (such as a single-file plugin), folder/subdirectory mismatch,
+  repository source conflict, or destination policy failed.
 
 The reasons are fixed by `TargetPackageReason` and are intentionally closed and
 non-secret. They tell the operator why a row was classified a certain way
-without exposing credential material or upstream payloads.
+without exposing credential material or upstream payloads. Credential cards
+count only rows that can change or become actionable through a credential
+decision; permanently blocked rows are excluded.
 
 Within one preview, identical successful repository observations may be reused
 for the same provider instance, exact locator and credential material. Saved
@@ -268,19 +276,25 @@ profile identities remain distinct; temporary imported profiles share only
 when their validated material is identical. Every row still checks its stable
 repository identity and privacy. Another preview and every Apply resolve fresh.
 
-A preview stops starting remote calls after eight elapsed seconds. An in-flight
-provider call may finish later; this is not an eight-second response guarantee.
-Remaining uncached rows report `preview_budget_exhausted` and are not selectable.
+A preview stops starting remote calls after eight elapsed seconds, including
+before Release `install` candidate verification even when repository metadata
+was cached by an earlier row in the same preview. An in-flight provider call
+may finish later; this is not an eight-second response guarantee. Remaining
+unchecked rows report `preview_budget_exhausted` and are not selectable.
 A provider rate limit stops only its exact credential scope for that preview;
 subsequent rows report `preview_rate_limited`. Repository-specific 403/404 errors
 do not suppress other repositories. Completed rows remain useful partial results;
 no failure or observation survives the preview. Review again to check skipped rows.
 
-Install and adopt rows are selectable in the review. Apply still sends one
-request per selected row, and every request reparses the artifact and recomputes
-the current action. The browser selection is convenience only; it is never
-authority. Managed, protected, blocked, and unchecked rows receive no mutation
-request.
+Install and adopt rows are selectable in the review. `install` rows start
+selected by default; `adopt` rows start unselected so adoption always requires
+explicit opt-in. Each `adopt` row displays the locally installed plugin or
+theme name alongside the Blueprint target and warns when a present `Update URI`
+header (other than `false`) points to a different host or repository. Apply
+still sends one request per selected row, and every request reparses the
+artifact and recomputes the current action. The browser selection is
+convenience only; it is never authority. Managed, protected, blocked, and
+unchecked rows receive no mutation request.
 
 Review proves target state and repository access, but it does not download the
 repository archive or predict its final ZIP size. Applying an `install` row

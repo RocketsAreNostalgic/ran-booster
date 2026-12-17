@@ -738,68 +738,6 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertCount( 1, $provider->credential_ids );
 	}
 
-	#[DataProvider( 'pinned_commit_branch_cases' )]
-	public function test_pinned_commit_branch_ancestry_verification_distinguishes_in_branch_off_branch_and_unverified(
-		string $mode,
-		string $expected_status,
-		int $expected_ancestry_calls
-	): void {
-		$ancestry_calls = 0;
-		$diagnostics    = $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class );
-		if ( 'unsupported' === $mode ) {
-			$stub = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
-			$stub->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ) );
-			$stub->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
-			$provider = $stub;
-		} else {
-			$provider = new class( $mode, $ancestry_calls, $diagnostics ) implements \RAN\RepositoryProvider\RepositoryProvider {
-				public function __construct( private string $mode, private int &$calls, private \RAN\RepositoryProvider\ProviderDiagnostics $diagnostics ) {}
-				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-					return new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
-				}
-				public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
-					return $this->diagnostics;
-				}
-				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-					return new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example', 'repository-id', false, 'main', $request->credential_id );
-				}
-				public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-					unset( $request );
-					throw new \LogicException();
-				}
-				public function commit_in_branch_history( \RAN\RepositoryProvider\RepositoryReference $repository, string $branch, string $commit ): ?bool {
-					unset( $repository, $branch, $commit );
-					++$this->calls;
-					return match ( $this->mode ) {
-						'in_branch'      => true,
-						'outside_branch' => false,
-						'inconclusive'   => null,
-						default          => throw new \RuntimeException( 'Transient error', 502 ),
-					};
-				}
-			};
-		}
-		$preview = ( new BlueprintRepositoryVerifier( new ProviderRegistry( array( $provider ) ), $this->createStub( SecretsFile::class ) ) )->for_preview();
-		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null, null, array( 'commit' => str_repeat( 'a', 40 ) ) );
-		$item    = new BlueprintPlanItem( $package, TargetPackageAction::INSTALL, TargetPackageReason::NONE );
-
-		$first  = $preview->verify( $item );
-		$second = $preview->verify( $item );
-		self::assertSame( TargetPackageAction::INSTALL, $first->action );
-		self::assertSame( $expected_status, $first->commit_branch_status );
-		self::assertSame( $expected_status, $second->commit_branch_status );
-		self::assertSame( $expected_ancestry_calls, $ancestry_calls );
-	}
-
-	/** @return iterable<string, array{string, string, int}> */
-	public static function pinned_commit_branch_cases(): iterable {
-		yield 'verified in branch history (cached)' => array( 'in_branch', BlueprintPlanItem::COMMIT_BRANCH_IN_BRANCH, 1 );
-		yield 'outside branch history (cached)' => array( 'outside_branch', BlueprintPlanItem::COMMIT_BRANCH_OUTSIDE_BRANCH, 1 );
-		yield 'provider without ancestry check' => array( 'unsupported', BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED, 0 );
-		yield 'inconclusive ancestry check' => array( 'inconclusive', BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED, 2 );
-		yield 'throwing ancestry check' => array( 'error', BlueprintPlanItem::COMMIT_BRANCH_UNVERIFIED, 2 );
-	}
-
 	public function test_preview_rate_limit_never_poisons_another_provider(): void {
 		$catalog   = new ProviderSecretPolicyCatalog();
 		$secrets   = SecretsFileTestFactory::create( $this->path, array(), $catalog );

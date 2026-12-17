@@ -1680,14 +1680,6 @@ final readonly class PortabilityController {
 				}
 			}
 		}
-		if ( null !== $item->commit_branch_status ) {
-			$row['commit_branch_status'] = $item->commit_branch_status;
-			$row['commit_branch_notice'] = self::commit_branch_notice(
-				$item->commit_branch_status,
-				is_string( $item->package->selection['commit'] ?? null ) ? $item->package->selection['commit'] : '',
-				$item->package->branch
-			);
-		}
 		if ( null !== $item->release_review ) {
 			$row['release_review'] = $item->release_review;
 		}
@@ -1815,7 +1807,13 @@ final readonly class PortabilityController {
 				return null;
 			}
 		}
-		$safe_uri = substr( (string) preg_replace( '/[\x00-\x1F\x7F]+/', '', $trimmed ), 0, 255 );
+		$scrubbed = function_exists( 'wp_check_invalid_utf8' )
+			? wp_check_invalid_utf8( $trimmed, true )
+			: ( function_exists( 'mb_scrub' ) ? mb_scrub( $trimmed, 'UTF-8' ) : $trimmed );
+		$clean    = (string) preg_replace( '/[\x00-\x1F\x7F]+/', '', $scrubbed );
+		$safe_uri = function_exists( 'mb_strcut' )
+			? mb_strcut( $clean, 0, 255, 'UTF-8' )
+			: substr( $clean, 0, 255 );
 
 		return sprintf(
 			/* translators: 1: installed package Update URI header value, 2: verified target repository locator. */
@@ -1823,31 +1821,6 @@ final readonly class PortabilityController {
 			$safe_uri,
 			$target_repository
 		);
-	}
-
-	private static function commit_branch_notice( string $status, string $commit, string $branch ): string {
-		$short_commit = substr( $commit, 0, 12 );
-
-		return match ( $status ) {
-			BlueprintPlanItem::COMMIT_BRANCH_IN_BRANCH => sprintf(
-				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
-				__( 'Pinned commit %1$s verified in branch %2$s’s history.', 'ran-booster' ),
-				$short_commit,
-				$branch
-			),
-			BlueprintPlanItem::COMMIT_BRANCH_OUTSIDE_BRANCH => sprintf(
-				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
-				__( 'Warning: pinned commit %1$s is not in branch %2$s’s history. Verify this commit before installing.', 'ran-booster' ),
-				$short_commit,
-				$branch
-			),
-			default => sprintf(
-				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
-				__( 'Notice: the active Git provider could not confirm whether pinned commit %1$s belongs to branch %2$s’s history.', 'ran-booster' ),
-				$short_commit,
-				$branch
-			),
-		};
 	}
 
 	/** Whether a review row can change or become actionable through a repository credential decision. */

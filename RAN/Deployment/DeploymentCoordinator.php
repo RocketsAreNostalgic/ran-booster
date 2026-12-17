@@ -43,7 +43,7 @@ use Throwable;
 class DeploymentCoordinator {
 
 	/** Why a signed push matched no package: the closest candidate's first failing check, in check order. */
-	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy', 'file_mods_disabled' );
+	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'repository_renamed', 'paused', 'working_copy', 'file_mods_disabled' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
@@ -597,10 +597,11 @@ class DeploymentCoordinator {
 					|| $package->get_provider_code() !== $event->provider->value ) {
 					continue;
 				}
-				$stored_id  = $package->get_provider_repository_id();
-				$id_matches = null !== $stored_id && '' !== trim( $stored_id ) && hash_equals( $stored_id, $event->provider_repository_id );
-				// Match by immutable provider_repository_id first so renamed repositories keep deploying, while still inspecting same-name candidates to reject recreated-repo ID mismatches.
-				if ( ! $id_matches && ! $policy->repository_target_matches( $event->repository, (string) $package->get_repository() ) ) {
+				$stored_id       = $package->get_provider_repository_id();
+				$id_matches      = null !== $stored_id && '' !== trim( $stored_id ) && hash_equals( $stored_id, $event->provider_repository_id );
+				$locator_matches = $policy->repository_target_matches( $event->repository, (string) $package->get_repository() );
+				// Match candidates by immutable provider_repository_id or normalized repository locator so renamed repositories surface explicit rename guidance without mutating operator-confirmed locators, while same-name recreated repositories still fail on ID mismatch.
+				if ( ! $id_matches && ! $locator_matches ) {
 					continue;
 				}
 				// Keys follow UNMATCHED_REASONS after no_candidate; the first false check rejects this candidate.
@@ -611,9 +612,10 @@ class DeploymentCoordinator {
 						2 => $package->get_deployment_policy()->allows_webhook_mutation(),
 						3 => (string) $package->get_branch() === $event->branch,
 						4 => $id_matches,
-						5 => $allowed,
-						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
-						7 => $file_mods_allowed,
+						5 => $locator_matches,
+						6 => $allowed,
+						7 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
+						8 => $file_mods_allowed,
 					),
 					true
 				);

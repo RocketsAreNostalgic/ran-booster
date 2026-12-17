@@ -12,6 +12,8 @@ use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\WordPressWorkerWakeup;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -50,15 +52,16 @@ final class UnmatchedPushTest extends TestCase {
 							foreach ( array( 'R_example', 'R_other' ) as $repository_id ) {
 								foreach ( array( 'example/example.php', PackageMutationGuard::BOOSTER_PLUGIN_FILE ) as $file ) {
 									$package = $this->package( $file, $source, $policy, new ManagedRepository( $provider, $repository, $repository_id, $branch ) );
-									// Candidates match on provider + immutable repository ID (including renamed locators) or on matching locator (to reject recreated-repo ID mismatches).
+									// Candidates match on provider + immutable repository ID + normalized locator; ID-only drift reports repository_renamed, and locator-only drift rejects recreated-repo ID mismatches.
 									$matched = PackageSource::BRANCH === $source && $policy->allows_webhook_mutation() && ! PackageMutationGuard::is_booster_plugin_file( $file )
-										&& 'gh' === $provider && 'main' === $branch && 'R_example' === $repository_id;
+										&& 'gh' === $provider && 'main' === $branch && 'R_example' === $repository_id && 'owner/example' === $repository;
 									$reason  = match ( true ) {
 										PackageMutationGuard::BOOSTER_PLUGIN_FILE === $file || 'gh' !== $provider || ( 'R_example' !== $repository_id && 'owner/example' !== $repository ) => 'no_candidate',
 										PackageSource::BRANCH !== $source => 'release_source',
 										! $policy->allows_webhook_mutation() => 'policy_not_automatic',
 										'main' !== $branch => 'branch_mismatch',
-										default => 'repository_id_mismatch',
+										'R_example' !== $repository_id => 'repository_id_mismatch',
+										default => 'repository_renamed',
 									};
 									list( $count, $actual ) = $this->match( array( $package ), $event );
 									$case                   = implode( ' ', array( $source->value, $policy->value, $provider, $repository, $branch, $repository_id, $file ) );
@@ -85,12 +88,16 @@ final class UnmatchedPushTest extends TestCase {
 		self::assertSame( array( 0, 'no_candidate' ), $this->match( array(), $event ) );
 	}
 
-	public function test_renamed_repository_matches_by_immutable_provider_repository_id_while_mismatched_id_is_rejected(): void {
+	public function test_renamed_repository_reports_rename_guidance_while_unchanged_locator_matches_and_mismatched_id_is_rejected(): void {
 		$event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-repo', 'R_immutable_42', 'main', str_repeat( 'a', 40 ), 'delivery-rename' );
 
-		// Same provider + unchanged immutable repository ID still matches after a remote rename.
+		// Same provider + unchanged immutable repository ID + changed locator refuses deployment with explicit rename guidance.
 		$renamed = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ) );
-		self::assertSame( 1, $this->match( array( $renamed ), $event )[0] );
+		self::assertSame( array( 0, 'repository_renamed' ), $this->match( array( $renamed ), $event ) );
+
+		// Same provider + unchanged immutable repository ID + matching locator continues to match.
+		$unchanged = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/renamed-repo', 'R_immutable_42', 'main' ) );
+		self::assertSame( 1, $this->match( array( $unchanged ), $event )[0] );
 
 		// Renamed repository on another branch reports branch_mismatch instead of silent no_candidate.
 		$renamed_other_branch = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'develop' ) );
@@ -103,6 +110,94 @@ final class UnmatchedPushTest extends TestCase {
 		// Repo-recreation hijack protection: matching repository name with a different immutable ID must be rejected.
 		$recreated = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/renamed-repo', 'R_original_99', 'main' ) );
 		self::assertSame( array( 0, 'repository_id_mismatch' ), $this->match( array( $recreated ), $event ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_id_matched_renamed_push_records_guidance_without_mutating_or_queuing_while_same_locator_queues(): void {
+		require_once __DIR__ . '/AttemptRepositoryDatabase.php';
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		require_once __DIR__ . '/../Activity/ActivityConnection.php';
+		require_once __DIR__ . '/../Support/WordPressTestStubs.php';
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$capture_dir                             = sys_get_temp_dir() . '/ran-booster-rename-capture-' . bin2hex( random_bytes( 8 ) );
+		$capture                                 = new TemporaryDebugCapture( $capture_dir );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+
+		try {
+			$token   = 'gh:R_immutable_42:11111111-1111-4111-8111-111111111111';
+			$package = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ) );
+			$package->set_adoption_token( $token );
+
+			$database                                    = new AttemptRepositoryDatabase();
+			$database->management['example/example.php'] = $token;
+			$database->management_rows['example/example.php'] = array(
+				'provider'               => 'gh',
+				'provider_repository_id' => 'R_immutable_42',
+				'repository'             => 'owner/original-repo',
+				'branch'                 => 'main',
+				'private'                => 0,
+				'credential_id'          => null,
+				'subdirectory'           => null,
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'source'                 => 'branch',
+				'source_revision'        => 1,
+			);
+			$activity = new ActivityConnection();
+			$attempts = new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ), activity: new ActivityStore( $activity, 'wp_ran_booster_activity' ) );
+			$plugins  = $this->createMock( PluginRepository::class );
+			$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+			$plugins->expects( self::never() )->method( 'edit_plugin' );
+			$themes = $this->createStub( ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$normalizer = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+			$provider   = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
+			self::assertInstanceOf( RepositoryProvider::class, $provider );
+			$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+			$provider->method( 'get_webhook_policy' )->willReturn( $normalizer->get_webhook_policy() );
+			$coordinator = new DeploymentCoordinator(
+				$attempts,
+				$plugins,
+				$themes,
+				new ProviderRegistry( array( $provider ) ),
+				new WordPressWorkerWakeup( $attempts ),
+				sys_get_temp_dir() . '/ran-booster-rename-maintenance',
+				$this->createStub( WordPressUpdaterLock::class )
+			);
+
+			// 1. Verified push with matching immutable ID and changed locator skips without mutating or queuing.
+			$renamed_event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-private', 'R_immutable_42', 'main', str_repeat( 'a', 40 ), 'delivery-renamed-1' );
+			$admission     = $coordinator->accept_webhook( array( $renamed_event ), hash( 'sha256', 'signed-renamed-push' ) );
+			self::assertSame( 'accepted', $admission['status'] );
+			self::assertSame( 0, $admission['accepted_targets'] );
+			self::assertSame( 'not_required', $admission['runner_status'] );
+			self::assertSame( 'owner/original-repo', (string) $package->get_repository() );
+			self::assertCount( 1, $database->rows );
+			self::assertSame( 'delivery', $database->rows[0]['package_type'] );
+			self::assertSame( 'no_change', $database->rows[0]['outcome_code'] );
+			self::assertCount( 1, $activity->inserted );
+			self::assertSame( 'webhook.push', $activity->inserted[0]['operation'] );
+			$complete = $activity->prepared[ count( $activity->prepared ) - 1 ];
+			self::assertSame( array( 'skipped', 'webhook.unmatched.repository_renamed' ), array_slice( $complete['args'], 0, 2 ) );
+			$log_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertSame( array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"repository_renamed"}' ), $log_lines );
+			self::assertStringNotContainsString( 'renamed-private', implode( "\n", $log_lines ) );
+
+			// 2. Verified push with matching immutable ID and same normalized locator queues normally.
+			$matching_event = new PushEvent( ProviderCode::parse( 'gh' ), 'Owner/Original-Repo', 'R_immutable_42', 'main', str_repeat( 'b', 40 ), 'delivery-same-2' );
+			$queued         = $coordinator->accept_webhook( array( $matching_event ), hash( 'sha256', 'signed-same-push' ) );
+			self::assertSame( 'accepted', $queued['status'] );
+			self::assertSame( 1, $queued['accepted_targets'] );
+			$claimed = $attempts->claim_next();
+			self::assertNotNull( $claimed );
+			self::assertSame( 'owner/original-repo', $claimed->get_request()->repository );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			$capture->delete();
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 
 	public function test_a_push_that_would_deploy_on_a_paused_site_is_recorded_as_paused(): void {

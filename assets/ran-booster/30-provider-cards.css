@@ -875,6 +875,7 @@
 	margin-inline-start: var(--ran-booster-space-8);
 	padding: revert-layer;
 	border: revert-layer;
+	outline: revert-layer;
 	overflow: visible;
 	clip-path: none;
 }

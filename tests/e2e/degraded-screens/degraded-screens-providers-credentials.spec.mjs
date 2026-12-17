@@ -508,12 +508,16 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 					clipPath: style.clipPath,
 					overflow: style.overflow,
 					opacity: Number.parseFloat(style.opacity),
+					outlineStyle: style.outlineStyle,
+					outlineWidth: Number.parseFloat(style.outlineWidth),
 				};
 			});
 			expect(focusedStyles.position).toBe('static');
 			expect(focusedStyles.clipPath).toBe('none');
 			expect(focusedStyles.overflow).toBe('visible');
 			expect(focusedStyles.opacity).toBeGreaterThan(0);
+			expect(focusedStyles.outlineStyle).toBe('solid');
+			expect(focusedStyles.outlineWidth).toBeGreaterThan(0);
 			await assertInsideContainer(
 				applyRowsButton,
 				credentialsCollection,

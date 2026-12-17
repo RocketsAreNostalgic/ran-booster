@@ -109,7 +109,7 @@ final class BlueprintRepositoryVerifier {
 
 	public function verify(
 		BlueprintPlanItem $item,
-		?BlueprintCredential $credential = null,
+		#[\SensitiveParameter] ?BlueprintCredential $credential = null,
 		?BlueprintCredentialAction $credential_action = null,
 		?string $target_credential_id = null,
 		?bool &$repository_private = null,
@@ -194,7 +194,7 @@ final class BlueprintRepositoryVerifier {
 		return new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::CREDENTIAL_REQUIRED );
 	}
 
-	private function can_transfer( BlueprintPlanItem $item, ?BlueprintCredential $credential ): bool {
+	private function can_transfer( BlueprintPlanItem $item, #[\SensitiveParameter] ?BlueprintCredential $credential ): bool {
 		return null !== $credential
 			&& $credential->provider === $item->package->provider
 			&& in_array(

@@ -10,17 +10,21 @@ declare(strict_types=1);
 namespace RAN\Tests\Security;
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\CredentialProfileService;
+use RAN\Admin\{CredentialProfileService, PortabilityController};
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer};
-use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy};
+use RAN\Portability\{BlueprintArchive, BlueprintRepositoryVerifier, PortabilityApplicationService};
+use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, WebhookRequest};
 use RAN\Secrets\SecretsDocumentCodec;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
+use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
 use SensitiveParameter;
+use SensitiveParameterValue;
 use SplFileInfo;
+use Throwable;
 
 /**
  * Every secret-carrying parameter across RAN/ must carry #[\SensitiveParameter] unless explicitly
@@ -122,7 +126,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\RepositoryProvider\Support\BoundedHttpClient' => array( 'response_header_values($header)' ),
 		'RAN\RepositoryProvider\Support\StandardCredentialPolicy' => array( '__construct($from_constants)' ),
 		'RAN\RepositoryProvider\Support\StandardWebhookPolicy' => array( '__construct($from_constants)' ),
-		'RAN\RepositoryProvider\WebhookRequest'            => array( '__construct($headers)', 'validate_retained_headers($headers)' ),
+		'RAN\RepositoryProvider\WebhookRequest'            => array( 'validate_retained_headers($headers)' ),
 		'RAN\Secrets\SecretsStorageProvisioner'            => array( 'adopt_recovery($token)', 'reset_orphaned_storage($confirmation)' ),
 		'RAN\Secrets\WpConfigSecretsPathWriter'            => array( 'provenance_string($token)' ),
 		'RAN\Settings\GeneralPreferenceStore'              => array( 'boolean_default($key)', 'boolean_projection($key)', 'integer_default($key)', 'integer_projection($key)', 'saved_integer($key)', 'saved_value($key)', 'source_override_projection($key)', 'valid_integer($key)' ),
@@ -137,18 +141,6 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\WordPress\SwitchToReleasesCheckStore'         => array( 'clear_identity($token)' ),
 		'RAN\WordPress\WordPressOrgUpdateRequestFilter'    => array( 'is_update_endpoint($key)' ),
 		'RAN\WordPress\WordPressUpdaterLock'               => array( 'forget_owner($token)', 'owner_value($token)', 'recorded($token)', 'release($token)', 'release_recorded_owner($token)', 'token_timestamp($token)' ),
-	);
-
-	/**
-	 * Temporary cross-lane deferrals in Portability files owned by a parallel lane (Refs #1877).
-	 *
-	 * @var array<string, list<string>>
-	 */
-	private const CROSS_LANE_DEFERRED = array(
-		'RAN\Admin\PortabilityController'               => array( 'ajax_lookup_review_nonce_action($credential)', 'export_password_error($confirmation)', 'export_password_error($password)', 'lookup_review_nonce_action($credential)', 'lookup_review_scope($credential)' ),
-		'RAN\Portability\BlueprintArchive'              => array( 'accepts_password($password)', 'sealing_key($header)' ),
-		'RAN\Portability\BlueprintRepositoryVerifier'   => array( 'can_transfer($credential)', 'verify($credential)' ),
-		'RAN\Portability\PortabilityApplicationService' => array( 'apply_item($credential)', 'credential_id($credential)' ),
 	);
 
 	private const NON_SECRET_TYPE_PATTERN = '/^(?:bool|int|float)$|SecretsFile|CredentialUsage|CredentialExpiry|SecretsStorage|CredentialAuthority|ProviderSecret|CredentialProfile|ProviderCredential|ProviderWebhookPolicy|SiteKeyStore|SecretsDocumentCodec|SignedWebhookVerification/';
@@ -177,18 +169,16 @@ final class CredentialParameterTraceTest extends TestCase {
 					continue;
 				}
 				$reflection = new ReflectionClass( $fqcn );
-				$is_secrets = str_starts_with( $fqcn, 'RAN\\Secrets\\' );
 				foreach ( $reflection->getMethods() as $method ) {
 					if ( $method->getDeclaringClass()->getName() !== $fqcn ) {
 						continue;
 					}
 					foreach ( $method->getParameters() as $parameter ) {
-						if ( ! $this->should_audit_parameter( $parameter, $is_secrets ) ) {
+						if ( ! $this->should_audit_parameter( $parameter, $fqcn ) ) {
 							continue;
 						}
 						$member = $method->getName() . '($' . $parameter->getName() . ')';
-						if ( in_array( $member, self::NON_SECRET_ALLOWLIST[ $fqcn ] ?? array(), true )
-							|| in_array( $member, self::CROSS_LANE_DEFERRED[ $fqcn ] ?? array(), true ) ) {
+						if ( in_array( $member, self::NON_SECRET_ALLOWLIST[ $fqcn ] ?? array(), true ) ) {
 							continue;
 						}
 						$entry     = $fqcn . '::' . $member;
@@ -218,6 +208,19 @@ final class CredentialParameterTraceTest extends TestCase {
 			ProviderCredentialPolicy::class . '::credential_from_constants($constants)',
 			ProviderWebhookPolicy::class . '::normalize_webhook($secret)',
 			ProviderWebhookPolicy::class . '::webhook_from_constants($constants)',
+			WebhookRequest::class . '::__construct($headers)',
+			WebhookRequest::class . '::normalize_header_value($values)',
+			PortabilityController::class . '::export_password_error($password)',
+			PortabilityController::class . '::export_password_error($confirmation)',
+			PortabilityController::class . '::lookup_review_scope($credential)',
+			PortabilityController::class . '::ajax_lookup_review_nonce_action($credential)',
+			PortabilityController::class . '::lookup_review_nonce_action($credential)',
+			BlueprintArchive::class . '::accepts_password($password)',
+			BlueprintArchive::class . '::sealing_key($header)',
+			BlueprintRepositoryVerifier::class . '::can_transfer($credential)',
+			BlueprintRepositoryVerifier::class . '::verify($credential)',
+			PortabilityApplicationService::class . '::apply_item($credential)',
+			PortabilityApplicationService::class . '::credential_id($credential)',
 		) as $required ) {
 			self::assertContains( $required, $checked );
 		}
@@ -297,7 +300,98 @@ final class CredentialParameterTraceTest extends TestCase {
 		self::assertArrayNotHasKey( 'secret', $received_metadata );
 	}
 
-	private function should_audit_parameter( ReflectionParameter $parameter, bool $is_secrets_namespace ): bool {
+	public function test_sensitive_parameter_redacts_portability_passwords_in_exception_traces(): void {
+		$password_canary       = 'blueprint-password-canary-9876543210';
+		$confirmation_canary   = 'blueprint-confirmation-canary-1234567890';
+		$salt_canary           = 'blueprint-salt-canary-5555555555';
+		$header_canary         = 'webhook-shared-token-header-canary-7777777777';
+		$accepts_password      = ( new ReflectionMethod( BlueprintArchive::class, 'accepts_password' ) )->getClosure();
+		$sealing_key           = ( new ReflectionMethod( BlueprintArchive::class, 'sealing_key' ) )->getClosure();
+		$export_password_error = ( new ReflectionMethod( PortabilityController::class, 'export_password_error' ) )->getClosure();
+
+		$cases = array(
+			array(
+				BlueprintArchive::class,
+				'accepts_password',
+				static fn () => $accepts_password( array( $password_canary ) ),
+			),
+			array(
+				BlueprintArchive::class,
+				'sealing_key',
+				static fn () => $sealing_key(
+					$password_canary,
+					array(
+						'opslimit' => 'invalid',
+						'memlimit' => 0,
+						'salt'     => $salt_canary,
+					)
+				),
+			),
+			array(
+				BlueprintArchive::class,
+				'read_from',
+				static fn () => ( new BlueprintArchive() )->read_from(
+					'/nonexistent-ran-booster-blueprint-' . bin2hex( random_bytes( 8 ) ) . '.zip',
+					$password_canary
+				),
+			),
+			array(
+				PortabilityController::class,
+				'export_password_error',
+				static fn () => $export_password_error( true, $password_canary, array( $confirmation_canary ) ),
+			),
+			array(
+				WebhookRequest::class,
+				'normalize_header_value',
+				static fn () => new WebhookRequest(
+					ProviderCode::parse( 'fixture' ),
+					'{}',
+					array( 'x-webhook-token' => array( $header_canary, 'ambiguous-second-value' ) ),
+					array( 'x-webhook-token' )
+				),
+			),
+		);
+
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporarily enable exception frame arguments to prove #[\SensitiveParameter] redaction at runtime.
+		$previous_ignore_args = ini_set( 'zend.exception_ignore_args', '0' );
+		try {
+			foreach ( $cases as list( $expected_class, $expected_method, $invoke ) ) {
+				try {
+					$invoke();
+					self::fail( 'Expected secret-carrying boundary call to throw for trace inspection.' );
+				} catch ( Throwable $failure ) {
+					$trace = $failure->getTrace();
+					self::assertSame( $expected_class, $trace[0]['class'] ?? null );
+					self::assertSame( $expected_method, $trace[0]['function'] ?? null );
+					$args = $trace[0]['args'] ?? array();
+					self::assertNotSame( array(), $args, 'zend.exception_ignore_args=0 must capture frame arguments.' );
+					self::assertNotSame(
+						array(),
+						array_filter( $args, static fn ( mixed $arg ): bool => $arg instanceof SensitiveParameterValue ),
+						'Sensitive parameters must appear as SensitiveParameterValue wrappers in the stack trace.'
+					);
+					if ( WebhookRequest::class === $expected_class ) {
+						self::assertSame( WebhookRequest::class, $trace[1]['class'] ?? null );
+						self::assertSame( '__construct', $trace[1]['function'] ?? null );
+						self::assertInstanceOf( SensitiveParameterValue::class, $trace[1]['args'][2] ?? null );
+					}
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
+					$serialized = var_export( $trace, true );
+					self::assertStringNotContainsString( $password_canary, $serialized );
+					self::assertStringNotContainsString( $confirmation_canary, $serialized );
+					self::assertStringNotContainsString( $salt_canary, $serialized );
+					self::assertStringNotContainsString( $header_canary, $serialized );
+				}
+			}
+		} finally {
+			if ( false !== $previous_ignore_args ) {
+				// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore the process zend.exception_ignore_args setting immediately after trace inspection.
+				ini_set( 'zend.exception_ignore_args', $previous_ignore_args );
+			}
+		}
+	}
+
+	private function should_audit_parameter( ReflectionParameter $parameter, string $fqcn ): bool {
 		$name = $parameter->getName();
 		if ( in_array( $name, self::NON_SECRET_PARAM_NAMES, true ) ) {
 			return false;
@@ -307,7 +401,8 @@ final class CredentialParameterTraceTest extends TestCase {
 			return false;
 		}
 
-		return ( $is_secrets_namespace && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+		return ( str_starts_with( $fqcn, 'RAN\\Secrets\\' ) && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+			|| ( WebhookRequest::class === $fqcn && 'values' === $name )
 			|| 1 === preg_match( self::CARRIERS, $name );
 	}
 }

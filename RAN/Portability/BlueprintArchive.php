@@ -1,4 +1,9 @@
 <?php
+/**
+ * Non-extracting ZIP archive reader and writer for sealed and plain Transporter blueprints.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -139,7 +144,7 @@ final class BlueprintArchive {
 	 *
 	 * @phpstan-assert-if-true =string $password
 	 */
-	public static function accepts_password( ?string $password ): bool {
+	public static function accepts_password( #[\SensitiveParameter] ?string $password ): bool {
 		if ( null === $password || strlen( $password ) > 1024 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $password ) ) {
 			return false;
 		}
@@ -212,7 +217,7 @@ final class BlueprintArchive {
 	}
 
 	/** @param array<string, mixed> $header */
-	private static function sealing_key( #[\SensitiveParameter] string $password, array $header ): string {
+	private static function sealing_key( #[\SensitiveParameter] string $password, #[\SensitiveParameter] array $header ): string {
 		if ( ! is_int( $header['opslimit'] ) || ! is_int( $header['memlimit'] ) ) {
 			throw new InvalidArgumentException();
 		}

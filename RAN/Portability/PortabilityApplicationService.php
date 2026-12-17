@@ -515,7 +515,7 @@ final readonly class PortabilityApplicationService {
 	private function apply_item(
 		PackageBlueprint $blueprint,
 		BlueprintPlanItem $item,
-		?BlueprintCredential $credential,
+		#[\SensitiveParameter] ?BlueprintCredential $credential,
 		?string $source,
 		?string $target_credential_id,
 		?bool $repository_private,
@@ -901,7 +901,7 @@ final readonly class PortabilityApplicationService {
 	private function credential_id(
 		PackageBlueprint $blueprint,
 		BlueprintPackage $package,
-		?BlueprintCredential $credential,
+		#[\SensitiveParameter] ?BlueprintCredential $credential,
 		?string $source,
 		?string $target_credential_id
 	): ?string {

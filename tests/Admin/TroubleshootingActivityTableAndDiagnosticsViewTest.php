@@ -82,6 +82,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 					'operation'          => 'package.install',
 					'reason'             => 'package_installed',
 					'message'            => 'Published release installed and managed by Booster.',
+					'completed_at'       => '2026-12-11 14:01:05',
 				),
 				array(
 					'record_source'      => 'activity',
@@ -96,6 +97,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 					'stage'              => 'blueprint.verification_unconfirmed',
 					'reason'             => '',
 					'message'            => 'Booster could not confirm that the applied package matches the Blueprint.',
+					'completed_at'       => '2026-12-11 14:02:05',
 				),
 			),
 		);
@@ -112,6 +114,12 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'Theme: beta-theme', $html );
 		self::assertStringContainsString( '<dd>Recorded by Core</dd>', $html );
 		self::assertStringContainsString( '<dd>blueprint.verification_unconfirmed</dd>', $html );
+		self::assertStringContainsString( '<div><dt>Completed (UTC)</dt><dd>2026-12-11 14:01:05</dd></div>', $html );
+		if ( 1 !== preg_match( '/data-ran-booster-activity-row="13".*?<\/tbody>/s', $html, $incomplete_row ) ) {
+			self::fail( 'Expected incomplete Activity row markup.' );
+		}
+		self::assertStringNotContainsString( 'Completed (UTC)', $incomplete_row[0] );
+		self::assertStringNotContainsString( '2026-12-11 14:02:05', $incomplete_row[0] );
 		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Adopt package,', $html );
 		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Install release,', $html );
 		self::assertStringContainsString( 'aria-label="View details: Theme: beta-theme, Blueprint apply,', $html );

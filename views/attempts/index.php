@@ -250,13 +250,16 @@ $origin_labels = array(
 									<dl class="ran-booster-activity__details">
 										<div><dt><?php esc_html_e( 'Reported by', 'ran-booster' ); ?></dt><dd><?php echo esc_html( 'core' === ( $item['provenance'] ?? '' ) ? __( 'Recorded by Core', 'ran-booster' ) : __( 'Reported by Git provider', 'ran-booster' ) ); ?></dd></div>
 										<?php
-										foreach ( array(
-											'stage'        => __( 'Last recorded stage', 'ran-booster' ),
-											'reason'       => __( 'Reason', 'ran-booster' ),
-											'remediation'  => __( 'Remediation', 'ran-booster' ),
-											'correlation'  => __( 'Reference', 'ran-booster' ),
-											'completed_at' => __( 'Completed (UTC)', 'ran-booster' ),
-										) as $key => $label ) {
+										$activity_fields = array(
+											'stage'       => __( 'Last recorded stage', 'ran-booster' ),
+											'reason'      => __( 'Reason', 'ran-booster' ),
+											'remediation' => __( 'Remediation', 'ran-booster' ),
+											'correlation' => __( 'Reference', 'ran-booster' ),
+										);
+										if ( 'incomplete' !== $state ) {
+											$activity_fields['completed_at'] = __( 'Completed (UTC)', 'ran-booster' );
+										}
+										foreach ( $activity_fields as $key => $label ) {
 											?>
 											<div><dt><?php echo esc_html( $label ); ?></dt><dd><?php echo esc_html( (string) ( $item[ $key ] ?? '' ) ); ?></dd></div>
 										<?php } ?>

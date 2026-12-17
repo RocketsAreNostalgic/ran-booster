@@ -176,7 +176,7 @@ class LocalTroubleshootingService {
 				'state'   => 'unavailable',
 				'plugins' => null,
 				'themes'  => null,
-				'message' => __( 'Managed package inventory is unavailable while Booster database operations are paused.', 'ran-booster' ),
+				'message' => __( 'Managed Plugins & Themes status is unavailable while Booster database operations are paused.', 'ran-booster' ),
 				'steps'   => array(
 					__( 'Resolve the paused database condition above so Booster can read its package tables.', 'ran-booster' ),
 					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
@@ -220,7 +220,7 @@ class LocalTroubleshootingService {
 				'state'   => 'unavailable',
 				'plugins' => $plugins['available'] && ! $plugins['truncated'] ? count( $plugins['records'] ) : null,
 				'themes'  => $themes['available'] && ! $themes['truncated'] ? count( $themes['records'] ) : null,
-				'message' => __( 'Booster could not read the complete managed package inventory from its database table.', 'ran-booster' ),
+				'message' => __( 'Booster could not read all managed plugin and theme records from its database table.', 'ran-booster' ),
 				'steps'   => array(
 					__( 'Open Managed plugins and Managed themes to identify which package list reports unreadable records.', 'ran-booster' ),
 					__( 'Open Diagnostics in Troubleshooting and run a check to verify Database storage and Deployment history.', 'ran-booster' ),
@@ -244,8 +244,8 @@ class LocalTroubleshootingService {
 				'message' => sprintf(
 					/* translators: %d: number of saved managed package rows with invalid settings. */
 					_n(
-						'Managed package inventory is incomplete: %d saved package record has invalid settings.',
-						'Managed package inventory is incomplete: %d saved package records have invalid settings.',
+						'Managed Plugins & Themes check is incomplete: %d saved package record has invalid settings.',
+						'Managed Plugins & Themes check is incomplete: %d saved package records have invalid settings.',
 						$invalid_count,
 						'ran-booster'
 					),
@@ -254,7 +254,7 @@ class LocalTroubleshootingService {
 				'steps'   => array(
 					__( 'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.', 'ran-booster' ),
 					__( 'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.', 'ran-booster' ),
-					__( 'Reload Troubleshooting to confirm Managed package inventory reports Available.', 'ran-booster' ),
+					__( 'Reload Troubleshooting to confirm Managed Plugins & Themes reports Available.', 'ran-booster' ),
 				),
 			);
 		}
@@ -264,7 +264,7 @@ class LocalTroubleshootingService {
 				'state'   => 'incomplete',
 				'plugins' => $plugins['truncated'] ? null : count( $plugins['records'] ),
 				'themes'  => $themes['truncated'] ? null : count( $themes['records'] ),
-				'message' => __( 'Managed package inventory is incomplete in this read-only check because more than 100 package records exist in a table.', 'ran-booster' ),
+				'message' => __( 'Managed Plugins & Themes check is incomplete in this read-only check because more than 100 package records exist in a table.', 'ran-booster' ),
 				'steps'   => array(
 					__( 'Open Managed plugins and Managed themes to inspect the full package lists.', 'ran-booster' ),
 					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),

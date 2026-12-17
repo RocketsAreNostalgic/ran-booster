@@ -1,4 +1,12 @@
 /*
+ * Troubleshooting and Deployment Activity styles for Booster admin screens.
+ *
+ * Depends on 00-foundations.css and 25-admin-primitives.css for design tokens,
+ * disclosure primitives, and section heading rhythm. Overrides prominent
+ * disclosure fallback padding so Installation entries never shift on mount.
+ */
+
+/*
  * Each Installation section is one non-compact Card: the heading gap sits below
  * a section heading and one Card gap between Cards. Providers and extensions is
  * a section of its own, so its heading gets clear space above it.
@@ -226,6 +234,31 @@
 	.ran-booster-troubleshooting__disclosure-body
 	> p:first-child {
 	margin-block-start: 0;
+}
+
+/* Subsections inside expanded Installation cards (e.g. Core updates, Credential and Database storage). */
+.ran-booster-admin
+	.ran-booster-troubleshooting__subsection
+	+ .ran-booster-troubleshooting__subsection,
+.ran-booster-admin
+	.ran-booster-troubleshooting__fields-list
+	+ .ran-booster-troubleshooting__subsection {
+	margin-block-start: var(--ran-booster-space-16);
+	padding-block-start: var(--ran-booster-space-16);
+	border-block-start: 1px solid var(--ran-booster-divider);
+}
+
+.ran-booster-admin .ran-booster-troubleshooting__subsection-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8);
+	margin-block-end: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-troubleshooting__subsection-title {
+	margin: 0;
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__fields-list > div {

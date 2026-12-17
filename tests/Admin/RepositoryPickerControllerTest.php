@@ -107,6 +107,16 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 		self::assertTrue( $result['success'] );
 		self::assertSame( array( 'Group/Subgroup/deep/project-b', 'group/subgroup/project-a' ), $locators );
+
+		$_POST['owner'] = 'group/subgroup/';
+		$trailing       = $this->controller( $provider, array( 'gl-cred' ) )->handle();
+		self::assertTrue( $trailing['success'] );
+		self::assertSame( array( 'Group/Subgroup/deep/project-b', 'group/subgroup/project-a' ), array_column( $trailing['data']['repositories'], 'locator' ) );
+
+		$_POST['owner'] = '/';
+		$slash_only     = $this->controller( $provider, array( 'gl-cred' ) )->handle();
+		self::assertTrue( $slash_only['success'] );
+		self::assertSame( array(), array_column( $slash_only['data']['repositories'], 'locator' ) );
 	}
 
 	public function test_accessible_browse_requires_one_selected_credential(): void {

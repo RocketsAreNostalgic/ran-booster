@@ -32,7 +32,8 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'w.org'                                   => array( 'w.org/plugin/akismet', null ),
 			'vendor site'                             => array( 'https://vendor.example/updates/my-plugin', null ),
 			'GitHub owner only'                       => array( 'https://github.com/owner', null ),
-			'nested group path'                       => array( 'https://github.com/group/team/site', self::match( 'gh', 'group/team/site' ) ),
+			'GitLab nested group path'                => array( 'https://gitlab.com/group/team/site', self::match( 'gl', 'group/team/site' ) ),
+			'GitHub deeper path (provider-neutral, validated on submit)' => array( 'https://github.com/owner/repo/releases', self::match( 'gh', 'owner/repo/releases' ) ),
 			'GitHub dot-segment deeper path'          => array( 'https://github.com/owner/repo/../releases', null ),
 			'GitHub lookalike host'                   => array( 'https://github.com.example/owner/repo', null ),
 			'GitHub subdomain'                        => array( 'https://www.github.com/owner/repo', null ),
@@ -46,7 +47,7 @@ final class PackageConnectionEligibilityTest extends TestCase {
 	/** @param array{provider: string, repository: string}|null $expected */
 	#[DataProvider( 'update_uri_matrix' )]
 	public function test_an_update_uri_offers_a_link_only_for_an_active_provider_repository_or_false( string $update_uri, ?array $expected ): void {
-		$eligibility = new PackageConnectionEligibility( array( self::github(), self::bitbucket() ), self::record() );
+		$eligibility = new PackageConnectionEligibility( array( self::github(), self::bitbucket(), self::gitlab() ), self::record() );
 
 		self::assertSame( $expected, $eligibility->connection( 'my-plugin/my-plugin.php', $update_uri ) );
 	}
@@ -289,6 +290,10 @@ final class PackageConnectionEligibilityTest extends TestCase {
 
 	private static function bitbucket(): ProviderMetadata {
 		return new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
+	}
+
+	private static function gitlab(): ProviderMetadata {
+		return new ProviderMetadata( ProviderCode::parse( 'gl' ), 'GitLab', 'https://gitlab.com/', 'Group' );
 	}
 
 	/**

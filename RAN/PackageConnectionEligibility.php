@@ -222,7 +222,12 @@ final class PackageConnectionEligibility {
 			&& $checked[ $identifier ] === $installed_version;
 	}
 
-	/** @return array{provider: string, repository: string}|null */
+	/**
+	 * Match an `Update URI` against active providers' canonical bases with no vendor list;
+	 * admits `>= 2` safe segments so nested-group hosts prefill while submit validation decides.
+	 *
+	 * @return array{provider: string, repository: string}|null
+	 */
 	private function provider_repository( string $update_uri ): ?array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata's own normalisation, outside WordPress's URL wrappers.
 		$uri = parse_url( $update_uri );

@@ -277,14 +277,7 @@ test('hidden credential input created when no select exists does not throw in up
 		updateProviderTrustNotice() {},
 		updateCredentialHint() {},
 		formLookupElements: () => ({}),
-		getLookupState: () => ({}),
-		clearLookupStatus() {},
-		clearAutoFilledBranch() {
-			return false;
-		},
-		notifyBranchAutoChange() {},
-		clearFieldValidityError() {},
-		hideInlinePanel() {},
+		resetRepositoryLookupContext() {},
 		dispatchRepositoryContextChanged() {},
 	});
 

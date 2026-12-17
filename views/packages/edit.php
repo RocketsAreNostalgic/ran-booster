@@ -60,7 +60,6 @@ $edit_projection          = isset( $package_edit_projection ) && is_array( $pack
 	);
 
 $provider_options                    = $edit_projection['provider_options'];
-$default_provider_code               = $edit_projection['default_provider_code'];
 $submitted_action                    = $edit_projection['submitted_action'];
 $selected_credential_id              = $edit_projection['selected_credential_id'];
 $repository_value                    = $edit_projection['repository_value'];
@@ -102,7 +101,6 @@ $package_source_mode                 = $edit_projection['package_source_mode'];
 $package_repository_ready            = $edit_projection['package_repository_ready'];
 $package_advanced_open               = $edit_projection['package_advanced_open'];
 $package_danger_open                 = $edit_projection['package_danger_open'];
-$provider_browse_available           = $edit_projection['provider_browse_available'];
 $provider_webhook_available          = $edit_projection['provider_webhook_available'];
 $stored_repository_url_base          = $edit_projection['stored_repository_url_base'];
 $repository_url                      = $edit_projection['repository_url'];
@@ -116,7 +114,6 @@ $repository_read_only                = $edit_projection['repository_read_only'];
 $branch_read_only                    = $edit_projection['branch_read_only'];
 $can_disable_updates_only            = $edit_projection['can_disable_updates_only'];
 $can_save_package_settings           = $edit_projection['can_save_package_settings'];
-$word_press_enabled                  = $edit_projection['word_press_enabled'];
 $word_press_state                    = $edit_projection['word_press_state'];
 $word_press_action_url               = $edit_projection['word_press_action_url'];
 $word_press_action_label             = $edit_projection['word_press_action_label'];

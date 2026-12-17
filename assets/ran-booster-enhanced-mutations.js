@@ -297,6 +297,38 @@
 		);
 	}
 
+	function dispatchEnhancedMutationIdle(form) {
+		if (
+			typeof document.dispatchEvent === 'function' &&
+			typeof window.CustomEvent === 'function'
+		) {
+			document.dispatchEvent(
+				new window.CustomEvent('ran-booster:enhanced-mutation-idle', {
+					detail: { target: form },
+				})
+			);
+		}
+	}
+
+	function restoreControlDisabledStates(controls, clearBusyAttr = false) {
+		controls.forEach(function (controlState) {
+			controlState.control.disabled = controlState.disabled;
+			if (clearBusyAttr && !controlState.disabled) {
+				controlState.control.removeAttribute?.(
+					'data-ran-booster-busy-disabled'
+				);
+			}
+			if (controlState.ariaDisabled === null) {
+				controlState.control.removeAttribute?.('aria-disabled');
+			} else {
+				controlState.control.setAttribute?.(
+					'aria-disabled',
+					controlState.ariaDisabled
+				);
+			}
+		});
+	}
+
 	/**
 	 * Plain POST + redirect forms opt in with data-ran-booster-submit-busy. The
 	 * pressed button must stay enabled so its name and value still submit; the
@@ -314,22 +346,6 @@
 		const busyForms = new Set();
 		const nativeSubmitters = new WeakMap();
 
-		function dispatchIdle(form) {
-			if (
-				typeof document.dispatchEvent === 'function' &&
-				typeof window.CustomEvent === 'function'
-			) {
-				document.dispatchEvent(
-					new window.CustomEvent(
-						'ran-booster:enhanced-mutation-idle',
-						{
-							detail: { target: form },
-						}
-					)
-				);
-			}
-		}
-
 		function resetSubmitBusy(form) {
 			const state = states.get(form);
 			if (!state) {
@@ -337,17 +353,7 @@
 			}
 			states.delete(form);
 			busyForms.delete(form);
-			state.others.forEach(function (other) {
-				other.control.disabled = other.disabled;
-				if (other.ariaDisabled === null) {
-					other.control.removeAttribute('aria-disabled');
-				} else {
-					other.control.setAttribute(
-						'aria-disabled',
-						other.ariaDisabled
-					);
-				}
-			});
+			restoreControlDisabledStates(state.others);
 			const submitter = state.submitter;
 			restoreBusyLabel(form, submitter, state.saved);
 			submitter.removeAttribute('aria-busy');
@@ -357,7 +363,7 @@
 			);
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
-			dispatchIdle(form);
+			dispatchEnhancedMutationIdle(form);
 		}
 
 		function applySubmitBusy(form, submitter) {
@@ -594,6 +600,11 @@
 			}
 		}
 
+		function clearSourceRequest() {
+			sourceRequest = null;
+			showSourceProgress(false);
+		}
+
 		function captureRequest(event, form) {
 			const detail = event.detail;
 			const general = form.matches?.('[data-ran-booster-general-form]');
@@ -632,8 +643,7 @@
 			}
 			if (packageType) {
 				// An earlier source-choice read targets the enclosing WordPress page.
-				sourceRequest = null;
-				showSourceProgress(false);
+				clearSourceRequest();
 			}
 			const record = {
 				target: detail.target,
@@ -740,15 +750,10 @@
 				!recordAwaitingSettle &&
 				!interactionAwaitingSettle
 			) {
-				sourceRequest = null;
-				showSourceProgress(false);
+				clearSourceRequest();
 			}
 			if (interactionMatches && !interactionAwaitingSettle) {
-				releaseOverflowAnchor(pendingInteractionState);
-				pendingInteractionState = null;
-				if (window.ranBoosterUI) {
-					window.ranBoosterUI.rememberedDisclosureStates = undefined;
-				}
+				clearPendingInteractionState(pendingInteractionState);
 			}
 			if (!recordAwaitingSettle) {
 				if (
@@ -1409,22 +1414,7 @@
 			const stillFormHeld =
 				form.getAttribute?.('data-ran-booster-progress-held') === '1';
 			if (state) {
-				state.controls.forEach(function (controlState) {
-					controlState.control.disabled = controlState.disabled;
-					if (!controlState.disabled) {
-						controlState.control.removeAttribute?.(
-							'data-ran-booster-busy-disabled'
-						);
-					}
-					if (controlState.ariaDisabled === null) {
-						controlState.control.removeAttribute?.('aria-disabled');
-					} else {
-						controlState.control.setAttribute?.(
-							'aria-disabled',
-							controlState.ariaDisabled
-						);
-					}
-				});
+				restoreControlDisabledStates(state.controls, true);
 				const submitter = state.submitter;
 				if (!state.held) {
 					if (state.submitterAriaBusy === null) {
@@ -1449,19 +1439,7 @@
 			}
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
-			if (
-				typeof document.dispatchEvent === 'function' &&
-				typeof window.CustomEvent === 'function'
-			) {
-				document.dispatchEvent(
-					new window.CustomEvent(
-						'ran-booster:enhanced-mutation-idle',
-						{
-							detail: { target: form },
-						}
-					)
-				);
-			}
+			dispatchEnhancedMutationIdle(form);
 		}
 
 		// A credential result fills its own table row, shown only while a result Notice is visible.
@@ -1731,6 +1709,19 @@
 			} else {
 				focus();
 			}
+		}
+
+		function focusFallbackError(form, region, unconfirmed) {
+			const intent = unconfirmed ? 'warning' : 'error';
+			if (
+				region?.hasAttribute?.(
+					'data-ran-booster-admin-mutation-error'
+				) &&
+				region.hasAttribute?.('data-ran-booster-ui-notice')
+			) {
+				window.ranBoosterNotice?.setIntent?.(region, intent);
+			}
+			focusError(form, fallbackFailureCopy(unconfirmed), region, intent);
 		}
 
 		function renderedFailureNotice(scope, allowGeneric) {
@@ -2443,23 +2434,10 @@
 					!focusRenderedFailure(form, scope, true) &&
 					explicit
 				) {
-					const unconfirmed = !isConfirmedFailureStatus(
-						event.detail?.xhr?.status
-					);
-					const intent = unconfirmed ? 'warning' : 'error';
-					if (
-						explicit.hasAttribute?.(
-							'data-ran-booster-admin-mutation-error'
-						) &&
-						explicit.hasAttribute?.('data-ran-booster-ui-notice')
-					) {
-						window.ranBoosterNotice?.setIntent?.(explicit, intent);
-					}
-					focusError(
+					focusFallbackError(
 						form,
-						fallbackFailureCopy(unconfirmed),
 						explicit,
-						intent
+						!isConfirmedFailureStatus(event.detail?.xhr?.status)
 					);
 				}
 				return;
@@ -2708,12 +2686,7 @@
 								pendingInteractionState.xhr === errorXhr
 							: pendingInteractionState.form === form)
 					) {
-						releaseOverflowAnchor(pendingInteractionState);
-						pendingInteractionState = null;
-						if (window.ranBoosterUI) {
-							window.ranBoosterUI.rememberedDisclosureStates =
-								undefined;
-						}
+						clearPendingInteractionState(pendingInteractionState);
 					}
 					if (!isStaleErrorOwner(form, errorXhr)) {
 						if (
@@ -2728,27 +2701,10 @@
 							clearLockOwner();
 						}
 						const region = errorRegion(form);
-						const unconfirmed = isUnconfirmedOutcome(
-							eventName,
-							errorXhr?.status
-						);
-						const intent = unconfirmed ? 'warning' : 'error';
-						if (
-							region?.hasAttribute?.(
-								'data-ran-booster-admin-mutation-error'
-							) &&
-							region.hasAttribute?.('data-ran-booster-ui-notice')
-						) {
-							window.ranBoosterNotice?.setIntent?.(
-								region,
-								intent
-							);
-						}
-						focusError(
+						focusFallbackError(
 							form,
-							fallbackFailureCopy(unconfirmed),
 							region,
-							intent
+							isUnconfirmedOutcome(eventName, errorXhr?.status)
 						);
 						// The generic sentence replaced any coded failure shown there.
 						if (
@@ -2763,8 +2719,7 @@
 						form.hasAttribute?.('data-ran-booster-source-choice') &&
 						errorXhr === sourceRequest
 					) {
-						sourceRequest = null;
-						showSourceProgress(false);
+						clearSourceRequest();
 					}
 				}
 				if (
@@ -2780,8 +2735,7 @@
 		document.addEventListener('htmx:sendAbort', function (event) {
 			const abortedXhr = event.detail?.xhr;
 			if (abortedXhr === sourceRequest && sourceRequest) {
-				sourceRequest = null;
-				showSourceProgress(false);
+				clearSourceRequest();
 			}
 			if (
 				pendingInteractionState &&

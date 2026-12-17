@@ -18,7 +18,7 @@
  * @var bool|null $saved_update_uses_credential
  * @var bool|null $repository_branch_check_replayed
  * @var string|null $repository_branch_check_replayed_at
- * @var array{stored_outcome:?string,stored_at:?string,stored_ts:?int,update_outcome:?string,update_at:?string,update_ts:?int,effective_outcome:?string,effective_at:?string,effective_ts:?int,replay_superseded:bool,branch_check_now:bool,update_evidence_wins:bool,result_outcome:?string,verified:bool,row_credential_label:?string,row_uses_credential:bool,known_message:string,list_message:?string,checked_at:?string,branch_checked_ts:?int,evidence_date_line:?string,notice_outcome:?string}|null $package_branch_check_evidence_projection
+ * @var array{stored_outcome:?string,replay_superseded:bool,result_outcome:?string,verified:bool,known_message:string,list_message:?string,checked_at:?string,branch_checked_ts:?int,evidence_date_line:?string,notice_outcome:?string}|null $package_branch_check_evidence_projection
  */
 
 defined( 'WPINC' ) || die;

@@ -257,10 +257,10 @@ final class PackageAdminController {
 			$request['selected_commit'] = $confirmed_commit;
 		}
 		if ( null !== $connect ) {
-			// A confirmed older build must match the exact blocked commit and the current branch head; if the branch moved, fail closed so the downgrade check runs again (#903).
+			// A confirmed older build must match the exact blocked commit and the current branch head; if the branch moved, fail closed so the downgrade check runs again.
 			$resolved_ref = is_string( $request['resolved_ref'] ?? null ) ? $request['resolved_ref'] : '';
 			if ( '' !== $connect['older_commit']
-				&& 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref )
+				&& self::is_commit_sha( $resolved_ref )
 				&& hash_equals( $connect['older_commit'], $resolved_ref ) ) {
 				$request['selected_commit'] = $connect['older_commit'];
 			}
@@ -1281,9 +1281,8 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Admit a Connect request from the install form (#1424): the chosen package must still be installed,
-	 * connectable and named by the submitted repository; a working copy connects link-only with Updates
-	 * Disabled, and any other package needs the replace-files confirmation. The service checks again under lock.
+	 * Admit a Connect request from the install form: verify the package is still installed, connectable,
+	 * and matches the requested repository, enforcing Disabled updates for working copies or explicit replacement consent.
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{request: array<string, mixed>, identifier: string, older_commit: string, working_copy: bool}|null
@@ -1294,17 +1293,18 @@ final class PackageAdminController {
 		$older_commit = '1' === ( $request['confirm_older'] ?? null ) && is_string( $request['connect_older_commit'] ?? null )
 			? trim( wp_unslash( $request['connect_older_commit'] ) )
 			: '';
-		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $older_commit ) ) {
+		if ( ! self::is_commit_sha( $older_commit ) ) {
 			$older_commit = '';
 		}
 		unset( $request['connect'], $request['connect_older_commit'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
 		$facts   = PackageConnectionEligibility::connect_facts( $type, $identifier );
+		$named   = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
 		$refusal = null;
-		if ( null === $facts || null === $this->connection( $type, $identifier, $facts ) ) {
+		if ( null === $facts || null === $named ) {
 			$refusal = 'plugin' === $type
 				? __( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', 'ran-booster' )
 				: __( 'This theme can\'t be connected. Choose another theme, or refresh the page.', 'ran-booster' );
-		} elseif ( ! $this->names_requested_repository( $type, $identifier, $facts, $request ) ) {
+		} elseif ( ! $this->names_requested_repository( $named, $request ) ) {
 			$refusal = __( 'Its Update URI names a different repository. Choose that repository to connect it.', 'ran-booster' );
 		} elseif ( $facts['working_copy'] && DeploymentPolicy::DISABLED->value !== ( $request['deployment_policy'] ?? null ) ) {
 			$refusal = __( 'A working copy connects with Updates set to Disabled. Nothing was changed.', 'ran-booster' );
@@ -1337,13 +1337,11 @@ final class PackageAdminController {
 				return false;
 			}
 			$facts = PackageConnectionEligibility::connect_facts( $type, $identifier, true );
+			$named = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
 
-			return null !== $facts
-				&& null !== $this->connection( $type, $identifier, $facts )
+			return null !== $named
 				&& $this->names_requested_repository(
-					$type,
-					$identifier,
-					$facts,
+					$named,
 					array(
 						'provider'   => (string) $operation->provider_code,
 						'repository' => (string) $operation->repository,
@@ -1366,13 +1364,12 @@ final class PackageAdminController {
 	/**
 	 * An `Update URI` that names a repository must name the requested one; an empty URI names none.
 	 *
-	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
-	 * @param array<string, mixed>                                            $request
+	 * @param array{provider: string, repository: string} $named
+	 * @param array<string, mixed>                        $request
 	 */
-	private function names_requested_repository( string $type, string $identifier, array $facts, array $request ): bool {
-		$named = $this->connection( $type, $identifier, $facts );
-		if ( null === $named || '' === $named['repository'] ) {
-			return null !== $named;
+	private function names_requested_repository( array $named, array $request ): bool {
+		if ( '' === $named['repository'] ) {
+			return true;
 		}
 		$provider   = is_string( $request['provider'] ?? null ) ? sanitize_key( wp_unslash( $request['provider'] ) ) : '';
 		$repository = is_string( $request['repository'] ?? null ) ? trim( wp_unslash( $request['repository'] ) ) : '';
@@ -1381,14 +1378,11 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Handle a no-JS Look up submission on the install form using the same lookup controller (#891).
+	 * Handle a no-JS Look up submission on the install form using the shared repository picker controller.
 	 *
 	 * @param array<string, mixed> $request
 	 */
 	private function handle_no_js_lookup( string $package_type, array $request ): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'ran-booster' ) );
-		}
 		if ( null === $this->repository_picker ) {
 			return;
 		}
@@ -1410,53 +1404,17 @@ final class PackageAdminController {
 		}
 
 		if ( '' !== $repository && str_contains( $repository, '/' ) ) {
+			$mode   = 'lookup';
 			$result = $this->repository_picker->dispatch( $provider, 'lookup', '', $repository, $credential_id );
-			PackagePagePresenter::record_install_lookup_result(
-				$package_type,
-				array(
-					'mode'    => 'lookup',
-					'success' => $result['success'],
-					'status'  => $result['status'],
-					'data'    => $result['data'],
-				)
-			);
-			return;
-		}
-
-		if ( '' !== $repository ) {
+		} elseif ( '' !== $repository ) {
 			$mode   = '' !== $credential_id ? 'accessible' : 'public';
 			$result = $this->repository_picker->dispatch( $provider, $mode, $repository, '', $credential_id );
-			PackagePagePresenter::record_install_lookup_result(
-				$package_type,
-				array(
-					'mode'    => $mode,
-					'success' => $result['success'],
-					'status'  => $result['status'],
-					'data'    => $result['data'],
-				)
-			);
-			return;
-		}
-
-		if ( '' !== $credential_id ) {
+		} elseif ( '' !== $credential_id ) {
+			$mode   = 'accessible';
 			$result = $this->repository_picker->dispatch( $provider, 'accessible', '', '', $credential_id );
-			PackagePagePresenter::record_install_lookup_result(
-				$package_type,
-				array(
-					'mode'    => 'accessible',
-					'filter'  => '',
-					'success' => $result['success'],
-					'status'  => $result['status'],
-					'data'    => $result['data'],
-				)
-			);
-			return;
-		}
-
-		PackagePagePresenter::record_install_lookup_result(
-			$package_type,
-			array(
-				'mode'    => 'lookup',
+		} else {
+			$mode   = 'lookup';
+			$result = array(
 				'success' => false,
 				'status'  => 400,
 				'data'    => array(
@@ -1464,6 +1422,16 @@ final class PackageAdminController {
 					'field'   => 'repository',
 					'message' => __( 'Enter a repository in owner/repo format.', 'ran-booster' ),
 				),
+			);
+		}
+
+		PackagePagePresenter::record_install_lookup_result(
+			$package_type,
+			array(
+				'mode'    => $mode,
+				'success' => $result['success'],
+				'status'  => $result['status'],
+				'data'    => $result['data'],
 			)
 		);
 	}
@@ -1624,16 +1592,13 @@ final class PackageAdminController {
 	}
 
 	public function handle_branch_switch_preflight(): void {
-		if ( AdminHttpTransport::is_htmx_request() ) {
-			$request  = $GLOBALS['_POST'] ?? null;
-			$response = $this->process_branch_switch_preflight_htmx_request( is_array( $request ) ? $request : array() );
-			AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-		}
-		$this->handle_branch_ajax( 'switch_preflight' );
+		$request  = $GLOBALS['_POST'] ?? null;
+		$response = $this->process_branch_switch_preflight_htmx_request( is_array( $request ) ? $request : array() );
+		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
 	}
 
 	/**
-	 * Process an HTMX direct branch-to-branch switch preflight POST and return the Dialog or error fragment (#1605).
+	 * Process an HTMX direct branch-to-branch switch preflight POST and return the Dialog or error fragment.
 	 *
 	 * @param array<string, mixed> $request
 	 * @return array{status:int,html:string}
@@ -1641,14 +1606,10 @@ final class PackageAdminController {
 	public function process_branch_switch_preflight_htmx_request( array $request ): array {
 		$package_type = is_string( $request['package_type'] ?? null ) ? sanitize_key( wp_unslash( $request['package_type'] ) ) : 'plugin';
 		$required_cap = 'theme' === $package_type ? 'update_themes' : 'update_plugins';
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $required_cap ) ) {
-			return array(
-				'status' => 403,
-				'html'   => '',
-			);
-		}
-		$nonce = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
-		if ( ! AdminHttpTransport::verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
+		$nonce        = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
+		if ( ! current_user_can( 'manage_options' )
+			|| ! current_user_can( $required_cap )
+			|| ! AdminHttpTransport::verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
 			return array(
 				'status' => 403,
 				'html'   => '',
@@ -1657,15 +1618,9 @@ final class PackageAdminController {
 		$result = $this->dispatch_branch_operation( 'switch_preflight', $request );
 		if ( ! $result['success'] ) {
 			$reason = is_string( $result['data']['reason'] ?? null ) ? $result['data']['reason'] : '';
-			if ( in_array( $reason, array( 'forbidden', 'invalid_nonce' ), true ) ) {
+			if ( 'forbidden' === $reason || 'stale' === $reason ) {
 				return array(
-					'status' => 403,
-					'html'   => '',
-				);
-			}
-			if ( 'stale' === $reason ) {
-				return array(
-					'status' => 409,
+					'status' => 'stale' === $reason ? 409 : 403,
 					'html'   => '',
 				);
 			}
@@ -1698,7 +1653,7 @@ final class PackageAdminController {
 		$short_commit        = is_string( $data['short_commit'] ?? null ) && '' !== $data['short_commit']
 			? $data['short_commit']
 			: substr( $target_commit, 0, 7 );
-		if ( '' === $target_branch || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $target_commit ) || '' === $confirm_nonce ) {
+		if ( '' === $target_branch || ! self::is_commit_sha( $target_commit ) || '' === $confirm_nonce ) {
 			return array(
 				'status' => 200,
 				'html'   => '<div data-ran-booster-branch-switch-error-fragment>' . esc_html__( 'The target branch could not be verified. Refresh the page and try again.', 'ran-booster' ) . '</div>',
@@ -1887,110 +1842,68 @@ final class PackageAdminController {
 			? ( 'theme' === $package_type ? 'update_themes' : 'update_plugins' )
 			: ( 'theme' === $package_type ? 'install_themes' : 'install_plugins' );
 		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $required_cap ) ) {
-			$this->send_branch_ajax_result(
-				$operation,
-				array(
-					'success' => false,
-					'status'  => 403,
-					'data'    => array(
-						'reason'  => 'forbidden',
-						'message' => __( 'You do not have permission to check branches for this package.', 'ran-booster' ),
-					),
-				)
-			);
-			return;
+			$result = self::branch_error( 403, 'forbidden', __( 'You do not have permission to check branches for this package.', 'ran-booster' ) );
+		} else {
+			$nonce  = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
+			$result = '' === $nonce || false === wp_verify_nonce( $nonce, self::BRANCH_NONCE_ACTION )
+				? self::branch_error( 403, 'invalid_nonce', __( 'Your session could not be verified. Refresh the page and try again.', 'ran-booster' ) )
+				: $this->dispatch_branch_operation( $operation, $request );
 		}
 
-		$nonce = is_string( $request['nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['nonce'] ) ) : '';
-		if ( '' === $nonce || false === wp_verify_nonce( $nonce, self::BRANCH_NONCE_ACTION ) ) {
-			$this->send_branch_ajax_result(
-				$operation,
-				array(
-					'success' => false,
-					'status'  => 403,
-					'data'    => array(
-						'reason'  => 'invalid_nonce',
-						'message' => __( 'Your session could not be verified. Refresh the page and try again.', 'ran-booster' ),
-					),
-				)
-			);
-			return;
-		}
-
-		$this->send_branch_ajax_result( $operation, $this->dispatch_branch_operation( $operation, $request ) );
-	}
-
-	/** @param array{success: bool, status: int, data: array<string, mixed>} $result */
-	private function send_branch_ajax_result( string $operation, array $result ): void {
-		if ( AdminHttpTransport::is_htmx_request() && in_array( $operation, array( 'lookup', 'list' ), true ) ) {
-			AdminHttpTransport::send_htmx_ajax_html(
-				$result['status'],
-				self::render_branch_htmx_response( $operation, $result )
-			);
-		}
-		if ( $result['success'] ) {
-			wp_send_json_success( $result['data'], $result['status'] );
-		}
-		wp_send_json_error( $result['data'], $result['status'] );
+		AdminHttpTransport::send_htmx_ajax_html(
+			$result['status'],
+			self::render_branch_htmx_response( $operation, $result )
+		);
 	}
 
 	/**
-	 * List bounded branch names for a stored package by identity and source revision (#1505).
+	 * Build a structured failure result for branch lookup, list, and switch-preflight operations.
+	 *
+	 * @param array<string, mixed> $extra
+	 * @return array{success: false, status: int, data: array<string, mixed>}
+	 */
+	private static function branch_error( int $status, string $reason, string $message, array $extra = array() ): array {
+		return array(
+			'success' => false,
+			'status'  => $status,
+			'data'    => array(
+				'reason'  => $reason,
+				'message' => $message,
+			) + $extra,
+		);
+	}
+
+	private static function is_commit_sha( string $ref ): bool {
+		return 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $ref );
+	}
+
+	/**
+	 * List bounded branch names for a stored package by identity and source revision.
 	 *
 	 * @internal
 	 * @return array{success: bool, status: int, data: array<string, mixed>}
 	 */
 	public function list_package_branches( string $type, string $identifier, int $revision ): array {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === trim( $identifier ) || $revision < 1 ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_request',
-					'message' => __( 'The branch list request is incomplete.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_request', __( 'The branch list request is incomplete.', 'ran-booster' ) );
 		}
 		if ( ! current_user_can( 'manage_options' )
 			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
-			return array(
-				'success' => false,
-				'status'  => 403,
-				'data'    => array(
-					'reason'  => 'forbidden',
-					'message' => __( 'You do not have permission to list branches for this package.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 403, 'forbidden', __( 'You do not have permission to list branches for this package.', 'ran-booster' ) );
 		}
 
 		$package = $this->find_stored_package( $type, $identifier );
 		if ( ! $package instanceof Package ) {
-			return array(
-				'success' => false,
-				'status'  => 404,
-				'data'    => array(
-					'reason'  => 'package_not_found',
-					'message' => __( 'The managed package could not be found. Refresh the page and try again.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 404, 'package_not_found', __( 'The managed package could not be found. Refresh the page and try again.', 'ran-booster' ) );
 		}
 		if ( $package->get_source_revision() !== $revision ) {
-			return array(
-				'success' => false,
-				'status'  => 409,
-				'data'    => array(
-					'reason'  => 'stale',
-					'message' => __( 'Package settings changed before this request. Refresh the page and try again.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 409, 'stale', __( 'Package settings changed before this request. Refresh the page and try again.', 'ran-booster' ) );
 		}
 
-		$provider_code = (string) $package->get_provider_code();
-		$repository    = trim( (string) $package->get_repository() );
 		$credential_id = trim( $package->get_credential_id() );
 		$repo_request  = array(
-			'provider'               => $provider_code,
-			'repository'             => $repository,
+			'provider'               => (string) $package->get_provider_code(),
+			'repository'             => trim( (string) $package->get_repository() ),
 			'credential_id'          => $credential_id,
 			'expected_credential_id' => $credential_id,
 			'provider_repository_id' => (string) ( $package->get_provider_repository_id() ?? '' ),
@@ -2000,7 +1913,7 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Dispatch a read-only branch list, branch lookup, or branch-switch preflight request (#1505).
+	 * Dispatch a read-only branch list, branch lookup, or branch-switch preflight request.
 	 *
 	 * @internal
 	 * @param array<string, mixed> $request
@@ -2008,14 +1921,7 @@ final class PackageAdminController {
 	 */
 	public function dispatch_branch_operation( string $operation, array $request, ?string $verified_identifier = null ): array {
 		if ( ! in_array( $operation, array( 'list', 'lookup', 'switch_preflight' ), true ) ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_request',
-					'message' => __( 'Unknown branch operation.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_request', __( 'Unknown branch operation.', 'ran-booster' ) );
 		}
 
 		$context      = is_string( $request['context'] ?? null ) ? sanitize_key( wp_unslash( $request['context'] ) ) : 'create';
@@ -2023,28 +1929,14 @@ final class PackageAdminController {
 		if ( ! in_array( $context, array( 'create', 'edit' ), true )
 			|| ! in_array( $package_type, array( 'plugin', 'theme' ), true )
 			|| ( 'switch_preflight' === $operation && 'edit' !== $context ) ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_request',
-					'message' => __( 'The branch request context is invalid.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_request', __( 'The branch request context is invalid.', 'ran-booster' ) );
 		}
 
 		$required_cap = 'create' === $context
 			? ( 'plugin' === $package_type ? 'install_plugins' : 'install_themes' )
 			: ( 'plugin' === $package_type ? 'update_plugins' : 'update_themes' );
 		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $required_cap ) ) {
-			return array(
-				'success' => false,
-				'status'  => 403,
-				'data'    => array(
-					'reason'  => 'forbidden',
-					'message' => __( 'You do not have permission to inspect branches for this package.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 403, 'forbidden', __( 'You do not have permission to inspect branches for this package.', 'ran-booster' ) );
 		}
 
 		$stored_package = null;
@@ -2056,64 +1948,29 @@ final class PackageAdminController {
 					? trim( wp_unslash( $request[ $identifier_key ] ) )
 					: ( is_string( $request['package'] ?? null ) ? trim( wp_unslash( $request['package'] ) ) : '' ) );
 			if ( '' === $identifier ) {
-				return array(
-					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'invalid_request',
-						'message' => __( 'The managed package identifier is required.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 400, 'invalid_request', __( 'The managed package identifier is required.', 'ran-booster' ) );
 			}
 			$stored_package = $this->find_stored_package( $package_type, $identifier );
 			if ( ! $stored_package instanceof Package ) {
-				return array(
-					'success' => false,
-					'status'  => 404,
-					'data'    => array(
-						'reason'  => 'package_not_found',
-						'message' => __( 'The managed package could not be found. Refresh the page and try again.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 404, 'package_not_found', __( 'The managed package could not be found. Refresh the page and try again.', 'ran-booster' ) );
 			}
 			if ( isset( $request['expected_source_revision'] ) && is_scalar( $request['expected_source_revision'] ) ) {
 				$expected_revision = trim( wp_unslash( (string) $request['expected_source_revision'] ) );
 				if ( '' !== $expected_revision
 					&& ( 1 !== preg_match( '/\A[1-9][0-9]*\z/D', $expected_revision )
 						|| (int) $expected_revision !== $stored_package->get_source_revision() ) ) {
-					return array(
-						'success' => false,
-						'status'  => 409,
-						'data'    => array(
-							'reason'  => 'stale',
-							'message' => __( 'Package settings changed before this request. Refresh the page and try again.', 'ran-booster' ),
-						),
-					);
+					return self::branch_error( 409, 'stale', __( 'Package settings changed before this request. Refresh the page and try again.', 'ran-booster' ) );
 				}
 			}
 			if ( 'switch_preflight' === $operation && PackageSource::BRANCH !== $stored_package->get_source() ) {
-				return array(
-					'success' => false,
-					'status'  => 409,
-					'data'    => array(
-						'reason'  => 'source_changed',
-						'message' => __( 'This package is no longer managed from a branch. Refresh the page and try again.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 409, 'source_changed', __( 'This package is no longer managed from a branch. Refresh the page and try again.', 'ran-booster' ) );
 			}
 		}
 
 		$repo_request = $this->normalize_branch_repo_request( $request, $stored_package );
 		if ( PackageRepositoryRequestResolver::chooses_credential( $repo_request, $stored_package )
 			&& ! CredentialAuthority::held() ) {
-			return array(
-				'success' => false,
-				'status'  => 403,
-				'data'    => array(
-					'reason'  => 'credential_authority_missing',
-					'message' => __( 'You do not have permission to choose a repository credential.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 403, 'credential_authority_missing', __( 'You do not have permission to choose a repository credential.', 'ran-booster' ) );
 		}
 
 		return $this->execute_branch_operation( $operation, $package_type, $repo_request, $stored_package );
@@ -2173,49 +2030,21 @@ final class PackageAdminController {
 		$provider_code = is_string( $repo_request['provider'] ?? null ) ? sanitize_key( wp_unslash( $repo_request['provider'] ) ) : '';
 		$repository    = is_string( $repo_request['repository'] ?? null ) ? trim( wp_unslash( $repo_request['repository'] ) ) : '';
 		if ( '' === $provider_code ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'provider_unavailable',
-					'message' => __( 'Choose a Git provider first.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'provider_unavailable', __( 'Choose a Git provider first.', 'ran-booster' ) );
 		}
 		if ( '' === $repository || ! str_contains( $repository, '/' ) ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_repository',
-					'message' => __( 'Enter a repository in owner/repo format first.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_repository', __( 'Enter a repository in owner/repo format first.', 'ran-booster' ) );
 		}
 
 		$branch = is_string( $repo_request['branch'] ?? null ) ? trim( wp_unslash( $repo_request['branch'] ) ) : '';
 		if ( in_array( $operation, array( 'lookup', 'switch_preflight' ), true ) && '' !== $branch ) {
 			if ( ! GitReferenceSyntax::is_valid_named_reference( $branch ) ) {
-				return array(
-					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'invalid_branch',
-						'message' => __( 'Enter a valid branch name.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 400, 'invalid_branch', __( 'Enter a valid branch name.', 'ran-booster' ) );
 			}
 			try {
 				CredentialShapedRef::assert_safe( $branch );
 			} catch ( CredentialShapedRef ) {
-				return array(
-					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'credential_shaped_ref',
-						'message' => __( 'This branch name resembles a credential and cannot be used. Rename the branch in the repository.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 400, 'credential_shaped_ref', __( 'This branch name resembles a credential and cannot be used. Rename the branch in the repository.', 'ran-booster' ) );
 			}
 		}
 
@@ -2241,29 +2070,21 @@ final class PackageAdminController {
 					'retry_at' => $cooldown_until,
 				);
 				$suffix     = __( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
-				return array(
-					'success' => false,
-					'status'  => 429,
-					'data'    => array(
-						'reason'         => 'lookup_rate_limited',
+				return self::branch_error(
+					429,
+					'lookup_rate_limited',
+					trim( ProviderFailure::rate_limit_message( $rate_limit ) . ' ' . $suffix ),
+					array(
 						'rate_limit'     => $rate_limit,
 						'message_suffix' => $suffix,
-						'message'        => trim( ProviderFailure::rate_limit_message( $rate_limit ) . ' ' . $suffix ),
-					),
+					)
 				);
 			}
 		}
 
 		$resolver = $this->resolver();
 		if ( null === $resolver ) {
-			return array(
-				'success' => false,
-				'status'  => 503,
-				'data'    => array(
-					'reason'  => 'service_unavailable',
-					'message' => __( 'Booster could not verify the repository right now. Try again later.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 503, 'service_unavailable', __( 'Booster could not verify the repository right now. Try again later.', 'ran-booster' ) );
 		}
 
 		// Branch listing and lookup do not require Automatic webhook capability even if the edit form currently holds Automatic.
@@ -2317,71 +2138,34 @@ final class PackageAdminController {
 
 			// switch_preflight on Branch-managed Edit.
 			if ( ! $stored_package instanceof Package ) {
-				return array(
-					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'invalid_request',
-						'message' => __( 'The managed package could not be verified.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 400, 'invalid_request', __( 'The managed package could not be verified.', 'ran-booster' ) );
 			}
 
 			$saved_branch = trim( (string) $stored_package->get_branch() );
 			if ( $resolved_name === $saved_branch ) {
-				return array(
-					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'same_branch',
-						'message' => __( 'Choose a different branch to switch to.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 400, 'same_branch', __( 'Choose a different branch to switch to.', 'ran-booster' ) );
 			}
 
-			if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) ) {
-				return array(
-					'success' => false,
-					'status'  => 502,
-					'data'    => array(
-						'reason'  => 'unable_to_check',
-						'message' => __( 'The target branch commit could not be verified. Try again later.', 'ran-booster' ),
-					),
-				);
+			if ( ! self::is_commit_sha( $resolved_ref ) ) {
+				return self::branch_error( 502, 'unable_to_check', __( 'The target branch commit could not be verified. Try again later.', 'ran-booster' ) );
 			}
 
-			$subdirectory            = is_string( $resolved['subdirectory'] ?? null ) ? trim( wp_unslash( $resolved['subdirectory'] ) ) : '';
-			$subdirectory_unverified = false;
-			if ( '' !== $subdirectory && null !== $this->providers ) {
-				$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
-				if ( $provider_instance instanceof RepositoryPathInspector && '' !== $repo_id ) {
-					$inspect_cred     = is_string( $resolved['credential_id'] ?? null ) && '' !== $resolved['credential_id']
-						? $resolved['credential_id']
-						: ( $lookup_profile['profile_id'] ?? null );
-					$resolved_private = $resolved['private'] ?? '0';
-					$ref_target       = new RepositoryReference(
-						is_string( $resolved['repository'] ?? null ) ? $resolved['repository'] : $repository,
-						$repo_id,
-						'1' === $resolved_private,
-						$inspect_cred
-					);
-					try {
-						if ( ! $provider_instance->repository_path_exists( $ref_target, $resolved_ref, $subdirectory ) ) {
-							return array(
-								'success' => false,
-								'status'  => 400,
-								'data'    => array(
-									'reason'  => 'subdirectory_unavailable',
-									'message' => __( 'The selected branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.', 'ran-booster' ),
-								),
-							);
-						}
-					} catch ( Throwable $failure ) {
-						$this->log_branch_exception( 'branch switch preflight subdirectory check failed', $failure, 'branch_switch_preflight', 'subdirectory_check', $provider_code );
-						$subdirectory_unverified = true;
-					}
-				}
+			$subdirectory  = is_string( $resolved['subdirectory'] ?? null ) ? trim( wp_unslash( $resolved['subdirectory'] ) ) : '';
+			$subdir_status = $this->inspect_branch_subdirectory(
+				$provider_code,
+				$repo_id,
+				is_string( $resolved['repository'] ?? null ) ? $resolved['repository'] : $repository,
+				$subdirectory,
+				$resolved_ref,
+				$resolved,
+				$lookup_profile,
+				'branch_switch_preflight',
+				'branch switch preflight subdirectory check failed'
+			);
+			if ( 'missing' === $subdir_status ) {
+				return self::branch_error( 400, 'subdirectory_unavailable', __( 'The selected branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.', 'ran-booster' ) );
 			}
+			$subdirectory_unverified = 'unverified' === $subdir_status;
 
 			$current_policy   = is_string( $repo_request['deployment_policy'] ?? null ) && '' !== $repo_request['deployment_policy']
 				? sanitize_key( wp_unslash( $repo_request['deployment_policy'] ) )
@@ -2424,7 +2208,45 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Build the signed nonce action binding a branch switch confirmation to the exact reviewed target tuple (#1505).
+	 * Check whether a non-empty subdirectory exists at a verified branch commit when the provider supports path inspection.
+	 *
+	 * @param array<string, mixed>      $resolved
+	 * @param array{profile_id: string}|null $lookup_profile
+	 * @return 'ok'|'missing'|'unverified'
+	 */
+	private function inspect_branch_subdirectory(
+		string $provider_code,
+		string $repo_id,
+		string $repository,
+		string $subdirectory,
+		string $resolved_ref,
+		array $resolved,
+		?array $lookup_profile,
+		string $operation,
+		string $log_message
+	): string {
+		if ( '' === $subdirectory || '' === $repo_id || null === $this->providers ) {
+			return 'ok';
+		}
+		$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
+		if ( ! $provider_instance instanceof RepositoryPathInspector ) {
+			return 'ok';
+		}
+		$inspect_cred     = is_string( $resolved['credential_id'] ?? null ) && '' !== $resolved['credential_id']
+			? $resolved['credential_id']
+			: ( $lookup_profile['profile_id'] ?? null );
+		$resolved_private = $resolved['private'] ?? '0';
+		$ref_target       = new RepositoryReference( $repository, $repo_id, '1' === $resolved_private, $inspect_cred );
+		try {
+			return $provider_instance->repository_path_exists( $ref_target, $resolved_ref, $subdirectory ) ? 'ok' : 'missing';
+		} catch ( Throwable $failure ) {
+			$this->log_branch_exception( $log_message, $failure, $operation, 'subdirectory_check', $provider_code );
+			return 'unverified';
+		}
+	}
+
+	/**
+	 * Build the signed nonce action binding a branch switch confirmation to the exact reviewed target tuple.
 	 *
 	 * @internal
 	 */
@@ -2457,7 +2279,7 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Enforce explicit consent and signed commit-bound preflight verification on every branch-changing Edit submit (#1505).
+	 * Enforce explicit consent and signed commit-bound preflight verification on every branch-changing Edit submit.
 	 *
 	 * @param array<string, mixed> $request Resolved edit request.
 	 */
@@ -2479,91 +2301,71 @@ final class PackageAdminController {
 		$subdirectory  = is_string( $request['subdirectory'] ?? null ) ? trim( wp_unslash( $request['subdirectory'] ) ) : '';
 		$provider_code = is_string( $request['provider'] ?? null ) ? sanitize_key( $request['provider'] ) : (string) $stored_package->get_provider_code();
 
-		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) || '' === $repo_id ) {
-			status_header( 400 );
-			$message = __( 'Booster could not verify the target branch commit. No package was installed and no package settings were changed.', 'ran-booster' );
+		$fail_switch_error = static function ( int $status, array $data, string $error_code, string $message ) use ( $result_key, $dashboard, $action ): null {
+			status_header( $status );
 			self::record_branch_field_result(
 				$result_key,
 				array(
 					'mode'    => 'switch_error',
 					'success' => false,
-					'status'  => 400,
-					'data'    => array(
-						'reason'  => 'unable_to_check',
-						'message' => $message,
-					),
+					'status'  => $status,
+					'data'    => $data,
 				)
 			);
-			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_unverified', $message, self::failure_feedback( $action ) ) );
+			$dashboard->add_message( new WP_Error( $error_code, $message, self::failure_feedback( $action ) ) );
 			return null;
+		};
+
+		if ( ! self::is_commit_sha( $resolved_ref ) || '' === $repo_id ) {
+			$message = __( 'Booster could not verify the target branch commit. No package was installed and no package settings were changed.', 'ran-booster' );
+			return $fail_switch_error(
+				400,
+				array(
+					'reason'  => 'unable_to_check',
+					'message' => $message,
+				),
+				'ran_booster_branch_switch_unverified',
+				$message
+			);
 		}
 
 		$blocker_request                      = $request;
 		$blocker_request['deployment_policy'] = '' !== $submitted_policy ? $submitted_policy : $stored_package->get_deployment_policy()->value;
 		$blocker                              = $this->branch_switch_blocker( $package_type, $stored_package, $blocker_request );
 		if ( null !== $blocker ) {
-			status_header( $blocker['status'] );
-			self::record_branch_field_result(
-				$result_key,
+			return $fail_switch_error(
+				$blocker['status'],
+				$blocker['data'],
+				'ran_booster_branch_switch_' . ( is_string( $blocker['data']['reason'] ?? null ) ? $blocker['data']['reason'] : 'blocked' ),
+				is_string( $blocker['data']['message'] ?? null ) ? $blocker['data']['message'] : __( 'The branch switch cannot proceed right now.', 'ran-booster' )
+			);
+		}
+
+		$subdir_status = $this->inspect_branch_subdirectory(
+			$provider_code,
+			$repo_id,
+			is_string( $request['repository'] ?? null ) ? $request['repository'] : (string) $stored_package->get_repository(),
+			$subdirectory,
+			$resolved_ref,
+			$request,
+			$this->trusted_public_lookup_profile( $request, $stored_package ),
+			$action,
+			'branch switch confirmation subdirectory check failed'
+		);
+		if ( 'missing' === $subdir_status ) {
+			$message = __( 'The selected branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.', 'ran-booster' );
+			return $fail_switch_error(
+				400,
 				array(
-					'mode'    => 'switch_error',
-					'success' => false,
-					'status'  => $blocker['status'],
-					'data'    => $blocker['data'],
-				)
+					'reason'  => 'subdirectory_unavailable',
+					'message' => $message,
+				),
+				'ran_booster_branch_switch_subdirectory_unavailable',
+				$message
 			);
-			$dashboard->add_message(
-				new WP_Error(
-					'ran_booster_branch_switch_' . ( is_string( $blocker['data']['reason'] ?? null ) ? $blocker['data']['reason'] : 'blocked' ),
-					is_string( $blocker['data']['message'] ?? null ) ? $blocker['data']['message'] : __( 'The branch switch cannot proceed right now.', 'ran-booster' ),
-					self::failure_feedback( $action )
-				)
-			);
-			return null;
 		}
 
-		$subdirectory_unverified = false;
-		if ( '' !== $subdirectory && null !== $this->providers ) {
-			$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
-			if ( $provider_instance instanceof RepositoryPathInspector ) {
-				$lookup_profile   = $this->trusted_public_lookup_profile( $request, $stored_package );
-				$inspect_cred     = is_string( $request['credential_id'] ?? null ) && '' !== $request['credential_id']
-					? $request['credential_id']
-					: ( $lookup_profile['profile_id'] ?? null );
-				$resolved_private = $request['private'] ?? '0';
-				$ref_target       = new RepositoryReference(
-					is_string( $request['repository'] ?? null ) ? $request['repository'] : (string) $stored_package->get_repository(),
-					$repo_id,
-					'1' === $resolved_private,
-					$inspect_cred
-				);
-				try {
-					if ( ! $provider_instance->repository_path_exists( $ref_target, $resolved_ref, $subdirectory ) ) {
-						status_header( 400 );
-						$message = __( 'The selected branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.', 'ran-booster' );
-						self::record_branch_field_result(
-							$result_key,
-							array(
-								'mode'    => 'switch_error',
-								'success' => false,
-								'status'  => 400,
-								'data'    => array(
-									'reason'  => 'subdirectory_unavailable',
-									'message' => $message,
-								),
-							)
-						);
-						$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_subdirectory_unavailable', $message, self::failure_feedback( $action ) ) );
-						return null;
-					}
-				} catch ( Throwable $failure ) {
-					$this->log_branch_exception( 'branch switch confirmation subdirectory check failed', $failure, $action, 'subdirectory_check', $provider_code );
-					$subdirectory_unverified = true;
-				}
-			}
-		}
-
-		$fresh_nonce      = wp_create_nonce(
+		$fresh_nonce   = wp_create_nonce(
 			self::branch_switch_confirm_nonce_action(
 				$package_type,
 				$identifier,
@@ -2574,29 +2376,21 @@ final class PackageAdminController {
 				$resolved_ref
 			)
 		);
-		$resets_to_manual = DeploymentPolicy::AUTOMATIC->value === $submitted_policy;
-		$fresh_confirm    = array(
+		$fresh_confirm = array(
 			'current_branch'          => $saved_branch,
 			'target_branch'           => $target_branch,
 			'commit'                  => $resolved_ref,
 			'short_commit'            => substr( $resolved_ref, 0, 7 ),
 			'subdirectory'            => $subdirectory,
-			'subdirectory_unverified' => $subdirectory_unverified,
+			'subdirectory_unverified' => 'unverified' === $subdir_status,
 			'current_policy'          => $submitted_policy,
-			'resets_to_manual'        => $resets_to_manual,
+			'resets_to_manual'        => DeploymentPolicy::AUTOMATIC->value === $submitted_policy,
 			'provider_repository_id'  => $repo_id,
 			'confirm_nonce'           => $fresh_nonce,
 		);
 
-		$confirmed_flag         = $this->enabled( $request, 'confirm_branch_switch' );
-		$confirmed_branch       = is_string( $request['confirmed_branch'] ?? null ) ? trim( wp_unslash( $request['confirmed_branch'] ) ) : '';
-		$confirmed_commit       = is_string( $request['confirmed_commit'] ?? null ) ? trim( wp_unslash( $request['confirmed_commit'] ) ) : '';
-		$confirmed_subdirectory = is_string( $request['confirmed_subdirectory'] ?? null ) ? trim( wp_unslash( $request['confirmed_subdirectory'] ) ) : '';
-		$confirmed_nonce        = is_string( $request['confirmed_branch_switch_nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['confirmed_branch_switch_nonce'] ) ) : '';
-
-		if ( ! $confirmed_flag || '' === $confirmed_commit || '' === $confirmed_nonce ) {
+		$fail_switch_confirm = static function ( string $error_code, string $message ) use ( $result_key, $fresh_confirm, $dashboard, $action ): null {
 			status_header( 400 );
-			$message = __( 'Confirm the branch switch before Booster replaces the installed files. No package was installed and no settings were changed.', 'ran-booster' );
 			self::record_branch_field_result(
 				$result_key,
 				array(
@@ -2606,11 +2400,24 @@ final class PackageAdminController {
 					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
 				)
 			);
-			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_not_confirmed', $message, self::failure_feedback( $action ) ) );
+			$dashboard->add_message( new WP_Error( $error_code, $message, self::failure_feedback( $action ) ) );
 			return null;
+		};
+
+		$confirmed_flag         = $this->enabled( $request, 'confirm_branch_switch' );
+		$confirmed_branch       = is_string( $request['confirmed_branch'] ?? null ) ? trim( wp_unslash( $request['confirmed_branch'] ) ) : '';
+		$confirmed_commit       = is_string( $request['confirmed_commit'] ?? null ) ? trim( wp_unslash( $request['confirmed_commit'] ) ) : '';
+		$confirmed_subdirectory = is_string( $request['confirmed_subdirectory'] ?? null ) ? trim( wp_unslash( $request['confirmed_subdirectory'] ) ) : '';
+		$confirmed_nonce        = is_string( $request['confirmed_branch_switch_nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['confirmed_branch_switch_nonce'] ) ) : '';
+
+		if ( ! $confirmed_flag || '' === $confirmed_commit || '' === $confirmed_nonce ) {
+			return $fail_switch_confirm(
+				'ran_booster_branch_switch_not_confirmed',
+				__( 'Confirm the branch switch before Booster replaces the installed files. No package was installed and no settings were changed.', 'ran-booster' )
+			);
 		}
 
-		$valid_commit_syntax = 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $confirmed_commit );
+		$valid_commit_syntax = self::is_commit_sha( $confirmed_commit );
 		$expected_action     = $valid_commit_syntax
 			? self::branch_switch_confirm_nonce_action(
 				$package_type,
@@ -2627,35 +2434,17 @@ final class PackageAdminController {
 			|| $confirmed_subdirectory !== $subdirectory
 			|| '' === $expected_action
 			|| false === wp_verify_nonce( $confirmed_nonce, $expected_action ) ) {
-			status_header( 400 );
-			$message = __( 'The branch switch confirmation expired or no longer matches the current package settings. Review the branch details and confirm again.', 'ran-booster' );
-			self::record_branch_field_result(
-				$result_key,
-				array(
-					'mode'    => 'switch_confirm',
-					'success' => true,
-					'status'  => 200,
-					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
-				)
+			return $fail_switch_confirm(
+				'ran_booster_branch_switch_confirmation_invalid',
+				__( 'The branch switch confirmation expired or no longer matches the current package settings. Review the branch details and confirm again.', 'ran-booster' )
 			);
-			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_confirmation_invalid', $message, self::failure_feedback( $action ) ) );
-			return null;
 		}
 
 		if ( ! hash_equals( $confirmed_commit, $resolved_ref ) ) {
-			status_header( 400 );
-			$message = __( 'The target branch moved to a different commit since you reviewed it. Review the updated commit and confirm again.', 'ran-booster' );
-			self::record_branch_field_result(
-				$result_key,
-				array(
-					'mode'    => 'switch_confirm',
-					'success' => true,
-					'status'  => 200,
-					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
-				)
+			return $fail_switch_confirm(
+				'ran_booster_branch_switch_commit_moved',
+				__( 'The target branch moved to a different commit since you reviewed it. Review the updated commit and confirm again.', 'ran-booster' )
 			);
-			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_commit_moved', $message, self::failure_feedback( $action ) ) );
-			return null;
 		}
 
 		return $confirmed_commit;
@@ -2670,83 +2459,33 @@ final class PackageAdminController {
 			? sanitize_key( wp_unslash( $repo_request['deployment_policy'] ) )
 			: $stored_package->get_deployment_policy()->value;
 		if ( DeploymentPolicy::DISABLED->value === $policy ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'policy_disabled',
-					'message' => __( 'Updates are set to Disabled, so the new branch cannot be installed. Change Updates to Manual or Automatic to install another branch.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'policy_disabled', __( 'Updates are set to Disabled, so the new branch cannot be installed. Change Updates to Manual or Automatic to install another branch.', 'ran-booster' ) );
 		}
 		if ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' )
 			|| ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 2, 3, 4 ), true ) ) {
-			return array(
-				'success' => false,
-				'status'  => 503,
-				'data'    => array(
-					'reason'  => 'provider_unavailable',
-					'message' => __( 'Commit-pinned branch switching requires a compatible Booster updater runtime. Update Booster and try again.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 503, 'provider_unavailable', __( 'Commit-pinned branch switching requires a compatible Booster updater runtime. Update Booster and try again.', 'ran-booster' ) );
 		}
 		$provider_code = is_string( $repo_request['provider'] ?? null ) && '' !== trim( wp_unslash( $repo_request['provider'] ) )
 			? sanitize_key( wp_unslash( $repo_request['provider'] ) )
 			: (string) $stored_package->get_provider_code();
 		$provider_meta = '' !== $provider_code ? ( $this->providers?->metadata()[ $provider_code ] ?? null ) : null;
 		if ( null === $provider_meta || 2 !== $provider_meta->archive_api_version ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'provider_unavailable',
-					'message' => __( 'This Git provider does not support commit-pinned branch switching. Update the provider plugin to a compatible version and try again.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'provider_unavailable', __( 'This Git provider does not support commit-pinned branch switching. Update the provider plugin to a compatible version and try again.', 'ran-booster' ) );
 		}
 		if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
-			return array(
-				'success' => false,
-				'status'  => 409,
-				'data'    => array(
-					'reason'  => 'source_paused',
-					'message' => __( 'Updates are paused by a site setting. No files can be changed until branch sources are resumed.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 409, 'source_paused', __( 'Updates are paused by a site setting. No files can be changed until branch sources are resumed.', 'ran-booster' ) );
 		}
-		$identifier = (string) $stored_package->get_identifier();
-		if ( $this->is_package_working_copy( $package_type, $identifier ) ) {
-			return array(
-				'success' => false,
-				'status'  => 409,
-				'data'    => array(
-					'reason'  => 'working_copy',
-					'message' => __( 'Booster will not overwrite a local Git working copy.', 'ran-booster' ),
-				),
-			);
+		if ( $this->is_package_working_copy( $package_type, (string) $stored_package->get_identifier() ) ) {
+			return self::branch_error( 409, 'working_copy', __( 'Booster will not overwrite a local Git working copy.', 'ran-booster' ) );
 		}
 		if ( isset( $GLOBALS['wpdb'] ) ) {
 			try {
 				if ( ( new WordPressUpdaterLock() )->is_occupied() ) {
-					return array(
-						'success' => false,
-						'status'  => 409,
-						'data'    => array(
-							'reason'  => 'lock_unavailable',
-							'message' => __( 'Another WordPress update is currently running. Wait for it to finish and try again.', 'ran-booster' ),
-						),
-					);
+					return self::branch_error( 409, 'lock_unavailable', __( 'Another WordPress update is currently running. Wait for it to finish and try again.', 'ran-booster' ) );
 				}
 			} catch ( Throwable $failure ) {
 				$this->log_branch_exception( 'branch switch updater lock check failed', $failure, 'branch_switch', 'updater_lock_check' );
-				return array(
-					'success' => false,
-					'status'  => 409,
-					'data'    => array(
-						'reason'  => 'branch_switch_unavailable',
-						'message' => __( 'Booster could not verify whether another update is running. Try again shortly.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 409, 'branch_switch_unavailable', __( 'Booster could not verify whether another update is running. Try again shortly.', 'ran-booster' ) );
 			}
 		}
 
@@ -2786,7 +2525,7 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Handle a no-JS branch lookup, list, row selection, or Option B branch switch confirmation POST (#1505).
+	 * Handle a no-JS branch lookup, list, row selection, or branch switch confirmation POST.
 	 *
 	 * @param array<string, mixed> $request
 	 */
@@ -2809,10 +2548,10 @@ final class PackageAdminController {
 		}
 
 		if ( '' !== $select ) {
-			if ( GitReferenceSyntax::is_valid_named_reference( $select ) ) {
-				self::record_branch_field_result(
-					$result_key,
-					array(
+			self::record_branch_field_result(
+				$result_key,
+				GitReferenceSyntax::is_valid_named_reference( $select )
+					? array(
 						'mode'            => 'selected',
 						'success'         => true,
 						'status'          => 200,
@@ -2826,68 +2565,26 @@ final class PackageAdminController {
 							),
 						),
 					)
-				);
-			} else {
-				self::record_branch_field_result(
-					$result_key,
-					array(
-						'mode'    => 'lookup',
-						'success' => false,
-						'status'  => 400,
-						'data'    => array(
-							'reason'  => 'invalid_branch',
-							'message' => __( 'Enter a valid branch name.', 'ran-booster' ),
-						),
-					)
-				);
-			}
+					: array( 'mode' => 'lookup' ) + self::branch_error( 400, 'invalid_branch', __( 'Enter a valid branch name.', 'ran-booster' ) )
+			);
 			return true;
 		}
 
 		$dispatch_request                 = $request;
 		$dispatch_request['context']      = $context;
 		$dispatch_request['package_type'] = $package_type;
-
-		if ( $do_list ) {
-			$result = $this->dispatch_branch_operation( 'list', $dispatch_request, $verified_identifier );
-			self::record_branch_field_result(
-				$result_key,
-				array(
-					'mode'    => 'list',
-					'filter'  => $filter_query,
-					'success' => $result['success'],
-					'status'  => $result['status'],
-					'data'    => $result['data'],
-				)
-			);
-			return true;
-		}
-
-		if ( $do_lookup ) {
-			$result = $this->dispatch_branch_operation( 'lookup', $dispatch_request, $verified_identifier );
-			self::record_branch_field_result(
-				$result_key,
-				array(
-					'mode'    => 'lookup',
-					'success' => $result['success'],
-					'status'  => $result['status'],
-					'data'    => $result['data'],
-				)
-			);
-			return true;
-		}
-
-		// $do_switch: run preflight and show inline no-JS confirmation step with consent checkbox.
-		$preflight = $this->dispatch_branch_operation( 'switch_preflight', $dispatch_request, $verified_identifier );
-		self::record_branch_field_result(
-			$result_key,
-			array(
-				'mode'    => $preflight['success'] ? 'switch_confirm' : 'switch_error',
-				'success' => $preflight['success'],
-				'status'  => $preflight['status'],
-				'data'    => $preflight['data'],
-			)
+		$operation                        = $do_list ? 'list' : ( $do_lookup ? 'lookup' : 'switch_preflight' );
+		$result                           = $this->dispatch_branch_operation( $operation, $dispatch_request, $verified_identifier );
+		$recorded                         = array(
+			'mode'    => 'switch_preflight' === $operation ? ( $result['success'] ? 'switch_confirm' : 'switch_error' ) : $operation,
+			'success' => $result['success'],
+			'status'  => $result['status'],
+			'data'    => $result['data'],
 		);
+		if ( 'list' === $operation ) {
+			$recorded['filter'] = $filter_query;
+		}
+		self::record_branch_field_result( $result_key, $recorded );
 		return true;
 	}
 
@@ -2898,57 +2595,26 @@ final class PackageAdminController {
 	 */
 	private function classify_branch_failure( Throwable $failure, string $operation, string $provider_code, string $provider_label, bool $anonymous, string $credential_id = '' ): array {
 		if ( $failure instanceof InvalidProviderCode || $failure instanceof UnknownProvider ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'provider_unavailable',
-					'message' => __( 'The selected Git provider is not available.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'provider_unavailable', __( 'The selected Git provider is not available.', 'ran-booster' ) );
 		}
 		if ( $failure instanceof UnsupportedProviderCapability ) {
-			return array(
-				'success' => false,
-				'status'  => 501,
-				'data'    => array(
-					'reason'  => 'unsupported_capability',
-					'message' => 'list' === $operation
-						? __( 'The selected Git provider does not support listing branches.', 'ran-booster' )
-						: __( 'The selected Git provider does not support this branch operation.', 'ran-booster' ),
-				),
+			return self::branch_error(
+				501,
+				'unsupported_capability',
+				'list' === $operation
+					? __( 'The selected Git provider does not support listing branches.', 'ran-booster' )
+					: __( 'The selected Git provider does not support this branch operation.', 'ran-booster' )
 			);
 		}
 		if ( $failure instanceof InvalidPackageSubdirectory ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_subdirectory',
-					'message' => __( 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_subdirectory', __( 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.', 'ran-booster' ) );
 		}
 		if ( $failure instanceof InvalidArgumentException ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_request',
-					'message' => __( 'Check the Git provider, repository, credential, and branch fields.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 400, 'invalid_request', __( 'Check the Git provider, repository, credential, and branch fields.', 'ran-booster' ) );
 		}
 		if ( $failure instanceof RuntimeException ) {
 			if ( PackageRepositoryRequestResolver::CODE_REPOSITORY_IDENTITY_MISMATCH === (int) $failure->getCode() ) {
-				return array(
-					'success' => false,
-					'status'  => 409,
-					'data'    => array(
-						'reason'  => 'repository_changed',
-						'message' => __( 'The repository changed identity on the provider. Review the package source before continuing.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 409, 'repository_changed', __( 'The repository changed identity on the provider. Review the package source before continuing.', 'ran-booster' ) );
 			}
 			$provider_failure = ProviderFailure::from_throwable( $failure );
 			$rate_limit       = $provider_failure?->rate_limit( $provider_label, time() );
@@ -2959,41 +2625,25 @@ final class PackageAdminController {
 					AnonymousLookupCooldown::record( $provider_code, $rate_limit );
 				}
 				$suffix = $anonymous ? __( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' ) : '';
-				$data   = array(
-					'reason'  => $anonymous ? 'lookup_rate_limited' : 'rate_limited',
-					'message' => trim( ProviderFailure::rate_limit_message( $rate_limit ) . ' ' . $suffix ),
-				);
+				$extra  = array();
 				if ( null !== $rate_limit ) {
-					$data['rate_limit'] = $rate_limit;
+					$extra['rate_limit'] = $rate_limit;
 				}
 				if ( '' !== $suffix ) {
-					$data['message_suffix'] = $suffix;
+					$extra['message_suffix'] = $suffix;
 				}
-				return array(
-					'success' => false,
-					'status'  => 429,
-					'data'    => $data,
+				return self::branch_error(
+					429,
+					$anonymous ? 'lookup_rate_limited' : 'rate_limited',
+					trim( ProviderFailure::rate_limit_message( $rate_limit ) . ' ' . $suffix ),
+					$extra
 				);
 			}
 			if ( 'repository_identity_changed' === $provider_failure?->reason ) {
-				return array(
-					'success' => false,
-					'status'  => 409,
-					'data'    => array(
-						'reason'  => 'repository_changed',
-						'message' => __( 'The repository changed identity on the provider. Review the package source before continuing.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 409, 'repository_changed', __( 'The repository changed identity on the provider. Review the package source before continuing.', 'ran-booster' ) );
 			}
 			if ( 'ref_not_found' === $provider_failure?->reason ) {
-				return array(
-					'success' => false,
-					'status'  => 404,
-					'data'    => array(
-						'reason'  => 'branch_not_found',
-						'message' => __( 'The selected branch could not be found. Check the branch name on the provider.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 404, 'branch_not_found', __( 'The selected branch could not be found. Check the branch name on the provider.', 'ran-booster' ) );
 			}
 			if ( 'credential_expired' === $provider_failure?->reason ) {
 				return $this->credential_branch_failure(
@@ -3023,14 +2673,7 @@ final class PackageAdminController {
 				);
 			}
 			if ( in_array( $provider_failure?->reason, array( 'repository_not_found', 'repository_not_found_or_no_access' ), true ) || 404 === (int) $failure->getCode() ) {
-				return array(
-					'success' => false,
-					'status'  => 404,
-					'data'    => array(
-						'reason'  => 'not_found',
-						'message' => __( 'The repository could not be found, or the selected credential cannot access it.', 'ran-booster' ),
-					),
-				);
+				return self::branch_error( 404, 'not_found', __( 'The repository could not be found, or the selected credential cannot access it.', 'ran-booster' ) );
 			}
 			$carried = ProviderFailure::carried( $failure )?->message();
 			if ( in_array( $provider_failure?->reason, array( 'credential_missing', 'credential_store_unavailable', 'credential_format_invalid' ), true ) ) {
@@ -3042,24 +2685,10 @@ final class PackageAdminController {
 					$credential_id
 				);
 			}
-			return array(
-				'success' => false,
-				'status'  => 502,
-				'data'    => array(
-					'reason'  => 'provider_unreachable',
-					'message' => $carried ?? __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
-				),
-			);
+			return self::branch_error( 502, 'provider_unreachable', $carried ?? __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ) );
 		}
 
-		return array(
-			'success' => false,
-			'status'  => 502,
-			'data'    => array(
-				'reason'  => 'provider_unreachable',
-				'message' => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
-			),
-		);
+		return self::branch_error( 502, 'provider_unreachable', __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ) );
 	}
 
 	/**
@@ -3068,19 +2697,13 @@ final class PackageAdminController {
 	 * @return array{success: false, status: int, data: array<string, mixed>}
 	 */
 	private function credential_branch_failure( int $status, string $reason, string $message, string $provider_code, string $credential_id ): array {
-		$data            = array(
-			'reason'  => $reason,
-			'message' => $message,
-		);
 		$credential_link = ProviderTabLinks::credential_link( $this->links, $provider_code, $credential_id );
-		if ( null !== $credential_link ) {
-			$data['credential_link'] = $credential_link;
-		}
 
-		return array(
-			'success' => false,
-			'status'  => $status,
-			'data'    => $data,
+		return self::branch_error(
+			$status,
+			$reason,
+			$message,
+			null !== $credential_link ? array( 'credential_link' => $credential_link ) : array()
 		);
 	}
 

@@ -487,12 +487,12 @@ final readonly class ReleaseDiagnosticPresenter {
 			}
 
 			return match ( $reason ) {
-				'digest_missing' => __( 'Publish the release ZIP again so its digest is available, then use Check releases.', 'ran-booster' ),
+				'digest_missing' => __( 'Publish a new release version so its ZIP digest is available, then use Check releases.', 'ran-booster' ),
 				'no_releases' => __( 'Review the release picker for skipped releases and the selected track, then use Check releases.', 'ran-booster' ),
-				'package_asset_missing' => __( 'Attach exactly one .zip package to the release, then use Check releases.', 'ran-booster' ),
-				'package_asset_ambiguous' => __( 'Keep exactly one .zip package on the release, then use Check releases.', 'ran-booster' ),
+				'package_asset_missing' => __( 'Publish a new release version with exactly one .zip package asset, then use Check releases.', 'ran-booster' ),
+				'package_asset_ambiguous' => __( 'Publish a new release version with only one .zip package asset, then use Check releases.', 'ran-booster' ),
 				'release_incompatible' => __( 'Make sure the release has exactly one package ZIP asset, and that its plugin or theme header and Update URI match this repository. Then use Check releases.', 'ran-booster' ),
-				'package_type_mismatch' => __( 'Attach a plugin ZIP for a plugin repository or a theme ZIP for a theme repository, then use Check releases.', 'ran-booster' ),
+				'package_type_mismatch' => __( 'Publish a new release version with a plugin ZIP for a plugin repository or a theme ZIP for a theme repository, then use Check releases.', 'ran-booster' ),
 				default => __( 'Publish a release for the selected Stable or Preview track, make sure it has one package ZIP whose header and Update URI match this repository, then use Check releases.', 'ran-booster' ),
 			};
 		}
@@ -818,18 +818,18 @@ final readonly class ReleaseDiagnosticPresenter {
 		}
 
 		return match ( $reason ) {
-			'digest_missing' => __( 'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.', 'ran-booster' ),
+			'digest_missing' => __( 'The release ZIP has no published digest. Publish a new release version so its digest is available, then check again.', 'ran-booster' ),
 			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest. Fix the package build and publish a new release version, then check again.', 'ran-booster' ),
-			'package_asset_missing' => __( 'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.', 'ran-booster' ),
-			'package_asset_ambiguous' => __( 'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.', 'ran-booster' ),
-			'package_type_mismatch' => __( 'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.', 'ran-booster' ),
-			'package_header_missing' => __( 'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
-			'package_header_invalid' => __( 'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
-			'package_header_ambiguous' => __( 'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, republish the ZIP, then check again.', 'ran-booster' ),
-			'release_version_mismatch' => __( 'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_asset_missing' => __( 'This release has no qualifying ZIP. Publish a new release version with one qualifying package ZIP, then check again.', 'ran-booster' ),
+			'package_asset_ambiguous' => __( 'This release has multiple qualifying ZIP assets. Publish a new release version with only one qualifying package ZIP, then check again.', 'ran-booster' ),
+			'package_type_mismatch' => __( 'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Publish a new release version with a matching plugin or theme ZIP, then check again.', 'ran-booster' ),
+			'package_header_missing' => __( 'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, publish a new release version, then check again.', 'ran-booster' ),
+			'package_header_invalid' => __( 'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, publish a new release version, then check again.', 'ran-booster' ),
+			'package_header_ambiguous' => __( 'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, publish a new release version, then check again.', 'ran-booster' ),
+			'release_version_mismatch' => __( 'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, publish a new release version, then check again.', 'ran-booster' ),
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.', 'ran-booster' ),
-			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.', 'ran-booster' ),
-			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.', 'ran-booster' ),
+			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, publish a new release version, then check again.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, publish a new release version, then check again.', 'ran-booster' ),
 			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.', 'ran-booster' ),
 			'archive_php_requirement_incompatible' => __( 'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.', 'ran-booster' ),
 			'archive_wordpress_requirement_incompatible' => __( 'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.', 'ran-booster' ),

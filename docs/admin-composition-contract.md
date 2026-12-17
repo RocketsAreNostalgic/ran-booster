@@ -1110,8 +1110,14 @@ by `RAN/Admin/PackageStatusProjection.php`,
   with this site.
 - **Count, warnings, fail-closed errors and unreached gates:** The badge always
   counts only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install
-  form, `#1705`) and uses green (`stable`) intent only when every shown gate
-  passes with zero warnings (`8 of 8 ready` / `7 of 7 ready`).
+  form) and uses green (`stable`) intent only when every shown gate passes with
+  zero warnings (`8 of 8 ready` on the switch panel / `7 of 7 ready` on the
+  install form, where full ZIP inspection runs). On the Releases-managed package
+  page, `Check now` verifies release metadata through `single_zip`
+  (`checked_through => 'single_zip'`) without downloading or opening the release
+  ZIP, so gates 1–4 pass while the four ZIP-inspection gates (5–8) stay
+  `is-pending` (`Checked when the latest release ZIP is inspected.`) and the
+  badge stays amber (`medium`) at `4 of 8 ready`.
   Warnings sit in a separate list underneath (`.ran-booster-readiness-warnings`),
   are never counted, and keep the badge amber (`medium`) so green `stable`
   intent never sits above a warning or blocker; any gate error uses `high`
@@ -1129,15 +1135,20 @@ by `RAN/Admin/PackageStatusProjection.php`,
   carries only the `Needs attention` badge when Updates is `Automatic` and
   webhook requirements or repository identity need attention (no `Ready`
   badge).
-- **Open-by-default with session hold:** Release readiness opens by default
-  when any gate fails, is unreached, or carries a warning (or when a repository
-  identity-confirm notice or changed-repository block applies), and starts
-  closed when all shown gates pass with zero warnings (`8 of 8 ready`). Branch readiness opens by default when `Needs attention` shows
-  or **Saved repository** or **Repository subdirectory** fails, and starts
-  closed otherwise. Manual toggles are held for the browser session in
-  `sessionStorage`, scoped per package and readiness surface
-  (`data-ran-booster-readiness-session-key`), failing safely when storage is
-  unavailable.
+- **Open-by-default with session hold:** On the Releases-managed package page,
+  Release readiness starts closed (and Release track starts open) when all four
+  metadata-verified gates (`repository_access`, `installed_identity`,
+  `published_releases`, `single_zip`) pass with zero errors, zero warnings, and
+  no repository identity-confirm notice or changed-repository block; it opens by
+  default when unchecked, when any gate fails or warns, when a readiness warning
+  applies, or when a repository identity-confirm notice or changed-repository
+  block applies. On the switch panel and install form, full ZIP inspection runs
+  across all shown gates (`8 of 8 ready` / `7 of 7 ready`). Branch readiness
+  opens by default when `Needs attention` shows or **Saved repository** or
+  **Repository subdirectory** fails, and starts closed otherwise. Manual toggles
+  are held for the browser session in `sessionStorage`, scoped per package and
+  readiness surface (`data-ran-booster-readiness-session-key`), failing safely
+  when storage is unavailable.
 
 ### Fact lists
 

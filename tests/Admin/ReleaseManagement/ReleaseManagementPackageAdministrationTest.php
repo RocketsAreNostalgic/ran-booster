@@ -2492,7 +2492,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
-	public function test_up_to_date_release_status_is_green_without_a_warning_notice(): void {
+	public function test_up_to_date_release_status_is_amber_metadata_only_without_a_warning_notice(): void {
 		$html = $this->render_release_view( array(), last_check: self::stored_check() );
 
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="medium">4 of 8 ready</span>', $html );
@@ -3381,12 +3381,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public static function failed_enable_reasons(): array {
 		return array(
 			'no published release'             => array( 'no_releases', '', 'No eligible releases were found in this search.', 'Review the release picker for skipped releases and the selected track, then use Check releases.', 'release_unavailable' ),
-			'missing published digest'         => array( 'digest_missing', '', 'The release ZIP has no published digest.', 'Publish the release ZIP again so its digest is available, then use Check releases.', 'release_unavailable' ),
-			'no package ZIP'                   => array( 'package_asset_missing', 'v0.4.0', 'Release v0.4.0 has no .zip package asset.', 'Attach exactly one .zip package to the release, then use Check releases.', 'release_unavailable' ),
-			'more than one package ZIP'        => array( 'package_asset_ambiguous', 'v0.4.0', 'Release v0.4.0 has more than one .zip package asset.', 'Keep exactly one .zip package on the release, then use Check releases.', 'release_unavailable' ),
+			'missing published digest'         => array( 'digest_missing', '', 'The release ZIP has no published digest.', 'Publish a new release version so its ZIP digest is available, then use Check releases.', 'release_unavailable' ),
+			'no package ZIP'                   => array( 'package_asset_missing', 'v0.4.0', 'Release v0.4.0 has no .zip package asset.', 'Publish a new release version with exactly one .zip package asset, then use Check releases.', 'release_unavailable' ),
+			'more than one package ZIP'        => array( 'package_asset_ambiguous', 'v0.4.0', 'Release v0.4.0 has more than one .zip package asset.', 'Publish a new release version with only one .zip package asset, then use Check releases.', 'release_unavailable' ),
 			'one ZIP, cause inside it'         => array( 'release_incompatible', 'v0.4.0', 'does not have exactly one package ZIP, or its header or Update URI does not match.', 'exactly one package ZIP asset', 'release_unavailable' ),
-			'ZIP missing without its tag'      => array( 'package_asset_missing', '', 'The published release has no .zip package asset.', 'Attach exactly one .zip package to the release, then use Check releases.', 'release_unavailable' ),
-			'ZIP ambiguous without its tag'    => array( 'package_asset_ambiguous', '', 'The published release has more than one .zip package asset.', 'Keep exactly one .zip package on the release, then use Check releases.', 'release_unavailable' ),
+			'ZIP missing without its tag'      => array( 'package_asset_missing', '', 'The published release has no .zip package asset.', 'Publish a new release version with exactly one .zip package asset, then use Check releases.', 'release_unavailable' ),
+			'ZIP ambiguous without its tag'    => array( 'package_asset_ambiguous', '', 'The published release has more than one .zip package asset.', 'Publish a new release version with only one .zip package asset, then use Check releases.', 'release_unavailable' ),
 			'folder or main file mismatch'     => array( 'release_identity_mismatch', 'wrong-dir/wrong.php', 'The ZIP’s folder or main file (wrong-dir/wrong.php) does not match this package.', 'Publish a ZIP whose folder and main file name match this package, then use Check releases.', 'invalid_release_assets' ),
 			'identity mismatch without a name' => array( 'release_identity_mismatch', '', 'The published release assets could not be validated.', 'Review the release, repository access', 'invalid_release_assets' ),
 			'no reason (source guard)'         => array( '', '', 'Booster could not confirm an eligible published release for this track.', 'make sure it has one package ZIP', 'release_unavailable' ),
@@ -6886,12 +6886,13 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'Align the packaged WordPress Version header', $actions_without_tag['release_version_mismatch'] ?? '' );
 		self::assertStringContainsString( 'valid version tag', $actions_without_tag['release_version_invalid'] ?? '' );
 		$presenter = new \RAN\Admin\ReleaseManagement\ReleaseDiagnosticPresenter();
-		foreach ( array( 'download_digest_mismatch', 'package_archive_unreadable', 'package_archive_size_invalid', 'package_archive_too_large', 'package_archive_path_unsafe', 'package_archive_path_duplicate', 'package_archive_root_invalid', 'package_archive_entry_limit' ) as $archive_reason ) {
+		foreach ( array( 'digest_missing', 'download_digest_mismatch', 'package_asset_missing', 'package_asset_ambiguous', 'package_type_mismatch', 'package_archive_unreadable', 'package_archive_size_invalid', 'package_archive_too_large', 'package_archive_path_unsafe', 'package_archive_path_duplicate', 'package_archive_root_invalid', 'package_archive_entry_limit' ) as $archive_reason ) {
 			self::assertStringContainsString( 'publish a new release version', strtolower( $actions_without_tag[ $archive_reason ] ?? '' ), $archive_reason );
 			self::assertStringNotContainsString( 're-upload', strtolower( $actions_without_tag[ $archive_reason ] ?? '' ), $archive_reason );
 			$inspection_copy = strtolower( $presenter->managed_inspection_rejection_message( $archive_reason ) );
 			self::assertStringContainsString( 'publish a new release version', $inspection_copy, $archive_reason );
 			self::assertStringNotContainsString( 're-upload', $inspection_copy, $archive_reason );
+			self::assertStringNotContainsString( 'republish the zip', $inspection_copy, $archive_reason );
 		}
 	}
 }

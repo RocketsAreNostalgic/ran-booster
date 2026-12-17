@@ -11,6 +11,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\{CredentialProfileService, CredentialRequestException, ManagedPackageWebhookAuthorityResolver, WebhookProfileService};
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
@@ -333,6 +334,53 @@ final class ProviderProfileServicesTest extends TestCase {
 				self::assertSame( 'configuration.account_email', $exception->field );
 			}
 		}
+	}
+
+	/** @return array<string, array{0: int, 1: bool, 2: ?string}> */
+	public static function automatic_removal_date_cases(): array {
+		return array(
+			'past rejected'         => array( -1, true, null ),
+			'today auto-remove ok'  => array( 0, true, 'Repository credential saved with automatic removal enabled.' ),
+			'future auto-remove ok' => array( 7, true, 'Repository credential saved with automatic removal enabled.' ),
+			'past manual-only ok'   => array( -1, false, 'Repository credential saved.' ),
+		);
+	}
+
+	#[DataProvider( 'automatic_removal_date_cases' )]
+	public function test_credential_profile_service_enforces_utc_floor_for_automatic_removal( int $day_offset, bool $self_destruct, ?string $expected_message ): void {
+		$provider       = ProviderCode::parse( 'fixture' );
+		$registry       = $this->email_field_provider_registry( $provider, false );
+		$submitted_date = gmdate( 'Y-m-d', time() + ( $day_offset * 86400 ) );
+		$secrets        = $this->createMock( SecretsFile::class );
+
+		if ( null === $expected_message ) {
+			$secrets->expects( self::never() )->method( 'save_credential' );
+			try {
+				$this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', false, true, $submitted_date, true );
+				self::fail( 'Expected past automatic removal date to fail validation before saving.' );
+			} catch ( CredentialRequestException $exception ) {
+				self::assertSame( 'The automatic removal date must be today or a future date (UTC).', $exception->getMessage() );
+				self::assertSame( 'expires_on', $exception->field );
+			}
+			return;
+		}
+
+		$saved_profiles = array();
+		$secrets->expects( self::once() )->method( 'save_credential' )->willReturnCallback(
+			static function ( ProviderCode $code, ?string $id, array $metadata ) use ( &$saved_profiles ): string {
+				unset( $code, $id );
+				$saved_profiles['cred_saved'] = $metadata + array( 'configured' => true );
+				return 'cred_saved';
+			}
+		);
+		$secrets->method( 'credential_profiles' )->willReturnCallback(
+			static function () use ( &$saved_profiles ): array {
+				return $saved_profiles;
+			}
+		);
+
+		$saved = $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', false, true, $submitted_date, $self_destruct );
+		self::assertSame( array( 'cred_saved', $expected_message, $self_destruct ? $submitted_date : null ), array( $saved['id'], $saved['message'], $saved_profiles['cred_saved']['destroy_on'] ) );
 	}
 
 	private function email_field_provider_registry( ProviderCode $provider, bool $required ): ProviderRegistry {

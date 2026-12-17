@@ -1,4 +1,9 @@
 <?php
+/**
+ * Derives display-only credential expiry state without contacting providers.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -39,21 +44,36 @@ final class CredentialExpiryReminder {
 	}
 
 	/**
+	 * Resolve the earliest effective expiry or automatic-removal status for a credential profile.
+	 *
 	 * @param array<string, mixed> $profile Display-safe credential profile.
 	 * @return array{provider:string,provider_label:string,id:string,label:string,editable:bool,effective_expires_at:?string,source:?string,observed_at:?string,stage:string,days:?int,badge_tone:string,badge_label:string,event_marker:string}
 	 */
 	public function status( string $provider, array $profile ): array {
-		$id          = is_string( $profile['id'] ?? null ) ? $profile['id'] : '';
-		$observation = $this->observations->get( $provider, $id );
-		$effective   = null;
-		$source      = null;
+		$id                  = is_string( $profile['id'] ?? null ) ? $profile['id'] : '';
+		$observation         = $this->observations->get( $provider, $id );
+		$provider_expires_at = is_string( $observation['provider_expires_at'] ?? null ) ? $observation['provider_expires_at'] : null;
+		$manual_date         = self::earliest_manual_date( $observation, $profile );
+		$effective           = null;
+		$source              = null;
+		$cutoff              = null;
 
-		if ( is_string( $observation['provider_expires_at'] ?? null ) ) {
-			$effective = $observation['provider_expires_at'];
+		if ( null !== $provider_expires_at ) {
+			$effective = $provider_expires_at;
 			$source    = 'provider';
-		} elseif ( is_string( $observation['manual_expires_on'] ?? null ) ) {
-			$effective = $observation['manual_expires_on'] . 'T00:00:00Z';
-			$source    = 'manual';
+			$cutoff    = ( new DateTimeImmutable( $provider_expires_at, new DateTimeZone( 'UTC' ) ) )->getTimestamp();
+		}
+
+		if ( null !== $manual_date ) {
+			$manual_effective = $manual_date . 'T23:59:59Z';
+			// Date-only manual/removal dates mean "after this UTC day" (matching gmdate('Y-m-d') > $destroy_on),
+			// so the credential stays valid through 23:59:59Z and expires at next-day 00:00:00Z.
+			$manual_cutoff = ( new DateTimeImmutable( $manual_effective, new DateTimeZone( 'UTC' ) ) )->getTimestamp() + 1;
+			if ( null === $cutoff || $manual_cutoff < $cutoff ) {
+				$effective = $manual_effective;
+				$source    = 'manual';
+				$cutoff    = $manual_cutoff;
+			}
 		}
 
 		$metadata       = $this->providers->get( $provider )->get_metadata();
@@ -63,7 +83,7 @@ final class CredentialExpiryReminder {
 			: $id;
 		$editable       = empty( $profile['immutable'] ) && 'constant' !== ( $profile['source'] ?? null );
 
-		if ( null === $effective ) {
+		if ( null === $effective || null === $cutoff ) {
 			return array(
 				'provider'             => $provider,
 				'provider_label'       => $provider_label,
@@ -82,15 +102,14 @@ final class CredentialExpiryReminder {
 		}
 
 		$now       = ( $this->clock )()->setTimezone( new DateTimeZone( 'UTC' ) );
-		$expires   = new DateTimeImmutable( $effective, new DateTimeZone( 'UTC' ) );
-		$remaining = $expires->getTimestamp() - $now->getTimestamp();
+		$remaining = $cutoff - $now->getTimestamp();
 		$days      = $remaining <= 0 ? 0 : (int) ceil( $remaining / self::DAY_SECONDS );
-		$raw_date  = 'manual' === $source && is_string( $observation['manual_expires_on'] ?? null )
-			? $observation['manual_expires_on']
+		$raw_date  = 'manual' === $source && null !== $manual_date
+			? $manual_date
 			: $effective;
 		$date      = PackageStatusProjection::format_site_date( $raw_date, true );
 		if ( '' === $date ) {
-			$date = $expires->format( 'Y-m-d' );
+			$date = substr( $effective, 0, 10 );
 		}
 
 		if ( $remaining <= 0 ) {
@@ -242,5 +261,30 @@ final class CredentialExpiryReminder {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Internal bounded hash input, not HTTP output.
 		return hash( 'sha256', json_encode( $state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) );
+	}
+
+	/**
+	 * Return the earliest valid YYYY-MM-DD manual expiry or automatic-removal date for the profile.
+	 *
+	 * @param array<string, mixed> $observation Stored expiry observation.
+	 * @param array<string, mixed> $profile     Display-safe credential profile.
+	 */
+	private static function earliest_manual_date( array $observation, array $profile ): ?string {
+		$destroy_on = false === ( $profile['self_destruct'] ?? null ) ? null : ( $profile['destroy_on'] ?? null );
+		$dates      = array();
+		foreach ( array( $observation['manual_expires_on'] ?? null, $destroy_on ) as $candidate ) {
+			if ( is_string( $candidate )
+				&& 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/D', $candidate, $parts )
+				&& checkdate( (int) $parts[2], (int) $parts[3], (int) $parts[1] )
+			) {
+				$dates[] = $candidate;
+			}
+		}
+		if ( array() === $dates ) {
+			return null;
+		}
+		sort( $dates, SORT_STRING );
+
+		return $dates[0];
 	}
 }

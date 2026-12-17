@@ -1017,6 +1017,32 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
+	public function test_past_automatic_removal_date_is_rejected_on_expires_on_without_overwriting_existing_credential(): void {
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'         => 'save-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'label'          => 'Replaced label',
+			'kind'           => 'api-key',
+			'configuration'  => array( 'tenant' => 'existing' ),
+			'secret'         => 'replacement-secret-must-not-write',
+			'require_secret' => '1',
+			'expires_on'     => gmdate( 'Y-m-d', time() - 86400 ),
+			'self_destruct'  => '1',
+		);
+
+		$expected = 'The automatic removal date must be today or a future date (UTC).';
+		$message  = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore() ) );
+		self::assertSame( $expected, $message );
+		self::assertSame( array( 'expires_on' => $expected ), ProviderProfileAdminController::take_field_errors( 'fixture' ) );
+		$stored = $this->secrets->credential_material( 'fixture', 'credential_existing' );
+		self::assertSame( array( 'Existing credential', 'fixture-existing-access-secret' ), array( $stored['label'] ?? null, $stored['secret'] ?? null ) );
+	}
+
 	public function test_unchanged_provider_fallback_does_not_become_amanual_expiry(): void {
 		$interaction         = new CapturingProviderProfileInteraction();
 		$dashboard           = $this->createMock( Dashboard::class );

@@ -645,10 +645,10 @@ function createHarness({
 		'data-id': 'cred_1',
 		'data-label': 'Existing key',
 		'data-kind': 'token',
-		'data-expires-on': '2026-05-01',
-		'data-provider-expires-on': '2026-06-01',
+		'data-expires-on': '2099-05-01',
+		'data-provider-expires-on': '2099-06-01',
 		'data-self-destruct': '1',
-		'data-destroy-on': '2026-05-01',
+		'data-destroy-on': '2099-05-01',
 	});
 	const accessReplaceTrigger = el('a', {
 		href: 'https://example.test/wp-admin/admin.php?replace_credential=cred_1&require_secret=1',
@@ -658,10 +658,10 @@ function createHarness({
 		'data-id': 'cred_1',
 		'data-label': 'Existing key',
 		'data-kind': 'token',
-		'data-expires-on': '2026-05-01',
-		'data-provider-expires-on': '2026-06-01',
+		'data-expires-on': '2099-05-01',
+		'data-provider-expires-on': '2099-06-01',
 		'data-self-destruct': '1',
-		'data-destroy-on': '2026-05-01',
+		'data-destroy-on': '2099-05-01',
 	});
 	const accessRequireSecretInput = el('input', {
 		type: 'hidden',
@@ -2285,7 +2285,7 @@ test('inline Replace token trigger focuses secret, clears old expiry, prompts be
 	assert.equal(h.accessRequireSecretInput.value, '');
 	assert.equal(h.accessSecretInput.required, false);
 	assert.equal(h.accessSecretError.hidden, true);
-	assert.equal(h.accessExpiryInput.value, '2026-05-01');
+	assert.equal(h.accessExpiryInput.value, '2099-05-01');
 	assert.equal(h.accessSelfDestruct.checked, true);
 	assert.equal(
 		h.renderRecord.lastTree.children[0].props.initialFocus(),

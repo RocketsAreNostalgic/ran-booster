@@ -98,6 +98,21 @@ final class ProviderModalValidationTest extends TestCase {
 			strpos( $html, 'id="ran-booster-access-secret-help"' ),
 			strpos( $html, 'id="ran-booster-access-secret-error"' )
 		);
+
+		$utc_today  = gmdate( 'Y-m-d' );
+		$assert_min = static function ( string $markup, bool $checked ) use ( $utc_today ): void {
+			$doc = new \DOMDocument();
+			$doc->loadHTML( $markup, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $doc );
+			self::assertSame( $utc_today, $xpath->evaluate( 'string(//input[@id="ran-booster-access-expires-on"]/@data-self-destruct-min)' ) );
+			self::assertSame( $checked ? $utc_today : '', $xpath->evaluate( 'string(//input[@id="ran-booster-access-expires-on"]/@min)' ) );
+			self::assertSame( $checked ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-access-expires-on"][@required])' ) );
+		};
+		$assert_min( $html, false );
+		$credential_form['self_destruct'] = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$assert_min( (string) ob_get_clean(), true );
 	}
 
 	public function test_manual_setup_renders_required_secret_label_and_populates_server_validity_indicator(): void {

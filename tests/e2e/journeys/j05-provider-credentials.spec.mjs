@@ -399,6 +399,12 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		);
 		await expect(ownerInput).toBeVisible();
 		await autoRemoveCheckbox.check();
+		const utcToday = await expiryInput.getAttribute(
+			'data-self-destruct-min'
+		);
+		expect(utcToday).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		await expect(expiryInput).toHaveAttribute('min', utcToday);
+		await expect(expiryInput).toHaveAttribute('required', '');
 		await saveButton.click();
 
 		await expect(expiryInput).toHaveAttribute('aria-invalid', 'true');
@@ -418,6 +424,25 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			ownerDescribedBy,
 			'Resource owner input must associate its inline validation error via aria-describedby.'
 		).toContain('ran-booster-access-config-owner-error');
+
+		// Verify #1832: past UTC automatic removal date is rejected inline on expires_on before submission.
+		const utcYesterday = new Date(
+			Date.parse(`${utcToday}T00:00:00Z`) - 86_400_000
+		)
+			.toISOString()
+			.slice(0, 10);
+		await expiryInput.fill(utcYesterday);
+		await saveButton.click();
+		await expect(expiryInput).toHaveAttribute('aria-invalid', 'true');
+		await expect(expiryInput).toBeFocused();
+		await expect(
+			credentialDialog
+				.locator('#ran-booster-access-expires-on-error')
+				.filter({
+					hasText:
+						'The automatic removal date must be today or a future date (UTC).',
+				})
+		).toBeVisible();
 		await scanBoosterAccessibility(page, {
 			journey: 'J05',
 			state: 'credential-dialog-invalid-config-error',
@@ -426,6 +451,9 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 
 		// Clear invalid options and save valid synthetic Fine-grained PAT: bootstraps Secure Storage and validates via stubbed /user.
 		await autoRemoveCheckbox.uncheck();
+		await expect(expiryInput).not.toHaveAttribute('min');
+		await expect(expiryInput).not.toHaveAttribute('required');
+		await expiryInput.fill('');
 		await ownerInput.fill(CREDENTIAL_OWNER);
 		await expect(ownerInput).not.toHaveAttribute('aria-invalid', 'true');
 		await fillSecretInput(secretInput, SYNTHETIC_TOKEN_INITIAL);

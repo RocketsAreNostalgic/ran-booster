@@ -775,22 +775,26 @@ aggregate:
 - `inspect_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection`
   — acquires, verifies, and discards the archive within the call, returning
   bounded, path-free evidence (`provider_release_id`, `tag`, `version`,
-  `provider_commit_id`, `package_root`, `main_file`, opaque `v2:` `fingerprint`,
-  plus optional `artifact_identity`, `artifact_sha256`, `publication_immutable`,
-  and `provenance_verified`).
+  `provider_commit_id`, `package_root`, `main_file`, `fingerprint` matching
+  `/\Av2:[a-f0-9]{64}\z/D` — `v2:` followed by 64 lowercase hexadecimal
+  characters — plus optional `artifact_identity`, `artifact_sha256`,
+  `publication_immutable`, and `provenance_verified`). Core rejects any
+  prospective inspection whose `fingerprint` does not match
+  `/\Av2:[a-f0-9]{64}\z/D` with `release_invalid`, enforcing the exact same
+  format required at installation and one-shot acquisition.
 - `acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact`
   — freshly re-describes, re-downloads, and revalidates the inspected release
-  matching `$expected_fingerprint` before returning a single-use, path-free
-  `RepositoryReleaseArtifact` with one typed handoff to Core and bounded
-  `discard()`.
+  matching `$expected_fingerprint` (`/\Av2:[a-f0-9]{64}\z/D`) before returning
+  a single-use, path-free `RepositoryReleaseArtifact` with one typed handoff to
+  Core and bounded `discard()`.
 - `acquire_release_one_shot( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition`
   — single-call prospective release acquisition pairing a freshly verified
   `RepositoryReleaseInspection` with the single-use `RepositoryReleaseArtifact`
   (no prior expected fingerprint). On rejection the provider discards any
   temporary bytes before throwing `RepositoryReleaseRejected`. Core cross-checks
-  release identity, tag, `v2:` fingerprint format, and exact version,
-  package-root, and main-file agreement inside its custody `finally` fence
-  before taking `WordPressUpdaterLock` or installing.
+  release identity, tag, `v2:` fingerprint format (`/\Av2:[a-f0-9]{64}\z/D`),
+  and exact version, package-root, and main-file agreement inside its custody
+  `finally` fence before taking `WordPressUpdaterLock` or installing.
 - `has_registered_native_target( string $package_type, string $installed_identifier ): bool`
   and `create_native_target( string $package_type, RepositoryReference $repository, string $metadata_file, string $package_root, string $installed_identifier, string $channel, string $deployment_policy ): RepositoryReleaseNativeTarget`
   — constructs and registers provider-owned WordPress native update targets

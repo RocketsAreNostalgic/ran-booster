@@ -545,6 +545,42 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array(), $lines );
 	}
 
+	public function test_needs_attention_keeps_row_incomplete_announces_once_and_progress_stays_silent(): void {
+		$heard      = self::listen();
+		$connection = new InMemoryActivityConnection();
+		$store      = new ActivityStore( $connection );
+		$id         = $store->begin(
+			'gh',
+			new ActivityRequest( 'package.update', null, 'plugin', 'example/example.php' ),
+			array(
+				'purpose'        => null,
+				'adoption_token' => null,
+			) + self::capture()
+		);
+		self::assertIsInt( $id );
+
+		self::assertTrue( $store->progress( $id, 'checking', 'Working.' ) );
+		self::assertCount( 0, $heard );
+		self::assertNull( $connection->rows[0]['completed_at'] );
+
+		ActivityStore::announce_after(
+			static function () use ( $store, $id, $heard ): void {
+				self::assertTrue( $store->needs_attention( $id, 'release_update.unconfirmed', 'Could not confirm.' ) );
+				self::assertCount( 0, $heard );
+			}
+		);
+		self::assertCount( 1, $heard );
+		self::assertSame( array( 'incomplete', 'release_update.unconfirmed', '' ), array( $connection->rows[0]['status'], $connection->rows[0]['stage'], $connection->rows[0]['reason'] ) );
+		self::assertSame( array( 'package.update', 'needs_attention', 'release_update.unconfirmed', $connection->rows[0]['completed_at'] ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null, $heard[0]['completed_at'] ?? null ) );
+
+		$first_completed = $connection->rows[0]['completed_at'];
+		self::assertTrue( $store->needs_attention( $id, 'release_update.unconfirmed', 'Revised.' ) );
+		self::assertCount( 1, $heard );
+		self::assertSame( $first_completed, $connection->rows[0]['completed_at'] );
+		self::assertFalse( $store->needs_attention( null, 'release_update.unconfirmed' ) );
+		self::assertFalse( $store->needs_attention( $id, 'invalid stage' ) );
+	}
+
 	public function test_a_rollback_runs_no_listener_for_outcomes_still_queued(): void {
 		$calls = new \ArrayObject();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $calls ): void {

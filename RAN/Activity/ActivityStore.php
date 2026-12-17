@@ -455,6 +455,50 @@ final class ActivityStore {
 		return false === $result ? $this->unrecorded( 'progress', 'failed', $id ) : 1 === $result;
 	}
 
+	/**
+	 * Records an unconfirmed outcome while keeping the row incomplete, announcing it once as needs_attention.
+	 * A missing id is a no-op: begin() has already logged why it wrote no row.
+	 */
+	public function needs_attention( ?int $id, string $code, string $message = '' ): bool {
+		if ( null === $id ) {
+			return false;
+		}
+		try {
+			$this->validate_text( $code, $message );
+		} catch ( InvalidArgumentException | \ValueError ) {
+			return $this->unrecorded( 'progress', 'refused', $id );
+		}
+		$now      = gmdate( 'Y-m-d H:i:s' );
+		$finished = $this->query(
+			$this->prepare(
+				"UPDATE {$this->table} SET stage = %s, message = %s, completed_at = %s WHERE id = %d AND status = 'incomplete' AND completed_at IS NULL",
+				$code,
+				$message,
+				$now,
+				$id
+			)
+		);
+		$result   = 0 === $finished
+			? $this->query( $this->prepare( "UPDATE {$this->table} SET stage = %s, message = %s WHERE id = %d AND status = 'incomplete'", $code, $message, $id ) )
+			: $finished;
+		if ( 1 === $finished ) {
+			$this->announce(
+				array(
+					array(
+						'id = %d',
+						$id,
+						array(
+							'status'       => 'incomplete',
+							'stage'        => $code,
+							'completed_at' => $now,
+						),
+					),
+				)
+			);
+		}
+		return false === $result ? $this->unrecorded( 'progress', 'failed', $id ) : 1 === $result;
+	}
+
 	/** @param array<string, scalar|null> $facts */
 	public function progress_by_correlation( string $correlation, string $code, string $message = '', array $facts = array() ): bool {
 		try {
@@ -923,10 +967,18 @@ final class ActivityStore {
 			);
 			return;
 		}
-		// Only a deployment needing attention is announced while its row is incomplete.
+		// Deployments and unconfirmed non-deployment outcomes are announced while their row stays incomplete.
 		$attention = 'incomplete' === $row['status'];
-		$facts     = $attention ? json_decode( (string) $row['facts'], true ) : null;
-		$reason    = $attention ? ( is_array( $facts ) ? $facts['deployment_outcome'] ?? '' : '' ) : $row['reason'];
+		$reason    = $row['reason'];
+		if ( $attention ) {
+			$facts   = json_decode( (string) $row['facts'], true );
+			$outcome = is_array( $facts ) && is_string( $facts['deployment_outcome'] ?? null ) ? $facts['deployment_outcome'] : '';
+			$reason  = match ( true ) {
+				'' !== $outcome => $outcome,
+				'deployment.needs_attention' === $row['stage'] => '',
+				default => $row['stage'],
+			};
+		}
 		/**
 		 * Fires once when an Activity record's outcome is stored. See docs/deployment-activity-reporting.md.
 		 *

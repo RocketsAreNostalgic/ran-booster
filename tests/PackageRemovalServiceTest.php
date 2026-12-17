@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests;
 
+require_once __DIR__ . '/Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/Deployment/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/Support/WPError.php';
@@ -1015,10 +1016,15 @@ final class PackageRemovalServiceTest extends TestCase {
 		?string $expected_status,
 		string $expected_code
 	): void {
-		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$connection                              = new \RAN\Tests\Activity\InMemoryActivityConnection();
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$activity                                = new \RAN\Activity\ActivityStore( $connection );
-		$directory                               = sys_get_temp_dir() . '/ran-removal-log-' . bin2hex( random_bytes( 8 ) );
+		/** @var list<array<string, mixed>> $heard */
+		$heard = array();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$heard ): void {
+			$heard[] = $record;
+		};
+		$directory = sys_get_temp_dir() . '/ran-removal-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
 		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
@@ -1052,16 +1058,13 @@ final class PackageRemovalServiceTest extends TestCase {
 			$action = 'unlink' === $mode ? 'unlink-plugin' : 'unlink-delete-plugin';
 			$service->execute( PackageOperation::from_input( $action, $input ) );
 
-			self::assertCount( 1, $connection->inserted );
-			self::assertSame( 'unlink' === $mode ? 'package.unlink' : 'package.delete', $connection->inserted[0]['operation'] );
-			$update = end( $connection->prepared );
-			self::assertIsArray( $update );
-			if ( null === $expected_status ) {
-				self::assertSame( $expected_code, $update['args'][0] );
-			} else {
-				self::assertSame( $expected_status, $update['args'][0] );
-				self::assertSame( $expected_code, $update['args'][1] );
-			}
+			self::assertCount( 1, $connection->rows );
+			$expected_operation = 'unlink' === $mode ? 'package.unlink' : 'package.delete';
+			self::assertSame( $expected_operation, $connection->rows[0]['operation'] );
+			self::assertSame( $expected_status ?? 'incomplete', $connection->rows[0]['status'] );
+			self::assertSame( $expected_code, null === $expected_status ? $connection->rows[0]['stage'] : $connection->rows[0]['reason'] );
+			self::assertCount( 1, $heard );
+			self::assertSame( array( $expected_operation, $expected_status ?? 'needs_attention', $expected_code ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ) );
 
 			$lines = array_column( $capture->snapshot()['entries'], 'line' );
 			self::assertNotEmpty( $lines );
@@ -1076,12 +1079,8 @@ final class PackageRemovalServiceTest extends TestCase {
 				$recovery_service = new PackageRemovalService( $recovery_fixture->plugins, $recovery_fixture->themes, $recovery_fixture->gateway, $this->attempts(), new RemovalUpdaterLock(), activity: $activity );
 				$confirmation     = $recovery_service->recovery_confirmation( 'plugin', 'example/example.php' );
 				$recovery_service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
-				self::assertCount( 2, $connection->inserted );
-				self::assertSame( 'package.unlink', $connection->inserted[1]['operation'] );
-				$recovery_update = end( $connection->prepared );
-				self::assertIsArray( $recovery_update );
-				self::assertSame( 'succeeded', $recovery_update['args'][0] );
-				self::assertSame( 'package_recovery_unlinked', $recovery_update['args'][1] );
+				self::assertCount( 2, $connection->rows );
+				self::assertSame( array( 'package.unlink', 'succeeded', 'package_recovery_unlinked' ), array( $connection->rows[1]['operation'], $connection->rows[1]['status'], $connection->rows[1]['reason'] ) );
 
 				// Thrown ordinary unlink vs failed recovery emit distinct closed Activity reasons.
 				$failing_fixture                          = $this->fixture();
@@ -1091,24 +1090,18 @@ final class PackageRemovalServiceTest extends TestCase {
 					$failing_service->execute( PackageOperation::from_input( 'unlink-plugin', $this->input() ) );
 					self::fail( 'Expected unlink failure.' );
 				} catch ( \RuntimeException ) {
-					$unlink_failed = end( $connection->prepared );
-					self::assertIsArray( $unlink_failed );
-					self::assertSame( 'failed', $unlink_failed['args'][0] );
-					self::assertSame( 'package_unlink_failed', $unlink_failed['args'][1] );
+					self::assertSame( array( 'failed', 'package_unlink_failed' ), array( $connection->rows[2]['status'], $connection->rows[2]['reason'] ) );
 				}
 				try {
 					$failing_service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
 					self::fail( 'Expected recovery failure.' );
 				} catch ( \RuntimeException ) {
-					$recovery_failed = end( $connection->prepared );
-					self::assertIsArray( $recovery_failed );
-					self::assertSame( 'failed', $recovery_failed['args'][0] );
-					self::assertSame( 'package_recovery_failed', $recovery_failed['args'][1] );
+					self::assertSame( array( 'failed', 'package_recovery_failed' ), array( $connection->rows[3]['status'], $connection->rows[3]['reason'] ) );
 				}
 			}
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );
-			unset( $GLOBALS['ran_booster_activity_options'] );
+			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
 			foreach ( (array) glob( $directory . '/*' ) as $file ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
 				unlink( (string) $file );

@@ -2329,7 +2329,7 @@ final class ManagedReleaseTargetRegistrar {
 				)
 			);
 			if ( null === $status ) {
-				$this->activity->progress( $id, $code, $message );
+				$this->activity->needs_attention( $id, $code, $message );
 			} else {
 				$this->activity->complete( $id, $status, $code, $message );
 			}

@@ -34,14 +34,25 @@ final class WordPressWorkerWakeupTest extends TestCase {
 		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
 	}
 
-	public function test_queued_attempt_schedules_one_args_free_single_event(): void {
-		$this->database->queued_at = gmdate( 'Y-m-d H:i:s', time() + 60 );
+	/** @return iterable<string, array{int}> */
+	public static function queued_at_offset_cases(): iterable {
+		yield 'past' => array( -30 );
+		yield 'now' => array( 0 );
+		yield 'future clock skew' => array( 60 );
+	}
 
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'queued_at_offset_cases' )]
+	public function test_queued_attempt_schedules_one_immediately_ready_args_free_single_event( int $offset ): void {
+		$before                    = time();
+		$this->database->queued_at = gmdate( 'Y-m-d H:i:s', $before + $offset );
 		self::assertSame( 'scheduled', $this->wakeup->request() );
 		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
-		self::assertSame( WordPressWorkerWakeup::HOOK, WordPressWorkerWakeupCron::$events[0]->hook );
-		self::assertSame( array(), WordPressWorkerWakeupCron::$events[0]->args );
-		self::assertFalse( WordPressWorkerWakeupCron::$events[0]->schedule );
+		$event = WordPressWorkerWakeupCron::$events[0];
+		self::assertSame( WordPressWorkerWakeup::HOOK, $event->hook );
+		self::assertSame( array(), $event->args );
+		self::assertFalse( $event->schedule );
+		self::assertLessThanOrEqual( time(), $event->timestamp );
+		self::assertGreaterThanOrEqual( $offset <= 0 ? $before + $offset : $before, $event->timestamp );
 	}
 
 	public function test_existing_event_is_not_duplicated(): void {

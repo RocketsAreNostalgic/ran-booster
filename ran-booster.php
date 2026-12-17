@@ -23,6 +23,35 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
+if ( ! function_exists( 'ran_booster_render_unsupported_php_notice' ) ) {
+	/** Render an admin error notice when WordPress runs Booster on PHP below 8.3. */
+	function ran_booster_render_unsupported_php_notice(): void {
+		if ( ! current_user_can( 'activate_plugins' ) ) {
+			return;
+		}
+		$message = __( 'RAN Booster requires PHP 8.3 or newer and has been paused until PHP is upgraded.', 'ran-booster' );
+		if ( function_exists( 'wp_admin_notice' ) ) {
+			wp_admin_notice(
+				esc_html( $message ),
+				array(
+					'type'               => 'error',
+					'additional_classes' => array( 'ran-booster-unsupported-php-notice' ),
+				)
+			);
+			return;
+		}
+		echo '<div class="notice notice-error ran-booster-unsupported-php-notice"><p>' . esc_html( $message ) . '</p></div>';
+	}
+}
+
+if ( version_compare( PHP_VERSION, '8.3.0', '<' ) ) {
+	if ( function_exists( 'add_action' ) ) {
+		add_action( 'admin_notices', 'ran_booster_render_unsupported_php_notice' );
+		add_action( 'network_admin_notices', 'ran_booster_render_unsupported_php_notice' );
+	}
+	return;
+}
+
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
 	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
 } elseif ( 16 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
@@ -166,7 +195,7 @@ $ran_booster_core_development_notice->register();
 				$registrar     = $ran_booster_container->make( ManagedReleaseUpdaterRegistrar::class )->with_operation_guard(
 					static fn (): bool => $core_policy()->allows_native_discovery()
 				)->with_descriptor_admission(
-					static function ( mixed $descriptor = null ) use ( $core_policy ): bool {
+					static function ( $descriptor = null ) use ( $core_policy ): bool {
 						if ( ! $core_policy()->allows_native_discovery() || ! is_object( $descriptor ) ) {
 							return false;
 						}
@@ -176,7 +205,8 @@ $ran_booster_core_development_notice->register();
 						}
 						try {
 							$facts = \Closure::fromCallable( $to_array )();
-						} catch ( Throwable ) {
+						} catch ( Throwable $descriptor_error ) {
+							unset( $descriptor_error );
 							return false;
 						}
 						if ( ! is_array( $facts ) ) {
@@ -237,7 +267,7 @@ $ran_booster_core_development_notice->register();
 				);
 				add_filter(
 					'site_transient_update_plugins',
-					static function ( mixed $transient ) use ( $core_identifier, $core_unavailable ): mixed {
+					static function ( $transient ) use ( $core_identifier, $core_unavailable ) {
 						if ( $core_unavailable() && is_object( $transient ) && is_array( $transient->response ?? null ) ) {
 							unset( $transient->response[ $core_identifier ] );
 						}
@@ -247,7 +277,7 @@ $ran_booster_core_development_notice->register();
 				);
 				add_filter(
 					'upgrader_pre_download',
-					static function ( mixed $reply, string $package, object $upgrader, array $hook_extra ) use ( $matches_core, $denied_update, $core_unavailable ): mixed {
+					static function ( $reply, string $package, object $upgrader, array $hook_extra ) use ( $matches_core, $denied_update, $core_unavailable ) {
 						unset( $package, $upgrader );
 						return $matches_core( $hook_extra ) && $core_unavailable() ? $denied_update() : $reply;
 					},
@@ -256,7 +286,7 @@ $ran_booster_core_development_notice->register();
 				);
 				add_filter(
 					'upgrader_pre_install',
-					static function ( mixed $reply, array $hook_extra ) use ( $matches_core, $denied_update, $core_unavailable ): mixed {
+					static function ( $reply, array $hook_extra ) use ( $matches_core, $denied_update, $core_unavailable ) {
 						return $matches_core( $hook_extra ) && $core_unavailable() ? $denied_update() : $reply;
 					},
 					PHP_INT_MIN,

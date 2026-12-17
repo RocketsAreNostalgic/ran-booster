@@ -29,7 +29,7 @@ final readonly class WordPressWorkerWakeup {
 				return 'already_scheduled';
 			}
 
-			return true === wp_schedule_single_event( max( time() + 1, $queued_at->getTimestamp() ), self::HOOK, array() )
+			return true === wp_schedule_single_event( max( 1, min( time(), $queued_at->getTimestamp() ) ), self::HOOK, array() )
 				? 'scheduled'
 				: 'unavailable';
 		} catch ( Throwable ) {

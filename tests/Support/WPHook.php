@@ -69,12 +69,12 @@ if ( ! class_exists( 'WP_Hook' ) ) {
 				return $callback;
 			}
 			if ( is_object( $callback ) ) {
-				return spl_object_hash( $callback );
+				return (string) spl_object_id( $callback );
 			}
 			$target = is_array( $callback ) ? reset( $callback ) : '';
 			$method = is_array( $callback ) ? end( $callback ) : '';
 
-			return ( is_object( $target ) ? spl_object_hash( $target ) : (string) $target ) . '::' . ( is_string( $method ) ? $method : '' );
+			return ( is_object( $target ) ? (string) spl_object_id( $target ) : (string) $target ) . '::' . ( is_string( $method ) ? $method : '' );
 		}
 	}
 }

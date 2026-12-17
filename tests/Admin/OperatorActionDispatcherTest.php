@@ -528,9 +528,18 @@ final class OperatorActionDispatcherTest extends TestCase {
 		}
 	}
 
-	public function test_administrator_can_request_the_one_shot_runner_with_action_nonce(): void {
-		$_POST['ran_booster'] = array( 'action' => 'request-deployment-runner' );
-		$dashboard            = $this->createMock( Dashboard::class );
+	/** @return iterable<string, array{string, string}> */
+	public static function runner_status_flash_cases(): iterable {
+		yield 'scheduled' => array( 'scheduled', 'deployment_runner_requested' );
+		yield 'already scheduled' => array( 'already_scheduled', 'deployment_runner_already_scheduled' );
+		yield 'not required' => array( 'not_required', 'deployment_runner_not_required' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'runner_status_flash_cases' )]
+	public function test_administrator_can_request_the_one_shot_runner_with_action_nonce( string $status, string $flash ): void {
+		$this->coordinator->runner_status = $status;
+		$_POST['ran_booster']             = array( 'action' => 'request-deployment-runner' );
+		$dashboard                        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_message' );
 
 		try {
@@ -543,10 +552,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		self::assertSame( 1, $this->coordinator->requests );
 		self::assertSame( array( 'manage_options', 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( 'ran-booster-request-deployment-runner' ), $GLOBALS['ran_booster_test_nonce_checks'] );
-		self::assertSame(
-			array( 'deployment_runner_requested' ),
-			$GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
-		);
+		self::assertSame( array( $flash ), $GLOBALS['ran_booster_feedback_test']['meta'][7][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
 	}
 
 	public function test_unavailable_runner_wakeup_routes_inline_failure_without_flash_or_redirect(): void {

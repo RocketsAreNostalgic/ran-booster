@@ -591,6 +591,65 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		yield 'reset refused' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused', 'storage_reset_refused' );
 		yield 'reset invalid request' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'WRONG' ), 'storage_reset_request_invalid', false, 'storage.reset', 'storage_reset_request_invalid', 'storage_reset_failed' );
 		yield 'reset succeeded' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
+		yield 'reset database key refused' => array( 'reset-database-key', array( 'reset_confirmation' => SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused', 'storage_reset_refused' );
+		yield 'reset database key succeeded' => array( 'reset-database-key', array( 'reset_confirmation' => SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
+	}
+
+	public function test_reset_database_key_enforces_authority_nonce_file_mods_and_redirects_pathlessly(): void {
+		$success_result = SecretsStorageProvisioningResult::manual_required( 'storage_reset', 'Reset.' );
+		$_POST          = array(
+			'ran_booster' => array(
+				'action'             => 'reset-database-key',
+				'reset_confirmation' => SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION,
+			),
+		);
+
+		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
+		$denied_provisioner = new SetupActionProvisioner( $success_result );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $denied_provisioner )->dispatch_post_requests();
+			self::fail( 'Expected capability check to fail.' );
+		} catch ( \RuntimeException ) {
+			self::assertSame( array(), $denied_provisioner->reset_database_key_confirmations );
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+		}
+		unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
+
+		$GLOBALS['ran_booster_test_nonce_valid'] = false;
+		$bad_nonce_provisioner                   = new SetupActionProvisioner( $success_result );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $bad_nonce_provisioner )->dispatch_post_requests();
+			self::fail( 'Expected nonce check to fail.' );
+		} catch ( \RuntimeException ) {
+			self::assertSame( array(), $bad_nonce_provisioner->reset_database_key_confirmations );
+			self::assertSame( array( 'ran-booster-reset-database-key' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		}
+		$GLOBALS['ran_booster_test_nonce_valid']  = true;
+		$GLOBALS['ran_booster_test_nonce_checks'] = array();
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$file_mods_provisioner                                   = new SetupActionProvisioner( $success_result );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $file_mods_provisioner )->dispatch_post_requests();
+			self::fail( 'Expected DISALLOW_FILE_MODS check to fail.' );
+		} catch ( \RuntimeException ) {
+			self::assertSame( array(), $file_mods_provisioner->reset_database_key_confirmations );
+		}
+		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+
+		$provisioner = new SetupActionProvisioner( $success_result );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $provisioner )->dispatch_post_requests();
+			self::fail( 'Expected successful database key reset to redirect.' );
+		} catch ( SetupActionRedirect $redirect ) {
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $redirect->url );
+		}
+		self::assertSame( array( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION ), $provisioner->reset_database_key_confirmations );
+		self::assertSame( array( 'ran-booster-reset-database-key' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( 'storage_reset' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
 	}
 
 	/** @param array<string, string> $extra_post */
@@ -693,6 +752,8 @@ final class SetupActionProvisioner extends SecretsStorageProvisioner {
 	public array $adopt_tokens = array();
 	/** @var list<string> */
 	public array $reset_confirmations = array();
+	/** @var list<string> */
+	public array $reset_database_key_confirmations = array();
 
 	public function __construct(
 		private readonly SecretsStorageProvisioningResult $result,
@@ -720,6 +781,15 @@ final class SetupActionProvisioner extends SecretsStorageProvisioner {
 
 	public function reset_orphaned_storage( string $confirmation ): SecretsStorageProvisioningResult {
 		$this->reset_confirmations[] = $confirmation;
+		if ( $this->should_throw ) {
+			throw new \RuntimeException( 'Leaked path: /private/canary/secrets.json' );
+		}
+
+		return $this->result;
+	}
+
+	public function reset_unconfigured_database_key( string $phrase ): SecretsStorageProvisioningResult {
+		$this->reset_database_key_confirmations[] = $phrase;
 		if ( $this->should_throw ) {
 			throw new \RuntimeException( 'Leaked path: /private/canary/secrets.json' );
 		}

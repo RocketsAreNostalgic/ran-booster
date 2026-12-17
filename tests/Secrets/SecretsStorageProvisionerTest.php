@@ -112,7 +112,13 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertFalse( $provisioner->resolver_called );
 		if ( $key_present ) {
 			self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $status->message() );
-			self::assertLessThanOrEqual( 255, strlen( SecretsStorageProvisioner::auto_provision_failure_message( $expected_code ) ) );
+			self::assertStringContainsString( "this site's own copy of the encrypted file", $status->message() );
+			self::assertStringContainsString( 'reset the database key', $status->message() );
+			self::assertStringNotContainsString( 'source site', $status->message() );
+			$auto_failure = SecretsStorageProvisioner::auto_provision_failure_message( $expected_code );
+			self::assertLessThanOrEqual( 255, strlen( $auto_failure ) );
+			self::assertStringContainsString( "configure this site's own encrypted file or reset the database key", $auto_failure );
+			self::assertStringNotContainsString( 'source site', $auto_failure );
 		}
 
 		$provision = $provisioner->provision();
@@ -138,6 +144,75 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			self::assertSame( 'storage_key_present_without_path', $provisioner->status()->code() );
 		} finally {
 			InMemorySiteKeyStore::reset( 'unconfigured-db-key-test' );
+		}
+	}
+
+	public function test_unconfigured_database_key_reset_deletes_only_key_option_and_allows_fresh_provisioning(): void {
+		$key_store = new InMemorySiteKeyStore( 'unconfigured-db-key-reset' );
+		$key_store->load_or_create();
+		$sentinel = $this->root . '/unrelated-site-file.txt';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Sentinel file proves database-key reset touches zero filesystem paths.
+		self::assertNotFalse( file_put_contents( $sentinel, 'preserve-me' ) );
+		try {
+			$secrets                = new SecretsFile( null, array(), null, $key_store );
+			$provisioner            = new TestSecretsStorageProvisioner( $this->temporary_boundary, $secrets, $key_store );
+			$provisioner->root      = $this->wordpress_root;
+			$provisioner->included  = array( $this->config_path );
+			$provisioner->candidate = $this->candidate;
+
+			$status = $provisioner->status();
+			self::assertSame( 'storage_key_present_without_path', $status->code() );
+			$offer = $provisioner->recovery_state( $status );
+			self::assertIsArray( $offer );
+			self::assertSame( 'reset_available', $offer['state'] );
+			self::assertNull( $offer['candidate_path'] );
+			self::assertNull( $offer['token'] );
+			self::assertSame( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION, $offer['confirmation'] );
+
+			$invalid = $provisioner->reset_unconfigured_database_key( 'RESET STORAGE' );
+			self::assertSame( 'storage_reset_request_invalid', $invalid->code() );
+			self::assertNotNull( $key_store->load( false ) );
+			self::assertSame( 'reset_available', $provisioner->recovery_state( $invalid )['state'] ?? null );
+
+			$reset = $provisioner->reset_unconfigured_database_key( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION );
+			self::assertSame( 'storage_reset', $reset->code() );
+			self::assertNull( $key_store->load( false ) );
+			self::assertFalse( $provisioner->probe_called );
+			self::assertFalse( $provisioner->writer_called );
+			self::assertFileExists( $sentinel );
+
+			self::assertSame( 'storage_reset_state_changed', $provisioner->reset_unconfigured_database_key( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION )->code() );
+			self::assertSame( SecretsStorageProvisioningResult::SETUP_AVAILABLE, $provisioner->status()->status() );
+			self::assertSame( 'pending_verification', $provisioner->provision()->code() );
+		} finally {
+			InMemorySiteKeyStore::reset( 'unconfigured-db-key-reset' );
+		}
+	}
+
+	public function test_unconfigured_database_key_reset_refuses_when_configured_secrets_path_exists(): void {
+		$key_store = new InMemorySiteKeyStore( 'configured-path-refuses-db-key-reset' );
+		$key_store->load_or_create();
+		$configured_dir = $this->root . '/configured-secrets';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable configured storage directory for refusal test.
+		self::assertTrue( mkdir( $configured_dir, 0700 ) );
+		$configured_file = $configured_dir . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Sentinel ciphertext file proves refusal touches zero files.
+		self::assertNotFalse( file_put_contents( $configured_file, 'keep-existing' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set owner-only permissions for configured storage file fixture.
+		self::assertTrue( chmod( $configured_file, 0600 ) );
+		try {
+			$secrets                 = new SecretsFile( $configured_file, array(), null, $key_store );
+			$provisioner             = new TestSecretsStorageProvisioner( $this->temporary_boundary, $secrets, $key_store );
+			$provisioner->root       = $this->wordpress_root;
+			$provisioner->included   = array( $this->config_path );
+			$provisioner->configured = $configured_file;
+
+			$refused = $provisioner->reset_unconfigured_database_key( SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION );
+			self::assertSame( 'storage_reset_refused', $refused->code() );
+			self::assertNotNull( $key_store->load( false ) );
+			self::assertFileExists( $configured_file );
+		} finally {
+			InMemorySiteKeyStore::reset( 'configured-path-refuses-db-key-reset' );
 		}
 	}
 
@@ -2147,12 +2222,17 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	/** @var list<array{directory:string,code:string,reason:string,component:string|null}> */
 	public array $discarded_candidates = array();
 
-	public function __construct( string $temporary_boundary, ?SecretsFile $secrets = null ) {
+	public function __construct(
+		string $temporary_boundary,
+		?SecretsFile $secrets = null,
+		?\RAN\Secrets\SiteKeyStore $key_store = null
+	) {
 		parent::__construct(
 			new PrivateLocationCandidateResolver( $temporary_boundary ),
 			new PosixFilesystemProbe(),
 			new WpConfigSecretsPathWriter(),
-			$secrets
+			$secrets,
+			$key_store
 		);
 	}
 

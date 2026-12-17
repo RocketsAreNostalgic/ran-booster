@@ -327,7 +327,7 @@ entries in the support report project closed `operation` (including
 only the closed public `source_code` vocabulary listed above (omitting unlisted
 or unsafe values even when they pass screening), catalogued or report-local
 `provider` aliases, and report-local `package` aliases (matching unambiguous
-managed/activity package aliases and separating ambiguous shared directories as
-`PackageSlug N`). Token-shaped values, updater lock tokens, paths, URLs, tags,
+managed/activity package aliases and separating ambiguous shared directories or
+companion plugin/theme slug collisions as `PackageSlug N`). Token-shaped values, updater lock tokens, paths, URLs, tags,
 exception classes, and unscreened prose are dropped; non-log report sections
 (Activity facts and diagnostic results) omit `source_code`.

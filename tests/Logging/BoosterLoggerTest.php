@@ -243,6 +243,14 @@ final class BoosterLoggerTest extends TestCase {
 			)
 		);
 		BoosterLogger::log( 'shape', array( 'credential_count' => '3' ) );
+		BoosterLogger::log(
+			'release switch',
+			array(
+				'event'        => 'release_switch',
+				'outcome_code' => 'release_enabled',
+				'reason'       => 'installed',
+			)
+		);
 
 		$entries = $this->capture->snapshot()['entries'];
 		foreach ( array_slice( $entries, 0, 11 ) as $entry ) {
@@ -250,6 +258,7 @@ final class BoosterLoggerTest extends TestCase {
 		}
 		self::assertStringEndsWith( '{"reason":"http_timeout","http_status":"504","retry_after":"30"}', $entries[11]['line'] );
 		self::assertStringEndsWith( '{"credential_count":"3"}', $entries[12]['line'] );
+		self::assertStringEndsWith( '{"event":"release_switch","outcome_code":"release_enabled","reason":"installed"}', $entries[13]['line'] );
 	}
 
 	public function test_context_values_shaped_like_secrets_paths_urls_digests_or_markup_are_dropped(): void {

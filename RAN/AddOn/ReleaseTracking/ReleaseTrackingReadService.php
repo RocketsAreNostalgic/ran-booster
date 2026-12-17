@@ -777,8 +777,26 @@ final readonly class ReleaseTrackingReadService {
 			return self::preview_error( 'source_changed' );
 		}
 		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $live );
+		if ( '' !== $blocker ) {
+			BoosterLogger::log(
+				'return to branch refused',
+				array_filter(
+					array(
+						'event'        => 'return_to_branch',
+						'operation'    => 'return_to_branch_preview',
+						'step'         => 'return_to_branch_preflight',
+						'outcome_code' => $blocker,
+						'package_slug' => (string) $live->get_slug(),
+						'provider'     => (string) ( $live->get_provider_code() ?? '' ),
+					),
+					static fn ( string $value ): bool => '' !== $value
+				)
+			);
 
-		return '' !== $blocker ? self::preview_error( $blocker ) : $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+			return self::preview_error( $blocker );
+		}
+
+		return $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
 	}
 
 	/**

@@ -536,10 +536,14 @@ final readonly class ReleaseTrackingMutationService {
 		}
 		$blocker = $this->reader->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package, include_expired_lock: false );
 		if ( '' !== $blocker ) {
+			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $blocker );
+
 			return self::failure_result( $blocker );
 		}
 		$adoption_token = AdoptionIdentity::of( $package );
 		if ( null !== $this->registrar->target( $type, $identifier ) || null === $adoption_token ) {
+			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', 'branch_switch_unavailable' );
+
 			return self::failure_result( 'branch_switch_unavailable' );
 		}
 
@@ -547,9 +551,13 @@ final readonly class ReleaseTrackingMutationService {
 		if ( null === $confirmed_return ) {
 			$preview = $this->reader->resolve_and_preview_branch( $type, $identifier, $package, (string) $package->get_branch(), false );
 			if ( ! $preview['successful'] ) {
+				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $preview['code'] );
+
 				return self::failure_result( $preview['code'] );
 			}
 			if ( 'older' === ( $preview['relationship'] ?? '' ) ) {
+				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+
 				return self::failure_result( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
 			}
 			$confirmed_return = array(
@@ -563,6 +571,8 @@ final readonly class ReleaseTrackingMutationService {
 
 		$validated = $this->validate_confirmed_return( $confirmed_return, $package );
 		if ( is_string( $validated ) ) {
+			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $validated );
+
 			return self::failure_result( $validated );
 		}
 
@@ -642,11 +652,22 @@ final readonly class ReleaseTrackingMutationService {
 			default => null,
 		};
 		if ( null !== $error_code ) {
+			if ( DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked ) {
+				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_lock_acquire', DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
+			} elseif ( 'management_state_uncertain' === $error_code ) {
+				$this->log_return_to_branch( 'return to branch outcome uncertain', $package, 'return_to_branch', $error_code );
+			} elseif ( in_array( $error_code, array( 'policy_disabled', 'policy_forced_off', DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentOutcome::CODE_DOWNGRADE_BLOCKED, 'invalid_branch', 'branch_selection_changed', 'operation_in_progress', 'forbidden', DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE ), true ) ) {
+				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch', $error_code );
+			} else {
+				$this->log_return_to_branch( 'return to branch failed', $package, 'return_to_branch', $error_code );
+			}
+
 			return self::failure_result( $error_code );
 		}
 
 		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
 		PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
+		$this->log_return_to_branch( 'return to branch completed', $package, 'return_to_branch_transition', 'branch_restored' );
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
 	}
@@ -789,6 +810,26 @@ final readonly class ReleaseTrackingMutationService {
 			array(
 				'operation' => $operation,
 				'step'      => $step,
+			)
+		);
+	}
+
+	private function log_return_to_branch( string $message, Package $package, string $step, string $outcome_code ): void {
+		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $outcome_code ) {
+			return;
+		}
+		BoosterLogger::log(
+			$message,
+			array_filter(
+				array(
+					'event'        => 'return_to_branch',
+					'operation'    => 'return_to_branch',
+					'step'         => $step,
+					'outcome_code' => $outcome_code,
+					'package_slug' => (string) $package->get_slug(),
+					'provider'     => (string) ( $package->get_provider_code() ?? '' ),
+				),
+				static fn ( string $value ): bool => '' !== $value
 			)
 		);
 	}

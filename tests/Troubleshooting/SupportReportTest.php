@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PluginRepository;
@@ -1496,6 +1497,14 @@ final class SupportReportTest extends TestCase {
 								'deployment_policy' => 'disabled',
 								'source'            => 'branch',
 							),
+							array(
+								'package'           => 'acme/acme.php',
+								'repository'        => 'private-org/acme-plugin',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
 						),
 						0,
 						$limit
@@ -1513,6 +1522,14 @@ final class SupportReportTest extends TestCase {
 							array(
 								'package'           => 'gamma-theme',
 								'repository'        => 'private-org/gamma-theme',
+								'branch'            => 'main',
+								'provider'          => 'gh',
+								'deployment_policy' => 'manual',
+								'source'            => 'branch',
+							),
+							array(
+								'package'           => 'acme',
+								'repository'        => 'private-org/acme-theme',
 								'branch'            => 'main',
 								'provider'          => 'gh',
 								'deployment_policy' => 'manual',
@@ -1578,6 +1595,7 @@ final class SupportReportTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		try {
 			$capture->start();
+			BoosterLogger::configure_capture( $capture );
 			$lock_token = '1700000000.123456789012345678901234567';
 			$lines      = array(
 				array(
@@ -1610,7 +1628,8 @@ final class SupportReportTest extends TestCase {
 					'switch readiness check',
 					array(
 						'event'        => 'switch_readiness_check',
-						'outcome_code' => 'ready',
+						'operation'    => 'switch_readiness_check',
+						'outcome_code' => 'missing_update_uri',
 					),
 				),
 				array(
@@ -1620,7 +1639,7 @@ final class SupportReportTest extends TestCase {
 						'provider'     => 'gh',
 						'operation'    => 'release_switch',
 						'step'         => 'authorize_native_download',
-						'outcome_code' => 'authorized',
+						'outcome_code' => 'switch_authorized',
 					),
 				),
 				array(
@@ -1630,7 +1649,7 @@ final class SupportReportTest extends TestCase {
 						'provider'     => 'gh',
 						'operation'    => 'release_switch',
 						'step'         => 'fence_native_mutation',
-						'outcome_code' => 'handoff',
+						'outcome_code' => 'admitted',
 					),
 				),
 				array(
@@ -1708,22 +1727,60 @@ final class SupportReportTest extends TestCase {
 					),
 				),
 				array(
-					'release_adoption',
+					'repository branch check completed',
 					array(
-						'operation'       => $lock_token,
-						'event'           => 'v9.9.9-secret-tag',
-						'transition'      => 'private->canary',
-						'outcome_code'    => 'uncertain',
-						'provider'        => 'ghp_secretcanary1234567890123456',
-						'package_slug'    => $lock_token,
-						'exception_class' => 'PrivateCanaryException',
-						'branch_reason'   => '/var/www/wp-config.php',
+						'event'        => 'repository_branch_checked',
+						'operation'    => 'repository_branch_check',
+						'outcome_code' => 'verified',
+						'package_slug' => 'acme',
+						'provider'     => 'gh',
+						'step'         => 'package_branch_check',
+					),
+				),
+				array(
+					'release save check completed',
+					array(
+						'event'        => 'release_save_checked',
+						'operation'    => 'release_save_check',
+						'outcome_code' => 'release_current',
+						'package_slug' => 'alpha-plugin',
+						'provider'     => 'gh',
+						'step'         => 'package_release_check',
+					),
+				),
+				array(
+					'repository identity confirmed',
+					array(
+						'event'        => 'repository_identity_confirmed',
+						'operation'    => 'repository_confirm',
+						'outcome_code' => 'renamed',
+						'package_slug' => 'beta-plugin',
+						'provider'     => 'gl',
+						'step'         => 'repository_confirm',
 					),
 				),
 			);
 			foreach ( $lines as list( $message, $context ) ) {
-				self::assertTrue( $capture->append( '[ran-booster] ' . $message . ' ' . wp_json_encode( $context, JSON_UNESCAPED_SLASHES ) ) );
+				self::assertTrue( BoosterLogger::log( $message, $context ) );
 			}
+			// Also append one raw adversarial line directly to prove SupportReport drops unsafe values independently.
+			self::assertTrue(
+				$capture->append(
+					'[ran-booster] release_adoption ' . wp_json_encode(
+						array(
+							'operation'       => $lock_token,
+							'event'           => 'v9.9.9-secret-tag',
+							'transition'      => 'private->canary',
+							'outcome_code'    => 'uncertain',
+							'provider'        => 'ghp_secretcanary1234567890123456',
+							'package_slug'    => $lock_token,
+							'exception_class' => 'PrivateCanaryException',
+							'branch_reason'   => '/var/www/wp-config.php',
+						),
+						JSON_UNESCAPED_SLASHES
+					)
+				)
+			);
 
 			$report = new SupportReport( new InstallationFacts( $registry ), activity: new ActivityStore( $connection ), plugins: $plugins, themes: $themes, capture: $capture, clock: static fn(): float => 1700000000.0 );
 			$text   = $report->generate( array() )['text'];
@@ -1731,11 +1788,11 @@ final class SupportReportTest extends TestCase {
 
 			$activity = $data['sections']['activity']['data']['records'];
 			self::assertSame( array( 'release_enabled', 'installed_but_unmanaged', 'installation_cleanup_failed', 'branch_restored' ), array_column( $activity, 'reason' ) );
-			self::assertSame( array( 'Package 1', 'Package 1', 'Package 5', 'Package 2' ), array_column( $activity, 'subject' ) );
+			self::assertSame( array( 'Package 1', 'Package 1', 'Package 6', 'Package 2' ), array_column( $activity, 'subject' ) );
 
 			$entries = $data['sections']['logging']['data']['entries'];
 			self::assertSame( 0, $data['sections']['logging']['data']['omitted_by_sharing_policy'] );
-			self::assertCount( count( $lines ), $entries );
+			self::assertCount( count( $lines ) + 1, $entries );
 
 			self::assertSame( 'return_to_branch_lock_acquire', $entries[0]['step'] ?? null );
 			self::assertSame( 'plugin', $entries[0]['operation'] ?? null );
@@ -1744,9 +1801,10 @@ final class SupportReportTest extends TestCase {
 			self::assertSame( 'GitHub', $entries[1]['provider'] ?? null );
 			self::assertSame( 'deployment_attempt_99', $entries[2]['operation'] ?? null );
 			self::assertSame( 'released', $entries[2]['event'] ?? null );
-			self::assertSame( 'ready', $entries[3]['outcome'] ?? null );
-			self::assertSame( 'authorized', $entries[4]['outcome'] ?? null );
-			self::assertSame( 'handoff', $entries[5]['outcome'] ?? null );
+			self::assertSame( 'missing_update_uri', $entries[3]['outcome'] ?? null );
+			self::assertSame( 'switch_readiness_check', $entries[3]['operation'] ?? null );
+			self::assertSame( 'switch_authorized', $entries[4]['outcome'] ?? null );
+			self::assertSame( 'admitted', $entries[5]['outcome'] ?? null );
 			self::assertSame( 'release switch completed', $entries[6]['message'] );
 			self::assertSame( 'release_enabled', $entries[6]['outcome'] );
 			self::assertSame( 'Package 1', $entries[6]['package'] ?? null );
@@ -1757,19 +1815,24 @@ final class SupportReportTest extends TestCase {
 			self::assertSame( 'running->failed', $entries[9]['transition'] ?? null );
 			self::assertSame( 'core_wordpress_failed', $entries[9]['branch_reason'] ?? null );
 			self::assertSame( 'archive_header_missing', $entries[10]['event'] ?? null );
-			self::assertSame( 'Package 5', $entries[10]['package'] ?? null );
+			self::assertSame( 'Package 6', $entries[10]['package'] ?? null );
 			self::assertSame( 'installed_but_unmanaged', $entries[11]['outcome'] ?? null );
-			self::assertSame( 'Package 6', $entries[11]['package'] ?? null );
+			self::assertSame( 'Package 8', $entries[11]['package'] ?? null );
 			self::assertSame( 'PackageSlug 1', $entries[12]['package'] ?? null );
-			self::assertSame( 'uncertain', $entries[13]['outcome'] );
+			self::assertSame( 'PackageSlug 2', $entries[13]['package'] ?? null );
+			self::assertSame( 'verified', $entries[13]['outcome'] ?? null );
+			self::assertSame( 'release_current', $entries[14]['outcome'] ?? null );
+			self::assertSame( 'renamed', $entries[15]['outcome'] ?? null );
+			self::assertSame( 'uncertain', $entries[16]['outcome'] );
 			foreach ( array( 'operation', 'event', 'transition', 'provider', 'package', 'branch_reason' ) as $dropped ) {
-				self::assertArrayNotHasKey( $dropped, $entries[13] );
+				self::assertArrayNotHasKey( $dropped, $entries[16] );
 			}
 
-			foreach ( array( 'alpha-plugin', 'beta-plugin', 'gamma-theme', 'shared-dir', 'unmanaged-prospective-canary', 'private-org', 'GitLab', $lock_token, 'ghp_secretcanary', 'v9.9.9-secret-tag', 'PrivateCanaryException', '/var/www/wp-config.php' ) as $forbidden ) {
+			foreach ( array( 'alpha-plugin', 'beta-plugin', 'gamma-theme', 'shared-dir', 'acme', 'unmanaged-prospective-canary', 'private-org', 'GitLab', $lock_token, 'ghp_secretcanary', 'v9.9.9-secret-tag', 'PrivateCanaryException', '/var/www/wp-config.php' ) as $forbidden ) {
 				self::assertStringNotContainsString( $forbidden, $text );
 			}
 		} finally {
+			BoosterLogger::configure_capture( null );
 			unset( $GLOBALS['ran_booster_activity_options'] );
 			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
 				if ( is_file( $path ) ) {

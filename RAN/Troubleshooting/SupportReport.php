@@ -14,6 +14,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Booster;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -304,6 +305,13 @@ final class SupportReport {
 		'package removal failed',
 		'repository identity confirmation failed',
 		'repository identity confirmed',
+		'repository branch check failed',
+		'repository branch check provider lookup failed',
+		'repository branch check subdirectory inspection failed',
+		'repository branch check archive cleanup failed',
+		'repository branch check evidence recording failed',
+		'repository branch check completed',
+		'release save check completed',
 		'branch change rollback skipped after uncertain deployment throw',
 		'branch change rollback failed',
 		'branch change rollback skipped due to concurrent edit',
@@ -367,6 +375,10 @@ final class SupportReport {
 		'native release update outcome uncertain',
 		'native update lock release failed',
 		'native release lock release deferred for backup restore',
+		'return to branch refused',
+		'return to branch failed',
+		'return to branch outcome uncertain',
+		'return to branch completed',
 		'Return-to-branch storage transition failed after deployment.',
 		'Return-to-branch deployment execution failed unexpectedly.',
 		'Managed release mutation lock acquisition failed.',
@@ -424,6 +436,13 @@ final class SupportReport {
 		'adopt_release',
 		'branch_change_restore',
 		'repository_confirm',
+		'branch_check',
+		'provider_lookup',
+		'subdirectory_check',
+		'archive_cleanup',
+		'record_evidence',
+		'package_branch_check',
+		'package_release_check',
 		'package_connect',
 		'package_settings',
 		'package_removal',
@@ -456,6 +475,7 @@ final class SupportReport {
 		'native_update_lock_release',
 		'managed_release_lock_acquire',
 		'managed_release_mutation',
+		'return_to_branch_preflight',
 		'return_to_branch_lock_acquire',
 		'return_to_branch',
 		'return_to_branch_deploy',
@@ -486,9 +506,24 @@ final class SupportReport {
 	private const array LOG_OPERATIONS = array(
 		'install',
 		'update',
+		'install-plugin',
+		'install-theme',
+		'update-plugin',
+		'update-theme',
+		'edit-plugin',
+		'edit-theme',
+		'unlink-plugin',
+		'unlink-theme',
+		'unlink-delete-plugin',
+		'unlink-delete-theme',
+		'manual',
+		'reinstall',
+		'push',
+		'switch',
 		'plugin',
 		'theme',
 		'release_switch',
+		'switch_readiness_check',
 		'native_release_update',
 		'return_to_branch',
 		'return_to_branch_preview',
@@ -505,6 +540,8 @@ final class SupportReport {
 		'resolve_repository',
 		'release_preflight',
 		'branch_check',
+		'repository_branch_check',
+		'release_save_check',
 		'repository_confirm',
 		'package.adopt',
 		'package.install',
@@ -526,6 +563,7 @@ final class SupportReport {
 	/** Closed Core-owned event identifiers projected on allowlisted log lines. */
 	private const array LOG_EVENTS = array(
 		'release_switch',
+		'return_to_branch',
 		'switch_readiness_check',
 		'switch_check_store_failed',
 		'chosen_release_policy_manual',
@@ -558,6 +596,8 @@ final class SupportReport {
 		'package_removal_completed',
 		'package_removal_failed',
 		'repository_identity_confirmed',
+		'repository_branch_checked',
+		'release_save_checked',
 		'branch_change_rollback_failed',
 		'branch_change_rollback_restored',
 		'branch_change_rollback_skipped_conflict',
@@ -579,9 +619,37 @@ final class SupportReport {
 		'edited',
 		'install_not_kept',
 		'ready',
-		'authorized',
-		'handoff',
+		'checked',
+		'cooldown_active',
+		'current',
+		'renamed',
+		'different',
+		'unavailable',
+		'switch_authorized',
+		'automatic_authorized',
+		'manual_authorized',
+		'admitted',
 		'update_completed',
+		'missing_update_uri',
+		'mismatched_update_uri',
+		'invalid_repository',
+		'invalid_package_identity',
+		'target_already_uses_ran_updater',
+		'release_current',
+		'release_update_available',
+		'refresh_newer_while_off',
+		'refresh_current_while_off',
+		'refresh_rejected',
+		'refresh_rate_limited',
+		'refresh_check_failed',
+		'refresh_skipped_disabled',
+		'refresh_skipped_forced_off',
+		'refresh_unchecked',
+		'refresh_recent',
+		'refresh_failed',
+		'release_refreshed',
+		'release_channel_changed',
+		'release_channel_current',
 		'release_switch_ineligible',
 		'unresolved_attempt',
 		'target_inactive',
@@ -627,27 +695,6 @@ final class SupportReport {
 		'provider_registration_failed',
 		'premature_seal_refused',
 		'provider_conflict',
-	);
-
-	/** Closed non-provider log reason codes emitted by Core release-switch and package validation logs. */
-	private const array LOG_REASONS = array(
-		'installed',
-		'failed',
-		'refused',
-		'uncertain',
-		'unsupported',
-		'runtime_busy',
-		'filesystem_unavailable',
-		'discovery_not_admitted',
-		'offer_token_unavailable',
-		'runtime_liveness_lost',
-		'release_older',
-		'confirmation_changed',
-		'candidate_descriptor_mismatch',
-		'policy_disabled',
-		'policy_forced_off',
-		'invalid_field_format',
-		'missing_identifier',
 	);
 
 	/** Closed Core-owned deployment state transitions projected on allowlisted log lines. */
@@ -1193,7 +1240,7 @@ final class SupportReport {
 				'operation'     => self::log_operation( $context['operation'] ?? null ),
 				'event'         => self::log_event( $context['event'] ?? null ),
 				'transition'    => self::closed_string( $context['transition'] ?? null, self::LOG_TRANSITIONS ),
-				'reason'        => self::closed_string( $context['reason'] ?? null, array_merge( ProviderFailure::REASONS, self::LOG_REASONS ) ),
+				'reason'        => self::closed_string( $context['reason'] ?? null, array_merge( ProviderFailure::REASONS, BoosterLogger::LOG_REASONS ) ),
 				'branch_reason' => is_string( $context['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $context['branch_reason'] ) ? $context['branch_reason'] : null,
 				'http_status'   => self::http_status( $context['http_status'] ?? null ),
 				'source_code'   => self::closed_string( $context['source_code'] ?? null, self::LOG_SOURCE_CODES ),
@@ -1271,10 +1318,7 @@ final class SupportReport {
 	 * or a separate PackageSlug alias when multiple known packages share that directory.
 	 */
 	private function package_slug_identity( string $slug ): string {
-		$known = $this->identities['Package'] ?? array();
-		if ( isset( $known[ $slug ] ) ) {
-			return $known[ $slug ];
-		}
+		$known   = $this->identities['Package'] ?? array();
 		$matches = array();
 		foreach ( $known as $identifier => $alias ) {
 			if ( explode( '/', $identifier, 2 )[0] === $slug ) {
@@ -1386,6 +1430,7 @@ final class SupportReport {
 			return 'Unknown';
 		}
 		if ( in_array( $value, self::LOG_OUTCOMES, true )
+			|| in_array( $value, ProviderFailure::REASONS, true )
 			|| in_array( $value, self::UPDATER_CODES, true )
 			|| null !== CorePackageExecutionFailure::tryFrom( $value )
 			|| null !== FailureReason::tryFrom( $value ) ) {

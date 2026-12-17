@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 
@@ -862,5 +863,51 @@ final class RepositoryDetailRendererTest extends TestCase {
 				}
 			}
 		}
+	}
+
+	public function test_provider_post_action_emits_confirm_message_only_when_non_empty(): void {
+		$actions = ( new AdminActionNormalizer() )->normalize(
+			array(
+				'addon:purge' => array(
+					'type'            => 'post',
+					'label'           => 'Purge cache',
+					'url'             => admin_url( 'admin-post.php' ),
+					'hidden'          => array(
+						'action'   => 'addon_purge',
+						'_wpnonce' => 'nonce-1',
+					),
+					'confirm_message' => 'Purge "owner/repo" cache?',
+				),
+				'addon:ping'  => array(
+					'type'   => 'post',
+					'label'  => 'Ping',
+					'url'    => admin_url( 'admin-post.php' ),
+					'hidden' => array(
+						'action'   => 'addon_ping',
+						'_wpnonce' => 'nonce-2',
+					),
+				),
+			)
+		);
+
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			array(
+				'repository'        => 'owner/repo',
+				'source_key'        => 'branch',
+				'package_summaries' => array(),
+				'details'           => array(),
+				'actions'           => $actions,
+			),
+			'GitHub',
+			'https://example.test/activity',
+			true,
+			'',
+			null
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-message="Purge &quot;owner/repo&quot; cache?"', $html );
+		self::assertSame( 1, substr_count( $html, 'data-reinstall-confirm-message=' ) );
 	}
 }

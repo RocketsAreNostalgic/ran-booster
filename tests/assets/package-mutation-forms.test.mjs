@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 
 const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-packages.js', import.meta.url),
@@ -275,4 +276,113 @@ test('row update buttons only blur on pointer clicks so keyboard focus survives 
 
 	handleClick({ target: button, detail: 1 });
 	assert.equal(blurs, 1);
+});
+
+test('delegated confirm handler fires with only enhanced-mutations.js and never double-prompts', () => {
+	function boot({ loadPackages = false, confirmImpl }) {
+		const clicks = [];
+		const doc = {
+			readyState: 'loading',
+			documentElement: { clientWidth: 1280 },
+			addEventListener: (type, handler, capture) =>
+				type === 'click' && capture && clicks.push(handler),
+			querySelector: () => null,
+			querySelectorAll: () => [],
+			dispatchEvent: () => true,
+		};
+		const win = {
+			innerHeight: 800,
+			confirm: confirmImpl,
+			addEventListener() {},
+			CustomEvent: class CustomEvent {},
+		};
+		const ctx = vm.createContext({
+			window: win,
+			document: doc,
+			wp: {
+				i18n: {
+					__: (s) => s,
+					_n: (a) => a,
+					_x: (s) => s,
+					sprintf: (s) => s,
+				},
+			},
+			CustomEvent: win.CustomEvent,
+			WeakMap,
+			WeakSet,
+			Map,
+			Set,
+		});
+		vm.runInContext(enhancedMutationsSource, ctx);
+		if (loadPackages) {
+			vm.runInContext(source, ctx);
+		}
+		return {
+			ctx,
+			click(target, detail = 0) {
+				const ev = {
+					target,
+					detail,
+					defaultPrevented: false,
+					stopped: false,
+					preventDefault() {
+						this.defaultPrevented = true;
+					},
+					stopPropagation() {
+						this.stopped = true;
+					},
+				};
+				clicks.forEach((fn) => fn(ev));
+				return ev;
+			},
+		};
+	}
+
+	let answer = false;
+	const prompts = [];
+	const providerButton = {
+		getAttribute: (name) =>
+			name === 'data-reinstall-confirm-message'
+				? 'Remove this webhook?'
+				: null,
+		closest: (sel) =>
+			sel === 'button[data-reinstall-confirm-message]'
+				? providerButton
+				: null,
+	};
+	const providerOnly = boot({
+		confirmImpl: (msg) => {
+			prompts.push(msg);
+			return answer;
+		},
+	});
+	const cancelled = providerOnly.click(providerButton);
+	assert.equal(cancelled.defaultPrevented, true);
+	assert.equal(cancelled.stopped, true);
+	answer = true;
+	const accepted = providerOnly.click(providerButton);
+	assert.equal(accepted.defaultPrevented, false);
+	assert.equal(accepted.stopped, false);
+	assert.deepEqual(prompts, ['Remove this webhook?', 'Remove this webhook?']);
+
+	prompts.length = 0;
+	const packageButton = {
+		...providerButton,
+		closest: (sel) =>
+			sel === '.button-update-package' ||
+			sel === 'button[data-reinstall-confirm-message]'
+				? packageButton
+				: null,
+	};
+	const bothScripts = boot({
+		loadPackages: true,
+		confirmImpl: (msg) => {
+			prompts.push(msg);
+			return true;
+		},
+	});
+	bothScripts.click(packageButton, 1);
+	vm.runInContext(enhancedMutationsSource, bothScripts.ctx);
+	bothScripts.click(packageButton, 0);
+	assert.deepEqual(prompts, ['Remove this webhook?', 'Remove this webhook?']);
 });

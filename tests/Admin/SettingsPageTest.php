@@ -1641,6 +1641,128 @@ final class SettingsPageTest extends TestCase {
 			self::assertStringNotContainsString( $forbidden, $html );
 		}
 	}
+
+	/** @return iterable<string, array{array<string, bool>, bool, string, string}> */
+	public static function branch_sources_blocked_provider(): iterable {
+		yield 'missing update_plugins' => array(
+			array(
+				'manage_options' => true,
+				'update_plugins' => false,
+				'update_themes'  => true,
+			),
+			false,
+			'You cannot perform this Settings action.',
+			'Changing branch sources requires permission to update plugins and themes.',
+		);
+		yield 'missing update_themes' => array(
+			array(
+				'manage_options' => true,
+				'update_plugins' => true,
+				'update_themes'  => false,
+			),
+			false,
+			'You cannot perform this Settings action.',
+			'Changing branch sources requires permission to update plugins and themes.',
+		);
+		yield 'file mods disabled' => array(
+			array(
+				'manage_options' => true,
+				'update_plugins' => true,
+				'update_themes'  => true,
+			),
+			true,
+			'This site does not allow file changes, so Booster cannot change branch sources.',
+			'This site does not allow file changes, so branch sources cannot be changed here.',
+		);
+	}
+
+	/** @param array<string, bool> $capabilities */
+	#[DataProvider( 'branch_sources_blocked_provider' )]
+	public function test_branch_sources_toggle_requires_update_capabilities_and_allows_other_general_settings(
+		array $capabilities,
+		bool $file_mods_disabled,
+		string $expected_die_message,
+		string $expected_unavailable_text
+	): void {
+		$GLOBALS['ran_booster_test_capabilities']                = $capabilities;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = ! $file_mods_disabled;
+		$GLOBALS['ran_booster_diagnostic_policy_allowed']        = ! $file_mods_disabled;
+		$GLOBALS['ran_booster_test_environment_type']            = 'production';
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled empty option fixture.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $sql, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $sql;
+			}
+			public function get_var(): null {
+				return null;
+			}
+		};
+		try {
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
+			$_POST['ran_booster'] = array(
+				'action'      => 'save-general-settings',
+				'scope'       => 'branch_sources',
+				'token'       => 'tok',
+				'preferences' => array( 'branch_sources' => '1' ),
+			);
+			try {
+				$this->dispatcher( $dashboard )->dispatch_post_requests();
+				self::fail( 'Expected wp_die for blocked branch_sources save.' );
+			} catch ( \RuntimeException $exception ) {
+				self::assertSame( $expected_die_message, $exception->getMessage() );
+			}
+
+			// Direct Dashboard::post_save_general_settings() also refuses branch_sources mutation.
+			$store     = new GeneralPreferenceStore();
+			$real_dash = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $real_dash, new \RAN\Admin\GitHubVisibility( $store, null, new \stdClass() ) );
+			self::assertFalse(
+				$real_dash->post_save_general_settings(
+					array(
+						'scope'       => 'branch_sources',
+						'token'       => 'tok',
+						'preferences' => array( 'branch_sources' => '1' ),
+					)
+				)
+			);
+
+			// Rendered control is disabled with the matching reason and no hidden 0 fallback input.
+			$html = $real_dash->render_general_settings_region( false, 'branch_sources' );
+			self::assertMatchesRegularExpression( '/<input id="ran-booster-branch-sources" [^>]*disabled="disabled"/', $html );
+			self::assertMatchesRegularExpression( '/<button id="ran-booster-save-branch_sources" [^>]*disabled="disabled"/', $html );
+			self::assertStringNotContainsString( 'name="ran_booster[preferences][branch_sources]" value="0"', $html );
+			self::assertStringContainsString( $expected_unavailable_text, $html );
+
+			// Non-mutation general settings remain saveable for manage_options users.
+			$other_dash = $this->createMock( Dashboard::class );
+			$other_dash->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
+			$_POST['ran_booster'] = array(
+				'action'      => 'save-general-settings',
+				'scope'       => 'deployment_failure_emails',
+				'token'       => 'tok',
+				'preferences' => array( 'deployment_failure_emails' => '0' ),
+			);
+			try {
+				$this->dispatcher( $other_dash, true )->dispatch_post_requests();
+				self::fail( 'Expected redirect for non-mutation general setting.' );
+			} catch ( SettingsRedirectResponse $redirect ) {
+				self::assertStringContainsString( 'general_saved=1', $redirect->url );
+			}
+		} finally {
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test wpdb double.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
+			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_diagnostic_policy_allowed'], $GLOBALS['ran_booster_test_environment_type'] );
+		}
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The renderer spy and status double keep the fixed Settings cache contract local to this route test.

@@ -388,6 +388,19 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		);
 		expect(focusedId).toBe('ran-booster-repository-name');
 
+		// 2b-ii. #1812: clicking the subfolder cue opens the real @wordpress/ui Advanced disclosure and focuses the subfolder input.
+		const subfolderCue = page.locator(
+			'[data-ran-booster-managed-match-subfolder]'
+		);
+		await expect(subfolderCue).toBeVisible();
+		await subfolderCue.click();
+		const subdirectoryInput = page.locator(
+			'#ran-booster-repository-subdirectory'
+		);
+		await expect(subdirectoryInput).toBeVisible();
+		await expect(subdirectoryInput).toBeFocused();
+		await page.evaluate(() => window.scrollTo(0, 0));
+
 		// 2c. Invalid repository + Enter shows validation error, keeps focus on input, never submits.
 		await repoInput.fill('bad/repo/extra');
 		await repoInput.press('Enter');

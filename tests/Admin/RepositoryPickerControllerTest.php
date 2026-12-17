@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
@@ -895,7 +896,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 		$controller = $this->controller( $provider, array( 'bb_cred' ) );
 
 		// Invalid format stops before calling the provider.
-		foreach ( array( 'owner-only', 'a/b/c', '../repo', 'owner/bad space' ) as $invalid ) {
+		foreach ( array( 'owner-only', 'a//b', '../repo', 'owner/bad space' ) as $invalid ) {
 			$result = $controller->dispatch( 'bb', 'lookup', '', $invalid, '' );
 			self::assertFalse( $result['success'], $invalid );
 			self::assertSame( 400, $result['status'], $invalid );
@@ -1661,6 +1662,54 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin widget-slug"', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin main', $html );
 		self::assertStringNotContainsString( 'work token', $html );
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function nested_group_locator_provider(): iterable {
+		yield 'three segments' => array( 'group/subgroup/project' );
+		yield 'four segments' => array( 'org/dept/team/plugin-repo' );
+	}
+
+	#[DataProvider( 'nested_group_locator_provider' )]
+	public function test_lookup_allows_nested_group_locators_for_custom_providers_while_preserving_two_segment_provider_rejection( string $locator ): void {
+		$custom_provider = $this->lookup_provider(
+			ProviderCode::parse( 'gl' ),
+			static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gl' ),
+				$request->locator,
+				basename( $request->locator ),
+				'9001',
+				false,
+				'main',
+				$request->credential_id
+			),
+			false
+		);
+		$custom_result   = $this->controller( $custom_provider )->dispatch( 'gl', 'lookup', '', $locator, '' );
+		self::assertTrue( $custom_result['success'] );
+		self::assertSame( 200, $custom_result['status'] );
+		self::assertSame( $locator, $custom_result['data']['repository']['locator'] ?? null );
+		self::assertCount( 1, $custom_provider->lookups );
+
+		// Providers requiring two segments (like GitHub) still map a 400 or InvalidArgumentException to invalid_repository_format.
+		foreach ( array(
+			new RuntimeException( 'Enter a valid GitHub repository in owner/repository form.', 400 ),
+			new InvalidArgumentException( 'Expected owner/repo.' ),
+		) as $rejection ) {
+			$strict_provider = $this->lookup_provider(
+				ProviderCode::parse( 'gh' ),
+				static function () use ( $rejection ): RepositoryDescriptor {
+					throw $rejection;
+				},
+				false
+			);
+			$rejected        = $this->controller( $strict_provider )->dispatch( 'gh', 'lookup', '', $locator, '' );
+			self::assertFalse( $rejected['success'] );
+			self::assertSame( 400, $rejected['status'] );
+			self::assertSame( 'repository', $rejected['data']['field'] ?? null );
+			self::assertSame( 'invalid_repository_format', $rejected['data']['reason'] ?? null );
+			self::assertSame( 'Enter a repository in owner/repo format.', $rejected['data']['message'] ?? null );
+		}
 	}
 }
 

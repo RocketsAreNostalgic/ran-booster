@@ -232,10 +232,16 @@ final readonly class SettingsAdminController {
 
 	/** @param array<string, mixed> $request */
 	private function general_settings_action( string $action, array $request, bool $is_htmx ): void {
-		if ( ! current_user_can( 'manage_options' ) || ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) ) ) {
+		$is_save          = 'save-general-settings' === $action;
+		$is_branch_source = $is_save && 'branch_sources' === ( $request['scope'] ?? null );
+		if ( ! current_user_can( 'manage_options' )
+			|| ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) )
+			|| ( $is_branch_source && ( ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) ) ) {
 			wp_die( esc_html__( 'You cannot perform this Settings action.', 'ran-booster' ) );
 		}
-		$is_save      = 'save-general-settings' === $action;
+		if ( $is_branch_source && PackageMutationGuard::file_mods_disabled() ) {
+			wp_die( esc_html__( 'This site does not allow file changes, so Booster cannot change branch sources.', 'ran-booster' ) );
+		}
 		$nonce_action = $is_save ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
 		if ( $is_save ) {
 			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], GeneralSettingsAdminService::SCOPED_SAVE_TARGETS, true )

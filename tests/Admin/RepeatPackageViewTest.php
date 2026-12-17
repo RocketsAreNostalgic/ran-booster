@@ -3657,6 +3657,9 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-match="1"', $managed_html );
 		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $managed_html );
 		self::assertStringContainsString( 'Already managed by Booster.', $managed_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-match-subfolder', $managed_html );
+		self::assertStringContainsString( 'select Look up again before installing.', $managed_html );
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-advanced-disclosure"[^>]*\bopen\b/', $managed_html );
 		self::assertStringContainsString( 'data-ran-booster-managed-match-link>Manage Managed Widget</a>', $managed_html );
 		self::assertStringNotContainsString( 'data-ran-booster-default-submit', $managed_html );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]*hidden[^>]*disabled/', $managed_html );

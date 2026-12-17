@@ -11,7 +11,6 @@ namespace RAN\Admin;
 
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Interaction\AdminHttpTransport;
-use RAN\PackageConnectionEligibility;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Secrets\CredentialAuthority;
 use InvalidArgumentException;
@@ -25,6 +24,7 @@ use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLocator;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
@@ -379,7 +379,7 @@ final class RepositoryPickerController {
 			$args['return_page'] = rawurlencode( $context['return_page'] );
 		}
 		$repo = is_string( $context['repository'] ?? null ) ? trim( $context['repository'] ) : '';
-		if ( '' !== $repo && PackageConnectionEligibility::is_supported_repository( $repo ) ) {
+		if ( '' !== $repo && self::is_valid_lookup_locator( $repo ) ) {
 			$args['return_repository'] = rawurlencode( $repo );
 		}
 		if ( is_string( $context['return_relink'] ?? null ) && '' !== $context['return_relink'] ) {
@@ -623,16 +623,8 @@ final class RepositoryPickerController {
 	): array {
 		$provider_name = $provider_code->value;
 		$repository    = is_string( $repository_input ) ? trim( $repository_input ) : '';
-		if ( ! PackageConnectionEligibility::is_supported_repository( $repository ) ) {
-			return array(
-				'success' => false,
-				'status'  => 400,
-				'data'    => array(
-					'reason'  => 'invalid_repository_format',
-					'field'   => 'repository',
-					'message' => __( 'Enter a repository in owner/repo format.', 'ran-booster' ),
-				),
-			);
+		if ( ! self::is_valid_lookup_locator( $repository ) ) {
+			return self::invalid_repository_format_result();
 		}
 
 		$chosen_credential_id = $this->credential_id( $credential_input, true );
@@ -683,14 +675,18 @@ final class RepositoryPickerController {
 			}
 		}
 
-		$provider   = $this->providers->get( $provider_code );
-		$descriptor = $provider->resolve_repository(
-			new RepositoryLookupRequest(
-				$repository,
-				$verification_credential_id,
-				$public_only
-			)
-		);
+		$provider = $this->providers->get( $provider_code );
+		try {
+			$descriptor = $provider->resolve_repository(
+				new RepositoryLookupRequest(
+					$repository,
+					$verification_credential_id,
+					$public_only
+				)
+			);
+		} catch ( InvalidArgumentException ) {
+			return self::invalid_repository_format_result();
+		}
 
 		if ( ! $descriptor->provider->equals( $provider_code )
 			|| $verification_credential_id !== $descriptor->credential_id ) {
@@ -953,6 +949,10 @@ final class RepositoryPickerController {
 			);
 		}
 
+		if ( 'lookup' === $mode && 400 === $status && null === $carried ) {
+			return self::invalid_repository_format_result();
+		}
+
 		$data = array(
 			// A provider's own reason is worded by Core; a plain exception keeps the status copy.
 			'message' => $carried?->message() ?? $this->error_message_for_status( $status ),
@@ -1167,6 +1167,29 @@ final class RepositoryPickerController {
 			503, 504 => __( 'Repository browsing took too long. Try again or enter the repository manually.', 'ran-booster' ),
 			default => __( 'Repository browsing failed. Please try again.', 'ran-booster' ),
 		};
+	}
+
+	/** Validate Core's provider-neutral lookup locator bounds (2+ safe slash-separated segments). */
+	private static function is_valid_lookup_locator( string $repository ): bool {
+		try {
+			RepositoryLocator::require_valid( $repository );
+		} catch ( InvalidArgumentException ) {
+			return false;
+		}
+		return 1 === preg_match( '/\A(?!\.\.?(?:\/|\z))[A-Za-z0-9._-]+(?:\/(?!\.\.?(?:\/|\z))[A-Za-z0-9._-]+)+\z/D', $repository );
+	}
+
+	/** @return array{success: false, status: int, data: array{reason: string, field: string, message: string}} */
+	private static function invalid_repository_format_result(): array {
+		return array(
+			'success' => false,
+			'status'  => 400,
+			'data'    => array(
+				'reason'  => 'invalid_repository_format',
+				'field'   => 'repository',
+				'message' => __( 'Enter a repository in owner/repo format.', 'ran-booster' ),
+			),
+		);
 	}
 
 	private function credential_id( mixed $value, bool $allow_anonymous ): string {

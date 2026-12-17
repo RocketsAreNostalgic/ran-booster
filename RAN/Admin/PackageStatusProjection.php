@@ -945,10 +945,12 @@ final class PackageStatusProjection {
 			? self::release_source_summary( $release_channel )
 			: self::branch_source_summary( (string) $package->get_branch() );
 
-		$paused_status_line  = $package_is_paused ? self::paused_sentence_html( $settings_linked ) : '';
-		$extension_has_error = in_array( 'error', array_column( array_filter( $extension_badges, 'is_array' ), 'tone' ), true );
-		$status_line_html    = false;
-		$extension_status    = is_string( $package_extension_row['status'] ?? null ) ? $package_extension_row['status'] : '';
+		$paused_status_line     = $package_is_paused ? self::paused_sentence_html( $settings_linked ) : '';
+		$extension_has_error    = in_array( 'error', array_column( array_filter( $extension_badges, 'is_array' ), 'tone' ), true );
+		$has_core_error_flag    = array_key_exists( 'core_release_error', $package_extension_row ) && is_bool( $package_extension_row['core_release_error'] );
+		$core_release_has_error = $release_managed && ( $has_core_error_flag ? $package_extension_row['core_release_error'] : $extension_has_error );
+		$status_line_html       = false;
+		$extension_status       = is_string( $package_extension_row['status'] ?? null ) ? $package_extension_row['status'] : '';
 		if ( $release_managed && '' === $extension_status && null === $prominent_status && ! $policy_disabled && ! $package_is_paused ) {
 			$prominent_status = array(
 				'label' => __( 'Release status unavailable', 'ran-booster' ),
@@ -1009,32 +1011,18 @@ final class PackageStatusProjection {
 			$status_line_html = true;
 		} elseif ( $package_is_working_copy
 			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
-			&& ! $extension_has_error
+			&& ! $core_release_has_error
 		) {
 			// Decision 5 (#890): working copies state explicitly that Booster never overwrites their files.
 			$status_line = __( 'Working copy: Booster never overwrites these files. Updates are off.', 'ran-booster' );
 		} elseif ( $package_is_paused
 			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
-			&& ! $extension_has_error
+			&& ! $core_release_has_error
 		) {
-			// A failed or review-needed deployment, or a release failure, keeps its own guidance.
+			// A failed or review-needed deployment, or a Core release failure, keeps its own guidance.
 			$status_line      = $paused_status_line;
 			$status_line_html = true;
-		} elseif ( '' !== $extension_status ) {
-			$status_line = $extension_status;
-			// A release failure sentence is linked whole to the package page's open Advanced settings, where its explanation sits; informational status stays plain.
-			if ( $extension_has_error && $settings_linked ) {
-				$status_line      = '<a href="' . esc_url( add_query_arg( 'ran_booster_open_advanced', '1', $edit_url ) . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $status_line ) . '</a>';
-				$status_line_html = true;
-			}
-		} elseif ( $policy_disabled ) {
-			$status_line = 'theme' === $package_view->get_type()
-				? __( 'Updates are off for this theme.', 'ran-booster' )
-				: __( 'Updates are off for this plugin.', 'ran-booster' );
-		} elseif ( $release_managed ) {
-			// When release management could not populate status, never claim the package is current (#1203).
-			$status_line = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
-		} elseif ( $update_needs_attention ) {
+		} elseif ( ! $release_managed && ! $policy_disabled && $update_needs_attention ) {
 			[ $link_open, $link_close ] = $status_link_tags(
 				$latest_activity_id > 0 && '' !== $latest_activity_ref
 					? $activity_detail_base . '&attempt=' . rawurlencode( (string) $latest_activity_id ) . '&reference=' . rawurlencode( $latest_activity_ref )
@@ -1047,7 +1035,7 @@ final class PackageStatusProjection {
 				$link_close
 			);
 			$status_line_html = true;
-		} elseif ( 'failed' === $latest_activity_state ) {
+		} elseif ( ! $release_managed && ! $policy_disabled && 'failed' === $latest_activity_state ) {
 			[ $link_open, $link_close ] = $status_link_tags( $package_activity_url );
 			$status_line                = sprintf(
 				/* translators: 1: opening link tag to this package's Activity, or nothing; 2: closing link tag, or nothing. */
@@ -1056,13 +1044,27 @@ final class PackageStatusProjection {
 				$link_close
 			);
 			$status_line_html = true;
+		} elseif ( '' !== $extension_status ) {
+			$status_line = $extension_status;
+			// A release failure sentence is linked whole to the package page's open Advanced settings, where its explanation sits; informational status stays plain.
+			if ( ( $has_core_error_flag ? $core_release_has_error : $extension_has_error ) && $settings_linked ) {
+				$status_line      = '<a href="' . esc_url( add_query_arg( 'ran_booster_open_advanced', '1', $edit_url ) . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $status_line ) . '</a>';
+				$status_line_html = true;
+			}
+		} elseif ( $policy_disabled ) {
+			$status_line = 'theme' === $package_view->get_type()
+				? __( 'Updates are off for this theme.', 'ran-booster' )
+				: __( 'Updates are off for this plugin.', 'ran-booster' );
+		} elseif ( $release_managed ) {
+			// When release management could not populate status, never claim the package is current (#1203).
+			$status_line = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
 		} elseif ( DeploymentPolicy::AUTOMATIC === $deployment_policy ) {
 			$status_line = __( 'Signed repository pushes deploy automatically. Review setup if pushes are not arriving.', 'ran-booster' );
 		} else {
 			$status_line = __( 'Manual: use Reinstall when you\'re ready.', 'ran-booster' );
 		}
 
-		$row_immutability_facts        = $release_managed && ! $extension_has_error && ! $package_is_working_copy && ! $package_is_paused
+		$row_immutability_facts        = $release_managed && ! $core_release_has_error && ! $package_is_working_copy && ! $package_is_paused
 			? self::extract_release_immutability_facts( $package_extension_row )
 			: array(
 				'publication_immutable' => null,
@@ -1209,7 +1211,9 @@ final class PackageStatusProjection {
 		array $package_return_args = array(),
 		?array $submitted_package = null,
 		?string $repository_branch_check_outcome = null,
-		bool $repository_identity_conflict = false
+		bool $repository_identity_conflict = false,
+		?DeploymentAttempt $latest_attempt = null,
+		bool $package_working_copy = false
 	): array {
 		$provider_options      = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
 		$default_provider_code = is_string( $package_provider_settings['default_provider'] ?? null ) ? $package_provider_settings['default_provider'] : '';
@@ -1618,6 +1622,7 @@ final class PackageStatusProjection {
 			'package_repository_detail_url'       => $package_repository_detail_url,
 			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
+			'reinstall_eligibility'               => self::reinstall_eligibility( $package, $selected_provider_option, $latest_attempt, $package_working_copy ),
 		);
 	}
 

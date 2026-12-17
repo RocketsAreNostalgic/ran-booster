@@ -563,7 +563,7 @@
 			return false;
 		}
 		const parts = trimmed.split('/');
-		if (parts.length !== 2) {
+		if (parts.length < 2) {
 			return false;
 		}
 		return parts.every(function (segment) {
@@ -1706,6 +1706,8 @@
 				? initialAutoSelectedConnect
 				: '';
 		let autoPivoting = false;
+		let lastFoundContext = null;
+		let activeManagedMatchKey = '';
 
 		const isReleasesSelected = function () {
 			return (
@@ -1804,6 +1806,7 @@
 		};
 
 		const clearManagedMatch = function () {
+			activeManagedMatchKey = '';
 			const hadManaged =
 				form.getAttribute?.('data-ran-booster-managed-match') === '1' ||
 				Boolean(
@@ -2601,21 +2604,186 @@
 			);
 		}
 
-		const clearLookupPivotOnEdit = function () {
+		const openSubfolderField = () => {
+			if (isReleasesSelected()) {
+				form.querySelector?.(
+					'[data-ran-booster-source-choice="branch"]'
+				)?.click?.();
+			}
+			const host =
+				subdirectoryInput?.closest?.(
+					'[data-ran-booster-ui-disclosure]'
+				) ||
+				form.querySelector?.(
+					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
+				);
+			const trigger = host?.querySelector?.('[aria-expanded]');
+			if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+				trigger.click?.();
+			} else if (!trigger) {
+				const details =
+					host?.querySelector?.('details') ||
+					form.querySelector?.(
+						'#ran-booster-branch-advanced-disclosure'
+					);
+				if (details) {
+					details.open = true;
+				}
+			}
+			subdirectoryInput?.focus?.();
+			if (
+				subdirectoryInput &&
+				doc.activeElement !== subdirectoryInput &&
+				typeof window.requestAnimationFrame === 'function'
+			) {
+				window.requestAnimationFrame(() => subdirectoryInput.focus?.());
+			}
+			window.ranBoosterAnnounce?.(
+				__(
+					'Advanced: branch and subfolder opened. Enter a repository subdirectory to install another package from this repository.',
+					'ran-booster'
+				),
+				'polite'
+			);
+		};
+
+		const managedMatchKey = (match) => `${match.name}\0${match.url}`;
+		const hasMatchingManagedDom = (key) =>
+			activeManagedMatchKey === key &&
+			form.getAttribute?.('data-ran-booster-managed-match') === '1' &&
+			Boolean(
+				form.querySelector?.('.ran-booster-repository-lookup__match')
+			);
+
+		const renderManagedMatch = (match) => {
+			const nextKey = managedMatchKey(match);
+			if (hasMatchingManagedDom(nextKey)) {
+				return;
+			}
+			activeManagedMatchKey = nextKey;
+			clearAutoSelectedConnect();
+			applyManagedMatch(match);
+			const status = form.querySelector(
+				'[data-ran-booster-repository-lookup-status]'
+			);
+			if (
+				!status ||
+				typeof window.ranBoosterNotice?.create !== 'function'
+			) {
+				return;
+			}
+			const notice = window.ranBoosterNotice.create('info', {
+				className: 'ran-booster-repository-lookup__match',
+			});
+			const text = doc.createElement('p');
+			text.textContent =
+				__('Already managed by Booster.', 'ran-booster') + ' ';
+			const link = doc.createElement('a');
+			link.href = match.url;
+			link.textContent = sprintf(
+				/* translators: %s: plugin or theme name. */ _x(
+					'Manage %s',
+					'package name',
+					'ran-booster'
+				),
+				match.name
+			);
+			text.appendChild(link);
+			const nodes = [text];
+			if (subdirectoryInput) {
+				const cue = doc.createElement('p');
+				cue.textContent =
+					__('Installing from a subfolder?', 'ran-booster') + ' ';
+				const openButton = doc.createElement('button');
+				openButton.type = 'button';
+				openButton.className = 'button-link';
+				openButton.setAttribute(
+					'data-ran-booster-managed-match-subfolder',
+					''
+				);
+				openButton.textContent = __(
+					'Open Advanced: branch and subfolder',
+					'ran-booster'
+				);
+				openButton.addEventListener('click', openSubfolderField);
+				const suffix = doc.createElement('span');
+				suffix.textContent =
+					' ' +
+					__('to enter a repository subdirectory.', 'ran-booster');
+				cue.appendChild(openButton);
+				cue.appendChild(suffix);
+				nodes.push(cue);
+			}
+			notice.content.replaceChildren(...nodes);
+			status.appendChild(notice.host);
+			status.hidden = false;
+			window.ranBoosterAnnounce?.(
+				nodes.map((node) => node.textContent).join(' '),
+				'polite'
+			);
+		};
+
+		form.addEventListener(
+			'click',
+			(event) => {
+				if (
+					event.target?.closest?.(
+						'a[data-ran-booster-managed-match-subfolder]'
+					)
+				) {
+					event.preventDefault();
+					openSubfolderField();
+				}
+			},
+			{ signal }
+		);
+
+		const clearLookupPivotOnEdit = () => {
 			clearLookupMatches();
 			clearAutoSelectedConnect();
 			clearManagedMatch();
 		};
-		[repositoryInput, providerInput, subdirectoryInput].forEach(
-			function (control) {
-				control?.addEventListener('input', clearLookupPivotOnEdit, {
-					signal,
-				});
-				control?.addEventListener('change', clearLookupPivotOnEdit, {
-					signal,
-				});
+		const clearLookupContextOnRepoEdit = () => {
+			if (
+				lastFoundContext &&
+				(repositoryInput?.value || '').trim() ===
+					lastFoundContext.repoValue &&
+				(providerInput?.value || '') === lastFoundContext.providerValue
+			) {
+				return;
 			}
-		);
+			lastFoundContext = null;
+			clearLookupPivotOnEdit();
+		};
+		const syncLookupMatchForSubdirectory = () => {
+			const hasManualConnect =
+				select.value !== '' && select.value !== autoSelectedConnect;
+			const match =
+				lastFoundContext && !hasManualConnect
+					? connectLookupMatch(
+							choices(),
+							managed,
+							lastFoundContext.repository,
+							subdirectoryInput ? subdirectoryInput.value : ''
+						)
+					: null;
+			if (match?.kind === 'managed') {
+				if (!hasMatchingManagedDom(managedMatchKey(match))) {
+					clearLookupMatches();
+					renderManagedMatch(match);
+				}
+				return;
+			}
+			clearLookupPivotOnEdit();
+		};
+		[
+			[repositoryInput, clearLookupContextOnRepoEdit],
+			[providerInput, clearLookupContextOnRepoEdit],
+			[subdirectoryInput, syncLookupMatchForSubdirectory],
+		].forEach(([control, handler]) => {
+			control?.addEventListener('input', handler, { signal });
+			control?.addEventListener('change', handler, { signal });
+		});
 
 		form.addEventListener(
 			'ran-booster:repository-context-changed',
@@ -2624,8 +2792,16 @@
 				const hasManualConnect =
 					select.value !== '' && select.value !== autoSelectedConnect;
 				if (!detail.found) {
+					lastFoundContext = null;
 					clearLookupPivotOnEdit();
 					return;
+				}
+				if (detail.repository) {
+					lastFoundContext = {
+						repository: detail.repository,
+						repoValue: (repositoryInput?.value || '').trim(),
+						providerValue: providerInput?.value || '',
+					};
 				}
 				if (hasManualConnect) {
 					clearLookupMatches();
@@ -2635,53 +2811,31 @@
 				if (!detail.repository) {
 					return;
 				}
-				clearLookupMatches();
-				const subdirectory = form.querySelector(
-					'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
-				);
 				const match = connectLookupMatch(
 					choices(),
 					managed,
 					detail.repository,
-					subdirectory ? subdirectory.value : ''
+					subdirectoryInput ? subdirectoryInput.value : ''
 				);
+				if (
+					match?.kind === 'managed' &&
+					hasMatchingManagedDom(managedMatchKey(match))
+				) {
+					return;
+				}
+				clearLookupMatches();
 				if (!match) {
 					clearManagedMatch();
 					clearAutoSelectedConnect();
 					return;
 				}
+				if (match.kind === 'managed') {
+					renderManagedMatch(match);
+					return;
+				}
 				const status = form.querySelector(
 					'[data-ran-booster-repository-lookup-status]'
 				);
-				if (match.kind === 'managed') {
-					clearAutoSelectedConnect();
-					applyManagedMatch(match);
-					if (
-						!status ||
-						typeof window.ranBoosterNotice?.create !== 'function'
-					) {
-						return;
-					}
-					const notice = window.ranBoosterNotice.create('info', {
-						className: 'ran-booster-repository-lookup__match',
-					});
-					const text = doc.createElement('p');
-					text.textContent =
-						__('Already managed by Booster.', 'ran-booster') + ' ';
-					const link = doc.createElement('a');
-					link.href = match.url;
-					link.textContent = sprintf(
-						/* translators: %s: plugin or theme name. */
-						_x('Manage %s', 'package name', 'ran-booster'),
-						match.name
-					);
-					text.appendChild(link);
-					notice.content.replaceChildren(text);
-					status.appendChild(notice.host);
-					status.hidden = false;
-					window.ranBoosterAnnounce?.(text.textContent, 'polite');
-					return;
-				}
 
 				clearManagedMatch();
 				autoSelectedConnect = match.identifier;

@@ -113,6 +113,53 @@ final class PackageReinstallViewTest extends TestCase {
 		self::assertStringContainsString( 'role="tooltip" hidden>' . $reason . '</span>', $html );
 	}
 
+	/** @return iterable<string, array{array{in_progress: bool, needs_attention: bool}, string}> */
+	public static function blocked_attempt_provider(): iterable {
+		yield 'needs attention' => array(
+			array(
+				'in_progress'     => false,
+				'needs_attention' => true,
+			),
+			'Review the prior deployment in Activity before reinstalling.',
+		);
+		yield 'in progress' => array(
+			array(
+				'in_progress'     => true,
+				'needs_attention' => false,
+			),
+			'A reinstall is already in progress.',
+		);
+	}
+
+	/** @param array{in_progress: bool, needs_attention: bool} $eligibility */
+	#[DataProvider( 'blocked_attempt_provider' )]
+	public function test_blocked_deployment_attempt_disables_edit_reinstall_with_matching_reason(
+		array $eligibility,
+		string $expected_reason
+	): void {
+		$settings_url                      = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=demo/demo.php';
+		$deployment_policy                 = 'manual';
+		$package_mutation_available        = true;
+		$provider_unavailable              = false;
+		$branch_repository_changed_blocked = false;
+		$package_working_copy              = false;
+		$reinstall_eligibility             = $eligibility;
+		$saved_branch_value                = 'main';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$html = (string) ob_get_clean();
+
+		$tag = preg_match( '/<button\b[^>]*data-ran-booster-settings-reinstall[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+		self::assertNotSame( '', $tag );
+		self::assertSame( 1, preg_match( '/\sdisabled(\s|>)/', $tag ) );
+		self::assertStringContainsString( 'aria-disabled="true"', $tag );
+		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="0"', $tag );
+		self::assertStringContainsString( 'data-update-can-run="0"', $tag );
+		self::assertStringContainsString( 'title="' . $expected_reason . '"', $tag );
+		self::assertStringContainsString( 'role="tooltip" hidden>' . $expected_reason . '</span>', $html );
+	}
+
 	private static function render_reinstall(
 		string $url,
 		string $policy,

@@ -101,24 +101,28 @@ final readonly class GeneralSettingsAdminService {
 			$url      = wp_nonce_url( is_multisite() ? network_admin_url( $path ) : admin_url( $path ), 'upgrade-plugin_' . $basename );
 		}
 
+		$branch_sources_lock_reason = $this->branch_sources_lock_reason();
+
 		return array(
-			'general_settings'         => $projection,
-			'general_token'            => $token,
-			'general_tokens'           => $tokens,
-			'general_feedback'         => $feedback,
-			'general_feedback_warning' => (bool) ( $state['feedback_warning'] ?? false ),
-			'general_errors'           => $state['errors'],
-			'general_attempted'        => $state['attempted'],
-			'general_failed_scope'     => $state['failed_scope'],
-			'general_save_level_error' => $state['save_level_error'],
-			'github_visibility'        => $visibility,
-			'core_update_status'       => $status,
-			'core_update_check_error'  => $state['core_update_check_error'] ?? null,
-			'check_available'          => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
-			'native_update_url'        => $url,
-			'development_site'         => PackageSourceGate::is_development_site(),
-			'site_address'             => GeneralPreferenceStore::site_address(),
-			'paused_counts'            => $this->paused_counts(),
+			'general_settings'           => $projection,
+			'general_token'              => $token,
+			'general_tokens'             => $tokens,
+			'general_feedback'           => $feedback,
+			'general_feedback_warning'   => (bool) ( $state['feedback_warning'] ?? false ),
+			'general_errors'             => $state['errors'],
+			'general_attempted'          => $state['attempted'],
+			'general_failed_scope'       => $state['failed_scope'],
+			'general_save_level_error'   => $state['save_level_error'],
+			'github_visibility'          => $visibility,
+			'core_update_status'         => $status,
+			'core_update_check_error'    => $state['core_update_check_error'] ?? null,
+			'check_available'            => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
+			'native_update_url'          => $url,
+			'development_site'           => PackageSourceGate::is_development_site(),
+			'site_address'               => GeneralPreferenceStore::site_address(),
+			'paused_counts'              => $this->paused_counts(),
+			'branch_sources_editable'    => '' === $branch_sources_lock_reason,
+			'branch_sources_lock_reason' => $branch_sources_lock_reason,
 		);
 	}
 
@@ -180,6 +184,17 @@ final readonly class GeneralSettingsAdminService {
 			$this->log_general_save( 'save_settings', 'invalid_request' );
 
 			return $this->save_outcome( false, $attempted, $errors, $failed_scope, true, __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' ) );
+		}
+
+		if ( 'branch_sources' === $scope ) {
+			$lock_reason = $this->branch_sources_lock_reason();
+			if ( '' !== $lock_reason ) {
+				$this->log_general_save( 'save_branch_sources', 'capabilities' === $lock_reason ? 'forbidden' : $lock_reason );
+				$message = 'file_mods_disabled' === $lock_reason
+					? __( 'This site does not allow file changes, so branch sources cannot be changed.', 'ran-booster' )
+					: __( 'You do not have sufficient permissions to change branch sources.', 'ran-booster' );
+				return $this->save_outcome( false, array(), array(), $failed_scope, true, $message );
+			}
 		}
 
 		$fields = $preferences->projection();
@@ -415,6 +430,14 @@ final readonly class GeneralSettingsAdminService {
 				'step'          => 'storage_status',
 			)
 		);
+	}
+
+	/** @return ''|'capabilities'|'file_mods_disabled' */
+	private function branch_sources_lock_reason(): string {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) {
+			return 'capabilities';
+		}
+		return PackageMutationGuard::file_mods_disabled() ? 'file_mods_disabled' : '';
 	}
 
 	/** One codes-only line per General Settings save; a failure to clear cached offers adds its step, class and code. */

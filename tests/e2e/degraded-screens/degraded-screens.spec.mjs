@@ -1079,6 +1079,8 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			errors,
 			phpLogOffset,
 			runtime,
+			knownDefect:
+				'Pre-existing UI gap: views/packages/danger-zone.php still renders the "Stop managing and delete plugin" button when the role lacks delete_plugins, refusing only server-side on POST.',
 		});
 		assertZeroBlockedOutbound(runtime);
 	});

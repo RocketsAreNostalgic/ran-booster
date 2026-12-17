@@ -29,6 +29,8 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		summary:
 			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, orphaned ciphertext RESET STORAGE recovery, Adopt existing storage offer, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
 		remaining: Object.freeze([
+			'Staging-copy origin mismatch (#1826)',
+			'Unreadable storage (distinct from missing database key)',
 			'Healthy-storage reset (not yet shipped in Core)',
 			'Non-POSIX / unsupported host (host-impossible on POSIX runner)',
 		]),
@@ -42,6 +44,8 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		summary:
 			'Expiring-soon and expired credential banners & summary cards, missing credential profile notice on a managed package, pre-save provider-invalid rejection, Credential type-change re-validation failure, Validate failure alignment, and delete confirmation with explicit + implicit-fallback private dependents.',
 		remaining: Object.freeze([
+			'Public lookup error state',
+			'Credential replacement dialog with active dependents',
 			'Zero-overflow mobile (390x844) capture on GitHub -> Credentials table with saved credentials (blocked by pre-existing +10px horizontal overflow: 400px > 390px)',
 			'Inline Validate failure snackbar Axe capture (blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
 		]),
@@ -64,9 +68,13 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'deployments-package-safety-working-copies',
 		title: 'Deployments, package safety & working copies',
 		phase: 2,
-		status: 'covered',
+		status: 'partial',
 		summary:
-			'Stalled worker (> 30 min) reconcile UI, held Needs attention push and failed attempt detail, local .git working-copy badge / connect guard / blocked Reinstall / Danger Zone delete refusal, paused Branch sources notice, malformed add-on filter resilience, and subfolder install when root package is managed.',
+			'Stalled worker (> 30 min) reconcile UI, held Needs attention push and failed attempt detail, local .git working-copy badge / connect guard / blocked Reinstall / Danger Zone delete refusal, paused Branch sources notice, and malformed add-on filter resilience.',
+		remaining: Object.freeze([
+			'Subfolder install lookup when root package is already managed',
+			'Core failure status badge on Managed Plugins list row surviving a malformed add-on filter (current test runs on production where Branch sources are paused and asserts Paused on the list row + failed attempt detail in Activity)',
+		]),
 	}),
 	Object.freeze({
 		id: 6,
@@ -75,8 +83,10 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Non-immutable release warnings, Go-back rollback confirmation dialog, invalid release ZIP diagnostic cards on Switch to releases, and branch-to-releases webhook cleanup prompt.',
+			'Installed preview release waiting notice and excluded pre-release track status, invalid release ZIP diagnostic card on Switch to releases, and branch-to-releases retained webhook cleanup prompt.',
 		remaining: Object.freeze([
+			'Non-immutable release warning ([data-ran-booster-release-not-immutable-warning] / [data-ran-booster-create-release-not-immutable-warning])',
+			'Go-back rollback confirmation dialog',
 			'Host-plan gate refusal (plan_feature_unavailable / HTTP 402 — external Bitbucket provider add-on)',
 			'Stale Switch-to-Releases check state',
 			'Switch-to-Releases expanded disclosure mobile (390x844) capture (blocked by pre-existing #ran-booster-release-channel-ui WCAG 2.2 AA target-size defect)',
@@ -89,8 +99,9 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Plain-HTTP webhook endpoint warning, missing/unverified webhook secret state, DISALLOW_FILE_MODS webhook secrets refusal, mismatched remote webhook / SSL verification off drift warning, and provider webhook setup failure notices.',
+			'Plain-HTTP webhook endpoint warning, missing/unverified webhook secret state, DISALLOW_FILE_MODS webhook secrets refusal, and mismatched remote webhook / SSL verification off drift warning.',
 		remaining: Object.freeze([
+			'Provider webhook setup failure notice (HTTP 403/404)',
 			'DISALLOW_FILE_MODS repository webhook management detail screen (blocked by pre-existing ProviderRepositoryRowsNormalizer::package_summaries empty edit_url LogicException)',
 			'In-place Booster-created webhook secret replacement rollback / uncertain failure state (#1814)',
 		]),
@@ -114,9 +125,13 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'custom-role-restricted-capabilities',
 		title: 'Custom-role & restricted-capability states',
 		phase: 2,
-		status: 'covered',
+		status: 'partial',
 		summary:
-			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Branch & Releases connect gated without update capabilities, Danger Zone delete refusal without delete capabilities, and Extensions/Install permission states without install or activate capabilities.',
+			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Branch & Releases connect gated without update capabilities, Danger Zone layout without delete capabilities, and Extensions permission states without install or activate capabilities.',
+		remaining: Object.freeze([
+			'Package Danger Zone delete POST refusal without delete_plugins / delete_themes (surfaced pre-existing UI gap: views/packages/danger-zone.php still renders the "Stop managing and delete plugin" button when the role lacks delete_plugins, refusing only server-side on POST)',
+			'Install Plugin/Theme and Transporter surfaces without install_plugins / install_themes capabilities',
+		]),
 	}),
 ]);
 
@@ -435,26 +450,27 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat5-paused-branch-sources-and-malformed-addon-badge',
 		categoryId: 5,
-		title: 'Paused Branch sources notice & Core status resilience with malformed add-on filter',
-		screen: 'Managed Plugins & Edit settings (production environment)',
+		title: 'Paused Branch sources notice, failed attempt detail & malformed add-on filter resilience',
+		screen: 'Managed Plugins, Edit settings & Activity detail (production environment)',
 		description:
-			'Runs on WP_ENVIRONMENT_TYPE=production (pausing Branch sources) with a failed deployment attempt and a temporary test MU-plugin returning a malformed badge array from ran_booster_admin_package_management_rows. Verifies Core Paused/failure status survives intact with zero PHP notices.',
+			'Runs on WP_ENVIRONMENT_TYPE=production (pausing Branch sources) with a seeded failed deployment attempt and a temporary test MU-plugin returning a malformed badge array from ran_booster_admin_package_management_rows. Verifies Core Paused status on Managed Plugins, Branch sources paused warning on Edit settings, and the failed attempt detail view in Activity with zero PHP notices.',
 		expectedSignals: Object.freeze([
-			'Managed Plugins preserves Core Paused and failure status despite malformed add-on row filter',
+			'Managed Plugins preserves Core Paused status despite malformed add-on row filter',
 			'Edit settings renders Branch sources paused warning notice',
+			'Activity detail renders the seeded failed deployment attempt cleanly with zero Axe violations',
 			'Zero PHP warnings, console errors, or Axe violations',
 		]),
 	}),
 	Object.freeze({
 		id: 'cat5-subfolder-install-and-working-copy-connect',
 		categoryId: 5,
-		title: 'Working-copy Connect guard & subfolder install reachable when root is managed',
-		screen: 'Install New Plugin',
+		title: 'Working-copy Connect guard (.git) on Install New Plugin',
+		screen: 'Install New Plugin (Connect mode)',
 		description:
-			'Seeds a managed root plugin for a monorepo plus an unmanaged .git working-copy plugin on disk. Verifies working-copy Connect enforces Disabled updates and monorepo subfolder lookup stays reachable.',
+			'Opens Install New Plugin in Connect mode for an unmanaged .git working-copy plugin on disk (alongside a managed monorepo root fixture). Verifies the working-copy protection notice ("This plugin is a working copy (.git).") renders cleanly.',
 		expectedSignals: Object.freeze([
-			'Working-copy Connect pre-selects link-only Disabled updates protection',
-			'Monorepo subdirectory lookup remains installable even while root package is managed',
+			'Connect screen renders #ran-booster-package-create-heading',
+			'Working-copy notice ("This plugin is a working copy (.git).") is visible',
 		]),
 	}),
 
@@ -462,13 +478,13 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat6-non-immutable-release-and-rollback-dialog',
 		categoryId: 6,
-		title: 'Non-immutable release warning & Go-back rollback confirmation',
+		title: 'Installed preview release notice & excluded pre-release track status',
 		screen: 'Managed Plugins -> Edit settings (Releases)',
 		description:
-			'Seeds a release-managed plugin on v2.0.0-beta.1 with publication_immutable=false and an older stable v1.0.0 release. Verifies [data-ran-booster-release-not-immutable-warning] on Plugins & Edit settings and the Go-back preview/rollback warning.',
+			'Seeds a release-managed plugin on preview version v2.0.0-beta.1 configured for the Stable track with v2.1.0 stable and v2.0.0-beta.1 pre-release published. Verifies both the installed-preview waiting notice and the excluded pre-release listing status on Edit settings.',
 		expectedSignals: Object.freeze([
-			'Non-immutable release warning [data-ran-booster-release-not-immutable-warning] visible',
-			'Older stable v1.0.0 go-back guidance and confirmation available on Edit settings',
+			'Installed preview notice ("v2.0.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.") visible',
+			'Excluded pre-release listing note ("v2.0.0-beta.1: Pre-releases are excluded from the selected track.") visible',
 		]),
 	}),
 	Object.freeze({
@@ -489,9 +505,9 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 		title: 'Branch-to-Releases retained webhook cleanup prompt',
 		screen: 'GitHub -> Repositories (repository detail)',
 		description:
-			'Seeds a release-managed plugin whose repository still has an active Booster webhook secret configured. Verifies the repository webhook management view surfaces cleanup guidance for unused branch webhooks.',
+			'Seeds a release-managed plugin whose repository still has an active Booster webhook secret configured. Verifies the repository webhook management view surfaces [data-ran-booster-repository-webhook-cleanup-notice] for unused branch webhooks.',
 		expectedSignals: Object.freeze([
-			'Repository detail renders webhook cleanup section/guidance for Releases-managed repository',
+			'Repository detail renders [data-ran-booster-repository-webhook-cleanup-notice] for Releases-managed repository',
 		]),
 	}),
 
@@ -511,25 +527,24 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat7-webhook-disallow-file-mods-refusal',
 		categoryId: 7,
-		title: 'DISALLOW_FILE_MODS repository webhook management refusal',
-		screen: 'GitHub -> Repositories (repository detail)',
+		title: 'DISALLOW_FILE_MODS webhook secrets refusal',
+		screen: 'GitHub -> Webhook secrets (view=signing-secrets)',
 		description:
-			'Seeds a branch-managed plugin with DISALLOW_FILE_MODS=true and opens Repository detail. Verifies webhook management controls are disabled with file-mods explanation.',
+			'Sets DISALLOW_FILE_MODS=true and opens GitHub -> Webhook secrets (view=signing-secrets) because Repository detail currently fatals with a pre-existing ProviderRepositoryRowsNormalizer::package_summaries LogicException under DISALLOW_FILE_MODS. Verifies the read-only file-mods notice and disabled secret mutations.',
 		expectedSignals: Object.freeze([
-			'Webhook management actions disabled when DISALLOW_FILE_MODS is true',
-			'Read-only file-mods explanation rendered cleanly',
+			'Webhook secrets screen renders the read-only DISALLOW_FILE_MODS explanation cleanly',
+			'Zero PHP warnings, console errors, or Axe violations on view=signing-secrets',
 		]),
 	}),
 	Object.freeze({
 		id: 'cat7-webhook-mismatched-remote-and-setup-failure',
 		categoryId: 7,
-		title: 'Mismatched remote webhook (SSL verification off) & provider setup failure',
+		title: 'Mismatched remote webhook drift warning (SSL verification off / wrong events)',
 		screen: 'GitHub -> Repositories (repository detail)',
 		description:
-			'Configures a public HTTPS callback origin, saves management credential + webhook secret, and seeds a remote stub hook with insecure_ssl="1" and mismatched events. Runs Check webhook to surface configuration drift, then triggers a provider 403/404 failure notice.',
+			'Configures a public HTTPS callback origin, saves management credential + webhook secret, and seeds a remote stub hook with insecure_ssl="1" and mismatched events. Runs Validate to surface remote webhook configuration drift.',
 		expectedSignals: Object.freeze([
-			'Check webhook reports mismatched remote webhook / SSL verification configuration drift',
-			'Provider setup failure surfaces accessible error notice in webhook management panel',
+			'Validate surfaces explicit remote webhook readback mismatch / SSL verification configuration drift notice',
 		]),
 	}),
 
@@ -614,19 +629,19 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat9-restricted-role-danger-zone-without-delete-caps',
 		categoryId: 9,
-		title: 'Restricted role: Package Danger Zone delete refused without delete capabilities',
+		title: 'Restricted role: Package Danger Zone without delete capabilities',
 		screen: 'Managed Plugins -> Edit settings (custom role without delete_plugins)',
 		description:
-			'Logs in as a custom role holding manage_options + update_plugins without delete_plugins. Opens Edit settings -> Danger Zone and verifies delete submission is refused cleanly without removing the plugin.',
+			'Logs in as a custom role holding manage_options + update_plugins without delete_plugins. Opens Edit settings -> Danger Zone and verifies Stop managing plugin renders cleanly (recording the surfaced pre-existing UI gap that views/packages/danger-zone.php still renders the delete button and refuses only server-side on POST).',
 		expectedSignals: Object.freeze([
 			'Edit settings and Danger Zone render cleanly for custom role lacking delete_plugins',
-			'Attempting Stop managing and delete plugin is refused cleanly and leaves plugin intact',
+			'Stop managing plugin button remains visible and accessible',
 		]),
 	}),
 	Object.freeze({
 		id: 'cat9-restricted-role-extensions-without-install-caps',
 		categoryId: 9,
-		title: 'Restricted role: Extensions & Transporter without install or activate capabilities',
+		title: 'Restricted role: Extensions without install or activate capabilities',
 		screen: 'Extensions (custom role with manage_options only)',
 		description:
 			'Logs in as a custom role holding manage_options only (without install_plugins or activate_plugins) with one inactive and one uninstalled catalog extension. Verifies explicit permission notices and disabled Inactive button.',

@@ -112,12 +112,26 @@ export function renderContactSheetHtml({
 		(acc, item) => {
 			acc.consoleErrors += item.consoleErrors ?? 0;
 			acc.pageErrors += item.pageErrors ?? 0;
+			acc.filteredExpectedHttpErrors +=
+				item.filteredExpectedHttpErrors ?? 0;
 			acc.axeViolations +=
 				(item.desktop?.axeViolations ?? 0) +
 				(item.mobile?.axeViolations ?? 0);
+			if (
+				(item.desktop?.overflowPx ?? 0) > 0 ||
+				(item.mobile?.overflowPx ?? 0) > 0
+			) {
+				acc.viewportOverflows += 1;
+			}
 			return acc;
 		},
-		{ consoleErrors: 0, pageErrors: 0, axeViolations: 0 }
+		{
+			consoleErrors: 0,
+			pageErrors: 0,
+			filteredExpectedHttpErrors: 0,
+			axeViolations: 0,
+			viewportOverflows: 0,
+		}
 	);
 
 	const categorySections = DEGRADED_SCREEN_CATEGORIES.map((category) => {
@@ -399,7 +413,8 @@ export function renderContactSheetHtml({
 		<p>Generated ${escapeHtml(generatedAt)} &middot; Axe WCAG 2.2 AA mode: <strong>${escapeHtml(axeMode)}</strong> &middot; ${escapeHtml(coverageSummaryParts.join(' · '))}</p>
 		<ul class="stats">
 			<li><strong>Scenarios captured:</strong> ${escapeHtml(scenarios.length)} / ${escapeHtml(coverage.totalScenarios)}</li>
-			<li><strong>Console / page errors:</strong> ${escapeHtml(totals.consoleErrors + totals.pageErrors)}</li>
+			<li><strong>Console / page errors:</strong> ${escapeHtml(totals.consoleErrors + totals.pageErrors)}${totals.filteredExpectedHttpErrors > 0 ? ` (${escapeHtml(totals.filteredExpectedHttpErrors)} expected HTTP 4xx filtered)` : ''}</li>
+			<li><strong>Viewport overflows:</strong> ${escapeHtml(totals.viewportOverflows)}</li>
 			<li><strong>Axe WCAG 2.2 AA violations:</strong> ${escapeHtml(totals.axeViolations)}</li>
 			<li><strong>Screen reader verification:</strong> manual (untested)</li>
 		</ul>
@@ -414,6 +429,11 @@ export function renderContactSheetHtml({
 
 function renderScenarioCard(item) {
 	const totalErrors = (item.consoleErrors ?? 0) + (item.pageErrors ?? 0);
+	const filteredExpectedHttp = item.filteredExpectedHttpErrors ?? 0;
+	const browserErrorsLabel =
+		filteredExpectedHttp > 0
+			? `Browser errors: ${totalErrors} (${filteredExpectedHttp} expected HTTP 4xx filtered)`
+			: `Browser errors: ${totalErrors}`;
 	const totalAxe =
 		(item.desktop?.axeViolations ?? 0) + (item.mobile?.axeViolations ?? 0);
 	const mobileOverflow = item.mobile?.overflowPx ?? 0;
@@ -439,7 +459,7 @@ function renderScenarioCard(item) {
 		<p class="card__meta"><strong>Surface:</strong> ${escapeHtml(item.screen)} &mdash; ${escapeHtml(item.description)}</p>
 		${defectNote}
 		<div class="badges">
-			<span class="badge ${totalErrors === 0 ? 'badge--ok' : 'badge--fail'}">Browser errors: ${escapeHtml(totalErrors)}</span>
+			<span class="badge ${totalErrors === 0 ? 'badge--ok' : 'badge--fail'}">${escapeHtml(browserErrorsLabel)}</span>
 			<span class="badge ${item.phpClean !== false ? 'badge--ok' : 'badge--fail'}">PHP errors: ${item.phpClean !== false ? '0' : 'detected'}</span>
 			<span class="badge ${totalAxe === 0 ? 'badge--ok' : 'badge--fail'}">Axe WCAG 2.2 AA: ${escapeHtml(totalAxe)} violations</span>
 			${overflowBadge}

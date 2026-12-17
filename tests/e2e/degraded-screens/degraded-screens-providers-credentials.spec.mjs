@@ -315,10 +315,11 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			runtime,
 		});
 
-		// Verify Edit settings for both catalog ('bb') and non-catalog ('zz') render cleanly with zero Axe/PHP errors.
-		for (const [slug, stateName] of [
-			[catalogSlug, 'cat1-missing-catalog-edit'],
-			[nonCatalogSlug, 'cat1-missing-non-catalog-edit'],
+		// Verify Edit settings for both catalog ('bb') and non-catalog ('zz') render cleanly with zero Axe/PHP errors,
+		// with catalog provider linking to Extensions and non-catalog withholding the Extensions link.
+		for (const [slug, stateName, expectExtensionsLink] of [
+			[catalogSlug, 'cat1-missing-catalog-edit', true],
+			[nonCatalogSlug, 'cat1-missing-non-catalog-edit', false],
 		]) {
 			await page.goto(
 				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`,
@@ -327,6 +328,14 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			await expect(
 				page.locator('#ran-booster-danger-zone')
 			).toBeVisible();
+			const extensionsLinks = page.locator(
+				'#wpbody-content a[href*="page=ran-booster-extensions"]'
+			);
+			if (expectExtensionsLink) {
+				await expect(extensionsLinks.first()).toBeVisible();
+			} else {
+				await expect(extensionsLinks).toHaveCount(0);
+			}
 			const editAxe = await scanBoosterAccessibility(page, {
 				journey: 'DEGRADED',
 				state: stateName,
@@ -671,19 +680,24 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		const editDialog = page.getByRole('dialog').first();
 		await expect(editDialog).toBeVisible();
 		await editDialog.getByLabel('Credential type').selectOption('classic');
-		await editDialog
-			.getByRole('button', { name: 'Save credential', exact: true })
-			.click();
-		await expect(
+		await Promise.all([
+			page.waitForResponse(
+				(res) =>
+					res.request().method() === 'POST' &&
+					res.url().includes('wp-admin/') &&
+					res.status() >= 400
+			),
 			editDialog
-				.locator('[aria-invalid="true"], [role="alert"]')
-				.or(
-					editDialog.getByText(
-						/classic|format|token|secret|rejected|match/i
-					)
-				)
-				.first()
-		).toBeVisible({ timeout: 15_000 });
+				.getByRole('button', { name: 'Save credential', exact: true })
+				.click(),
+		]);
+		const typeChangeError = editDialog
+			.locator(
+				'[data-ran-booster-admin-mutation-error]:not([hidden]), [data-ran-booster-field-error]:not([hidden]), [role="alert"]:not([hidden])'
+			)
+			.first();
+		await expect(typeChangeError).toBeVisible({ timeout: 15_000 });
+		await expect(typeChangeError).toContainText(/\S+/);
 
 		// Filter only expected HTTP 400/401/422 negative credential validation console entries.
 		const unexpectedErrors = errors.consoleErrors.filter(
@@ -696,6 +710,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 				)
 		);
 		expect(unexpectedErrors).toEqual([]);
+		const filteredExpectedHttpErrors = errors.consoleErrors.length;
 		errors.consoleErrors.length = 0;
 
 		await captureDegradedScenario(page, {
@@ -703,6 +718,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			errors,
 			phpLogOffset,
 			runtime,
+			filteredExpectedHttpErrors,
 			knownMobileOverflowPx: 10,
 			knownDefect:
 				'Pre-existing +10px mobile horizontal overflow (400px > 390px) on GitHub -> Credentials table row when a saved credential ID + Copy button renders.',

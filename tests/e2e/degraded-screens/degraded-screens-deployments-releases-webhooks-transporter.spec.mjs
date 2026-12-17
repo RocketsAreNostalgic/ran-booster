@@ -308,6 +308,20 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			{ waitUntil: 'domcontentloaded' }
 		);
 
+		const reinstallButton = page.locator(
+			'[data-ran-booster-settings-reinstall]'
+		);
+		await expect(reinstallButton).toBeVisible();
+		await expect(reinstallButton).toBeDisabled();
+		await expect(reinstallButton).toHaveAttribute(
+			'data-ran-booster-working-copy',
+			'1'
+		);
+		await expect(reinstallButton).toHaveAttribute(
+			'data-ran-booster-reinstall-capable',
+			'0'
+		);
+
 		const dangerZone = page.locator('#ran-booster-danger-zone');
 		const dangerToggle = dangerZone
 			.getByRole('button', { name: 'Danger zone' })
@@ -434,12 +448,27 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			media: 'default',
 		});
 		expect(editAxe.violationCount).toBe(0);
+
+		// Also open the seeded failed deployment attempt detail view in Activity and verify clean failure diagnostics + Axe.
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=${encodeURIComponent(String(attempt.id))}&reference=${encodeURIComponent(attempt.correlationId)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		await expect(
+			page.getByText(/Failed|archive_download_failed/i).first()
+		).toBeVisible();
+		const failedDetailAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat5-failed-attempt-detail',
+			media: 'default',
+		});
+		expect(failedDetailAxe.violationCount).toBe(0);
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
 	});
 
-	test('Category 5: working-copy Connect guard & subfolder install reachable when root is managed', async ({
+	test('Category 5: working-copy Connect guard (.git) on Install New Plugin', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -538,7 +567,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 	// Category 6: Releases & Switch-to-Releases failures
 	// -------------------------------------------------------------------------
 
-	test('Category 6: non-immutable release warning & Go-back rollback confirmation', async ({
+	test('Category 6: installed preview release notice & excluded pre-release track status', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -550,11 +579,11 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		const repo = `e2e-fixtures/${slug}`;
 		const repoId = '921601';
 
-		const v1Zip = createFixturePluginZip(runtime, {
-			zipFilename: `${slug}-1.0.0.zip`,
+		const v2StableZip = createFixturePluginZip(runtime, {
+			zipFilename: `${slug}-2.1.0.zip`,
 			slug,
 			name: 'E2E DS Non-Immutable Release',
-			version: '1.0.0',
+			version: '2.1.0',
 			updateUri: `https://github.com/${repo}`,
 		});
 		const v2BetaZip = createFixturePluginZip(runtime, {
@@ -567,7 +596,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		cleanupTasks.push([
 			'remove-rel-zips',
 			() => {
-				fs.rmSync(v1Zip.zipPath, { force: true });
+				fs.rmSync(v2StableZip.zipPath, { force: true });
 				fs.rmSync(v2BetaZip.zipPath, { force: true });
 			},
 		]);
@@ -583,7 +612,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 				managed: true,
 				source: 'release_asset',
 				channel: 'stable',
-				policy: 'manual',
+				policy: 'automatic',
 				repo,
 				repoId,
 			},
@@ -607,6 +636,27 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 				},
 				releases: [
 					{
+						id: 603,
+						tag_name: 'v2.1.0',
+						commit_sha: 'a'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: false,
+						published_at: '2026-12-05T00:00:00Z',
+						html_url: `https://github.com/${repo}/releases/tag/v2.1.0`,
+						assets: [
+							{
+								id: 6203,
+								name: path.basename(v2StableZip.zipPath),
+								size: v2StableZip.size,
+								state: 'uploaded',
+								digest: `sha256:${v2StableZip.sha256}`,
+								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6203`,
+								file_path: v2StableZip.zipPath,
+							},
+						],
+					},
+					{
 						id: 602,
 						tag_name: 'v2.0.0-beta.1',
 						commit_sha: 'e'.repeat(40),
@@ -627,27 +677,6 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 							},
 						],
 					},
-					{
-						id: 601,
-						tag_name: 'v1.0.0',
-						commit_sha: 'f'.repeat(40),
-						draft: false,
-						prerelease: false,
-						immutable: false,
-						published_at: '2026-11-20T00:00:00Z',
-						html_url: `https://github.com/${repo}/releases/tag/v1.0.0`,
-						assets: [
-							{
-								id: 6201,
-								name: path.basename(v1Zip.zipPath),
-								size: v1Zip.size,
-								state: 'uploaded',
-								digest: `sha256:${v1Zip.sha256}`,
-								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6201`,
-								file_path: v1Zip.zipPath,
-							},
-						],
-					},
 				],
 			},
 		});
@@ -661,16 +690,17 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			{ waitUntil: 'domcontentloaded' }
 		);
 
-		// Run Check releases so Booster observes publication_immutable=false and v1.0.0 stable go-back candidate.
-		const checkButton = page
-			.getByRole('button', { name: /Check releases|Check now/i })
-			.first();
-		if (await checkButton.isVisible().catch(() => false)) {
-			await checkButton.click();
-			await page.waitForTimeout(1000);
-		}
+		// Edit settings automatically loads Releases on the saved Stable track and renders
+		// both the installed-preview waiting notice and the excluded pre-release listing summary.
 		await expect(
-			page.getByText(/v2\.0\.0-beta\.1 is a preview/i)
+			page.getByText(
+				'v2.0.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.'
+			)
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.getByText(
+				'v2.0.0-beta.1: Pre-releases are excluded from the selected track.'
+			)
 		).toBeVisible({ timeout: 15_000 });
 
 		await captureDegradedScenario(page, {
@@ -928,7 +958,9 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		);
 
 		await expect(page.getByText(repo).first()).toBeVisible();
-		await expect(page.getByText(/webhook/i).first()).toBeVisible();
+		await expect(
+			page.locator('[data-ran-booster-repository-webhook-cleanup-notice]')
+		).toBeVisible();
 
 		await captureDegradedScenario(page, {
 			id: 'cat6-branch-to-releases-webhook-cleanup',
@@ -1047,7 +1079,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
-	test('Category 7: mismatched remote webhook (SSL verification off) & provider setup failure', async ({
+	test('Category 7: mismatched remote webhook drift warning (SSL verification off / wrong events)', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -1178,13 +1210,15 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		await expect(validateButton).toBeEnabled();
 		await validateButton.click();
 
+		const webhookForm = page.locator('#repository-webhook-management-form');
 		await expect(
-			page
-				.getByText(
-					/SSL|mismatch|differ|configuration|does not match|insecure|events|content type|webhook/i
-				)
-				.first()
+			webhookForm.getByText(
+				'The webhook settings on GitHub do not match this site. Run Set up to update them.'
+			)
 		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			webhookForm.getByText('Skipped because the settings did not match.')
+		).toBeVisible();
 
 		await captureDegradedScenario(page, {
 			id: 'cat7-webhook-mismatched-remote-and-setup-failure',
@@ -1316,6 +1350,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 				)
 		);
 		expect(unexpectedBlueprintErrors).toEqual([]);
+		const filteredExpectedHttpErrors = errors.consoleErrors.length;
 		errors.consoleErrors.length = 0;
 
 		await captureDegradedScenario(page, {
@@ -1323,6 +1358,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			errors,
 			phpLogOffset,
 			runtime,
+			filteredExpectedHttpErrors,
 		});
 		assertZeroBlockedOutbound(runtime);
 	});

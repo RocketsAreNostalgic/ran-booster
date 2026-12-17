@@ -172,11 +172,24 @@ test('writeContactSheet escapes untrusted content, satisfies WCAG 2.5.3 Label in
 			scenarios: [
 				{
 					...sampleScenario,
+					filteredExpectedHttpErrors: 2,
 					knownDefect: 'Pre-existing +10px mobile overflow',
 					mobile: { ...sampleScenario.mobile, overflowPx: 10 },
 				},
 			],
 		});
+		assert.match(
+			defectHtml,
+			/<li><strong>Viewport overflows:<\/strong> 1<\/li>/
+		);
+		assert.match(
+			defectHtml,
+			/Console \/ page errors:<\/strong> 0 \(2 expected HTTP 4xx filtered\)/
+		);
+		assert.match(
+			defectHtml,
+			/Browser errors: 0 \(2 expected HTTP 4xx filtered\)/
+		);
 		assert.match(
 			defectHtml,
 			/Mobile 390x844 overflow: \+10px \(pre-existing defect\)/

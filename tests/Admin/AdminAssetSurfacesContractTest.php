@@ -240,7 +240,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__tabs \{', 'margin-block: 0 var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__layout \{', 'gap: var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail__main\n\t> \.ran-booster-settings-section \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
-			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-settings-section__header\n\tp,\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-readiness-panel__top\n\tp \{', 'margin-block: var(--ran-booster-card-heading-gap) 0;' ),
+			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-settings-section__header\n\tp \{', 'margin-block: var(--ran-booster-card-heading-gap) 0;' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-settings-section__body\n\t> h4 \{', 'margin-block-end: var(--ran-booster-card-heading-gap);' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t> \.ran-booster-settings-section \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\th4\n\t\+ \.ran-booster-repository-detail__facts \{', 'margin-block-start: 0;' ),

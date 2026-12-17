@@ -1629,16 +1629,8 @@
 			}
 		}
 
-		function renderedFailureNotice(form, scope, allowGeneric) {
-			const branch = form?.hasAttribute?.(
-				'data-ran-booster-relocate-rendered-error'
-			);
-			const selectors = branch
-				? ['[data-ran-booster-repository-branch-check]']
-				: [];
-			if (!branch || allowGeneric) {
-				selectors.push('.notice-error, .error');
-			}
+		function renderedFailureNotice(scope, allowGeneric) {
+			const selectors = ['.notice-error, .error'];
 			if (allowGeneric) {
 				selectors.push('.notice-warning[data-feedback-key]');
 			}
@@ -1700,104 +1692,11 @@
 		}
 
 		function focusRenderedFailure(form, scope, allowGeneric) {
-			const notice = renderedFailureNotice(form, scope, allowGeneric);
+			const notice = renderedFailureNotice(scope, allowGeneric);
 			if (!notice) {
 				return false;
 			}
 			focusError(form, undefined, notice);
-			return true;
-		}
-
-		function relocateRenderedFailure(form, scope, allowGeneric) {
-			if (
-				!form?.hasAttribute?.(
-					'data-ran-booster-relocate-rendered-error'
-				)
-			) {
-				return false;
-			}
-
-			const region = errorRegion(form);
-			const notice = renderedFailureNotice(form, scope, allowGeneric);
-			const message = renderedFailureMessage(notice);
-			if (!region || !message) {
-				return false;
-			}
-			if (notice === region) {
-				focusError(form);
-				return true;
-			}
-			const sourcePrimary =
-				notice.querySelector?.(
-					'[data-ran-booster-ui-notice-primary]'
-				) || notice.querySelector?.('p');
-			if (
-				!sourcePrimary ||
-				notice.contains?.(region) ||
-				typeof window.htmx?.swap !== 'function'
-			) {
-				return focusRenderedFailure(form, scope, allowGeneric);
-			}
-
-			const isBranchNotice =
-				form.dataset.ranBoosterErrorTarget ===
-					'#ran-booster-repository-branch-check-error' &&
-				region.hasAttribute?.('data-ran-booster-ui-notice');
-			const content = isBranchNotice
-				? region.querySelector('[data-ran-booster-ui-notice-content]')
-				: region;
-			const intent = notice.getAttribute?.(
-				'data-ran-booster-ui-notice-intent'
-			);
-			if (isBranchNotice) {
-				window.ranBoosterNotice.setIntent(
-					region,
-					intent === 'warning' ? 'warning' : 'error'
-				);
-			}
-			const swap = {
-				swapStyle: 'outerHTML',
-				swapDelay: 0,
-				settleDelay: 0,
-				transition: false,
-				ignoreTitle: true,
-			};
-			// Cleanup restores original component content and HTMX bindings first.
-			window.htmx.swap(notice, '', swap);
-			const sourceContent =
-				notice.querySelector?.(
-					'[data-ran-booster-ui-notice-content]'
-				) || notice;
-			const paragraph = isBranchNotice
-				? region.querySelector('[data-ran-booster-ui-notice-primary]')
-				: region.querySelector?.('p');
-			content
-				?.querySelectorAll?.('[data-ran-booster-ui-notice-detail]')
-				.forEach((detail) => window.htmx.swap(detail, '', swap));
-			const actions = region.querySelector?.(
-				'[data-ran-booster-ui-notice-actions]'
-			);
-			if (actions) {
-				actions.replaceChildren?.();
-				actions.hidden = true;
-			}
-			if (paragraph) {
-				Array.from(paragraph.children).forEach((child) =>
-					window.htmx.swap(child, '', swap)
-				);
-				paragraph.replaceChildren(...sourcePrimary.childNodes);
-				sourcePrimary.remove();
-			} else {
-				region.textContent = message;
-			}
-			if (content && sourceContent.childNodes.length) {
-				const detail = document.createElement('div');
-				detail.setAttribute('data-ran-booster-ui-notice-detail', '');
-				detail.append(...sourceContent.childNodes);
-				content.append(detail);
-			}
-			window.htmx.process?.(content || region);
-			focusError(form);
 			return true;
 		}
 
@@ -2142,7 +2041,6 @@
 						return;
 					}
 					const notice = renderedFailureNotice(
-						save.form,
 						region || response,
 						true
 					);
@@ -2419,9 +2317,6 @@
 
 			const scope = event.detail?.elt || event.target;
 			const failed = isScopedFailureStatus(event.detail?.xhr?.status);
-			if (relocateRenderedFailure(form, scope, failed)) {
-				return;
-			}
 
 			if (form && failed) {
 				if (

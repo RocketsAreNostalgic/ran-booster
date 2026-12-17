@@ -269,23 +269,6 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	}
 }
 
-.ran-booster-admin .ran-booster-button-group {
-	display: flex;
-	flex-wrap: nowrap;
-	align-items: flex-start;
-	gap: var(--ran-booster-space-6);
-	white-space: normal;
-}
-
-.ran-booster-admin .ran-booster-button-group > form {
-	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-code {
-	font-size: var(--ran-booster-font-size-sm);
-	background-color: var(--ran-booster-surface-subtle);
-}
-
 .ran-booster-admin .ran-booster-repository-field {
 	display: flex;
 	align-items: center;

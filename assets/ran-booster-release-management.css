@@ -1,3 +1,9 @@
+/*
+ * Release Management pane, managed release browser, and switch-confirmation dialog styles.
+ * Loaded after ran-booster admin tokens inside .ran-booster-admin and .ran-booster-ui-dialog-portal
+ * so WordPress Core admin chrome stays untouched.
+ */
+
 .ran-booster-admin .ran-booster-release-pane {
 	box-sizing: border-box;
 	position: relative;
@@ -148,10 +154,6 @@
 	margin: var(--ran-booster-space-12) 0 0;
 }
 
-.ran-booster-admin .ran-booster-release-settings-disclosure {
-	margin-block-start: var(--ran-booster-space-12);
-}
-
 @media (max-width: 782px) {
 	.ran-booster-admin .ran-booster-managed-release-browser__header {
 		align-items: stretch;
@@ -163,10 +165,6 @@
 		.ran-wp-ui-button {
 		align-self: flex-end;
 	}
-}
-
-.ran-booster-admin .ran-booster-release-preflight {
-	margin-block-start: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin
@@ -269,8 +267,7 @@
 	margin: 2px 0 0;
 }
 
-.ran-booster-switch-dialog__actions,
-.ran-booster-switch-confirmation__actions {
+.ran-booster-switch-dialog__actions {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;

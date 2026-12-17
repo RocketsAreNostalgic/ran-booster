@@ -58,10 +58,6 @@
 	font-size: var(--ran-booster-font-size-sm);
 }
 
-.ran-booster-repository-picker__status--error {
-	color: var(--ran-booster-status-error);
-}
-
 .ran-booster-repository-picker__controls {
 	display: flex;
 	flex: 1 1 auto;

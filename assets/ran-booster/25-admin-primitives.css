@@ -378,7 +378,7 @@
 				template,
 				:has(> [hidden]:only-child)
 			)
-	):not(.ran-booster-provider__footer) {
+	) {
 	margin-block-end: 0;
 }
 
@@ -489,22 +489,20 @@
 /*
  * One corner profile for every framed surface, defined here and nowhere else.
  * A component that draws a full border joins one of these groups instead of
- * declaring its own radius: top-level frames and dialogs take the Card radius,
+ * declaring its own radius: top-level frames take the Card radius,
  * frames nested inside a Card take the inset radius. Controls keep the control
  * radius on their own rules. The AdminAssetContractTest fails on any other
  * full-border rule that is not listed here or explicitly allowed, and on any
  * raw radius length outside its allowlist.
  */
 
-.ran-booster-admin :is(.ran-booster-settings-section, .ran-booster-disclosure),
-.ran-booster-dialog__surface {
+.ran-booster-admin :is(.ran-booster-settings-section, .ran-booster-disclosure) {
 	border-radius: var(--ran-booster-radius-card);
 }
 
 .ran-booster-admin
 	:is(
 		.ran-booster-status-summary,
-		.ran-booster-readiness-panel,
 		.ran-booster-provider-empty-actions,
 		.ran-booster-provider-task-panel,
 		.ran-booster-repository-list,
@@ -516,8 +514,6 @@
 		.ran-booster-portability__credential-card,
 		.ran-booster-repository-picker,
 		.ran-booster-repository-picker__repository,
-		.ran-booster-source-switch-bar,
-		.ran-booster-release-code,
 		.ran-booster-public-lookup-profile__panel,
 		.ran-booster-documentation__search-hint,
 		.ran-booster-package-danger-zone__actions > form
@@ -534,7 +530,6 @@
 	:is(
 		.ran-booster-settings-section,
 		.ran-booster-status-summary,
-		.ran-booster-readiness-panel,
 		.ran-booster-provider-empty-actions,
 		.ran-booster-provider-task-panel,
 		.ran-booster-repository-list,
@@ -544,8 +539,6 @@
 		.ran-booster-portability__credential-guidance,
 		.ran-booster-repository-picker,
 		.ran-booster-repository-picker__repository,
-		.ran-booster-source-switch-bar,
-		.ran-booster-release-code,
 		.ran-booster-public-lookup-profile__panel,
 		.ran-booster-package-danger-zone__actions > form
 	) {
@@ -1023,29 +1016,6 @@
 	}
 }
 
-.ran-booster-dialog[hidden] {
-	display: none;
-}
-
-.ran-booster-dialog {
-	position: fixed;
-	z-index: var(--ran-booster-layer-modal);
-	inset: 0;
-	display: flex;
-	box-sizing: border-box;
-	align-items: center;
-	justify-content: center;
-	padding: var(--ran-booster-space-20);
-	background: var(--ran-booster-overlay);
-}
-
-.ran-booster-dialog__surface {
-	overflow: hidden;
-	border: 1px solid var(--ran-booster-strong-divider);
-	box-shadow: var(--ran-booster-shadow-modal);
-	background: var(--ran-booster-surface);
-}
-
 .ran-booster-dialog__header {
 	display: flex;
 	align-items: center;
@@ -1059,40 +1029,6 @@
 	flex: 1;
 	font-size: var(--ran-booster-font-size-lg);
 	line-height: 1.3;
-}
-
-.ran-booster-dialog__close {
-	inline-size: 56px;
-	block-size: 56px;
-	padding: 0;
-	border: 0;
-	border-inline-start: 1px solid var(--ran-booster-divider);
-	background: transparent;
-	color: var(--ran-booster-text-muted);
-	cursor: pointer;
-	font-size: 32px;
-	line-height: 1;
-}
-
-.ran-booster-dialog__close:focus,
-.ran-booster-dialog__close:hover {
-	background: var(--ran-booster-surface-subtle);
-	color: var(--ran-booster-link-strong);
-}
-
-.ran-booster-dialog__close:focus {
-	outline: 2px solid var(--ran-booster-link);
-	outline-offset: -2px;
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-dialog {
-		padding: var(--ran-booster-space-10);
-	}
-
-	.ran-booster-dialog__surface {
-		max-block-size: calc(100vh - 20px);
-	}
 }
 
 .ran-booster-admin
@@ -1565,7 +1501,6 @@
 	:is(
 		.ran-booster-overview-package-links,
 		.ran-booster-readiness-actions,
-		.ran-booster-readiness-actions__links,
 		.ran-booster-package-summary__meta,
 		.ran-booster-package-row__activity-summary
 	)

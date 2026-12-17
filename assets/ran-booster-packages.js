@@ -159,14 +159,6 @@
 	document.addEventListener('htmx:afterSwap', function (event) {
 		if (event.detail?.target?.id === 'wpbody-content') {
 			consumeAdvancedSettingsOpenRequest();
-			const developmentNotice = document.querySelector(
-				'[data-ran-booster-core-development-notice]'
-			);
-			if (developmentNotice) {
-				document
-					.querySelector('.ran-booster-brand')
-					?.after(developmentNotice);
-			}
 			initPackageAdmin();
 		} else if (
 			event.detail?.target?.id === 'ran-booster-package-edit-region'

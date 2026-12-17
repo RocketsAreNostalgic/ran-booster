@@ -280,7 +280,7 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 	public function test_release_readiness_guidance_uses_the_shared_compact_rhythm(): void {
 		$settings = $this->asset( 'ran-booster/65-package-settings.css' );
 
-		if ( 1 !== preg_match( '/\.ran-booster-readiness-panel\s+\.ran-booster-release-remediation \{([^}]*)\}/', $settings, $guidance ) ) {
+		if ( 1 !== preg_match( '/\.ran-booster-readiness-disclosure__body\s+\.ran-booster-release-remediation \{([^}]*)\}/', $settings, $guidance ) ) {
 			self::fail( 'The Release readiness guidance block needs its own spacing rule.' );
 		}
 		self::assertStringContainsString( 'padding-block: var(--ran-booster-space-16);', $guidance[1] );
@@ -291,12 +291,7 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 			self::fail( 'The guidance paragraph needs its own margin rule.' );
 		}
 		self::assertStringContainsString( 'margin: 0;', $paragraph[1] );
-
-		if ( 1 !== preg_match( '/\.ran-booster-release-remediation\s+> \.ran-booster-release-code \{([^}]*)\}/', $settings, $code ) ) {
-			self::fail( 'The guidance code box needs its own margin rule.' );
-		}
-		self::assertStringContainsString( 'margin-block: var(--ran-booster-card-heading-gap) 0;', $code[1] );
-		self::assertDoesNotMatchRegularExpression( '/\d+px/', $code[1] );
+		self::assertStringNotContainsString( '.ran-booster-release-code', $settings );
 
 		if ( 1 !== preg_match( '/\.ran-booster-admin \.ran-booster-readiness-actions \{([^}]*)\}/', $settings, $actions ) ) {
 			self::fail( 'The readiness actions row needs its own rule.' );

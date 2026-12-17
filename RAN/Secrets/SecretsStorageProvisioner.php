@@ -1123,12 +1123,12 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function current_ciphertext_is_absent( string $current ): bool {
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted ciphertext paths fail closed without path-bearing warnings.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted ciphertext paths are treated as absent here without path-bearing warnings.
 		if ( @file_exists( $current ) || @is_link( $current ) ) {
 			return false;
 		}
 		if ( null === $this->secrets ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted lock paths fail closed without path-bearing warnings.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted lock paths are treated as absent when no SecretsFile is bound without path-bearing warnings.
 			return ! @file_exists( $current . '.lock' ) && ! @is_link( $current . '.lock' );
 		}
 

@@ -177,7 +177,7 @@ class WpConfigSecretsPathWriter {
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
 	private function has_direct_storage_definition( #[\SensitiveParameter] array $tokens, string $directory ): bool {
-		$tokens = array_values( array_filter( $tokens, static fn ( array|string $token ): bool => ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) );
+		$tokens = array_values( array_filter( $tokens, static fn ( #[\SensitiveParameter] array|string $token ): bool => ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) );
 		if ( T_OPEN_TAG !== ( $tokens[0][0] ?? null ) ) {
 			return false;
 		}
@@ -202,7 +202,7 @@ class WpConfigSecretsPathWriter {
 
 			if ( T_IF === $token[0] ) {
 				// WordPress's stock wp-config.php places this guard before operator constants.
-				$guard       = array_map( static fn ( array|string $part ): string => is_array( $part ) ? $part[1] : $part, array_slice( $tokens, $index, 17 ) );
+				$guard       = array_map( static fn ( #[\SensitiveParameter] array|string $part ): string => is_array( $part ) ? $part[1] : $part, array_slice( $tokens, $index, 17 ) );
 				$guard[5]    = $this->provenance_string( $tokens[ $index + 5 ] ?? null );
 				$guard[11]   = $this->provenance_string( $tokens[ $index + 11 ] ?? null );
 				$debug_value = $guard[13] ?? '';
@@ -250,7 +250,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/** @param array{0: int, 1: string, 2: int}|string|null $token */
-	private function provenance_string( array|string|null $token ): ?string {
+	private function provenance_string( #[\SensitiveParameter] array|string|null $token ): ?string {
 		// Escaped double-quoted strings need PHP's full escape semantics.
 		return is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0]
 			&& ( ! str_starts_with( $token[1], '"' ) || ! str_contains( $token[1], '\\' ) )
@@ -599,12 +599,18 @@ class WpConfigSecretsPathWriter {
 			$temporary = '';
 			$replaced  = $temporary_stat;
 
-			$installed = $this->read_installed( $path );
+			$installed          = $this->read_installed( $path );
+			$installed_identity = array(
+				'dev'   => $installed['dev'],
+				'ino'   => $installed['ino'],
+				'mode'  => $installed['mode'],
+				'nlink' => $installed['nlink'],
+			);
 			if ( $candidate !== $installed['contents']
 				|| ( $original['mode'] & 0777 ) !== ( $installed['mode'] & 0777 )
 				|| $original['uid'] !== $installed['uid']
 				|| $original['gid'] !== $installed['gid']
-				|| ! $this->same_identity( $replaced, $installed )
+				|| ! $this->same_identity( $replaced, $installed_identity )
 			) {
 				$this->fail( 'replacement_readback_failed', 'The installed WordPress configuration failed verification.' );
 			}
@@ -733,13 +739,11 @@ class WpConfigSecretsPathWriter {
 		try {
 			/** @var list<array{0: int, 1: string, 2: int}|string> $tokens */
 			$tokens = token_get_all( $contents, TOKEN_PARSE );
-		} catch ( ParseError $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The parse exception is retained, not rendered.
+		} catch ( ParseError ) {
+			// Do not chain ParseError: its internal token_get_all() frame can retain raw wp-config.php contents.
 			throw new WpConfigPathWriteException(
 				'config_parse_failed',
-				'The WordPress configuration does not parse as supported PHP.',
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The chained filesystem exception is retained for rollback diagnostics, not rendered.
-				$exception
+				'The WordPress configuration does not parse as supported PHP.'
 			);
 		}
 
@@ -907,7 +911,7 @@ class WpConfigSecretsPathWriter {
 		}
 	}
 
-	private function decode_php_string_literal( string $literal ): ?string {
+	private function decode_php_string_literal( #[\SensitiveParameter] string $literal ): ?string {
 		if ( strlen( $literal ) < 2 ) {
 			return null;
 		}

@@ -189,7 +189,7 @@ final class PrivateLocationCandidateResolver {
 		$current = '';
 		foreach ( $parts as $index => $part ) {
 			$current .= '/' . $part;
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted path components fail closed without path-bearing warnings.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted path components are skipped during prefix walk without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				continue;
 			}
@@ -302,7 +302,7 @@ final class PrivateLocationCandidateResolver {
 		$anchor         = null;
 		$current        = dirname( $candidate );
 		while ( '/' !== $current && '' !== $current ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted ancestors fail closed without path-bearing warnings.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted ancestors are skipped while locating the private anchor without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				if ( null !== $anchor ) {
 					break;

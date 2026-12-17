@@ -128,7 +128,6 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\RepositoryProvider\Support\StandardWebhookPolicy' => array( '__construct($from_constants)' ),
 		'RAN\RepositoryProvider\WebhookRequest'            => array( 'validate_retained_headers($headers)' ),
 		'RAN\Secrets\SecretsStorageProvisioner'            => array( 'adopt_recovery($token)', 'reset_orphaned_storage($confirmation)' ),
-		'RAN\Secrets\WpConfigSecretsPathWriter'            => array( 'provenance_string($token)' ),
 		'RAN\Settings\GeneralPreferenceStore'              => array( 'boolean_default($key)', 'boolean_projection($key)', 'integer_default($key)', 'integer_projection($key)', 'saved_integer($key)', 'saved_value($key)', 'source_override_projection($key)', 'valid_integer($key)' ),
 		'RAN\Storage\SchemaConnection'                     => array( 'prepare($arguments)' ),
 		'RAN\Storage\SqlReadConnection'                    => array( 'prepare($arguments)' ),
@@ -231,6 +230,8 @@ final class CredentialParameterTraceTest extends TestCase {
 			WpConfigSecretsPathWriter::class . '::stage_temporary_config($contents)',
 			WpConfigSecretsPathWriter::class . '::stage_temporary_config($original)',
 			WpConfigSecretsPathWriter::class . '::tokens($contents)',
+			WpConfigSecretsPathWriter::class . '::provenance_string($token)',
+			WpConfigSecretsPathWriter::class . '::decode_php_string_literal($literal)',
 			WpConfigSecretsPathWriter::class . '::write_handle($contents)',
 		) as $required ) {
 			self::assertContains( $required, $checked );
@@ -423,10 +424,12 @@ final class CredentialParameterTraceTest extends TestCase {
 						self::assertSame( '__construct', $trace[1]['function'] ?? null );
 						self::assertInstanceOf( SensitiveParameterValue::class, $trace[1]['args'][2] ?? null );
 					}
-					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
-					$serialized = var_export( $trace, true );
-					foreach ( $canaries as $canary ) {
-						self::assertStringNotContainsString( $canary, $serialized );
+					for ( $current = $failure; null !== $current; $current = $current->getPrevious() ) {
+						// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes across the full exception chain in test to prove secret redaction.
+						$serialized = var_export( $current->getTrace(), true ) . "\n" . $current->getMessage();
+						foreach ( $canaries as $canary ) {
+							self::assertStringNotContainsString( $canary, $serialized );
+						}
 					}
 				}
 			}
@@ -451,7 +454,7 @@ final class CredentialParameterTraceTest extends TestCase {
 		return ( str_starts_with( $fqcn, 'RAN\\Secrets\\' ) && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
 			|| ( BlueprintArchive::class === $fqcn && 'json' === $name )
 			|| ( WpConfigSecretsPathWriter::class === $fqcn
-				&& ( in_array( $name, array( 'original', 'candidate', 'contents', 'tokens' ), true )
+				&& ( in_array( $name, array( 'original', 'candidate', 'contents', 'tokens', 'literal' ), true )
 					|| 'same_snapshot' === $parameter->getDeclaringFunction()->getName() ) )
 			|| ( WebhookRequest::class === $fqcn && 'values' === $name )
 			|| 1 === preg_match( self::CARRIERS, $name );

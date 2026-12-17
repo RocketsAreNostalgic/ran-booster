@@ -165,6 +165,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 		}
 
 		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture unsilenced native warnings while letting @-silenced calls pass cleanly.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$warnings ): bool {
@@ -193,6 +195,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 			}
 		} finally {
 			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
 			foreach ( array( $path, $path . '.lock' ) as $file ) {
 				if ( is_file( $file ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing the disposable fixture.
@@ -453,6 +457,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 		$GLOBALS['ran_booster_fs_warn_hits']  = 0;
 		$unsilenced                           = array();
 		$silenced                             = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture unsilenced and @-silenced native warnings separately to prove suppression.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$unsilenced, &$silenced ): bool {
@@ -469,6 +475,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 			$result = $operation();
 		} finally {
 			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
 			$hits = $GLOBALS['ran_booster_fs_warn_hits'] ?? 0;
 			unset( $GLOBALS['ran_booster_fs_warn_fault'], $GLOBALS['ran_booster_fs_warn_hits'] );
 		}
@@ -699,6 +707,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 
 		$unsilenced = array();
 		$silenced   = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Separate unsilenced warnings from @-silenced open_basedir warnings.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$unsilenced, &$silenced ): bool {
@@ -733,6 +743,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 			self::assertStringNotContainsString( $forbidden, $status->message() );
 		} finally {
 			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
 			$this->remove_temp_dir( $allowed );
 		}
 

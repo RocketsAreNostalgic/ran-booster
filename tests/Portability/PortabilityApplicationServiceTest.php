@@ -142,8 +142,13 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$service   = $this->service( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ), $provider );
 		$package   = new BlueprintPackage( 'plugin', $identifier, 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null, null, array( 'commit' => str_repeat( 'a', 40 ) ) );
 		$blueprint = new PackageBlueprint( array( $package ) );
-		// A capitalised root folder would install in lower case, which the plan now names as a folder mismatch.
-		self::assertSame( 'Example/main.php' === $identifier ? 'package_folder_mismatch' : 'unsupported_blueprint_operation', $service->review( $blueprint )[0]->reason->value );
+		// Single-file/nested identifiers block on layout; capitalised root folders block on folder mismatch.
+		$expected = match ( $identifier ) {
+			'example.php', 'example/includes/main.php' => 'unsupported_package_layout',
+			'Example/main.php'                         => 'package_folder_mismatch',
+			default                                    => 'unsupported_blueprint_operation',
+		};
+		self::assertSame( $expected, $service->review( $blueprint )[0]->reason->value );
 		self::assertSame( 'skipped', $service->apply( $blueprint, 0, 'install', array(), null, false, true, null )['status'] );
 	}
 
@@ -2194,5 +2199,171 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
+	}
+
+	public function test_already_managed_releases_package_supports_credential_only_recovery(): void {
+		$config = new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' );
+		$plugin = Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', '', true ) );
+		$plugin->set_source( PackageSource::RELEASE_ASSET, 1 );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( true );
+		$plugins->method( 'has_management_record' )->willReturn( true );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+		$store = $this->createStub( ManagedReleaseStore::class );
+		$store->method( 'configuration' )->willReturn( $config );
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				'owner/repository',
+				'example',
+				'repository-id',
+				true,
+				'main',
+				$request->credential_id
+			)
+		);
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'assert_managed_storage_ready' );
+		$secrets->method( 'with_temporary_credential' )->willReturnCallback(
+			static function ( string $provider_code, array $metadata, string $secret, callable $callback ): mixed {
+				unset( $provider_code, $metadata, $secret );
+				return $callback( 'temp-id' );
+			}
+		);
+		$secrets->method( 'credential_material' )->willReturn(
+			array(
+				'id'       => 'temp-id',
+				'provider' => 'gh',
+				'kind'     => 'classic',
+				'source'   => 'temporary',
+				'secret'   => 'synthetic-secret',
+			)
+		);
+		$secrets->expects( self::once() )->method( 'import_credentials_if_absent' )->willReturn( array( 'imported-release-profile' ) );
+		$operations = ( new \ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor();
+		$service    = new PortabilityApplicationService(
+			new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), $store ),
+			new BlueprintRepositoryVerifier( new ProviderRegistry( array( $provider ) ), $secrets ),
+			$operations,
+			$secrets,
+			release_store: $store
+		);
+		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, $config );
+		$credential = new BlueprintCredential(
+			'gh',
+			'Release token',
+			'classic',
+			array(),
+			'synthetic-secret',
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+				),
+			)
+		);
+		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+		$decisions  = array(
+			0 => array(
+				'action'    => BlueprintCredentialAction::IMPORT,
+				'target_id' => null,
+			),
+		);
+
+		$reviewed = $service->review( $blueprint, $decisions );
+		self::assertSame( TargetPackageAction::MANAGED, $reviewed[0]->action );
+		self::assertSame( TargetPackageReason::ALREADY_MANAGED, $reviewed[0]->reason );
+
+		$applied = $service->apply( $blueprint, 0, 'managed', $decisions, null, false, false, null );
+		self::assertSame( 'credential_available', $applied['status'] );
+		self::assertSame( 'transferred_available', $applied['credential_state'] );
+	}
+
+	/** @param list<string> $active_plugins */
+	#[DataProvider( 'conflicting_plugin_cases' )]
+	public function test_conflicting_deployment_plugins_block_blueprint_review_and_portability_api_review_and_apply(
+		array $active_plugins,
+		bool $register_filter
+	): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt/adopt.php' === $id || 'managed/managed.php' === $id );
+		$plugins->method( 'has_management_record' )->willReturnCallback( static fn ( string $id ): bool => 'managed/managed.php' === $id );
+		$managed_plugin = Plugin::from_wp_array(
+			'managed/managed.php',
+			array(
+				'Name'        => 'Managed',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Managed',
+				'AuthorName'  => '',
+			)
+		);
+		$managed_plugin->set_repository( new ManagedRepository( 'gh', 'owner/managed', 'repo-managed', 'main', false ) );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_plugin );
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/adopt', 'adopt', 'repo-adopt', false, 'main', null ) );
+		$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider );
+		$candidate = new PortabilityCandidate( 'plugin', 'adopt/adopt.php', 'Adopt', 'gh', 'owner/adopt', 'main' );
+		$blueprint = new PackageBlueprint(
+			array(
+				new BlueprintPackage( 'plugin', 'install/install.php', 'Install', 'gh', 'repo-install', 'owner/install', 'main', null ),
+				new BlueprintPackage( 'plugin', 'adopt/adopt.php', 'Adopt', 'gh', 'repo-adopt', 'owner/adopt', 'main', null ),
+				new BlueprintPackage( 'plugin', 'managed/managed.php', 'Managed', 'gh', 'repo-managed', 'owner/managed', 'main', null ),
+			)
+		);
+
+		$ready_review = $service->review_candidate( $candidate );
+		self::assertSame( \RAN\AddOn\Portability\PortabilityReviewResult::ADOPT, $ready_review->action );
+
+		$GLOBALS['ran_booster_wp_pusher_active_plugins'] = $active_plugins;
+		if ( $register_filter ) {
+			$GLOBALS['ran_booster_wp_pusher_conflicting_plugins_filter'] = static fn ( array $defaults ): array => $defaults + array( 'other-deploy/other-deploy.php' => 'Other Deploy' );
+		}
+		try {
+			$reviewed = $service->review( $blueprint );
+			self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, $reviewed[0]->reason );
+			self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, $reviewed[1]->reason );
+			self::assertSame( TargetPackageAction::MANAGED, $reviewed[2]->action );
+
+			$blocked_review = $service->review_candidate( $candidate );
+			self::assertSame( \RAN\AddOn\Portability\PortabilityReviewResult::BLOCKED, $blocked_review->action );
+			self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value, $blocked_review->reason );
+
+			$blocked_apply = $service->apply_candidate( $candidate, $ready_review->fingerprint );
+			self::assertSame( \RAN\AddOn\Portability\PortabilityApplyResult::BLOCKED, $blocked_apply->status );
+			self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value, $blocked_apply->reason );
+		} finally {
+			$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array();
+			unset( $GLOBALS['ran_booster_wp_pusher_conflicting_plugins_filter'] );
+		}
+	}
+
+	/** @return iterable<string, array{list<string>, bool}> */
+	public static function conflicting_plugin_cases(): iterable {
+		yield 'built-in WP Pusher active' => array( array( \RAN\Portability\WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN ), false );
+		yield 'filtered conflicting plugin active' => array( array( 'other-deploy/other-deploy.php' ), true );
 	}
 }

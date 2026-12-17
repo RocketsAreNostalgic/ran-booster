@@ -1664,6 +1664,30 @@ final readonly class PortabilityController {
 				'channel'        => $item->package->release_configuration?->channel(),
 			),
 		);
+		if ( TargetPackageAction::ADOPT === $item->action ) {
+			$installed = $this->installed_package_identity( $item->package );
+			if ( null !== $installed ) {
+				if ( '' !== $installed['name'] ) {
+					$row['installed_name'] = $installed['name'];
+				}
+				$update_uri_warning = self::update_uri_mismatch_warning(
+					$installed['update_uri'],
+					$this->provider_repository_url_base( $item->package->provider ),
+					$item->verified_repository ?? $item->package->repository
+				);
+				if ( null !== $update_uri_warning ) {
+					$row['update_uri_warning'] = $update_uri_warning;
+				}
+			}
+		}
+		if ( null !== $item->commit_branch_status ) {
+			$row['commit_branch_status'] = $item->commit_branch_status;
+			$row['commit_branch_notice'] = self::commit_branch_notice(
+				$item->commit_branch_status,
+				is_string( $item->package->selection['commit'] ?? null ) ? $item->package->selection['commit'] : '',
+				$item->package->branch
+			);
+		}
 		if ( null !== $item->release_review ) {
 			$row['release_review'] = $item->release_review;
 		}
@@ -1749,6 +1773,104 @@ final readonly class PortabilityController {
 		} catch ( Throwable ) {
 			return $provider_code;
 		}
+	}
+
+	/** @return array{name:string,update_uri:string}|null */
+	private function installed_package_identity( BlueprintPackage $package ): ?array {
+		try {
+			return $this->application->installed_package_identity( $package );
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private function provider_repository_url_base( string $provider_code ): ?string {
+		try {
+			return $this->application->provider_repository_url_base( $provider_code );
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Warns when an installed package's Update URI header points to a different host or repository than the Blueprint target.
+	 */
+	private static function update_uri_mismatch_warning( string $update_uri, ?string $repository_url_base, string $target_repository ): ?string {
+		$trimmed = trim( $update_uri );
+		if ( '' === $trimmed || 'false' === strtolower( $trimmed ) || null === $repository_url_base ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata normalization without WordPress URL wrappers.
+		$expected = parse_url( rtrim( $repository_url_base, '/' ) . '/' . ltrim( $target_repository, '/' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata normalization without WordPress URL wrappers.
+		$actual = parse_url( $trimmed );
+		if ( is_array( $expected ) && is_array( $actual )
+			&& in_array( strtolower( $actual['scheme'] ?? '' ), array( 'https', 'http' ), true )
+			&& ! array_intersect_key( $actual, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) ) ) {
+			$expected_host = strtolower( $expected['host'] ?? '' ) . ( isset( $expected['port'] ) ? ':' . $expected['port'] : '' );
+			$actual_host   = strtolower( $actual['host'] ?? '' ) . ( isset( $actual['port'] ) ? ':' . $actual['port'] : '' );
+			$expected_path = '/' . trim( $expected['path'] ?? '', '/' );
+			$actual_path   = '/' . trim( (string) preg_replace( '#\.git/?\z#iD', '', $actual['path'] ?? '' ), '/' );
+			if ( '' !== $expected_host && $expected_host === $actual_host && 0 === strcasecmp( $expected_path, $actual_path ) ) {
+				return null;
+			}
+		}
+		$safe_uri = substr( (string) preg_replace( '/[\x00-\x1F\x7F]+/', '', $trimmed ), 0, 255 );
+
+		return sprintf(
+			/* translators: 1: installed package Update URI header value, 2: verified target repository locator. */
+			__( 'Warning: the installed package’s Update URI (%1$s) points to a different source than %2$s. Confirm this is the right package before adopting.', 'ran-booster' ),
+			$safe_uri,
+			$target_repository
+		);
+	}
+
+	private static function commit_branch_notice( string $status, string $commit, string $branch ): string {
+		$short_commit = substr( $commit, 0, 12 );
+
+		return match ( $status ) {
+			BlueprintPlanItem::COMMIT_BRANCH_IN_BRANCH => sprintf(
+				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
+				__( 'Pinned commit %1$s verified in branch %2$s’s history.', 'ran-booster' ),
+				$short_commit,
+				$branch
+			),
+			BlueprintPlanItem::COMMIT_BRANCH_OUTSIDE_BRANCH => sprintf(
+				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
+				__( 'Warning: pinned commit %1$s is not in branch %2$s’s history. Verify this commit before installing.', 'ran-booster' ),
+				$short_commit,
+				$branch
+			),
+			default => sprintf(
+				/* translators: 1: abbreviated commit hash, 2: configured branch name. */
+				__( 'Notice: the active Git provider could not confirm whether pinned commit %1$s belongs to branch %2$s’s history.', 'ran-booster' ),
+				$short_commit,
+				$branch
+			),
+		};
+	}
+
+	/** Whether a review row can change or become actionable through a repository credential decision. */
+	private static function credential_actionable_item( BlueprintPlanItem $item ): bool {
+		if ( in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
+			return true;
+		}
+		if ( TargetPackageAction::BLOCKED !== $item->action ) {
+			return false;
+		}
+
+		return in_array(
+			$item->reason,
+			array(
+				TargetPackageReason::CREDENTIAL_REQUIRED,
+				TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE,
+				TargetPackageReason::REPOSITORY_ACCESS_FAILED,
+				TargetPackageReason::PREVIEW_RATE_LIMITED,
+				TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED,
+				TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE,
+			),
+			true
+		);
 	}
 
 	/**
@@ -1915,7 +2037,7 @@ final readonly class PortabilityController {
 					$action     = $item?->action->value;
 					if ( 'managed' === $action ) {
 						++$recovery_count;
-					} elseif ( 'protected' !== $action && TargetPackageReason::BRANCH_SOURCES_PAUSED !== $item?->reason ) {
+					} elseif ( null === $item || self::credential_actionable_item( $item ) ) {
 						++$proposed_count;
 					}
 				}

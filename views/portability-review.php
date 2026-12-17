@@ -93,7 +93,9 @@ $portability_selected_rows        = is_array( $portability_selected_rows ?? null
 	? array_values( array_filter( $portability_selected_rows, 'is_int' ) )
 	: null;
 $portability_row_is_selected      = static fn( int $row_index, array $row ): bool => ( in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false ) )
-	&& ( null === $portability_selected_rows || in_array( $row_index, $portability_selected_rows, true ) );
+	&& ( null === $portability_selected_rows
+		? 'adopt' !== $row['action'] && 'outside_branch' !== ( $row['commit_branch_status'] ?? null )
+		: in_array( $row_index, $portability_selected_rows, true ) );
 $portability_review_selected      = count(
 	array_filter(
 		$portability_review_rows,
@@ -484,6 +486,10 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					data-portability-credential-ordinal="<?php echo esc_attr( (string) $credential_ordinal ); ?>"<?php endif; ?> data-portability-package-name="<?php echo esc_attr( $package_name ); ?>" data-portability-package-type="<?php echo esc_attr( (string) ( $row['type'] ?? __( 'Package', 'ran-booster' ) ) ); ?>" data-portability-package-identifier="<?php echo esc_attr( (string) ( $row['identifier'] ?? '' ) ); ?>">
 					<td data-label="<?php esc_attr_e( 'Package', 'ran-booster' ); ?>">
 						<strong><?php echo esc_html( $row['name'] ?? '' ); ?></strong><code><?php echo esc_html( $row['identifier'] ?? '' ); ?></code>
+						<?php if ( 'adopt' === $review_action && is_string( $row['installed_name'] ?? null ) && '' !== $row['installed_name'] ) : ?>
+							<?php /* translators: %s: locally installed plugin or theme name read from WordPress. */ ?>
+							<span class="ran-booster-portability__status-detail"><?php echo esc_html( sprintf( __( 'Installed on this site: %s', 'ran-booster' ), $row['installed_name'] ) ); ?></span>
+						<?php endif; ?>
 						<?php if ( '' !== $source_summary ) : ?>
 							<span class="ran-booster-portability__status-detail"><?php echo esc_html( $source_summary ); ?></span>
 						<?php endif; ?>
@@ -499,6 +505,12 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<?php endif; ?>
 					<?php if ( true === ( $row['repository_conflict'] ?? false ) ) : ?>
 						<p><?php esc_html_e( 'This Blueprint proposes conflicting sources for this repository. Select multiple branch packages or one release package, not both.', 'ran-booster' ); ?></p>
+					<?php endif; ?>
+					<?php if ( is_string( $row['update_uri_warning'] ?? null ) && '' !== $row['update_uri_warning'] ) : ?>
+						<p class="ran-booster-portability__requirements-exceptions"><?php echo esc_html( $row['update_uri_warning'] ); ?></p>
+					<?php endif; ?>
+					<?php if ( is_string( $row['commit_branch_notice'] ?? null ) && '' !== $row['commit_branch_notice'] ) : ?>
+						<p class="<?php echo esc_attr( 'in_branch' === ( $row['commit_branch_status'] ?? null ) ? 'description' : 'ran-booster-portability__requirements-exceptions' ); ?>"><?php echo esc_html( $row['commit_branch_notice'] ); ?></p>
 					<?php endif; ?>
 					<?php if ( array() !== $requirement_check_exceptions || array() !== $requirement_dependency_exceptions ) : ?>
 						<ul class="ran-booster-portability__requirements-exceptions">

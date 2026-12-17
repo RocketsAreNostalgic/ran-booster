@@ -155,6 +155,20 @@ final readonly class PortabilityApplicationService {
 		return $this->reviewer->compare_local( $package );
 	}
 
+	/**
+	 * Reads locally installed package name and Update URI header for adoption review transparency.
+	 *
+	 * @return array{name:string,update_uri:string}|null
+	 */
+	public function installed_package_identity( BlueprintPackage $package ): ?array {
+		return $this->reviewer->installed_package_identity( $package );
+	}
+
+	/** Returns the active provider's canonical HTTPS repository base URL when registered. */
+	public function provider_repository_url_base( string $provider ): ?string {
+		return $this->verifier->repository_url_base( $provider );
+	}
+
 	/** @return array{requirements:RequirementsReport,repository_conflicts:array<int,true>} */
 	public function local_report( PackageBlueprint $blueprint ): array {
 		return array(
@@ -202,7 +216,9 @@ final readonly class PortabilityApplicationService {
 				$action,
 				$decision['target_id'] ?? ( null === $credential ? ( $target_credential_ids[ $index ] ?? null ) : null ),
 				$repository_private,
-				fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
+				TargetPackageAction::INSTALL === $item->action && null !== $item->package->release_configuration
+					? fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
+					: null
 			);
 		}
 
@@ -297,9 +313,9 @@ final readonly class PortabilityApplicationService {
 	): PortabilityApplyResult {
 		$context = $this->candidate_context( $candidate );
 		$review  = $context['review'];
-		// Paused or locked since review: say so rather than asking for a review that would only say it again.
+		// Conflicting plugin, paused source, or occupied lock since review: report directly rather than asking for a review that would repeat it.
 		if ( PortabilityReviewResult::BLOCKED === $review->action
-			&& in_array( $review->reason, array( 'forbidden', TargetPackageReason::LOCK_UNAVAILABLE->value ), true ) ) {
+			&& in_array( $review->reason, array( 'forbidden', TargetPackageReason::LOCK_UNAVAILABLE->value, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value ), true ) ) {
 			return new PortabilityApplyResult( PortabilityApplyResult::BLOCKED, $review->reason, $review->message, false );
 		}
 		if ( ! hash_equals( $review->fingerprint, $expected_fingerprint ) ) {
@@ -818,8 +834,9 @@ final readonly class PortabilityApplicationService {
 
 		$managed = null;
 		$item    = $this->reviewer->review_package( $package, $managed );
-		// An adoption candidate must already be installed; a package that is not is a destination conflict, whatever else would block its install.
-		if ( TargetPackageAction::INSTALL === $item->action || TargetPackageReason::PACKAGE_FOLDER_MISMATCH === $item->reason ) {
+		// An adoption candidate must already be installed; an uninstalled target is a destination conflict even if its install folder would also mismatch.
+		if ( TargetPackageAction::INSTALL === $item->action
+			|| ( TargetPackageReason::PACKAGE_FOLDER_MISMATCH === $item->reason && ! $this->reviewer->is_installed( $package ) ) ) {
 			$item = new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::DESTINATION_CONFLICT );
 		} elseif ( TargetPackageAction::MANAGED === $item->action
 			&& ( ! $managed instanceof Package
@@ -827,9 +844,11 @@ final readonly class PortabilityApplicationService {
 			$item = new BlueprintPlanItem( $package, TargetPackageAction::PROTECTED, TargetPackageReason::MANAGEMENT_CONFLICT );
 		}
 
-		$paused                        = TargetPackageAction::ADOPT === $item->action && self::paused( $package );
-		$locked                        = ! $paused && TargetPackageAction::ADOPT === $item->action && $this->reviewer->updater_lock_occupied();
+		$coexistence                   = TargetPackageAction::ADOPT === $item->action && WpPusherCoexistencePolicy::conflict_active();
+		$paused                        = ! $coexistence && TargetPackageAction::ADOPT === $item->action && self::paused( $package );
+		$locked                        = ! $coexistence && ! $paused && TargetPackageAction::ADOPT === $item->action && $this->reviewer->updater_lock_occupied();
 		[ $action, $reason, $message ] = match ( true ) {
+			$coexistence => array( PortabilityReviewResult::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->message() ),
 			$paused => array( PortabilityReviewResult::BLOCKED, 'forbidden', __( 'Updates are paused by a site setting.', 'ran-booster' ) ),
 			$locked => array( PortabilityReviewResult::BLOCKED, TargetPackageReason::LOCK_UNAVAILABLE->value, TargetPackageReason::LOCK_UNAVAILABLE->message() ),
 			default => array( $item->action->value, $item->reason->value, $item->reason->message() ),

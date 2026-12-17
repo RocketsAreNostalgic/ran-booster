@@ -419,7 +419,8 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-select-all', $html );
 		self::assertSame( 2, substr_count( $html, 'data-portability-select value=' ) );
 		self::assertStringContainsString( 'data-portability-select value="0" checked', $html );
-		self::assertStringContainsString( 'data-portability-select value="1" checked', $html );
+		self::assertStringContainsString( 'data-portability-select value="1">', $html );
+		self::assertStringNotContainsString( 'data-portability-select value="1" checked', $html );
 		self::assertStringNotContainsString( 'data-portability-adopt', $html );
 		self::assertStringContainsString( 'Install package', $html );
 		self::assertStringContainsString( 'Adopt with Booster', $html );
@@ -513,7 +514,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $wrap . '//thead//*[@data-portability-select-all])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $frame . '/div[contains(@class,"ran-booster-collection__toolbar")]//input[@data-portability-select-all][@aria-label="Select all actionable changes"])' ) );
 		self::assertMatchesRegularExpression( '/<label class="ran-booster-portability__toolbar-select" hidden><input [^>]*data-portability-select-all[^>]*> Select all actionable changes<\/label>/', $html );
-		self::assertMatchesRegularExpression( '/<p class="ran-booster-portability__toolbar-count">\s*<strong>3<\/strong> packages\s*<span aria-hidden="true">&middot;<\/span>\s*<span data-portability-selected-count>2 selected<\/span>/', $html );
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-portability__toolbar-count">\s*<strong>3<\/strong> packages\s*<span aria-hidden="true">&middot;<\/span>\s*<span data-portability-selected-count>1 selected<\/span>/', $html );
 		self::assertSame( 'Apply plan', trim( (string) $xpath->evaluate( 'string(' . $wrap . '/table/thead/tr/th[4])' ) ) );
 		foreach ( array( 'Package', 'Type', 'Target state', 'Apply plan' ) as $label ) {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $wrap . '/table/tbody[1]/tr[@data-portability-row]/td[@data-label="' . $label . '"])' ), $label );

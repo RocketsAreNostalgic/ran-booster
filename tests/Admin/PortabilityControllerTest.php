@@ -226,7 +226,8 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringContainsString( 'old&lt;branch&gt;', $html );
 		self::assertStringContainsString( 'Release asset', $html );
 		self::assertStringContainsString( 'Release track', $html );
-		self::assertStringContainsString( 'Cannot apply', $html );
+		self::assertStringContainsString( 'data-portability-action="protected"', $html );
+		self::assertStringContainsString( 'Leave unchanged', $html );
 	}
 
 	public function test_comparison_details_escape_current_and_requested_configuration(): void {
@@ -386,10 +387,13 @@ final class PortabilityControllerTest extends TestCase {
 				$xpath->evaluate( sprintf( 'count(./tr[@data-portability-row="%d"][@data-portability-action="%s"])', $index, $expected['action'] ), $group ),
 				'Row ' . $index . ' action mismatch'
 			);
+			$checkbox_xpath = 'adopt' === $expected['action']
+				? sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][not(@checked)])', $index, $index )
+				: sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][@checked])', $index, $index );
 			self::assertSame(
 				1.0,
-				$xpath->evaluate( sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][@checked])', $index, $index ), $group ),
-				'Row ' . $index . ' Apply checkbox missing'
+				$xpath->evaluate( $checkbox_xpath, $group ),
+				'Row ' . $index . ' Apply checkbox state mismatch'
 			);
 			$package_cell = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-row="%d"]/td[1])', $index ), $group ) );
 			self::assertStringContainsString( $expected['summary'], $package_cell );
@@ -5119,6 +5123,190 @@ PHP;
 		$html = $render->invoke( $this->controller(), array(), $rows );
 		self::assertStringContainsString( 'Used by 2 packages; all unchanged', $html );
 		self::assertStringNotContainsString( 'name="credential_decisions[0][action]"', $html );
+	}
+
+	#[DataProvider( 'credential_card_count_cases' )]
+	public function test_credential_card_counts_only_actionable_or_credential_resolvable_rows(
+		TargetPackageAction $action,
+		TargetPackageReason $reason,
+		int $expected_proposed,
+		bool $expected_decision_required
+	): void {
+		$package    = $this->blueprint_package();
+		$credential = new BlueprintCredential(
+			'gh',
+			'Team Token',
+			'classic',
+			array(),
+			'secret-canary',
+			array(
+				array(
+					'type'       => $package->type,
+					'identifier' => $package->identifier,
+				),
+			)
+		);
+		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+		$rows       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'credential_rows' )->invoke(
+			$this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) ),
+			$blueprint,
+			array(),
+			array( new BlueprintPlanItem( $package, $action, $reason ) )
+		);
+
+		self::assertSame( $expected_proposed, $rows[0]['proposed_count'] );
+		self::assertSame( $expected_decision_required, $rows[0]['decision_required'] );
+	}
+
+	/** @return iterable<string, array{TargetPackageAction, TargetPackageReason, int, bool}> */
+	public static function credential_card_count_cases(): iterable {
+		yield 'install counts' => array( TargetPackageAction::INSTALL, TargetPackageReason::NONE, 1, true );
+		yield 'adopt counts' => array( TargetPackageAction::ADOPT, TargetPackageReason::NONE, 1, true );
+		yield 'credential required counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::CREDENTIAL_REQUIRED, 1, true );
+		yield 'local secret store unavailable counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE, 1, true );
+		yield 'repository access failed counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_ACCESS_FAILED, 1, true );
+		yield 'preview rate limited counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::PREVIEW_RATE_LIMITED, 1, true );
+		yield 'preview budget exhausted counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED, 1, true );
+		yield 'provider temporarily unavailable counts' => array( TargetPackageAction::BLOCKED, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE, 1, true );
+		yield 'unsupported operation excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION, 0, false );
+		yield 'folder mismatch excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH, 0, false );
+		yield 'destination conflict excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::DESTINATION_CONFLICT, 0, false );
+		yield 'provider unavailable excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::PROVIDER_UNAVAILABLE, 0, false );
+		yield 'branch sources paused excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED, 0, false );
+		yield 'conflicting plugin excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, 0, false );
+		yield 'self update blocked excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::SELF_UPDATE_BLOCKED, 0, false );
+		yield 'unsupported layout excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT, 0, false );
+		yield 'repository source conflict excluded' => array( TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_SOURCE_CONFLICT, 0, false );
+	}
+
+	#[DataProvider( 'adopt_local_identity_cases' )]
+	public function test_adopt_review_displays_local_installed_name_and_warns_on_mismatched_update_uri(
+		string $type,
+		string $identifier,
+		string $installed_name,
+		string $update_uri,
+		bool $expect_warning
+	): void {
+		$previous_plugins = $GLOBALS['ran_booster_plugin_repository_test_plugins'] ?? null;
+		$previous_themes  = $GLOBALS['ran_booster_theme_repository_test_themes'] ?? null;
+		if ( 'plugin' === $type ) {
+			$GLOBALS['ran_booster_plugin_repository_test_plugins'] = array(
+				$identifier => array(
+					'Name'      => $installed_name,
+					'UpdateURI' => $update_uri,
+				),
+			);
+		} else {
+			$GLOBALS['ran_booster_theme_repository_test_themes'] = array(
+				$identifier => new class( $installed_name, $update_uri ) {
+					public function __construct( private string $name, private string $uri ) {}
+					public function exists(): bool {
+						return true;
+					}
+					public function errors(): false {
+						return false;
+					}
+					public function get( string $header ): string {
+						return 'Name' === $header ? $this->name : ( 'UpdateURI' === $header ? $this->uri : '' );
+					}
+				},
+			);
+		}
+		try {
+			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), true, $type );
+			$blueprint  = new PackageBlueprint( array( new BlueprintPackage( $type, $identifier, 'Blueprint Label', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
+			$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, array(), array() );
+
+			self::assertStringContainsString( 'Installed on this site: ' . htmlspecialchars( $installed_name, ENT_QUOTES, 'UTF-8' ), $html );
+			self::assertStringNotContainsString( '<script>', $html );
+			if ( $expect_warning ) {
+				self::assertStringContainsString( 'Warning: the installed package’s Update URI (', $html );
+				self::assertStringContainsString( 'points to a different source than owner/repository.', $html );
+			} else {
+				self::assertStringNotContainsString( 'Warning: the installed package’s Update URI', $html );
+			}
+		} finally {
+			$GLOBALS['ran_booster_plugin_repository_test_plugins'] = $previous_plugins;
+			$GLOBALS['ran_booster_theme_repository_test_themes']   = $previous_themes;
+		}
+	}
+
+	/** @return iterable<string, array{string, string, string, string, bool}> */
+	public static function adopt_local_identity_cases(): iterable {
+		yield 'plugin matching Update URI' => array( 'plugin', 'example/example.php', 'Local <Plugin>', 'https://provider.example.test/owner/repository', false );
+		yield 'plugin Update URI false' => array( 'plugin', 'example/example.php', 'Local Plugin', 'false', false );
+		yield 'plugin empty Update URI' => array( 'plugin', 'example/example.php', 'Local Plugin', '', false );
+		yield 'plugin mismatched repo Update URI' => array( 'plugin', 'example/example.php', 'Local <script>Plugin</script>', 'https://provider.example.test/other/repo', true );
+		yield 'theme mismatched host Update URI' => array( 'theme', 'example', 'Local Theme', 'https://wordpress.org/themes/example', true );
+	}
+
+	#[DataProvider( 'pinned_commit_review_cases' )]
+	public function test_pinned_commit_review_distinguishes_branch_ancestry_and_opt_in_state(
+		?bool $in_branch,
+		bool $provider_supports_ancestry,
+		bool $expected_checked,
+		string $expected_copy
+	): void {
+		$diagnostics = $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class );
+		if ( $provider_supports_ancestry ) {
+			$provider = new class( $in_branch, $diagnostics ) implements \RAN\RepositoryProvider\RepositoryProvider {
+				public function __construct( private ?bool $in_branch, private \RAN\RepositoryProvider\ProviderDiagnostics $diagnostics ) {}
+				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+					return new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
+				}
+				public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
+					return $this->diagnostics;
+				}
+				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+					return new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id );
+				}
+				public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+					unset( $request );
+					throw new \LogicException();
+				}
+				public function commit_in_branch_history( \RAN\RepositoryProvider\RepositoryReference $repository, string $branch, string $commit ): ?bool {
+					unset( $repository, $branch, $commit );
+					return $this->in_branch;
+				}
+			};
+		} else {
+			$stub = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
+			$stub->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ) );
+			$stub->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
+			$provider = $stub;
+		}
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$secrets    = new PortabilityReadinessSpySecretsFile( true );
+		$registry   = new ProviderRegistry( array( $provider ) );
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets
+			),
+			new ProviderSettingsPresenter( $registry, $secrets, ( new ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor() )
+		);
+		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null, null, array( 'commit' => 'abcdef0123456789abcdef0123456789abcdef01' ) );
+		$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, new PackageBlueprint( array( $package ) ), array(), array() );
+
+		self::assertStringContainsString( $expected_copy, $html );
+		if ( $expected_checked ) {
+			self::assertStringContainsString( 'data-portability-select value="0" checked', $html );
+		} else {
+			self::assertStringContainsString( 'data-portability-select value="0">', $html );
+		}
+	}
+
+	/** @return iterable<string, array{?bool, bool, bool, string}> */
+	public static function pinned_commit_review_cases(): iterable {
+		yield 'verified in branch history' => array( true, true, true, 'Pinned commit abcdef012345 verified in branch main’s history.' );
+		yield 'outside branch history unticked with warning' => array( false, true, false, 'Warning: pinned commit abcdef012345 is not in branch main’s history.' );
+		yield 'provider without ancestry check' => array( null, false, true, 'Notice: the active Git provider could not confirm whether pinned commit abcdef012345 belongs to branch main’s history.' );
 	}
 
 	public function test_apply_recognises_amanaged_package_without_mutation(): void {

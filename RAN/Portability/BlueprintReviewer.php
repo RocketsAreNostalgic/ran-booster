@@ -9,9 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Portability;
 
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
+use RAN\PackageConnectionEligibility;
 use RAN\PackageSource;
+use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Storage\PackageStorageFailure;
@@ -29,7 +32,8 @@ final readonly class BlueprintReviewer {
 		private PluginRepository $plugins,
 		private ThemeRepository $themes,
 		private ManagedReleaseStore $releases = new ManagedReleaseStore(),
-		private ?WordPressUpdaterLock $updater_lock = null
+		private ?WordPressUpdaterLock $updater_lock = null,
+		private ?RepositorySourceGuard $source_guard = null
 	) {
 	}
 
@@ -44,23 +48,76 @@ final readonly class BlueprintReviewer {
 		}
 	}
 
+	/** Reports whether the target plugin or theme is currently installed on this site. */
+	public function is_installed( BlueprintPackage $package ): bool {
+		return ( 'plugin' === $package->type ? $this->plugins : $this->themes )->is_installed( $package->identifier );
+	}
+
+	/**
+	 * Reads locally installed package display name and Update URI header from WordPress for adoption review.
+	 *
+	 * @return array{name:string,update_uri:string}|null
+	 */
+	public function installed_package_identity( BlueprintPackage $package ): ?array {
+		try {
+			if ( 'plugin' === $package->type ) {
+				if ( ! function_exists( 'get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+					include_once ABSPATH . 'wp-admin/includes/plugin.php';
+				}
+				if ( ! function_exists( 'get_plugins' ) ) {
+					return null;
+				}
+				$headers = \get_plugins()[ $package->identifier ] ?? null;
+				if ( ! is_array( $headers ) ) {
+					return null;
+				}
+
+				return array(
+					'name'       => is_string( $headers['Name'] ?? null ) ? trim( $headers['Name'] ) : '',
+					'update_uri' => is_string( $headers['UpdateURI'] ?? null ) ? trim( $headers['UpdateURI'] ) : '',
+				);
+			}
+			if ( ! function_exists( 'wp_get_theme' ) ) {
+				return null;
+			}
+			$theme = \wp_get_theme( $package->identifier );
+			if ( ! is_object( $theme ) || ! method_exists( $theme, 'exists' ) || ! method_exists( $theme, 'errors' ) || ! method_exists( $theme, 'get' )
+				|| ! $theme->exists() || false !== $theme->errors() ) {
+				return null;
+			}
+			$name       = $theme->get( 'Name' );
+			$update_uri = $theme->get( 'UpdateURI' );
+
+			return array(
+				'name'       => is_string( $name ) ? trim( $name ) : '',
+				'update_uri' => is_string( $update_uri ) ? trim( $update_uri ) : '',
+			);
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
 	/**
 	 * Classifies every Blueprint package before remote verification, blocking actionable
-	 * Branch rows when Branch sources are turned off on this site and actionable mutations
-	 * when the WordPress updater lock is occupied, while keeping already-managed credential
+	 * rows when conflicting deployment plugins are active, Branch sources are turned off,
+	 * or the WordPress updater lock is occupied, while keeping already-managed credential
 	 * recovery unaffected.
 	 *
 	 * @return list<BlueprintPlanItem>
 	 */
 	public function review( PackageBlueprint $blueprint ): array {
-		$branch_paused = PackageSourceGate::pauses( PackageSource::BRANCH );
-		$lock_occupied = $this->updater_lock_occupied();
+		$coexistence_blocked = WpPusherCoexistencePolicy::conflict_active();
+		$branch_paused       = PackageSourceGate::pauses( PackageSource::BRANCH );
+		$lock_occupied       = $this->updater_lock_occupied();
 
 		return array_map(
-			function ( BlueprintPackage $package ) use ( $branch_paused, $lock_occupied ): BlueprintPlanItem {
+			function ( BlueprintPackage $package ) use ( $coexistence_blocked, $branch_paused, $lock_occupied ): BlueprintPlanItem {
 				$item = $this->review_package( $package );
 				if ( ! in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
 					return $item;
+				}
+				if ( $coexistence_blocked ) {
+					return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE );
 				}
 				if ( $branch_paused && null === $package->release_configuration ) {
 					return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
@@ -103,17 +160,45 @@ final readonly class BlueprintReviewer {
 		if ( null !== $blueprint->release_configuration && null !== $blueprint->selection ) {
 			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION );
 		}
+		if ( self::targets_booster( $blueprint ) ) {
+			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::SELF_UPDATE_BLOCKED );
+		}
 		$item = $this->review_local_package( $blueprint, $managed_package );
-		if ( ( null !== $blueprint->selection && TargetPackageAction::INSTALL !== $item->action )
-			|| ( null !== $blueprint->release_configuration
-				&& ! in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) ) {
+		if ( null !== $blueprint->selection && TargetPackageAction::INSTALL !== $item->action ) {
 			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION );
 		}
-		// A branch install lands in the folder its subfolder names; a different folder from the identifier's would only be found after installing.
-		if ( TargetPackageAction::INSTALL === $item->action && null === $blueprint->release_configuration && ! self::installs_under_its_folder( $blueprint ) ) {
+		if ( ! in_array( $item->action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT ), true ) ) {
+			return $item;
+		}
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $blueprint->type, $blueprint->identifier ) ) {
+			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT );
+		}
+		// Branch installs land in deployment_slug(); branch adoptions require the installed folder to match installation_slug().
+		if ( null === $blueprint->release_configuration
+			&& ( TargetPackageAction::INSTALL === $item->action
+				? ! self::installs_under_its_folder( $blueprint )
+				: ! self::adopts_under_its_folder( $blueprint ) ) ) {
 			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH );
 		}
+		if ( $this->repository_source_conflicts( $blueprint ) ) {
+			return new BlueprintPlanItem( $blueprint, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_SOURCE_CONFLICT );
+		}
+
 		return $item;
+	}
+
+	private static function targets_booster( BlueprintPackage $package ): bool {
+		if ( PackageMutationGuard::is_booster_plugin_file( $package->identifier ) ) {
+			return true;
+		}
+		if ( 'plugin' !== $package->type || ! str_contains( $package->identifier, '/' ) ) {
+			return false;
+		}
+		try {
+			return PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $package->identifier ) );
+		} catch ( \InvalidArgumentException ) {
+			return false;
+		}
 	}
 
 	private static function installs_under_its_folder( BlueprintPackage $package ): bool {
@@ -126,8 +211,47 @@ final readonly class BlueprintReviewer {
 		}
 	}
 
-	private function review_local_package( BlueprintPackage $blueprint, ?Package &$managed_package = null ): BlueprintPlanItem {
+	private static function adopts_under_its_folder( BlueprintPackage $package ): bool {
+		try {
+			$folder = PackageDirectory::installed_slug( $package->type, $package->identifier );
+
+			return PackageDirectory::installed_folder_matches( $folder, PackageDirectory::installation_slug( $folder, $package->subdirectory ) );
+		} catch ( \InvalidArgumentException ) {
+			return false;
+		}
+	}
+
+	private function repository_source_conflicts( BlueprintPackage $blueprint ): bool {
+		if ( null === $this->source_guard ) {
+			global $wpdb;
+			if ( ! is_object( $wpdb ) ) {
+				return false;
+			}
+		}
+		$guard = $this->source_guard ?? new RepositorySourceGuard();
+		try {
+			$assessment = $guard->assess(
+				$blueprint->provider,
+				$blueprint->provider_repository_id,
+				'plugin' === $blueprint->type ? 1 : 2,
+				$blueprint->identifier,
+				null === $blueprint->release_configuration ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET
+			);
+		} catch ( PackageStorageFailure $failure ) {
+			if ( $failure->is_database_unsupported() ) {
+				throw $failure;
+			}
+			return false;
+		} catch ( \Throwable ) {
+			return false;
+		}
+
+		return ! $assessment['allowed'] && 'repository_source_unavailable' !== $assessment['code'];
+	}
+
+	private function review_local_package( BlueprintPackage $blueprint, ?Package &$managed_package = null, ?ManagedReleaseConfiguration &$managed_release = null ): BlueprintPlanItem {
 		$managed_package = null;
+		$managed_release = null;
 		$repository      = 'plugin' === $blueprint->type ? $this->plugins : $this->themes;
 		$installed       = $repository->is_installed( $blueprint->identifier );
 		$managed         = $repository->has_management_record( $blueprint->identifier );
@@ -164,7 +288,7 @@ final readonly class BlueprintReviewer {
 			return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::STALE_MANAGEMENT );
 		}
 
-		return $this->managed_result( $blueprint, $package );
+		return $this->managed_result( $blueprint, $package, $managed_release );
 	}
 
 	/**
@@ -174,6 +298,7 @@ final readonly class BlueprintReviewer {
 	 */
 	public function compare_local( BlueprintPackage $blueprint ): array {
 		$managed = null;
+		$release = null;
 		$result  = array(
 			'state'               => 'unavailable',
 			'current'             => null,
@@ -185,7 +310,7 @@ final readonly class BlueprintReviewer {
 			'package_inspection'  => 'not_checked',
 		);
 		try {
-			$item = $this->review_local_package( $blueprint, $managed );
+			$item = $this->review_local_package( $blueprint, $managed, $release );
 			if ( null === $managed ) {
 				$result['state'] = match ( $item->action ) {
 					TargetPackageAction::INSTALL => 'absent',
@@ -194,9 +319,6 @@ final readonly class BlueprintReviewer {
 				};
 				return $result;
 			}
-			$release = PackageSource::RELEASE_ASSET === $managed->get_source()
-				? $this->releases->configuration( $blueprint->type, $blueprint->identifier )
-				: null;
 			$current = BlueprintPackage::from_managed_package( $blueprint->type, $managed, $release );
 		} catch ( PackageStorageFailure $failure ) {
 			if ( $failure->is_database_unsupported() ) {
@@ -223,11 +345,33 @@ final readonly class BlueprintReviewer {
 		return $configuration;
 	}
 
-	private function managed_result( BlueprintPackage $blueprint, Package $package ): BlueprintPlanItem {
-		if ( \RAN\PackageSource::BRANCH !== $package->get_source() ) {
-			return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::MANAGEMENT_CONFLICT );
+	private function managed_result( BlueprintPackage $blueprint, Package $package, ?ManagedReleaseConfiguration &$managed_release = null ): BlueprintPlanItem {
+		$managed_release = null;
+		$source          = $package->get_source();
+		if ( PackageSource::RELEASE_ASSET === $source ) {
+			try {
+				$release = $this->releases->configuration( $blueprint->type, $blueprint->identifier );
+			} catch ( PackageStorageFailure $failure ) {
+				if ( $failure->is_database_unsupported() ) {
+					throw $failure;
+				}
+				return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::MALFORMED_MANAGEMENT );
+			} catch ( \InvalidArgumentException | \RuntimeException ) {
+				return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::MALFORMED_MANAGEMENT );
+			}
+			if ( null === $release ) {
+				return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::MALFORMED_MANAGEMENT );
+			}
+			$managed_release = $release;
+		} else {
+			$release = null;
 		}
-		$matches = $blueprint->same_management_as( BlueprintPackage::from_managed_package( $blueprint->type, $package ) );
+
+		try {
+			$matches = $blueprint->same_management_as( BlueprintPackage::from_managed_package( $blueprint->type, $package, $release ) );
+		} catch ( \InvalidArgumentException ) {
+			return new BlueprintPlanItem( $blueprint, TargetPackageAction::PROTECTED, TargetPackageReason::MALFORMED_MANAGEMENT );
+		}
 
 		return new BlueprintPlanItem(
 			$blueprint,

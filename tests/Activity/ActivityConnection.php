@@ -208,8 +208,9 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 				continue;
 			}
 			if ( str_contains( $write['sql'], 'completed_at = %s' ) ) {
-				// A deployment needing attention sets only its completion time after the stage, message and facts.
-				return (string) $write['args'][ str_contains( $write['sql'], 'completed_at IS NULL' ) ? 3 : 6 ];
+				$prefix = explode( 'completed_at = %s', $write['sql'], 2 )[0];
+				$index  = (int) preg_match_all( '/%[isd]/', $prefix );
+				return isset( $write['args'][ $index ] ) ? (string) $write['args'][ $index ] : null;
 			}
 		}
 		return null;

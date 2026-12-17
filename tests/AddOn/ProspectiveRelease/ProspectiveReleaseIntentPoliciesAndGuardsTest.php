@@ -580,9 +580,14 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 	}
 
 	public function test_prospective_release_install_records_one_package_aware_activity_row_and_classifies_failures(): void {
-		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
-		$activity                                = new ActivityStore( $connection );
+		$connection = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity   = new ActivityStore( $connection );
+		/** @var list<array<string, mixed>> $heard */
+		$heard                                   = array();
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$heard ): void {
+			$heard[] = $record;
+		};
 		try {
 			// 1. Fresh install succeeds: one package.install row, zero duplicate adoption rows.
 			$plugins  = new ProspectivePluginRepository();
@@ -635,27 +640,18 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			$connected_wc = $wc_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'example/example.php', DeploymentPolicy::DISABLED, true, false, false );
 			self::assertSame( 'connected_unchanged', $connected_wc->code() );
 
-			self::assertCount( 5, $connection->inserted );
-			self::assertSame(
-				array( 'package.install', 'package.install', 'package.install', 'package.install', 'package.adopt' ),
-				array_column( $connection->inserted, 'operation' )
-			);
-			self::assertSame( array_fill( 0, 5, 'plugin' ), array_column( $connection->inserted, 'subject_type' ) );
-			self::assertSame( array_fill( 0, 5, 'example/example.php' ), array_column( $connection->inserted, 'subject_identity' ) );
-			self::assertSame( array_fill( 0, 5, 'core' ), array_column( $connection->inserted, 'provenance' ) );
-
-			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
-			self::assertCount( 4, $completions );
-			self::assertSame( array( 'succeeded', 'package_installed' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
-			self::assertSame( array( 'failed', 'upgrader_failed' ), array( $completions[1]['args'][0], $completions[1]['args'][1] ) );
-			self::assertSame( array( 'rejected', 'package_already_exists' ), array( $completions[2]['args'][0], $completions[2]['args'][1] ) );
-			self::assertSame( array( 'succeeded', 'package_adopted' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
-
-			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
-			self::assertCount( 1, $progress );
-			self::assertSame( 'release_install.unconfirmed', $progress[0]['args'][0] );
+			self::assertCount( 5, $connection->rows );
+			self::assertSame( array( 'package.install', 'package.install', 'package.install', 'package.install', 'package.adopt' ), array_column( $connection->rows, 'operation' ) );
+			self::assertSame( array_fill( 0, 5, 'plugin' ), array_column( $connection->rows, 'subject_type' ) );
+			self::assertSame( array_fill( 0, 5, 'example/example.php' ), array_column( $connection->rows, 'subject_identity' ) );
+			self::assertSame( array_fill( 0, 5, 'core' ), array_column( $connection->rows, 'provenance' ) );
+			self::assertSame( array( 'succeeded', 'incomplete', 'failed', 'rejected', 'succeeded' ), array_column( $connection->rows, 'status' ) );
+			self::assertSame( array( 'package_installed', '', 'upgrader_failed', 'package_already_exists', 'package_adopted' ), array_column( $connection->rows, 'reason' ) );
+			self::assertSame( 'release_install.unconfirmed', $connection->rows[1]['stage'] );
+			self::assertCount( 5, $heard );
+			self::assertSame( array( 'package.install', 'needs_attention', 'release_install.unconfirmed' ), array( $heard[1]['operation'] ?? null, $heard[1]['status'] ?? null, $heard[1]['reason'] ?? null ) );
 		} finally {
-			unset( $GLOBALS['ran_booster_activity_options'] );
+			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
 		}
 	}
 

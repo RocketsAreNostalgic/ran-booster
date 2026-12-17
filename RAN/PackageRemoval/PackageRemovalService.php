@@ -514,7 +514,7 @@ final readonly class PackageRemovalService {
 				)
 			);
 			if ( null === $status ) {
-				$store->progress( $id, $code, $message );
+				$store->needs_attention( $id, $code, $message );
 			} else {
 				$store->complete( $id, $status, $code, $message );
 			}

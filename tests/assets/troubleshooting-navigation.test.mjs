@@ -728,12 +728,24 @@ test('Load older starts after a Troubleshooting swap and binds only once', () =>
 		},
 		querySelectorAll: () => [],
 	};
+	const wp = {
+		domReady(callback) {
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+		i18n: { __: (text) => text },
+	};
 	const context = {
 		URL,
 		document,
 		htmx: { ajax() {} },
-		window: { location: new URL('https://example.test/') },
-		wp: { i18n: { __: (text) => text } },
+		window: { location: new URL('https://example.test/'), wp },
+		wp,
 	};
 	context.globalThis = context;
 	vm.runInNewContext(source, context);

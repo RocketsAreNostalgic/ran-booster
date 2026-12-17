@@ -606,13 +606,7 @@
 		value: Object.freeze({ show, consume, cleanResultUrl }),
 	});
 
-	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', consumeLoaded, {
-			once: true,
-		});
-	} else {
-		consumeLoaded();
-	}
+	window.wp.domReady(consumeLoaded);
 	document.addEventListener('htmx:afterSwap', consume);
 	// Never replay a confirmation from a restored page.
 	window.addEventListener('pagehide', dispose);

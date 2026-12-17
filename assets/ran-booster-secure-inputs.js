@@ -17,18 +17,7 @@
 	const modalHiddenDefaults = new WeakMap();
 	let activeManualSetupDialog = null;
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
-	onDomReady(function () {
+	window.wp.domReady(function () {
 		initPortabilityPasswordTools();
 		initWebhookSecretTools();
 		initAccessSecretTools();

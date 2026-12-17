@@ -711,22 +711,33 @@ function createHarness(mode) {
 	doc.body = root;
 	doc.documentElement = root;
 
+	const wp = {
+		domReady(callback) {
+			if (doc.readyState === 'loading') {
+				doc.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+		i18n: {
+			__: (text) => text,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			_x: (text) => text,
+			sprintf: (fmt, ...args) => {
+				let i = 0;
+				return fmt.replace(/%(?:\d+\$)?[sd]/g, () =>
+					String(args[i++] ?? '')
+				);
+			},
+		},
+	};
+	win.wp = wp;
 	const context = vm.createContext({
 		window: win,
 		document: doc,
-		wp: {
-			i18n: {
-				__: (text) => text,
-				_n: (s, p, n) => (n === 1 ? s : p),
-				_x: (text) => text,
-				sprintf: (fmt, ...args) => {
-					let i = 0;
-					return fmt.replace(/%(?:\d+\$)?[sd]/g, () =>
-						String(args[i++] ?? '')
-					);
-				},
-			},
-		},
+		wp,
 		URL,
 		URLSearchParams,
 		AbortController,
@@ -1234,14 +1245,25 @@ test('enhanced mutations swaps HTTP 400 Edit field-validation errors, opens disc
 		};
 		doc.defaultView = win;
 
+		const wp = {
+			domReady(callback) {
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+			i18n: {
+				__: (text) => text,
+			},
+		};
+		win.wp = wp;
 		const context = vm.createContext({
 			window: win,
 			document: doc,
-			wp: {
-				i18n: {
-					__: (text) => text,
-				},
-			},
+			wp,
 			CustomEvent: win.CustomEvent,
 			Event: win.Event,
 			URL,

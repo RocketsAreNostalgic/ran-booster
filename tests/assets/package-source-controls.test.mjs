@@ -4,6 +4,16 @@ import test from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 
+function domReadyFor(doc) {
+	return function domReady(callback) {
+		if (doc.readyState === 'loading') {
+			doc.addEventListener('DOMContentLoaded', callback, { once: true });
+			return;
+		}
+		callback();
+	};
+}
+
 const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-packages.js', import.meta.url),
 	'utf8'
@@ -1051,7 +1061,9 @@ test('package leave warning follows edits, submissions, failed attempts and leav
 		/\}\)\(\);\s*$/,
 		'globalThis.initializeLeaveGuard = initPackageLeaveGuard; })();'
 	);
-	const context = { document, window, wp: { i18n: {} }, queueMicrotask };
+	const wp = { domReady: domReadyFor(document), i18n: {} };
+	window.wp = wp;
+	const context = { document, window, wp, queueMicrotask };
 	vm.runInNewContext(instrumented, context);
 	const warning = () => {
 		const event = {
@@ -1389,10 +1401,15 @@ function saveAndCheckFixture({
 		/\}\)\(\);\s*$/,
 		'globalThis.initializeLeaveGuard = initPackageLeaveGuard; globalThis.initializeSaveAndCheck = initPackageSaveAndCheck; })();'
 	);
+	const wp = {
+		domReady: domReadyFor(document),
+		i18n: { __: (text) => text },
+	};
+	window.wp = wp;
 	const context = {
 		document,
 		window,
-		wp: { i18n: { __: (text) => text } },
+		wp,
 		queueMicrotask,
 	};
 	vm.runInNewContext(instrumented, context);
@@ -1811,7 +1828,10 @@ test('switching to a source pane without an eligible check button releases the p
 				this.detail = options?.detail;
 			}
 		},
-		wp: { i18n: { __: (text) => text } },
+		wp: {
+			domReady: domReadyFor(document),
+			i18n: { __: (text) => text },
+		},
 	};
 	vm.runInNewContext(source, {
 		document,
@@ -2036,11 +2056,16 @@ test('recovery navigation after a successful Save and check bypasses beforeunloa
 		},
 	};
 
+	const wp = {
+		domReady: domReadyFor(doc),
+		i18n: { __: (text) => text, _n: (s) => s, sprintf: (t) => t },
+	};
+	win.wp = wp;
 	vm.runInNewContext(source, {
 		window: win,
 		document: doc,
 		URL,
-		wp: { i18n: { __: (text) => text, _n: (s) => s, sprintf: (t) => t } },
+		wp,
 	});
 
 	const fireBeforeUnload = () => {
@@ -2288,11 +2313,15 @@ test('htmx:historyRestore clears cloned bound flags and re-binds removal, source
 			return [];
 		},
 	};
-	const window = { addEventListener() {} };
+	const wp = {
+		domReady: domReadyFor(document),
+		i18n: { __: (text) => text, _n: (a) => a, sprintf: (a) => a },
+	};
+	const window = { addEventListener() {}, wp };
 	vm.runInNewContext(source, {
 		document,
 		window,
-		wp: { i18n: { __: (text) => text, _n: (a) => a, sprintf: (a) => a } },
+		wp,
 		queueMicrotask,
 	});
 

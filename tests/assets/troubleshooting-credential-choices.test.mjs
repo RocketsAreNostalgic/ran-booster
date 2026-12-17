@@ -23,7 +23,18 @@ test('diagnostic region replacements bind credential choices once per new form',
 				: null;
 		},
 	};
-	vm.runInNewContext(source, { document });
+	const wp = {
+		domReady(callback) {
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+	};
+	vm.runInNewContext(source, { document, window: { wp }, wp });
 	const swap = listeners.get('htmx:afterSwap');
 	for (let i = 0; i < 3; i += 1) {
 		let change;

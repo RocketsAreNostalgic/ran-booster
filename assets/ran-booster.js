@@ -5,18 +5,7 @@
 (function () {
 	'use strict';
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
-	onDomReady(function () {
+	window.wp.domReady(function () {
 		initShellOffset();
 		initDocumentationDeepLinks();
 		initTroubleshootingCredentialChoices();

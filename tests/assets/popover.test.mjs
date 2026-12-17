@@ -183,7 +183,18 @@ function install({ runtime = true, failRender = false } = {}) {
 	};
 	const window = {
 		addEventListener: listen(listeners.window),
-		wp: { element },
+		wp: {
+			domReady(callback) {
+				if (doc.readyState === 'loading') {
+					doc.addEventListener('DOMContentLoaded', callback, {
+						once: true,
+					});
+					return;
+				}
+				callback();
+			},
+			element,
+		},
 	};
 	if (runtime) {
 		window.ranBoosterUI = {

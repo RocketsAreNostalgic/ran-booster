@@ -469,6 +469,15 @@ function createHarness({
 	window.clearTimeout = () => {};
 	window.confirm = () => false;
 	window.wp = {
+		domReady(callback) {
+			if (doc.readyState === 'loading') {
+				doc.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
 		i18n: {
 			__: (text) => text,
 			_n: (single, plural, count) => (count === 1 ? single : plural),

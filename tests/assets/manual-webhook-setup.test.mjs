@@ -364,19 +364,30 @@ function setupManualSetupFixture({
 		},
 	};
 
+	const wp = {
+		domReady(callback) {
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+		i18n: {
+			__: (text) => text,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			sprintf: (fmt, ...args) => {
+				let idx = 0;
+				return fmt.replace(/%[sd]/g, () => String(args[idx++]));
+			},
+		},
+	};
+	windowObj.wp = wp;
 	const context = {
 		window: windowObj,
 		document,
-		wp: {
-			i18n: {
-				__: (text) => text,
-				_n: (s, p, n) => (n === 1 ? s : p),
-				sprintf: (fmt, ...args) => {
-					let idx = 0;
-					return fmt.replace(/%[sd]/g, () => String(args[idx++]));
-				},
-			},
-		},
+		wp,
 		Uint8Array,
 		WeakMap,
 		WeakSet,

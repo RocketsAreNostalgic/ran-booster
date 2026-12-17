@@ -1080,7 +1080,7 @@ class Booster {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}
 		if ( $popover_screen ) {
-			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element' ), enqueue: true );
+			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element', 'wp-dom-ready' ), enqueue: true );
 		}
 		if ( 'ran-booster-settings' === $page_slug ) {
 			$this->register_script( 'ran-booster-settings', 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), translated: true, enqueue: true );
@@ -1097,12 +1097,12 @@ class Booster {
 		$this->register_announce_script();
 		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
 		$this->register_rate_limit_script();
-		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-i18n', 'ran-booster-rate-limit' ) ), translated: true );
-		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-dom-ready', 'wp-i18n', 'ran-booster-rate-limit' ) ), translated: true );
+		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 		$this->register_feedback_script();
-		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ), translated: true );
-		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n', 'ran-booster-cards' ), translated: true );
-		$this->register_script( 'ran-booster-repository-picker', 'assets/ran-booster-repository-picker.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n', 'ran-booster-cards' ), translated: true );
+		$this->register_script( 'ran-booster-repository-picker', 'assets/ran-booster-repository-picker.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 
 		if ( 'ran-booster' === $page_slug || $is_transporter_page || 'ran-booster-settings' === $page_slug ) {
 			$this->register_style( 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), enqueue: true );
@@ -1112,7 +1112,7 @@ class Booster {
 			}
 
 			if ( 'portability' === $requested_tab ) {
-				$this->register_script( 'ran-booster-portability', 'assets/ran-booster-portability.js', array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n' ), translated: true );
+				$this->register_script( 'ran-booster-portability', 'assets/ran-booster-portability.js', array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-dom-ready', 'wp-i18n' ), translated: true );
 				wp_localize_script(
 					'ran-booster-portability',
 					'ranBoosterPortability',
@@ -1172,22 +1172,6 @@ class Booster {
 					'nonce'    => wp_create_nonce( \RAN\Admin\PackageUpdateProgressController::NONCE_ACTION ),
 					'interval' => 3000,
 					'maxPolls' => 200,
-					'labels'   => array(
-						'queued'             => __( 'Queued', 'ran-booster' ),
-						'running'            => __( 'Running', 'ran-booster' ),
-						'succeeded'          => __( 'Succeeded', 'ran-booster' ),
-						'failed'             => __( 'Failed', 'ran-booster' ),
-						'skipped'            => __( 'Skipped', 'ran-booster' ),
-						'needsAttention'     => __( 'Needs attention', 'ran-booster' ),
-						'queuedButton'       => __( 'Reinstall queued', 'ran-booster' ),
-						'updatingButton'     => __( 'Reinstall in progress…', 'ran-booster' ),
-						'successMessage'     => __( 'Package reinstalled.', 'ran-booster' ),
-						'failureMessage'     => __( 'Package reinstall failed. Review deployment activity.', 'ran-booster' ),
-						'attentionMessage'   => __( 'Package reinstall needs attention. Review deployment activity before retrying.', 'ran-booster' ),
-						'unavailableMessage' => __( 'Live reinstall progress is unavailable. Refresh this page to check the latest state.', 'ran-booster' ),
-						'summaryActive'      => __( 'Booster reinstalls are in progress. Queued: {queued}. Reinstalling: {running}. Skipped: {skipped}.', 'ran-booster' ),
-						'summaryFinished'    => __( 'Booster reinstalls have finished. Review the package statuses below. Skipped: {skipped}.', 'ran-booster' ),
-					),
 				)
 			);
 		}
@@ -1258,7 +1242,7 @@ class Booster {
 				wp_enqueue_script_module( 'ran-booster-ui-overlay', $ui_url . $ui_manifest['overlay'], array( 'ran-booster-ui' ), null );
 			}
 		}
-		$this->register_script( 'ran-booster-cards', 'assets/ran-booster-cards.js', array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ), enqueue: true );
+		$this->register_script( 'ran-booster-cards', 'assets/ran-booster-cards.js', array( 'wp-element', 'react-jsx-runtime', 'wp-dom-ready', 'wp-i18n', 'wp-a11y' ), enqueue: true );
 		if ( $has_ui_overlay ) {
 			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element' ) );
 		}
@@ -1363,7 +1347,7 @@ class Booster {
 
 	/** The one snackbar host, shared by the package screens and the Extensions result. */
 	private function register_feedback_script(): void {
-		$this->register_script( 'ran-booster-feedback', 'assets/ran-booster-feedback.js', array( 'wp-a11y', 'wp-i18n', 'wp-element', 'wp-components' ), translated: true );
+		$this->register_script( 'ran-booster-feedback', 'assets/ran-booster-feedback.js', array( 'wp-a11y', 'wp-dom-ready', 'wp-i18n', 'wp-element', 'wp-components' ), translated: true );
 	}
 
 	/** Register the one announcement path for Booster status and error messages. */
@@ -1373,7 +1357,7 @@ class Booster {
 
 	/** Register the shared rate-limit sentence, which shows a provider's retry time on the visitor's clock. */
 	private function register_rate_limit_script(): void {
-		$this->register_script( 'ran-booster-rate-limit', 'assets/ran-booster-rate-limit.js', array( 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-rate-limit', 'assets/ran-booster-rate-limit.js', array( 'wp-dom-ready', 'wp-i18n' ), translated: true );
 	}
 
 	private function load_notice_preference_script( string $object_name, string $action, string $nonce_action ): void {

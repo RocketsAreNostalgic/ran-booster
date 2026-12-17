@@ -6,18 +6,7 @@
 (function () {
 	'use strict';
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
-	onDomReady(initEnhancedMutationFeedback);
+	window.wp.domReady(initEnhancedMutationFeedback);
 	initSubmitBusy();
 	if (!window.ranBoosterActionConfirmInitialized) {
 		window.ranBoosterActionConfirmInitialized = true;

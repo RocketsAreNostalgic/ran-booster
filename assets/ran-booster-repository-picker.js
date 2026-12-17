@@ -9,17 +9,6 @@
 	const { __, _n, _x, sprintf } = wp.i18n;
 	const INSTALL_RETURN_STORAGE_KEY = 'ran-booster-install-return';
 
-	function onDomReady(callback) {
-		if (document.readyState === 'loading') {
-			document.addEventListener('DOMContentLoaded', callback, {
-				once: true,
-			});
-			return;
-		}
-
-		callback();
-	}
-
 	// Post an HTMX fragment request and return the parsed root element only when it carries the expected Booster fragment marker.
 	async function postHtmxFragment(url, params, expectedMarker) {
 		const response = await window.fetch(url, {
@@ -58,7 +47,7 @@
 	let cleanupPicker = function () {};
 	const branchSaveButtonDefaults = new WeakMap();
 
-	onDomReady(initRepositoryPicker);
+	window.wp.domReady(initRepositoryPicker);
 
 	document.addEventListener('htmx:beforeSwap', function (event) {
 		if (

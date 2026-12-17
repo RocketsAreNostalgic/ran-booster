@@ -67,13 +67,7 @@
 	};
 
 	window.ranBoosterRateLimit = { message, upgrade };
-	if (window.document.readyState === 'loading') {
-		window.document.addEventListener('DOMContentLoaded', () =>
-			upgrade(window.document)
-		);
-	} else {
-		upgrade(window.document);
-	}
+	window.wp.domReady(() => upgrade(window.document));
 	window.document.addEventListener('htmx:afterSwap', (event) =>
 		upgrade(event.detail?.target || window.document)
 	);

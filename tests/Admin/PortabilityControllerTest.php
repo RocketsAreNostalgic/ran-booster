@@ -3769,6 +3769,106 @@ PHP;
 		self::assertSame( array_fill( 0, 2, '[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"credential_authority_missing"}' ), $lines );
 	}
 
+	public function test_native_preview_lookup_decisions_require_credential_authority(): void {
+		$package   = $this->blueprint_package();
+		$blueprint = new PackageBlueprint(
+			array( $package ),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Dual-use lookup credential',
+					'classic',
+					array(),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => $package->type,
+							'identifier' => $package->identifier,
+						),
+					),
+					true
+				),
+			)
+		);
+		$file      = $this->blueprint_archive( $blueprint, 'correct-horse-battery-staple' );
+		$this->set_uploaded_blueprint( $file );
+		$previous_method           = $_SERVER['REQUEST_METHOD'] ?? null;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) );
+
+		$this->start_log_capture();
+		try {
+			$preview = static function ( array $lookup_decision ) use ( $controller ): array {
+				$_POST = array(
+					'action'               => PortabilityController::PREVIEW_ACTION,
+					'preview_nonce'        => 'preview-nonce',
+					'password'             => 'correct-horse-battery-staple',
+					// A LEAVE package decision at ordinal 0 must not shadow a non-LEAVE lookup decision at ordinal 0.
+					'credential_decisions' => array(
+						0 => array(
+							'action'    => 'leave',
+							'target_id' => '',
+						),
+					),
+					'lookup_decisions'     => array( 0 => $lookup_decision ),
+				);
+
+				return $controller->handle_native_request();
+			};
+
+			$cases = array(
+				'leave'  => array(
+					'action'    => 'leave',
+					'target_id' => '',
+					'expected'  => '',
+				),
+				'import' => array(
+					'action'    => 'import',
+					'target_id' => '',
+					'expected'  => '',
+				),
+				'target' => array(
+					'action'    => 'target',
+					'target_id' => 'saved-profile',
+					'expected'  => '',
+				),
+			);
+
+			$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
+			$without = array_map( $preview, $cases );
+			$lines   = $this->captured_log_lines();
+
+			// With CredentialAuthority, both import and saved-target lookup review decisions succeed even when file mods are disabled.
+			$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => true );
+			$with = array(
+				'import' => $preview( $cases['import'] ),
+				'target' => $preview( $cases['target'] ),
+			);
+		} finally {
+			$this->stop_log_capture();
+			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			if ( null === $previous_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $previous_method;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertSame( 'Blueprint reviewed.', $without['leave']['portability_native_preview_message'] ?? null );
+		self::assertArrayNotHasKey( 'portability_native_preview_error', $without['leave'] );
+		self::assertSame( 'You cannot use or import repository credentials on this site. Choose another credential decision.', $without['import']['portability_native_preview_error'] ?? null );
+		self::assertSame( 'You cannot use or import repository credentials on this site. Choose another credential decision.', $without['target']['portability_native_preview_error'] ?? null );
+		self::assertSame( array_fill( 0, 2, '[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"credential_authority_missing"}' ), $lines );
+
+		foreach ( array( 'import', 'target' ) as $name ) {
+			self::assertSame( 'Blueprint reviewed.', $with[ $name ]['portability_native_preview_message'] ?? null );
+			self::assertArrayNotHasKey( 'portability_native_preview_error', $with[ $name ] );
+		}
+	}
+
 	public function test_package_only_row_applies_without_touching_another_rows_credential_choice(): void {
 		// Each Apply submits every row's choices; a saved target on the credential row neither blocks nor is read for a package-only row.
 		$credential = $this->credential_blueprint();

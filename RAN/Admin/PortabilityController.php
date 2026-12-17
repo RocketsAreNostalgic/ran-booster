@@ -26,6 +26,7 @@ use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PackageStorageFailure;
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -69,7 +70,7 @@ final readonly class PortabilityController {
 			return $this->export_failure( __( 'The selected packages or repository credentials changed or are invalid. Reload this page and try again.', 'ran-booster' ), 400, 'selection', $failure );
 		}
 		// Exporting secret material needs the secret authority that changing it does; nothing on this site changes.
-		if ( array() !== $credentials && ! current_user_can( 'activate_plugins' ) ) {
+		if ( array() !== $credentials && ! CredentialAuthority::held() ) {
 			return $this->export_failure( __( 'You do not have permission to export repository credentials.', 'ran-booster' ), 403, 'authority' );
 		}
 		if ( array() !== $credentials && ! BlueprintArchive::sealing_available() ) {
@@ -84,7 +85,7 @@ final readonly class PortabilityController {
 		}
 		$password       = $this->password_from_request( 'password' );
 		$confirmation   = $this->password_from_request( 'password_confirmation' );
-		$password_error = $this->export_password_error( array() !== $credentials, $password, $confirmation );
+		$password_error = self::export_password_error( array() !== $credentials, $password, $confirmation );
 
 		if ( null !== $password_error ) {
 			return $this->export_failure( $password_error, 400, 'password' );
@@ -798,7 +799,7 @@ final readonly class PortabilityController {
 			} catch ( InvalidArgumentException ) {
 				return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
 			}
-			$refusal = $this->credential_refusal( $decisions, $targets, false );
+			$refusal = $this->credential_refusal( $decisions, $targets, false, $lookup_decisions );
 			if ( null !== $refusal ) {
 				$this->log_credential_refusal( $refusal );
 				return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
@@ -1291,7 +1292,7 @@ final readonly class PortabilityController {
 	 *
 	 * @return array{artifact_identity:string,blueprint_binding:string,ordinal:int,provider:string,credential_binding:string,expected:string}
 	 */
-	private function lookup_review_scope( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, string $expected ): array {
+	private function lookup_review_scope( PackageBlueprint $blueprint, int $ordinal, #[\SensitiveParameter] BlueprintCredential $credential, string $expected ): array {
 		return array(
 			'artifact_identity'  => $blueprint->artifact_identity(),
 			'blueprint_binding'  => hash_hmac( 'sha256', $blueprint->canonical_json(), wp_salt( 'nonce' ) ),
@@ -1303,12 +1304,12 @@ final readonly class PortabilityController {
 	}
 
 	/** Stateless review-nonce scope binding an AJAX public-lookup review card to the reviewed Blueprint, credential, and expected setting. */
-	private function ajax_lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, string $expected ): string {
+	private function ajax_lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, #[\SensitiveParameter] BlueprintCredential $credential, string $expected ): string {
 		return 'ran-booster-portability-lookup-card-review|' . hash( 'sha256', (string) wp_json_encode( $this->lookup_review_scope( $blueprint, $ordinal, $credential, $expected ) ) );
 	}
 
 	/** Stateless review-nonce scope binding a native public-lookup decision to the reviewed Blueprint, credential, expected setting, and choice. */
-	private function lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, BlueprintCredential $credential, BlueprintCredentialAction $action, ?string $target_id, string $expected ): string {
+	private function lookup_review_nonce_action( PackageBlueprint $blueprint, int $ordinal, #[\SensitiveParameter] BlueprintCredential $credential, BlueprintCredentialAction $action, ?string $target_id, string $expected ): string {
 		$scope = $this->lookup_review_scope( $blueprint, $ordinal, $credential, $expected ) + array(
 			'action'    => $action->value,
 			'target_id' => BlueprintCredentialAction::TARGET === $action ? $target_id : null,
@@ -1338,14 +1339,19 @@ final readonly class PortabilityController {
 	}
 
 	/**
-	 * Using any credential, saved or carried, needs the secret authority; importing also needs file changes allowed.
+	 * Using any credential, saved or carried, needs CredentialAuthority; importing also needs file changes allowed.
 	 *
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $decisions
-	 * @param array<int, string>                                                    $targets
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                                         $decisions
+	 * @param array<int, string>                                                                                            $targets
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string,review_nonce?:?string}>  $lookup_decisions
 	 */
-	private function credential_refusal( array $decisions, array $targets, bool $imports ): ?string {
-		$uses = array() !== $targets || array() !== array_filter( $decisions, static fn ( array $decision ): bool => BlueprintCredentialAction::LEAVE !== $decision['action'] );
-		if ( ( $uses || $imports ) && ! current_user_can( 'activate_plugins' ) ) {
+	private function credential_refusal( array $decisions, array $targets, bool $imports, array $lookup_decisions = array() ): ?string {
+		$uses = array() !== $targets
+			|| array() !== array_filter(
+				array_merge( array_values( $decisions ), array_values( $lookup_decisions ) ),
+				static fn ( array $decision ): bool => BlueprintCredentialAction::LEAVE !== $decision['action']
+			);
+		if ( ( $uses || $imports ) && ! CredentialAuthority::held() ) {
 			return 'credential_authority_missing';
 		}
 
@@ -1409,7 +1415,7 @@ final readonly class PortabilityController {
 		return is_string( $value ) && '' !== $value ? wp_unslash( $value ) : null;
 	}
 
-	private function export_password_error( bool $include_credentials, ?string $password, ?string $confirmation ): ?string {
+	private static function export_password_error( bool $include_credentials, #[\SensitiveParameter] ?string $password, #[\SensitiveParameter] ?string $confirmation ): ?string {
 		if ( ! $include_credentials ) {
 			return null;
 		}

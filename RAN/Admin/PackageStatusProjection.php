@@ -822,7 +822,8 @@ final class PackageStatusProjection {
 		?array $branch_check_evidence,
 		?array $active_theme_state,
 		array $package_return_args,
-		bool $settings_linked
+		bool $settings_linked,
+		bool $provider_conflicted = false
 	): array {
 		$package_admin_url    = $package_view->get_admin_url();
 		$activity_detail_base = add_query_arg(
@@ -973,12 +974,17 @@ final class PackageStatusProjection {
 					$link_close
 				),
 				'plugins' => sprintf(
-					/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag. */
-					esc_html__( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin in %1$sPlugins%2$s before deploying this package.', 'ran-booster' ),
+					$provider_conflicted
+						/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag. */
+						? esc_html__( 'The saved Git provider is unavailable because more than one plugin provides it. Deactivate one of the conflicting plugins in %1$sPlugins%2$s before deploying this package.', 'ran-booster' )
+						/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag. */
+						: esc_html__( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin in %1$sPlugins%2$s before deploying this package.', 'ran-booster' ),
 					$link_open,
 					$link_close
 				),
-				'none' => __( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin before deploying this package.', 'ran-booster' ),
+				'none' => $provider_conflicted
+					? __( 'The saved Git provider is unavailable because more than one plugin provides it. Deactivate one of the conflicting plugins before deploying this package.', 'ran-booster' )
+					: __( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin before deploying this package.', 'ran-booster' ),
 			};
 		} elseif ( ! $credential_available ) {
 			[ $link_open, $link_close ] = $status_link_tags(

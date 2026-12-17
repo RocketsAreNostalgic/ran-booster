@@ -987,6 +987,14 @@ class Dashboard {
 				$provider_restore_args[ $code ] = $this->provider_settings->provider_restore_args( $code );
 			}
 		}
+		$conflicted_providers = array();
+		if ( array() !== $provider_restore_args ) {
+			foreach ( $this->provider_settings->overview_provider_facts() as $fact_code => $fact ) {
+				if ( isset( $provider_restore_args[ $fact_code ] ) && array() === $provider_restore_args[ $fact_code ] && ! $fact['admitted'] ) {
+					$conflicted_providers[] = $fact_code;
+				}
+			}
+		}
 		$data = $package_view->index(
 			$packages,
 			$providers,
@@ -995,10 +1003,14 @@ class Dashboard {
 			$this->package_edit_checks()->package_push_delivery_evidence( $packages, $providers ),
 			fn ( Package $package ): ?array => $this->provider_settings->branch_checks()->evidence( $type, $package ),
 			$provider_restore_args,
-			PackageEditCheckCoordinator::prefix_return_args( $type, self::package_list_query_arguments() )
+			PackageEditCheckCoordinator::prefix_return_args( $type, self::package_list_query_arguments() ),
+			$conflicted_providers
 		);
 		if ( array() !== $provider_restore_args ) {
 			$data['provider_restore_args'] = $provider_restore_args;
+		}
+		if ( array() !== $conflicted_providers ) {
+			$data['conflicted_providers'] = $conflicted_providers;
 		}
 
 		return $data;

@@ -15,6 +15,7 @@ if ( ! defined( 'WPINC' ) ) {
 
 $package_providers_by_code       = array_column( $package_providers, null, 'code' );
 $provider_restore_args           = isset( $provider_restore_args ) && is_array( $provider_restore_args ) ? $provider_restore_args : array();
+$conflicted_providers            = isset( $conflicted_providers ) && is_array( $conflicted_providers ) ? $conflicted_providers : array();
 $package_activity_payload        = isset( $package_activity ) && is_array( $package_activity ) ? $package_activity : array();
 $package_activity_unavailable    = true === ( $package_activity_payload['unavailable'] ?? false );
 $package_activity                = isset( $package_activity_payload['items'] ) && is_array( $package_activity_payload['items'] )
@@ -371,7 +372,8 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					isset( $package_branch_check_evidence[ $package_identifier ] ) && is_array( $package_branch_check_evidence[ $package_identifier ] ) ? $package_branch_check_evidence[ $package_identifier ] : null,
 					$active_theme_state,
 					isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
-					$package_settings_linked
+					$package_settings_linked,
+					in_array( $provider_code, $conflicted_providers, true )
 				);
 			$word_press_package_active = true === ( $row['wordpress_active'] ?? false );
 			$release_managed           = true === ( $row['release_managed'] ?? false );

@@ -59,6 +59,7 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 			'unregistered github'       => array( 'empty', 'gh', self::EXTENSIONS ),
 			'curated catalog bitbucket' => array( 'empty', 'bb', self::EXTENSIONS ),
 			'third-party gitlab'        => array( 'empty', 'gl', array() ),
+			'conflicted third-party gl' => array( 'conflicted_gl', 'gl', array() ),
 			'third-party gitea'         => array( 'empty', 'gitea', array() ),
 			'empty provider code'       => array( 'empty', '', array() ),
 		);
@@ -67,9 +68,16 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 	/** @param array<string, string> $expected */
 	#[DataProvider( 'restore_args_cases' )]
 	public function test_provider_restore_args_and_existing_package_form_route_by_catalog_and_github_state( string $registry_mode, string $provider_code, array $expected ): void {
-		$registry = new ProviderRegistry();
+		$registry = 'bundled_failed' === $registry_mode
+			? new ProviderRegistry( bundled_github_factory: static fn (): null => null )
+			: new ProviderRegistry();
 		if ( 'bundled_failed' === $registry_mode ) {
-			( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
+			$registry->seal();
+		} elseif ( 'conflicted_gl' === $registry_mode ) {
+			$registry = new ProviderRegistry( credential_store_factory: static fn (): null => null, bundled_github_factory: static fn (): null => null );
+			$alpha    = require dirname( __DIR__ ) . '/fixtures/github-supersede/alpha/factory.php';
+			$registry->register_with_credential_store( 'gl', $alpha['valid'] );
+			$registry->register_with_credential_store( 'gl', require dirname( __DIR__ ) . '/fixtures/github-supersede/beta/factory.php' );
 			$registry->seal();
 		} elseif ( 'empty' !== $registry_mode ) {
 			$registry = GitHubSupplierState::apply( $registry, $registry_mode, array( 'supplier-a', 'supplier-b' ) );
@@ -86,6 +94,9 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 
 		self::assertSame( $expected, $presenter->provider_restore_args( $provider_code ) );
 		self::assertSame( $expected, $presenter->build_existing_package_form( $provider_code )['restore_args'] ?? null );
+		if ( 'conflicted_gl' === $registry_mode ) {
+			self::assertFalse( $presenter->overview_provider_facts()['gl']['admitted'] ?? true );
+		}
 
 		if ( 'bb' === $provider_code ) {
 			$catalog_codes = array_filter( array_column( Booster::extension_declarations( false ), 'provider_code' ), 'is_string' );
@@ -96,18 +107,22 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{string, array<string, string>|null, bool, bool, bool, string, bool}> */
+	/** @return array<string, array{string, array<string, string>|null, bool, bool, bool, string, bool, bool}> */
 	public static function projection_routing_cases(): array {
 		return array(
-			'3p empty, single, cap'     => array( 'gl', array(), false, true, true, 'https://example.test/wp-admin/plugins.php', true ),
-			'3p omitted, single, cap'   => array( 'gl', null, false, true, true, 'https://example.test/wp-admin/plugins.php', true ),
-			'3p empty, single, no cap'  => array( 'gl', array(), false, true, false, '', false ),
-			'3p omitted, multi, cap'    => array( 'gl', null, true, true, true, 'https://example.test/wp-admin/network/plugins.php', true ),
-			'3p empty, multi, no cap'   => array( 'gl', array(), true, true, false, '', false ),
-			'catalog, manage_options'   => array( 'bb', null, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster-extensions', true ),
-			'catalog, no manage_option' => array( 'bb', null, false, false, true, '', true ),
-			'github explicit tab'       => array( 'gh', self::GH_TAB, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh', true ),
-			'github inferred tab'       => array( 'gh', null, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh', true ),
+			'3p empty, single, cap'       => array( 'gl', array(), false, true, true, 'https://example.test/wp-admin/plugins.php', true, false ),
+			'3p omitted, single, cap'     => array( 'gl', null, false, true, true, 'https://example.test/wp-admin/plugins.php', true, false ),
+			'3p empty, single, no cap'    => array( 'gl', array(), false, true, false, '', false, false ),
+			'3p omitted, multi, cap'      => array( 'gl', null, true, true, true, 'https://example.test/wp-admin/network/plugins.php', true, false ),
+			'3p empty, multi, no cap'     => array( 'gl', array(), true, true, false, '', false, false ),
+			'3p conflict, single, cap'    => array( 'gl', array(), false, true, true, 'https://example.test/wp-admin/plugins.php', true, true ),
+			'3p conflict, single, no cap' => array( 'gl', array(), false, true, false, '', false, true ),
+			'3p conflict, multi, cap'     => array( 'gl', array(), true, true, true, 'https://example.test/wp-admin/network/plugins.php', true, true ),
+			'3p conflict, multi, no cap'  => array( 'gl', array(), true, true, false, '', false, true ),
+			'catalog, manage_options'     => array( 'bb', null, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster-extensions', true, false ),
+			'catalog, no manage_option'   => array( 'bb', null, false, false, true, '', true, false ),
+			'github explicit tab'         => array( 'gh', self::GH_TAB, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh', true, false ),
+			'github inferred tab'         => array( 'gh', null, false, true, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh', true, false ),
 		);
 	}
 
@@ -120,7 +135,8 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 		bool $can_manage_options,
 		bool $can_manage_plugins,
 		string $expected_href,
-		bool $expected_list_html
+		bool $expected_list_html,
+		bool $conflicted
 	): void {
 		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
 		$GLOBALS['ran_booster_test_capabilities']      = array(
@@ -133,7 +149,7 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 		$package->set_repository( new ManagedRepository( $provider_code, 'owner/example', 'repo-1', 'main' ) );
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$view     = PackagePagePresenter::plugin();
-		$row      = PackageStatusProjection::list_row( $package, $view, null, null !== $restore_args ? array( $provider_code => $restore_args ) : array(), array(), array(), array(), false, false, false, null, null, array(), $can_manage_options );
+		$row      = PackageStatusProjection::list_row( $package, $view, null, null !== $restore_args ? array( $provider_code => $restore_args ) : array(), array(), array(), array(), false, false, false, null, null, array(), $can_manage_options, $conflicted );
 		$settings = array(
 			'default_provider' => $provider_code,
 			'providers'        => array(
@@ -145,9 +161,14 @@ final class UnavailableProviderRestoreRoutingTest extends TestCase {
 			),
 		) + ( null !== $restore_args ? array( 'restore_args' => $restore_args ) : array() );
 		$edit     = PackageStatusProjection::edit( $package, $view, $settings, null, array(), false );
+		$row_line = (string) $row['status_line'];
 
 		self::assertSame( $expected_list_html, $row['status_line_html'] );
-		foreach ( array( (string) $row['status_line'], (string) $edit['provider_unavailable_lead_html'] ) as $surface ) {
+		if ( 'gl' === $provider_code ) {
+			self::assertStringContainsString( $conflicted ? 'Deactivate one of the conflicting plugins' : 'Reinstall or reactivate', $row_line );
+			self::assertStringNotContainsString( $conflicted ? 'Reinstall or reactivate' : 'Deactivate one of the conflicting plugins', $row_line );
+		}
+		foreach ( $conflicted ? array( $row_line ) : array( $row_line, (string) $edit['provider_unavailable_lead_html'] ) as $surface ) {
 			if ( 'gl' === $provider_code ) {
 				self::assertStringNotContainsString( 'page=ran-booster-extensions', $surface );
 			}

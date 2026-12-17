@@ -1,7 +1,8 @@
 /*
  * Enhanced mutation busy state and shared snackbar feedback host styles for Booster admin screens.
  * Loaded after 10-buttons.css and wp-components; overrides WordPress .components-snackbar styling
- * strictly inside .ran-booster-snackbar-host using --wpds-* tokens.
+ * strictly inside .ran-booster-snackbar-host using --wpds-* tokens, neutral defaults, and full
+ * mount opacity so every snackbar tone and action control meets WCAG 2.2 AA contrast.
  */
 
 .ran-booster-admin [data-ran-booster-enhanced-mutation] {
@@ -88,14 +89,41 @@
 }
 
 /*
+ * WordPress SnackbarList wraps each notice container in a Framer Motion element
+ * that fades opacity from 0 to 1 on mount. Pinning full opacity in the author
+ * important origin overrides both the inline style and Web Animations API
+ * frames so snackbar text never renders below WCAG 2.2 AA contrast during mount.
+ */
+
+.ran-booster-snackbar-host
+	.components-snackbar-list
+	:has(.components-snackbar-list__notice-container) {
+	/* stylelint-disable-next-line declaration-no-important -- Overrides WordPress SnackbarList Framer Motion inline and WAAPI opacity fade-in so snackbar text keeps >= 4.5:1 contrast from first paint. */
+	opacity: 1 !important;
+}
+
+/*
  * Intent styling is the @wordpress/ui Notice treatment (weak surface, content
  * and icon tokens, the same content tokens the Badge uses) taken from the same
  * --wpds tokens, so the colour scheme follows the rest of the admin and forced
- * colours restyle the border. WordPress's black default is replaced. The border uses the strong
- * stroke token, which gives the floating surface a 3:1 boundary.
+ * colours restyle the border. Neutral --wpds-* defaults guarantee >= 4.5:1 text
+ * contrast and a >= 3:1 boundary even when no intent modifier class is present.
+ * WordPress's black default is replaced. The border uses the strong stroke
+ * token, which gives the floating surface a 3:1 boundary.
  */
 
 .ran-booster-snackbar-host .components-snackbar {
+	--ran-booster-snackbar-surface: var(
+		--wpds-color-background-surface-neutral-strong
+	);
+	--ran-booster-snackbar-stroke: var(
+		--wpds-color-stroke-interactive-neutral-strong
+	);
+	--ran-booster-snackbar-text: var(--wpds-color-foreground-content-neutral);
+	--ran-booster-snackbar-icon: var(
+		--wpds-color-foreground-content-neutral-weak
+	);
+
 	box-sizing: border-box;
 	padding: var(--wpds-dimension-padding-md);
 	border: 1px solid var(--ran-booster-snackbar-stroke);
@@ -174,7 +202,15 @@
 	gap: var(--wpds-dimension-gap-xs);
 	justify-content: flex-start;
 	padding: 0;
+	color: var(--ran-booster-snackbar-text);
 	line-height: var(--wpds-dimension-size-sm);
+}
+
+.ran-booster-snackbar-host
+	.components-snackbar
+	.components-snackbar__content
+	a {
+	color: var(--ran-booster-snackbar-text);
 }
 
 .ran-booster-snackbar-host .components-snackbar .components-snackbar__icon {
@@ -196,8 +232,11 @@
 	.components-snackbar
 	:is(
 		.components-snackbar__action.components-button,
+		.components-snackbar__action.components-external-link,
 		.components-snackbar__dismiss-button
 	) {
+	--focus-color: var(--wpds-color-stroke-focus);
+
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -205,6 +244,22 @@
 	min-block-size: var(--wpds-dimension-size-sm);
 	margin: 0;
 	margin-inline-start: auto;
+	color: var(--ran-booster-snackbar-text);
+}
+
+/*
+ * Outrank WordPress Core's white dark-snackbar action hover/focus rules and
+ * .components-button.is-link:hover accent overrides on light semantic surfaces.
+ */
+
+.ran-booster-snackbar-host
+	.components-snackbar
+	:is(
+		.components-snackbar__action.components-button,
+		.components-snackbar__action.components-external-link,
+		.components-snackbar__dismiss-button,
+		a
+	):is(:hover, :active, :focus-visible) {
 	color: var(--ran-booster-snackbar-text);
 }
 

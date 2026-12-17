@@ -370,7 +370,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 					)
 				);
 				self::assertSame( 202, $response->get_status() );
-				self::assertSame( 1, $response->get_data()['accepted_targets'] );
+				self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 			}
 			$attempt = $this->attempts->claim_next();
 			self::assertNotNull( $attempt );

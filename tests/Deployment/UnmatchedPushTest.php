@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;
+use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -20,12 +23,15 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
+use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 
 
@@ -144,6 +150,63 @@ final class UnmatchedPushTest extends TestCase {
 		}
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_a_push_under_disallow_file_mods_records_skipped_at_admission_and_queues_zero_attempts(): void {
+		require_once __DIR__ . '/AttemptRepositoryDatabase.php';
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		require_once __DIR__ . '/../Activity/ActivityConnection.php';
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines DISALLOW_FILE_MODS for webhook admission guard test.
+		define( 'DISALLOW_FILE_MODS', true );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+
+		try {
+			$event     = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-file-mods' );
+			$matching  = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+			$elsewhere = $this->package( 'other/other.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'develop' ) );
+
+			self::assertSame( array( 0, 'file_mods_disabled' ), $this->match( array( $matching ), $event ) );
+			self::assertSame( array( 0, 'branch_mismatch' ), $this->match( array( $elsewhere ), $event ), 'file_mods_disabled is named only for a push that would otherwise deploy.' );
+
+			$database = new AttemptRepositoryDatabase();
+			$activity = new ActivityConnection();
+			$attempts = new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ), activity: new ActivityStore( $activity, 'wp_ran_booster_activity' ) );
+			$plugins  = $this->createStub( PluginRepository::class );
+			$plugins->method( 'all_deployment_plugins' )->willReturn( array( $matching ) );
+			$themes = $this->createStub( ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
+			self::assertInstanceOf( RepositoryProvider::class, $provider );
+			$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+			$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) ) );
+			$coordinator = new DeploymentCoordinator(
+				$attempts,
+				$plugins,
+				$themes,
+				new ProviderRegistry( array( $provider ) ),
+				new WordPressWorkerWakeup( $attempts ),
+				sys_get_temp_dir() . '/ran-booster-file-mods-maintenance',
+				$this->createStub( WordPressUpdaterLock::class )
+			);
+			$admission   = $coordinator->accept_webhook( array( $event ), hash( 'sha256', 'signed-push' ) );
+
+			self::assertSame( 'accepted', $admission['status'] );
+			self::assertSame( 0, $admission['accepted_targets'] );
+			self::assertSame( 'not_required', $admission['runner_status'] );
+			self::assertNull( $attempts->claim_next() );
+			self::assertCount( 1, $database->rows );
+			self::assertSame( 'delivery', $database->rows[0]['package_type'] );
+			self::assertSame( 'no_change', $database->rows[0]['outcome_code'] );
+			self::assertCount( 1, $activity->inserted );
+			self::assertSame( 'webhook.push', $activity->inserted[0]['operation'] );
+			$complete = $activity->prepared[ count( $activity->prepared ) - 1 ];
+			self::assertSame( array( 'skipped', 'webhook.unmatched.file_mods_disabled' ), array_slice( $complete['args'], 0, 2 ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	public function test_tag_pushes_branch_deletions_and_other_events_never_reach_admission(): void {
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'webhook_materials' )->willReturn(
@@ -203,6 +266,7 @@ final class UnmatchedPushTest extends TestCase {
 				)
 			);
 			self::assertSame( $status, $response->get_status(), $case );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data(), $case );
 		}
 	}
 

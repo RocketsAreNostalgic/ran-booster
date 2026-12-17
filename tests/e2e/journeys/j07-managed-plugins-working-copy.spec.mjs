@@ -358,7 +358,7 @@ function cleanupJ07ActivityRows(runtime, minActivityId) {
 				(string) getenv( 'E2E_J07_NORMAL_SLUG' ) . '/' . (string) getenv( 'E2E_J07_NORMAL_SLUG' ) . '.php',
 				(string) getenv( 'E2E_J07_WC_SLUG' ) . '/' . (string) getenv( 'E2E_J07_WC_SLUG' ) . '.php',
 			);
-			foreach ( array( 'update', 'unlink', 'unlink-and-delete' ) as $op ) {
+			foreach ( array( 'update', 'unlink', 'unlink-and-delete', 'package.unlink', 'package.delete' ) as $op ) {
 				foreach ( $subjects as $subject ) {
 					$wpdb->query(
 						$wpdb->prepare(

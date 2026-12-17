@@ -301,7 +301,7 @@ final class WebhookProcessorTest extends TestCase {
 
 		foreach ( array_merge( array( null, 'unknown', "ignored_ref\n" ), WebhookRejected::REASONS ) as $reason ) {
 			$ignored                                        = $this->processor( new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::ignored( $reason ) ) ) ), new WebhookProcessorCoordinator() );
-			$cases[ 'ignored:' . ( $reason ?? 'legacy' ) ]  = array( static fn () => $ignored->handle( 'gh', $request ), 202, 'Webhook event ignored.' );
+			$cases[ 'ignored:' . ( $reason ?? 'legacy' ) ]  = array( static fn () => $ignored->handle( 'gh', $request ), 202, 'Webhook accepted.' );
 			$rejected                                       = $this->processor(
 				new ProviderRegistry(
 					array(
@@ -645,16 +645,7 @@ final class WebhookProcessorTest extends TestCase {
 		$response = $processor->handle( 'gh', $this->request( $body, $this->signed_headers( $body ) ) );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame(
-			array(
-				'message'          => 'Webhook accepted.',
-				'status'           => 'accepted',
-				'correlation_id'   => $correlation_id,
-				'accepted_targets' => 1,
-				'runner_status'    => 'scheduled',
-			),
-			$response->get_data()
-		);
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 		$rendered = implode( ' ', array_map( 'strval', $response->get_data() ) );
 		self::assertStringNotContainsString( 'secret-canary', $rendered );
 		self::assertStringNotContainsString( 'raw-body-canary', $rendered );
@@ -663,16 +654,16 @@ final class WebhookProcessorTest extends TestCase {
 
 	public function test_exact_duplicate_admission_returns202_without_replaying_deployment(): void {
 		$correlation_id = str_repeat( 'b', 32 );
+		$spy            = new WebhookProcessorCoordinatorSpy();
 		$processor      = $this->event_processor(
-			new WebhookProcessorCoordinator( self::admission_result( 'duplicate', $correlation_id, 1, 'already_scheduled' ) )
+			new WebhookProcessorCoordinator( self::admission_result( 'duplicate', $correlation_id, 1, 'already_scheduled' ), $spy )
 		);
 
 		$response = $processor->handle( 'gh', $this->request( '{}', $this->signed_headers( '{}' ) ) );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 'duplicate', $response->get_data()['status'] );
-		self::assertSame( $correlation_id, $response->get_data()['correlation_id'] );
-		self::assertSame( 'already_scheduled', $response->get_data()['runner_status'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
+		self::assertSame( 1, $spy->calls );
 	}
 
 	public function test_conflicting_delivery_returns409(): void {
@@ -780,8 +771,7 @@ final class WebhookProcessorTest extends TestCase {
 		$response = $processor->handle( 'gh', $this->request( '{}', $this->signed_headers( '{}' ) ) );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 'accepted', $response->get_data()['status'] );
-		self::assertSame( 'unavailable', $response->get_data()['runner_status'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 	}
 
 	public function test_no_targets_are_accepted_without_a_worker_wakeup(): void {
@@ -792,8 +782,7 @@ final class WebhookProcessorTest extends TestCase {
 		$response = $processor->handle( 'gh', $this->request( '{}', $this->signed_headers( '{}' ) ) );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 0, $response->get_data()['accepted_targets'] );
-		self::assertSame( 'not_required', $response->get_data()['runner_status'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 	}
 
 	public function test_zero_target_replay_returns202_without_a_worker_wakeup(): void {
@@ -805,10 +794,7 @@ final class WebhookProcessorTest extends TestCase {
 		$response = $processor->handle( 'gh', $this->request( '{}', $this->signed_headers( '{}' ) ) );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 'duplicate', $response->get_data()['status'] );
-		self::assertSame( $correlation_id, $response->get_data()['correlation_id'] );
-		self::assertSame( 0, $response->get_data()['accepted_targets'] );
-		self::assertSame( 'not_required', $response->get_data()['runner_status'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 	}
 
 	public function test_database_throwable_maps_to_generic500_without_leaking_details(): void {

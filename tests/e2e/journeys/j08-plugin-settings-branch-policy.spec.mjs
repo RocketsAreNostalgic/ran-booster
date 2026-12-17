@@ -539,7 +539,10 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				'aria-describedby',
 				'ran-booster-repository-fixed-description'
 			);
-			await expect(repositoryInput).toHaveAttribute('readonly', '');
+			await expect(repositoryInput).toHaveAttribute(
+				'readonly',
+				/^(|readonly)$/
+			);
 			await expect(repositoryInput).toHaveValue(PLUGIN_REPO);
 			await expect(repositoryInput).toHaveAttribute(
 				'aria-describedby',
@@ -832,6 +835,9 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				.selectOption('automatic');
 			await page.locator('#ran-booster-package-settings-save').click();
 
+			await expect(
+				page.getByText('Plugin was successfully saved.')
+			).toBeVisible({ timeout: 15_000 });
 			await expect
 				.poll(
 					() =>
@@ -938,7 +944,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			).toBeDisabled();
 			await expect(
 				page.getByLabel('Plugin repository', { exact: true })
-			).toHaveAttribute('readonly', '');
+			).toHaveAttribute('readonly', /^(|readonly)$/);
 
 			// Open native <details> disclosure, browse/select `develop` via PRG List branches, set subfolder, and run Switch branch preflight -> confirmation step.
 			await page

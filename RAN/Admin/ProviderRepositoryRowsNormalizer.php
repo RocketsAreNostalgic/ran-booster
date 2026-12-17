@@ -834,7 +834,7 @@ final class ProviderRepositoryRowsNormalizer {
 				'type'              => $type,
 				'identifier'        => $this->bounded_string( $summary['identifier'] ?? null, 255, false ),
 				'display_name'      => $this->bounded_string( $summary['display_name'] ?? null, 255, false ),
-				'settings_url'      => $this->safe_url( $summary['settings_url'] ?? null, false ),
+				'settings_url'      => $this->safe_url( $summary['settings_url'] ?? '' ),
 				'source'            => $source,
 				'source_revision'   => $revision,
 				'branch'            => $this->bounded_string( $summary['branch'] ?? '', 255, true ),
@@ -846,8 +846,8 @@ final class ProviderRepositoryRowsNormalizer {
 		return $normalized;
 	}
 
-	private function safe_url( mixed $value, bool $allow_empty = true ): string {
-		$url = $this->bounded_string( $value, 2048, $allow_empty );
+	private function safe_url( mixed $value ): string {
+		$url = $this->bounded_string( $value, 2048, true );
 		if ( '' === $url ) {
 			return '';
 		}

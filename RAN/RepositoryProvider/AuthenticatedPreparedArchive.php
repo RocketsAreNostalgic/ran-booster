@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\RepositoryProvider;
 
 use Closure;
+use RAN\RepositoryProvider\Support\BoundedHttpClient;
+use RAN\RepositoryProvider\Support\OperationRefused;
 use RuntimeException;
 use Throwable;
 use WeakReference;
@@ -17,7 +19,8 @@ use WeakReference;
 /** Provider API one-request archive authentication and cleanup lifecycle. */
 final class AuthenticatedPreparedArchive implements PreparedArchive {
 
-	public const REDIRECT_HOOK = 'requests-requests.before_redirect';
+	public const REDIRECT_HOOK      = 'requests-requests.before_redirect';
+	private const MAX_REDIRECT_HOPS = 5;
 
 	/** @var array<string, WeakReference<self>> */
 	private static array $reserved_urls = array();
@@ -26,6 +29,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	private bool $authentication_filter_registered = false;
 	private bool $redirect_scrubber_registered     = false;
 	private bool $cleaned                          = false;
+	private int $redirect_hops                     = 0;
 	private ?Closure $authorizer;
 	/** @var null|Closure(array<string,mixed>):bool */
 	private ?Closure $download_stream = null;
@@ -105,7 +109,10 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 				throw new RuntimeException( 'Provider archive retry is unavailable.' );
 			}
 			$this->assert_operation_allowed();
-			$this->authorizer = $retry;
+			$this->authorizer       = $retry;
+			$this->redirect_hops    = 0;
+			$this->redirect_hooks   = null;
+			$this->injected_headers = array();
 			add_filter( 'http_request_args', array( $this, 'authenticate_request' ), 10, 2 );
 			$this->authentication_filter_registered = true;
 		};
@@ -116,7 +123,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	 * @return array<string, mixed>
 	 */
 
-	public function authenticate_request( array $arguments, mixed $url ): array {
+	public function authenticate_request( #[\SensitiveParameter] array $arguments, mixed $url ): array {
 		if ( $url !== $this->url || ( null !== $this->download_stream && ! ( $this->download_stream )( $arguments ) ) ) {
 			return $arguments;
 		}
@@ -166,27 +173,36 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	 */
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- Requests before_redirect fixes all five positional arguments; retain the reference location and data/options slots before the original request.
-	public function strip_authentication_from_redirect( mixed &$location, #[\SensitiveParameter] array &$headers, mixed $data, mixed $options, mixed $original ): void {
+	public function strip_authentication_from_redirect( #[\SensitiveParameter] mixed &$location, #[\SensitiveParameter] array &$headers, mixed $data, mixed $options, mixed $original ): void {
 		$hooks       = is_array( $options ) ? ( $options['hooks'] ?? null ) : null;
-		$owned_chain = null !== $this->operation_guard && is_object( $hooks ) && $hooks === $this->redirect_hooks?->get();
+		$owned_chain = is_object( $hooks ) && $hooks === $this->redirect_hooks?->get();
 		if ( ! is_object( $original ) || ! isset( $original->url ) || ( $original->url !== $this->url && ! $owned_chain ) ) {
 			return;
 		}
 		if ( null !== $this->operation_guard ) {
 			// WordPress creates one Requests hook object per HTTP call; recursive redirects retain it.
 			if ( ! is_object( $hooks ) || ( null !== $this->redirect_hooks?->get() && ! $owned_chain ) ) {
-				throw new RuntimeException( 'Provider archive operation is unavailable.' );
+				throw new OperationRefused( 'Provider archive operation is unavailable.' );
 			}
+		}
+		if ( is_object( $hooks ) && null === $this->redirect_hooks?->get() ) {
 			$this->redirect_hooks = WeakReference::create( $hooks );
 		}
 
 		foreach ( array_keys( $headers ) as $name ) {
 			$lower = strtolower( (string) $name );
-			if ( 'authorization' === $lower || 'cookie' === $lower || isset( $this->injected_headers[ $lower ] ) ) {
+			if ( in_array( $lower, array( 'authorization', 'proxy-authorization', 'private-token', 'cookie' ), true ) || isset( $this->injected_headers[ $lower ] ) ) {
 				unset( $headers[ $name ] );
 			}
 		}
 		$this->assert_operation_allowed();
+		if ( $this->redirect_hops >= self::MAX_REDIRECT_HOPS ) {
+			throw new RuntimeException( 'Provider archive redirect limit exceeded.' );
+		}
+		if ( ! self::is_safe_redirect_location( $location ) ) {
+			throw new RuntimeException( 'Provider archive redirect target is invalid.' );
+		}
+		++$this->redirect_hops;
 	}
 
 	/** @param array<string, mixed> $arguments
@@ -202,7 +218,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	private function assert_operation_allowed(): void {
 		if ( null !== $this->operation_guard ) {
 			if ( $this->cleaned ) {
-				throw new RuntimeException( 'Provider archive operation is unavailable.' );
+				throw new OperationRefused( 'Provider archive operation is unavailable.' );
 			}
 			$this->assert_head_verification_allowed();
 		}
@@ -219,7 +235,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 			$allowed = false;
 		}
 		if ( ! $allowed ) {
-			throw new RuntimeException( 'Provider archive operation is unavailable.' );
+			throw new OperationRefused( 'Provider archive operation is unavailable.' );
 		}
 	}
 
@@ -243,6 +259,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		$this->redirect_scrubber_registered     = false;
 		$this->authorizer                       = null;
 		$this->cleaned                          = true;
+		$this->redirect_hops                    = 0;
 		$this->redirect_hooks                   = null;
 		$this->download_stream                  = null;
 		$this->injected_headers                 = array();
@@ -255,7 +272,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	}
 
 	/** @param array<string, mixed> $headers */
-	private function has_authorization( array $headers ): bool {
+	private function has_authorization( #[\SensitiveParameter] array $headers ): bool {
 		foreach ( array_keys( $headers ) as $name ) {
 			if ( 'authorization' === strtolower( (string) $name ) ) {
 				return true;
@@ -278,6 +295,14 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		$value         = array_values( $authorization )[0] ?? null;
 
 		return 1 === count( $authorization ) && is_string( $value ) && '' !== trim( $value );
+	}
+
+	private static function is_safe_redirect_location( #[\SensitiveParameter] mixed $location ): bool {
+		if ( ! is_string( $location ) || null === BoundedHttpClient::extract_https_origin( $location ) ) {
+			return false;
+		}
+
+		return ! function_exists( 'wp_http_validate_url' ) || false !== wp_http_validate_url( $location );
 	}
 
 	private function consume_authentication_filter(): void {

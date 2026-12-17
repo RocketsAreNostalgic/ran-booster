@@ -14,8 +14,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
+use RAN\RepositoryProvider\Support\OperationRefused;
 use RAN\RepositoryProvider\Support\StatelessWebhookLifecycleRunner;
-use RuntimeException;
 
 #[CoversClass( StatelessWebhookLifecycleRunner::class )]
 final class StatelessWebhookLifecycleRunnerTest extends TestCase {
@@ -341,8 +341,76 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 	public function test_operation_allowed_guard_aborts_before_remote_calls(): void {
 		$runner = $this->runner( operation_allowed: static fn (): bool => false );
 
-		$this->expectException( RuntimeException::class );
+		$this->expectException( OperationRefused::class );
 		$runner->check( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
+	}
+
+	public function test_catches_provider_request_failed_distinguishing_pre_mutation_4xx_vs_ambiguous_and_rethrows_operation_refused(): void {
+		// Preflight ProviderRequestFailed -> failed with fixed safe remediation.
+		$preflight = $this->runner(
+			confirm_repository: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+		self::assertSame( 'failed', $preflight->state() );
+		self::assertSame( 'permission_denied', $preflight->code() );
+		self::assertLessThanOrEqual( RepositoryWebhookOperationResult::MAX_REMEDIATION_BYTES, strlen( $preflight->to_array()['remediation'] ) );
+
+		// Mutation clear 4xx host refusal -> failed so Core releases created signing secret.
+		$refused = $this->runner(
+			create_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+		self::assertSame( 'failed', $refused->state() );
+		self::assertSame( 'plan_feature_unavailable', $refused->code() );
+
+		// Mutation timeout / TLS recv error / 408 / 303 redirect / rate-limit / 5xx -> ambiguous so Core does not roll back a secret that may have been applied.
+		foreach ( array(
+			new ProviderFailure( 'http_timeout' ),
+			new ProviderFailure( 'http_timeout', 408 ),
+			new ProviderFailure( 'http_4xx_other', 408 ),
+			new ProviderFailure( 'tls_failed' ),
+			new ProviderFailure( 'redirect_blocked', 303 ),
+			new ProviderFailure( 'rate_limited', 429 ),
+			new ProviderFailure( 'rate_limited_secondary', 403 ),
+			new ProviderFailure( 'http_5xx', 502 ),
+			new ProviderFailure( 'response_invalid' ),
+		) as $failure ) {
+			$ambiguous = $this->runner(
+				create_hook: static function () use ( $failure ): never {
+					throw new ProviderRequestFailed( $failure );
+				}
+			)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+			self::assertSame( 'ambiguous', $ambiguous->state(), $failure->reason );
+			self::assertSame( $failure->reason, $ambiguous->code() );
+		}
+
+		// Invalid or explicit null extra_state fails closed as unknown (never configuration_confirmed).
+		foreach ( array( 'mismatch', null ) as $invalid_extra_state ) {
+			$invalid_extra = $this->runner(
+				list_hooks: fn (): array => array(
+					array(
+						'id'            => 'hook-99',
+						'url'           => self::CALLBACK,
+						'configuration' => RepositoryWebhookOperationResult::configuration( 'matched', 'matched', 'matched', 'matched' ),
+						'extra_state'   => $invalid_extra_state,
+					),
+				)
+			)->check( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
+			self::assertSame( 'failed', $invalid_extra->state() );
+			self::assertSame( 'hook_readback_invalid', $invalid_extra->code() );
+		}
+
+		// OperationRefused propagates past generic readback/compensation catches.
+		$this->expectException( OperationRefused::class );
+		$this->runner(
+			list_hooks: static fn (): array => array(),
+			create_hook: static fn (): string => 'hook-90',
+			read_hook: static function (): never {
+				throw new OperationRefused( 'Operation revoked mid-readback.' );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
 	}
 
 	/**

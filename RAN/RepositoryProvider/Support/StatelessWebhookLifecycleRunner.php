@@ -11,6 +11,8 @@ namespace RAN\RepositoryProvider\Support;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RuntimeException;
@@ -20,11 +22,12 @@ use Throwable;
  * Runs the RepositoryWebhookLifecycle v4 preflight, exact callback-URL matching, mutation, readback, and compensating-delete state machine.
  *
  * @phpstan-type WebhookConfigurationMap array{endpoint:string,events:string,content_type:string,active:string}
- * @phpstan-type WebhookHookRecord array{id:?string,url:?string,configuration:WebhookConfigurationMap,extra_state?:'matched'|'mismatched'|'unknown'}
+ * @phpstan-type WebhookHookRecord array{id:?string,url:?string,configuration:WebhookConfigurationMap,extra_state?:mixed}
  */
 final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhookLifecycle {
 
 	private const DEFAULT_AMBIGUOUS_REMEDIATION = 'Inspect the provider state before retrying; automatic retry is disabled.';
+	private const PING_UNSUPPORTED_CODE         = 'ping_unsupported';
 
 	/** @var Closure(string, string, ?string): (string|RepositoryWebhookOperationResult) */
 	private Closure $confirm_repository;
@@ -63,9 +66,8 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 	 * @param (callable(string, string, ?string): (bool|RepositoryWebhookOperationResult))|null           $ping_hook                   Optional remote ping closure; when null, `ping()` fails immediately without contacting the remote.
 	 * @param (callable(): bool)|null                                                                     $operation_allowed           Optional fresh operation guard.
 	 * @param (callable(): string)|null                                                                   $clock                       Optional UTC timestamp supplier (`Y-m-d\TH:i:s\Z`).
-	 * @param string                                                                                      $ping_unsupported_code       Failure code returned by `ping()` when `$ping_hook` is null.
 	 * @param string                                                                                      $ping_unsupported_remediation Fixed safe remediation returned by `ping()` when `$ping_hook` is null.
-	 * @throws InvalidArgumentException When unsupported-ping code is invalid.
+	 * @throws InvalidArgumentException When unsupported-ping remediation exceeds safe bounds.
 	 */
 	public function __construct(
 		callable $confirm_repository,
@@ -77,11 +79,13 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		?callable $ping_hook = null,
 		?callable $operation_allowed = null,
 		?callable $clock = null,
-		private string $ping_unsupported_code = 'ping_unsupported',
 		private string $ping_unsupported_remediation = 'This provider does not support remote webhook pings. Trigger a push event to verify delivery.'
 	) {
-		if ( 1 !== preg_match( '/\A[a-z0-9][a-z0-9._-]{0,95}\z/D', $ping_unsupported_code ) ) {
-			throw new InvalidArgumentException( 'Unsupported ping result code is invalid.' );
+		if ( '' === $ping_unsupported_remediation
+			|| strlen( $ping_unsupported_remediation ) > RepositoryWebhookOperationResult::MAX_REMEDIATION_BYTES
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $ping_unsupported_remediation )
+		) {
+			throw new InvalidArgumentException( 'Unsupported ping remediation text is invalid.' );
 		}
 
 		$this->confirm_repository = Closure::fromCallable( $confirm_repository );
@@ -109,7 +113,11 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::failed( 'hook_inventory_invalid', self::DEFAULT_AMBIGUOUS_REMEDIATION, observed_at: $this->now() );
 		}
 
-		$updated = ( $this->update_hook )( $repository, $hook_id, $callback_url, $credential_profile_id, $signing_secret );
+		$updated = $this->run_guarded(
+			fn (): bool|RepositoryWebhookOperationResult => ( $this->update_hook )( $repository, $hook_id, $callback_url, $credential_profile_id, $signing_secret ),
+			false,
+			$hook_id
+		);
 		if ( $updated instanceof RepositoryWebhookOperationResult ) {
 			return $updated;
 		}
@@ -148,7 +156,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		$this->assert_operation_allowed();
 		if ( null === $this->ping_hook ) {
-			return RepositoryWebhookOperationResult::failed( $this->ping_unsupported_code, $this->ping_unsupported_remediation, observed_at: $this->now() );
+			return RepositoryWebhookOperationResult::failed( self::PING_UNSUPPORTED_CODE, $this->ping_unsupported_remediation, observed_at: $this->now() );
 		}
 
 		$prepared = $this->prepare( $repository_id, $repository, $callback_url, $credential_profile_id );
@@ -167,7 +175,11 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::failed( 'hook_ownership_mismatch', 'The remote hook does not match this site. Repair it before sending a ping.', $hook_id, $configuration, observed_at: $this->now() );
 		}
 
-		$pinged = ( $this->ping_hook )( $repository, $hook_id, $credential_profile_id );
+		$pinged = $this->run_guarded(
+			fn (): bool|RepositoryWebhookOperationResult => ( $this->ping_hook )( $repository, $hook_id, $credential_profile_id ),
+			false,
+			$hook_id
+		);
 		if ( $pinged instanceof RepositoryWebhookOperationResult ) {
 			return $pinged;
 		}
@@ -192,7 +204,11 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::failed( 'hook_inventory_invalid', self::DEFAULT_AMBIGUOUS_REMEDIATION, observed_at: $this->now() );
 		}
 
-		$deleted = ( $this->delete_hook )( $repository, $hook_id, $credential_profile_id );
+		$deleted = $this->run_guarded(
+			fn (): bool|RepositoryWebhookOperationResult => ( $this->delete_hook )( $repository, $hook_id, $credential_profile_id ),
+			false,
+			$hook_id
+		);
 		if ( $deleted instanceof RepositoryWebhookOperationResult ) {
 			return $deleted;
 		}
@@ -202,13 +218,16 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 
 		try {
 			$remaining = ( $this->list_hooks )( $repository, $credential_profile_id, false );
+		} catch ( OperationRefused $refused ) {
+			throw $refused;
 		} catch ( Throwable ) {
 			return RepositoryWebhookOperationResult::ambiguous( 'remove_readback_unavailable', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
 		}
+		$this->assert_operation_allowed();
 		if ( $remaining instanceof RepositoryWebhookOperationResult ) {
 			$detail      = $remaining->to_array()['remediation'];
 			$combined    = '' !== $detail ? 'Webhook removal could not be confirmed: ' . $detail : '';
-			$remediation = '' !== $combined && strlen( $combined ) <= 512 ? $combined : self::DEFAULT_AMBIGUOUS_REMEDIATION;
+			$remediation = '' !== $combined && strlen( $combined ) <= RepositoryWebhookOperationResult::MAX_REMEDIATION_BYTES ? $combined : self::DEFAULT_AMBIGUOUS_REMEDIATION;
 
 			return RepositoryWebhookOperationResult::ambiguous( 'remove_readback_unavailable', $remediation, $hook_id, observed_at: $this->now() );
 		}
@@ -228,7 +247,10 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 	}
 
 	private function create_and_verify( string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
-		$created = ( $this->create_hook )( $repository, $callback_url, $credential_profile_id, $signing_secret );
+		$created = $this->run_guarded(
+			fn (): string|RepositoryWebhookOperationResult => ( $this->create_hook )( $repository, $callback_url, $credential_profile_id, $signing_secret ),
+			false
+		);
 		if ( $created instanceof RepositoryWebhookOperationResult ) {
 			return $created;
 		}
@@ -243,11 +265,15 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		}
 
 		// Compensating delete when the newly created hook cannot be read back reliably.
+		$this->assert_operation_allowed();
 		try {
 			$deleted = ( $this->delete_hook )( $repository, $hook_id, $credential_profile_id );
+		} catch ( OperationRefused $refused ) {
+			throw $refused;
 		} catch ( Throwable ) {
 			$deleted = false;
 		}
+		$this->assert_operation_allowed();
 		$after_delete = true === $deleted ? $this->safe_read_hook( $repository, $hook_id, $callback_url, $credential_profile_id ) : null;
 		if ( true === $deleted && false === $after_delete ) {
 			return RepositoryWebhookOperationResult::failed( 'setup_compensated', 'The unusable remote hook was removed; setup may be tried again.', $hook_id, delivery: 'absent', observed_at: $this->now() );
@@ -258,11 +284,17 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 
 	/** @return WebhookHookRecord|false|null */
 	private function safe_read_hook( string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): array|false|null {
+		$this->assert_operation_allowed();
 		try {
-			return ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
+			$record = ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
+		} catch ( OperationRefused $refused ) {
+			throw $refused;
 		} catch ( Throwable ) {
 			return null;
 		}
+		$this->assert_operation_allowed();
+
+		return $record;
 	}
 
 	/**
@@ -276,7 +308,10 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			throw new RuntimeException( 'The repository identity is invalid.', 400 );
 		}
 
-		$remote_id = ( $this->confirm_repository )( $repository_id, $repository, $credential_profile_id );
+		$remote_id = $this->run_guarded(
+			fn (): string|RepositoryWebhookOperationResult => ( $this->confirm_repository )( $repository_id, $repository, $credential_profile_id ),
+			true
+		);
 		if ( $remote_id instanceof RepositoryWebhookOperationResult ) {
 			return $this->ensure_pre_mutation_failed( $remote_id );
 		}
@@ -284,7 +319,10 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return RepositoryWebhookOperationResult::failed( 'repository_identity_mismatch', 'This credential is for a different repository. Nothing was changed.', observed_at: $this->now() );
 		}
 
-		$hooks = ( $this->list_hooks )( $repository, $credential_profile_id, true );
+		$hooks = $this->run_guarded(
+			fn (): array|RepositoryWebhookOperationResult => ( $this->list_hooks )( $repository, $credential_profile_id, true ),
+			true
+		);
 		if ( $hooks instanceof RepositoryWebhookOperationResult ) {
 			return $this->ensure_pre_mutation_failed( $hooks );
 		}
@@ -320,8 +358,11 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		$endpoint      = is_string( $hook['url'] ) ? ( hash_equals( $callback_url, $hook['url'] ) ? 'matched' : 'mismatched' ) : 'unknown';
 		$configuration = RepositoryWebhookOperationResult::configuration( $endpoint, $hook['configuration']['events'], $hook['configuration']['content_type'], $hook['configuration']['active'] );
 		$values        = array_values( $configuration );
-		if ( isset( $hook['extra_state'] ) ) {
-			$values[] = $hook['extra_state'];
+		if ( array_key_exists( 'extra_state', $hook ) ) {
+			$extra    = $hook['extra_state'];
+			$values[] = is_string( $extra ) && in_array( $extra, array( 'matched', 'mismatched', 'unknown' ), true )
+				? $extra
+				: 'unknown';
 		}
 		$state = in_array( 'unknown', $values, true ) ? 'unknown' : ( in_array( 'mismatched', $values, true ) ? 'mismatched' : 'matched' );
 
@@ -367,8 +408,103 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			$allowed = false;
 		}
 		if ( ! $allowed ) {
-			throw new RuntimeException( 'The provider webhook operation is unavailable.' );
+			throw new OperationRefused( 'The provider webhook operation is unavailable.' );
 		}
+	}
+
+	/**
+	 * Invoke one provider closure with fresh before/after operation guards and closed ProviderRequestFailed mapping.
+	 *
+	 * @template TResult
+	 * @param callable(): TResult $call
+	 * @return TResult|RepositoryWebhookOperationResult
+	 */
+	private function run_guarded( callable $call, bool $pre_mutation, ?string $hook_id = null ): mixed {
+		$this->assert_operation_allowed();
+		try {
+			$result = $call();
+		} catch ( OperationRefused $refused ) {
+			throw $refused;
+		} catch ( ProviderRequestFailed $failure ) {
+			return $pre_mutation
+				? $this->pre_mutation_failure_result( $failure->failure )
+				: $this->mutation_failure_result( $failure->failure, $hook_id );
+		}
+		$this->assert_operation_allowed();
+
+		return $result;
+	}
+
+	private function pre_mutation_failure_result( ProviderFailure $failure ): RepositoryWebhookOperationResult {
+		return RepositoryWebhookOperationResult::failed(
+			$failure->reason,
+			self::remediation_for_failure( $failure ),
+			observed_at: $this->now()
+		);
+	}
+
+	private function mutation_failure_result( ProviderFailure $failure, ?string $hook_id ): RepositoryWebhookOperationResult {
+		if ( self::is_definite_pre_mutation_refusal( $failure ) ) {
+			return RepositoryWebhookOperationResult::failed(
+				$failure->reason,
+				self::remediation_for_failure( $failure ),
+				$hook_id,
+				observed_at: $this->now()
+			);
+		}
+
+		return RepositoryWebhookOperationResult::ambiguous(
+			$failure->reason,
+			self::remediation_for_failure( $failure ),
+			$hook_id,
+			observed_at: $this->now()
+		);
+	}
+
+	private static function is_definite_pre_mutation_refusal( ProviderFailure $failure ): bool {
+		if ( null !== $failure->http_status && ( $failure->http_status >= 500 || 408 === $failure->http_status ) ) {
+			return false;
+		}
+
+		return in_array(
+			$failure->reason,
+			array(
+				'credential_missing',
+				'credential_store_unavailable',
+				'credential_format_invalid',
+				'credential_rejected',
+				'credential_expired',
+				'permission_denied',
+				'repository_not_found_or_no_access',
+				'repository_not_found',
+				'ref_not_found',
+				'owner_not_found',
+				'repository_identity_changed',
+				'repository_no_default_branch',
+				'dns_failed',
+				'blocked_by_site',
+				'plan_feature_unavailable',
+				'http_4xx_other',
+			),
+			true
+		);
+	}
+
+	private static function remediation_for_failure( ProviderFailure $failure ): string {
+		return match ( $failure->reason ) {
+			'credential_missing' => 'Select a saved credential and try again.',
+			'credential_store_unavailable' => 'Saved credentials are temporarily unavailable. Try again later.',
+			'credential_format_invalid', 'credential_rejected', 'credential_expired' => 'The selected credential was rejected by the provider. Update or replace it and try again.',
+			'permission_denied' => 'The selected credential lacks webhook permission for this repository.',
+			'plan_feature_unavailable' => 'This provider plan does not include the requested webhook feature.',
+			'rate_limited', 'rate_limited_secondary' => 'The provider is rate limiting requests. Try again later.',
+			'repository_not_found_or_no_access', 'repository_not_found', 'owner_not_found', 'ref_not_found' => 'The repository could not be found with the selected credential.',
+			'repository_identity_changed' => 'This credential is for a different repository. Nothing was changed.',
+			'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'redirect_blocked', 'transport_other' => 'The provider could not be reached safely. Inspect the provider state before retrying.',
+			'http_4xx_other' => 'The provider refused the webhook request. Review the repository settings and try again.',
+			'http_5xx', 'response_invalid', 'response_too_large' => 'The provider returned an unexpected response. Inspect the provider state before retrying.',
+			default => self::DEFAULT_AMBIGUOUS_REMEDIATION,
+		};
 	}
 
 	private function now(): string {

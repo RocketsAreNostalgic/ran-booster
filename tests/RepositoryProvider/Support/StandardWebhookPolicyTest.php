@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\Support\StandardWebhookPolicy;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RuntimeException;
 
 #[CoversClass( StandardWebhookPolicy::class )]
@@ -178,15 +179,71 @@ final class StandardWebhookPolicyTest extends TestCase {
 		);
 	}
 
-	public function test_rejects_retained_headers_missing_signature_header(): void {
-		$this->expectException( InvalidArgumentException::class );
-
-		new StandardWebhookPolicy(
+	public function test_auto_includes_signature_header_wires_verification_scheme_and_rejects_unsafe_policy_inputs(): void {
+		$auto_included = new StandardWebhookPolicy(
 			ProviderCode::parse( 'example' ),
-			array( 'x-example-event' ),
-			'x-example-signature',
-			static fn ( string $repo ): bool => '' !== $repo
+			array( 'X-Example-Event' ),
+			'X-Example-Signature',
+			static fn ( string $repo ): bool => '' !== $repo,
+			constant_names: array( 'RAN_BOOSTER_EXAMPLE_WEBHOOK_SECRET' ),
+			verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN
 		);
+
+		self::assertSame( WebhookVerificationSchemePolicy::SHARED_TOKEN, $auto_included->get_verification_scheme() );
+		self::assertSame( array( 'x-example-event', 'x-example-signature' ), $auto_included->get_retained_headers() );
+		self::assertSame( array( 'RAN_BOOSTER_EXAMPLE_WEBHOOK_SECRET' ), $auto_included->get_constant_names() );
+
+		$standard_webhooks = new StandardWebhookPolicy(
+			ProviderCode::parse( 'example' ),
+			array( 'X-Example-Event' ),
+			'webhook-signature',
+			static fn ( string $repo ): bool => '' !== $repo,
+			verification_scheme: WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS
+		);
+		self::assertSame(
+			array( 'x-example-event', 'webhook-signature', 'webhook-id', 'webhook-timestamp' ),
+			$standard_webhooks->get_retained_headers()
+		);
+
+		// SHARED_TOKEN defaults to 256-byte cap matching SignedWebhookVerifier.
+		try {
+			$auto_included->normalize_webhook(
+				array(
+					'label'        => 'Over shared cap',
+					'scope'        => 'repository',
+					'target'       => 'acme/plugin',
+					'authority_id' => 'repo-1',
+				),
+				str_repeat( 'a', 257 )
+			);
+			self::fail( 'SHARED_TOKEN secret over 256 bytes must be rejected.' );
+		} catch ( InvalidWebhookInput $exception ) {
+			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $exception->reason );
+		}
+
+		// Reject sensitive headers, malformed header names, >16 retained headers, <32 min secret, >256 shared max, bad constants, bad scheme.
+		$invalid_builders = array(
+			'authorization'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Authorization' ), 'x-sig', static fn (): bool => true ),
+			'private-token'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Private-Token' ), 'x-sig', static fn (): bool => true ),
+			'proxy-auth'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Proxy-Authorization' ), 'x-sig', static fn (): bool => true ),
+			'cookie'            => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Cookie' ), 'x-sig', static fn (): bool => true ),
+			'set-cookie'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Set-Cookie' ), 'x-sig', static fn (): bool => true ),
+			'leading dash'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( '-x-event' ), 'x-sig', static fn (): bool => true ),
+			'trailing dash'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'x-event-' ), 'x-sig', static fn (): bool => true ),
+			'too many retained' => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array_map( static fn ( int $i ): string => 'x-h-' . $i, range( 1, 16 ) ), 'x-sig', static fn (): bool => true ),
+			'min secret < 32'   => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, min_secret_bytes: 16 ),
+			'shared > 256'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, max_secret_bytes: 300, verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN ),
+			'bad constant'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, constant_names: array( 'NOT_PREFIXED' ) ),
+			'bad scheme'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, verification_scheme: 'unknown-scheme' ),
+		);
+		foreach ( $invalid_builders as $label => $builder ) {
+			try {
+				$builder();
+				self::fail( 'Invalid webhook policy configuration must be rejected: ' . $label );
+			} catch ( InvalidArgumentException $exception ) {
+				self::assertNotSame( '', $exception->getMessage(), $label );
+			}
+		}
 	}
 
 	private function policy(): StandardWebhookPolicy {

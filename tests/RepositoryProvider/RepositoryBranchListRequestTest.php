@@ -45,6 +45,7 @@ final class RepositoryBranchListRequestTest extends TestCase {
 		self::assertSame( $repository, $request->repository );
 		self::assertTrue( $request->has_capacity() );
 		self::assertSame( RepositoryBranchListRequest::PER_RESPONSE_BYTES + 1, $request->get_response_size_limit() );
+		self::assertSame( RepositoryBranchListRequest::PER_RESPONSE_BYTES, $request->get_maximum_response_bytes() );
 	}
 
 	/** @return iterable<string, array{?string}> */

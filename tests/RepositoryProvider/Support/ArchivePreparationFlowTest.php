@@ -11,6 +11,7 @@ namespace RAN\Tests\RepositoryProvider\Support;
 
 require_once dirname( __DIR__ ) . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -21,6 +22,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\RepositoryProvider\Support\ArchivePreparationFlow;
+use RAN\RepositoryProvider\Support\OperationRefused;
 use RuntimeException;
 
 #[CoversClass( ArchivePreparationFlow::class )]
@@ -58,7 +60,8 @@ final class ArchivePreparationFlowTest extends TestCase {
 				return $current_head;
 			},
 			resolve_immutable_ref: static fn (): string => self::COMMIT_A,
-			build_archive_url: static fn ( RepositoryReference $repo, string $ref ): string => 'https://api.example.test/repos/' . $repo->locator . '/zip/' . $ref
+			build_archive_url: static fn ( RepositoryReference $repo, string $ref ): string => 'https://api.example.test/repos/' . $repo->locator . '/zip/' . $ref,
+			allowed_origins: array( 'https://api.example.test' )
 		);
 
 		$archive = $flow->prepare(
@@ -129,6 +132,7 @@ final class ArchivePreparationFlowTest extends TestCase {
 				return $resolved_commit;
 			},
 			build_archive_url: static fn ( RepositoryReference $repo, string $ref ): string => 'https://api.example.test/repos/' . $repo->locator . '/zip/' . $ref,
+			allowed_origins: array( 'https://api.example.test/gitlab' ),
 			build_authorizer: static function ( RepositoryReference $repo ) use ( &$seen_credentials ): \Closure {
 				$seen_credentials[] = $repo->credential_id;
 				return static function ( array $args ): array {
@@ -177,6 +181,7 @@ final class ArchivePreparationFlowTest extends TestCase {
 			resolve_branch_head: static fn (): string => self::COMMIT_A,
 			resolve_immutable_ref: static fn (): string => self::COMMIT_A,
 			build_archive_url: static fn (): string => 'https://api.example.test/zip',
+			allowed_origins: array( 'https://api.example.test' ),
 			allowed_commit_lengths: array( 40 )
 		);
 
@@ -214,6 +219,7 @@ final class ArchivePreparationFlowTest extends TestCase {
 				return self::COMMIT_A;
 			},
 			build_archive_url: static fn ( RepositoryReference $repo, string $ref ): string => 'https://api.example.test/repos/' . $repo->locator . '/zip/' . $ref,
+			allowed_origins: static fn (): array => array( 'https://api.example.test' ),
 			operation_allowed: static function () use ( &$allowed ): bool {
 				return $allowed;
 			}
@@ -234,7 +240,7 @@ final class ArchivePreparationFlowTest extends TestCase {
 		$aborted = false;
 		try {
 			$archive->verify_current_head();
-		} catch ( RuntimeException ) {
+		} catch ( OperationRefused ) {
 			$aborted = true;
 		}
 		self::assertTrue( $aborted );
@@ -247,7 +253,8 @@ final class ArchivePreparationFlowTest extends TestCase {
 			resolve_repository_id: static fn (): string => 'repo-100',
 			resolve_branch_head: static fn (): string => self::COMMIT_A,
 			resolve_immutable_ref: static fn (): string => self::COMMIT_A,
-			build_archive_url: static fn (): string => 'http://insecure.example.test/zip'
+			build_archive_url: static fn (): string => 'http://insecure.example.test/zip',
+			allowed_origins: array( 'https://api.example.test' )
 		);
 
 		try {
@@ -277,7 +284,8 @@ final class ArchivePreparationFlowTest extends TestCase {
 			resolve_repository_id: static fn (): string => 'repo-100',
 			resolve_branch_head: static fn (): string => self::COMMIT_A,
 			resolve_immutable_ref: static fn (): string => self::COMMIT_A,
-			build_archive_url: static fn (): string => $unsafe_url
+			build_archive_url: static fn (): string => $unsafe_url,
+			allowed_origins: array( 'https://host' )
 		);
 
 		try {
@@ -301,6 +309,66 @@ final class ArchivePreparationFlowTest extends TestCase {
 			'user:pass'     => array( 'https://user:pass@host/a' ),
 			'pass-only'     => array( 'https://:pass@host/a' ),
 			'fragment-only' => array( 'https://host/a#frag' ),
+			'wrong-origin'  => array( 'https://evil.example.test/a' ),
+		);
+	}
+
+	public function test_historical_credential_pinning_distinguishes_missing_and_store_unavailable(): void {
+		$missing_store = new class() implements ProviderCredentialStore {
+			public function credential_profiles(): array {
+				return array();
+			}
+
+			public function credential_material( ?string $id = null ): ?array {
+				unset( $id );
+				return null;
+			}
+		};
+		$broken_store  = new class() implements ProviderCredentialStore {
+			public function credential_profiles(): array {
+				return array();
+			}
+
+			public function credential_material( ?string $id = null ): ?array {
+				unset( $id );
+				throw new RuntimeException( 'Sidecar unreadable' );
+			}
+		};
+		$request       = new ArchiveRequest(
+			new RepositoryReference( 'acme/private', 'repo-100', true, null ),
+			self::COMMIT_A,
+			null,
+			null,
+			self::COMMIT_A
+		);
+
+		foreach ( array(
+			array( $missing_store, 'credential_missing' ),
+			array( $broken_store, 'credential_store_unavailable' ),
+		) as [ $store, $expected_reason ] ) {
+			$flow = new ArchivePreparationFlow(
+				resolve_repository_id: static fn (): string => 'repo-100',
+				resolve_branch_head: static fn (): string => self::COMMIT_A,
+				resolve_immutable_ref: static fn (): string => self::COMMIT_A,
+				build_archive_url: static fn (): string => 'https://api.example.test/zip',
+				allowed_origins: array( 'https://api.example.test' ),
+				credentials: $store
+			);
+			try {
+				$flow->prepare( $request );
+				self::fail( 'Expected ProviderRequestFailed: ' . $expected_reason );
+			} catch ( ProviderRequestFailed $failure ) {
+				self::assertSame( $expected_reason, $failure->failure->reason );
+			}
+		}
+
+		$this->expectException( InvalidArgumentException::class );
+		new ArchivePreparationFlow(
+			static fn (): string => 'repo-100',
+			static fn (): string => self::COMMIT_A,
+			static fn (): string => self::COMMIT_A,
+			static fn (): string => 'https://api.example.test/zip',
+			array()
 		);
 	}
 }

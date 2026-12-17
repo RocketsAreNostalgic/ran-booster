@@ -25,7 +25,7 @@ final readonly class ProviderFailure {
 	private const RATE       = array( 'rate_limited', 'rate_limited_secondary' );
 	private const LOCATION   = array( 'repository_not_found_or_no_access', 'repository_not_found', 'ref_not_found', 'owner_not_found', 'repository_identity_changed', 'repository_no_default_branch' );
 	private const TRANSPORT  = array( 'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'redirect_blocked', 'transport_other' );
-	private const HTTP       = array( 'http_4xx_other', 'http_5xx', 'response_invalid', 'response_too_large' );
+	private const HTTP       = array( 'plan_feature_unavailable', 'http_4xx_other', 'http_5xx', 'response_invalid', 'response_too_large' );
 	private const SITE       = array( 'site_filesystem_unsupported', 'site_zip_unavailable', 'operation_superseded' );
 
 	/** Closed release-domain rejection reasons carried by RepositoryReleaseRejected. */
@@ -90,6 +90,7 @@ final readonly class ProviderFailure {
 		308 => 'redirect_blocked',
 		400 => 'http_4xx_other',
 		401 => 'credential_rejected',
+		402 => 'plan_feature_unavailable',
 		403 => 'permission_denied',
 		404 => 'repository_not_found_or_no_access',
 		408 => 'http_timeout',
@@ -273,6 +274,7 @@ final readonly class ProviderFailure {
 	public function legacy_code(): int {
 		return $this->http_status ?? match ( true ) {
 			in_array( $this->reason, array( 'credential_missing', 'credential_format_invalid', 'credential_rejected', 'credential_expired' ), true ) => 401,
+			'plan_feature_unavailable' === $this->reason => 402,
 			'permission_denied' === $this->reason => 403,
 			in_array( $this->reason, array( 'repository_not_found_or_no_access', 'repository_not_found', 'ref_not_found', 'owner_not_found' ), true ) => 404,
 			in_array( $this->reason, array( 'repository_identity_changed', 'operation_superseded' ), true ) => 409,
@@ -300,7 +302,7 @@ final readonly class ProviderFailure {
 			in_array( $this->reason, array( 'ref_not_found', 'repository_no_default_branch' ), true ) => 'provider_reference_unavailable',
 			in_array( $this->reason, self::RATE, true ) => 'provider_rate_limited',
 			in_array( $this->reason, self::TRANSPORT, true ), in_array( $this->reason, array( 'http_5xx', 'response_invalid', 'response_too_large' ), true ) => 'provider_unavailable',
-			'http_4xx_other' === $this->reason => 'provider_request_invalid',
+			in_array( $this->reason, array( 'plan_feature_unavailable', 'http_4xx_other' ), true ) => 'provider_request_invalid',
 			default => 'provider_failed',
 		};
 	}
@@ -328,6 +330,7 @@ final readonly class ProviderFailure {
 			'blocked_by_site' => __( 'This site blocks outbound requests to the Git provider.', 'ran-booster' ),
 			'redirect_blocked' => __( 'The Git provider redirected the request somewhere that is not allowed.', 'ran-booster' ),
 			'transport_other' => __( 'The Git provider could not be reached.', 'ran-booster' ),
+			'plan_feature_unavailable' => __( 'The Git provider plan does not include this feature.', 'ran-booster' ),
 			'http_4xx_other' => __( 'The Git provider refused the request.', 'ran-booster' ),
 			'http_5xx' => __( 'The Git provider reported an error.', 'ran-booster' ),
 			'response_invalid' => __( 'The Git provider returned an invalid response.', 'ran-booster' ),

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded repository branch-listing request enforcing remote-call, deadline, and response-size budgets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\RepositoryProvider;
 use InvalidArgumentException;
 use RuntimeException;
 
+/** Bounded branch-listing request bound to a stable provider repository identity and transport budget. */
 final class RepositoryBranchListRequest {
 
 	public const MAX_REMOTE_CALLS   = 5;
@@ -44,8 +50,14 @@ final class RepositoryBranchListRequest {
 		return min( self::REQUEST_TIMEOUT, $remaining );
 	}
 
+	/** Return the +1 byte transport limit for truncation detection with WordPress HTTP directly. */
 	public function get_response_size_limit(): int {
 		return self::PER_RESPONSE_BYTES + 1;
+	}
+
+	/** Return the exact per-response byte ceiling for callers such as BoundedHttpClient that add +1 internally. */
+	public function get_maximum_response_bytes(): int {
+		return self::PER_RESPONSE_BYTES;
 	}
 
 	public function accept_response_body( string $body ): void {

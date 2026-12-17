@@ -27,6 +27,7 @@ final class WebhookRequest {
 	private const SENSITIVE_HEADERS          = array(
 		'authorization',
 		'proxy-authorization',
+		'private-token',
 		'cookie',
 		'set-cookie',
 	);

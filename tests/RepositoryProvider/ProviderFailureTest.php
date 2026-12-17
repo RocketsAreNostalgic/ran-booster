@@ -63,8 +63,8 @@ final class ProviderFailureTest extends TestCase {
 	}
 
 	public function test_the_vocabulary_is_the_contract_set(): void {
-		self::assertCount( 60, ProviderFailure::REASONS );
-		self::assertCount( 60, array_unique( ProviderFailure::REASONS ) );
+		self::assertCount( 61, ProviderFailure::REASONS );
+		self::assertCount( 61, array_unique( ProviderFailure::REASONS ) );
 		self::assertSame( array(), array_intersect( ProviderFailure::REQUEST_REASONS, ProviderFailure::RELEASE_REASONS ) );
 	}
 
@@ -158,6 +158,7 @@ final class ProviderFailureTest extends TestCase {
 			'308' => array( 308, 'redirect_blocked' ),
 			'400' => array( 400, 'http_4xx_other' ),
 			'401' => array( 401, 'credential_rejected' ),
+			'402' => array( 402, 'plan_feature_unavailable' ),
 			'403' => array( 403, 'permission_denied' ),
 			'404' => array( 404, 'repository_not_found_or_no_access' ),
 			'408' => array( 408, 'http_timeout' ),

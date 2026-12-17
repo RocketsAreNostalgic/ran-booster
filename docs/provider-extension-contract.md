@@ -248,7 +248,7 @@ rejected text whole; it never redacts or truncates. Core uses it by mode:
 
 | Mode                                        | Core sink                                                                                                                                                                                                                                                            |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `display( $text, $max )`                    | `ProviderDiagnosticResult` message and remediation (512), `InvalidCredentialInput` message (512), `RepositoryWebhookOperationResult` remediation (512), the webhook controller (255) and the release workflow result text (512) |
+| `display( $text, $max )`                    | `ProviderDiagnosticResult` message and remediation (512), `InvalidCredentialInput` message (512), `RepositoryWebhookOperationResult` remediation (255), the webhook controller (255) and the release workflow result text (512) |
 | `identifier( $text )`, `commit_id( $text )` | `BoosterLogger` closed ids and commit ids                                                                                                                                                                                                                            |
 | `strict( $text, $max )`                     | `BoosterLogger` string values that are not ids                                                                                                                                                                                                                       |
 
@@ -627,28 +627,57 @@ Provider API 16 owns shared helpers for ordinary vendor implementations:
   (those public contracts themselves transitively reference
   `RAN\Provider\ProviderCapability` and `RAN\UpdaterSupport\V1\FailureText`)—so
   bundled and external providers share one implementation of bounded transport
-  and state-machine invariants:
-  - `BoundedHttpClient` — HTTPS origin allowlisting, `redirection: 0`,
-    `reject_unsafe_urls: true`, bounded `limit_response_size`,
-    `JSON_BIGINT_AS_STRING`, and closed `WP_Error`/HTTP-status to
+  and state-machine invariants. `RAN\RepositoryProvider\Support\*` is versioned
+  strictly under `RAN_BOOSTER_PROVIDER_API_VERSION` (with no separate SDK
+  version constant, no `RAN_BOOSTER_VERSION` constant, and no separate Composer
+  package): under the same `RAN_BOOSTER_PROVIDER_API_VERSION`, additive SDK
+  changes are new classes or new methods only (detectable via `class_exists()`
+  and `method_exists()`); changing any existing method signature, including
+  adding an optional parameter, bumps `RAN_BOOSTER_PROVIDER_API_VERSION`.
+  - `OperationRefused` — typed `RuntimeException` thrown when Core's fresh
+    `operation_allowed` guard refuses execution (propagated past generic catches
+    in `PaginatedBrowser` and `StatelessWebhookLifecycleRunner`).
+  - `BoundedHttpClient` — HTTPS origin allowlisting (with immutable
+    `with_allowed_origins()` and `extract_https_origin()`), `redirection: 0`,
+    `reject_unsafe_urls: true`, bounded `limit_response_size` (paired with
+    `get_maximum_response_bytes()` on browse/branch requests), case-insensitive
+    validated headers, `request_json()`, `request_conditional_json()` (`304`),
+    `request_no_content()` (`200`/`202`/`204`), `JSON_BIGINT_AS_STRING`, bounded
+    pagination helpers (`next_link_url()`, `next_page_number()`), unprefixed
+    `RateLimit-*` fallback headers, and closed `WP_Error`/HTTP-status (including
+    `402` -> `plan_feature_unavailable` and parameterized `410`) to
     `ProviderFailure` classification without echoing remote response text.
   - `StandardCredentialPolicy` — validates credential kinds, declared fields,
-    required values and control characters directly from
-    `CredentialKindMetadata[]` with optional host configuration, submission and
-    constant closures.
-  - `StandardWebhookPolicy` — parameterized `ProviderWebhookPolicy` for
-    retained/signature headers, `#[\SensitiveParameter]` secret bounds,
-    `InvalidWebhookInput`, scope authorization and settings URLs.
+    required values, HTTPS base URLs (with optional clean subpath prefixes) on
+    `type: 'url'` fields, `RAN_BOOSTER_[A-Z0-9_]{1,64}` constant names, and
+    control characters directly from `CredentialKindMetadata[]`, re-validating
+    host-validator return arrays.
+  - `StandardWebhookPolicy` — parameterized `ProviderWebhookPolicy` and
+    `WebhookVerificationSchemePolicy` (`hub-hmac-sha256`, `raw-hmac-sha256`,
+    `shared-token`, `standard-webhooks`) auto-including `signature_header` in
+    retained headers, enforcing scheme-appropriate secret byte caps (`<= 256`
+    for `shared-token`), rejecting sensitive headers and malformed names,
+    validating `RAN_BOOSTER_[A-Z0-9_]{1,64}` constants, scope authorization,
+    and settings URLs. Multi-host providers should omit owner-scoped secrets
+    and use repository-scoped webhook secrets only until host-aware owner
+    scoping lands (#1564).
   - `ArchivePreparationFlow` — runs the three-mode `prepare_archive()` flow
-    (`selected_commit`, `expected_branch`, manual `ref`), enforces permanent
-    repository-ID verification on prepare and `verify_current_head()`, throws
+    (`selected_commit`, `expected_branch`, manual `ref`), enforces HTTPS
+    allowed-origin verification on prepared URLs and permanent repository-ID
+    verification on prepare and `verify_current_head()`, keeps
+    `credential_store_unavailable` distinct from `credential_missing`, throws
     `StaleDeployment`, and wires `AuthenticatedPreparedArchive` with
-    `operation_allowed`.
+    `operation_allowed` and redirect scrubbing/target bounds whenever an
+    authorizer or operation guard is attached.
   - `PaginatedBrowser` — runs bounded browse pagination (`has_capacity()`,
-    `MAX_RESULTS`, partial-reason mapping, `public_only` filtering and
-    case-insensitive deduplication/sorting) around one host page-fetch closure.
+    `MAX_RESULTS`, partial-reason mapping, `public_only` filtering with
+    automatic `credential_id` clearing, and case-insensitive
+    deduplication/sorting) around one host page-fetch closure.
   - `StatelessWebhookLifecycleRunner` — runs the `RepositoryWebhookLifecycle`
-    v4 preflight, verbatim callback-URL matching, mutation, readback and
+    v4 preflight, verbatim callback-URL matching, mutation, readback,
+    `ProviderRequestFailed` classification (`failed()` for pre-mutation / clear
+    4xx refusals vs. `ambiguous()` for timeouts, 5xx, and post-mutation
+    uncertainty), fail-closed `extra_state`, fixed `'ping_unsupported'`, and
     compensating-delete state machine around host CRUD closures.
 
 Providers may enforce stricter vendor syntax and archive-origin policy. Core's

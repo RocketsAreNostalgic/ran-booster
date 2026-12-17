@@ -62,6 +62,8 @@ final readonly class PaginatedBrowser {
 
 			try {
 				$page_data = $fetch_page( $page, $cursor, $request );
+			} catch ( OperationRefused $refused ) {
+				throw $refused;
 			} catch ( RuntimeException | InvalidArgumentException $exception ) {
 				$this->assert_operation_allowed();
 				$reason = self::partial_reason( $exception );
@@ -83,6 +85,17 @@ final readonly class PaginatedBrowser {
 				}
 				if ( $public_only && $descriptor->private ) {
 					continue;
+				}
+				if ( $public_only && null !== $descriptor->credential_id ) {
+					$descriptor = new RepositoryDescriptor(
+						$descriptor->provider,
+						$descriptor->locator,
+						$descriptor->package_slug,
+						$descriptor->provider_repository_id,
+						false,
+						$descriptor->default_branch,
+						null
+					);
 				}
 				$key = strtolower( $descriptor->locator );
 				if ( isset( $seen[ $key ] ) ) {
@@ -150,7 +163,7 @@ final readonly class PaginatedBrowser {
 			$allowed = false;
 		}
 		if ( ! $allowed ) {
-			throw new RuntimeException( 'The provider browse operation is unavailable.' );
+			throw new OperationRefused( 'The provider browse operation is unavailable.' );
 		}
 	}
 }

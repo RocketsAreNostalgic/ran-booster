@@ -18,6 +18,7 @@ use RAN\UpdaterSupport\V1\FailureText;
  * @phpstan-type WebhookConfigurationMap array{endpoint:string,events:string,content_type:string,active:string}
  */
 final readonly class RepositoryWebhookOperationResult {
+	public const MAX_REMEDIATION_BYTES  = 255;
 	private const ALLOWED_CONFIG_VALUES = array( 'matched', 'mismatched', 'unknown' );
 	private const MATCHED_CONFIGURATION = array(
 		'endpoint'     => 'matched',
@@ -56,10 +57,10 @@ final readonly class RepositoryWebhookOperationResult {
 		$this->assert_value( $delivery, array( 'configured_pending_delivery', 'verified', 'unverified', 'unknown', 'absent' ) );
 		// Empty means no guidance: it is what a screened-out text becomes, and copies of a result pass it back in.
 		if ( '' !== $remediation ) {
-			$this->assert_text( $remediation, 512 );
+			$this->assert_text( $remediation, self::MAX_REMEDIATION_BYTES );
 		}
 		// The guidance is kept only when the shared screen accepts the whole text; otherwise it is empty, never redacted or partly kept.
-		$this->remediation = FailureText::display( $remediation, 512 ) ?? '';
+		$this->remediation = FailureText::display( $remediation, self::MAX_REMEDIATION_BYTES ) ?? '';
 	}
 
 	/**

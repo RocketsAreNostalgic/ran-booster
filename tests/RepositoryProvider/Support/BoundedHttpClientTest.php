@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\Support\BoundedHttpClient;
-use RuntimeException;
+use RAN\RepositoryProvider\Support\OperationRefused;
 use WP_Error;
 
 #[CoversClass( BoundedHttpClient::class )]
@@ -35,6 +35,12 @@ final class BoundedHttpClientTest extends TestCase {
 		self::assertFalse( $client->is_allowed_url( 'https://user:pass@api.example.test/v1/repos' ) );
 		self::assertFalse( $client->is_allowed_url( 'https://api.example.test/v1/repos#frag' ) );
 		self::assertFalse( $client->is_allowed_url( "https://api.example.test/v1/repos\r\n" ) );
+		self::assertFalse( $client->is_allowed_url( 'https://git.example.test:8443:443/api/v1/repos' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://git.example.test:8443:443/api/v1/repos' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://exa"mple.test/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://[not-ipv6]/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://example..test/v1' ) );
+		self::assertNull( BoundedHttpClient::extract_https_origin( 'https://-example.test/v1' ) );
 	}
 
 	public function test_rejects_invalid_constructor_origins(): void {
@@ -217,11 +223,27 @@ final class BoundedHttpClientTest extends TestCase {
 		$owner_not_found = BoundedHttpClient::classify_http_failure( 404, null, 'owner_not_found' );
 		self::assertSame( 'owner_not_found', $owner_not_found?->reason );
 
+		self::assertSame( 'plan_feature_unavailable', BoundedHttpClient::classify_http_failure( 402 )?->reason );
+		self::assertSame( 'http_timeout', BoundedHttpClient::classify_http_failure( 408 )?->reason );
 		self::assertSame( 'ref_not_found', BoundedHttpClient::classify_http_failure( 410 )?->reason );
+		self::assertSame( 'repository_not_found', BoundedHttpClient::classify_http_failure( 410, gone_reason: 'repository_not_found' )?->reason );
 		self::assertSame( 'response_too_large', BoundedHttpClient::classify_http_failure( 413 )?->reason );
 		self::assertSame( 'http_4xx_other', BoundedHttpClient::classify_http_failure( 422 )?->reason );
 		self::assertSame( 'http_5xx', BoundedHttpClient::classify_http_failure( 503 )?->reason );
 		self::assertSame( 'response_invalid', BoundedHttpClient::classify_http_failure( 0 )?->reason );
+
+		// Unprefixed RateLimit-* headers (e.g. GitLab Rack Attack 429s).
+		$unprefixed = BoundedHttpClient::classify_http_failure(
+			429,
+			array(
+				'headers' => array(
+					'RateLimit-Remaining' => '0',
+					'RateLimit-Reset'     => '1785715900',
+				),
+			)
+		);
+		self::assertSame( 'rate_limited', $unprefixed?->reason );
+		self::assertSame( 1785715900, $unprefixed->reset_at );
 	}
 
 	public function test_request_json_classifies_rate_limit_headers_from_header_dictionary_and_clamps_retry_after(): void {
@@ -279,7 +301,7 @@ final class BoundedHttpClientTest extends TestCase {
 		try {
 			$client->request( 'GET', 'https://api.example.test/repos' );
 			self::fail( 'Disallowed operation must abort before transport.' );
-		} catch ( RuntimeException ) {
+		} catch ( OperationRefused ) {
 			self::assertFalse( $called );
 		}
 
@@ -298,7 +320,113 @@ final class BoundedHttpClientTest extends TestCase {
 			}
 		);
 
-		$this->expectException( RuntimeException::class );
+		$this->expectException( OperationRefused::class );
 		$client2->request( 'GET', 'https://api.example.test/repos' );
+	}
+
+	public function test_with_allowed_origins_header_merge_conditional_json_no_content_and_pagination_headers(): void {
+		$captured_headers = array();
+		$status_to_return = 304;
+		$body_to_return   = '';
+		$base             = new BoundedHttpClient(
+			array( 'https://api.example.test' ),
+			default_headers: array(
+				'Accept'     => 'application/json',
+				'User-Agent' => 'booster-test',
+			),
+			transport: static function ( string $method, string $url, array $args ) use ( &$captured_headers, &$status_to_return, &$body_to_return ): array {
+				unset( $method, $url );
+				$captured_headers = is_array( $args['headers'] ?? null ) ? $args['headers'] : array();
+				return array(
+					'response' => array( 'code' => $status_to_return ),
+					'headers'  => array(
+						'Link'        => '<https://git.other.test/api/v4/projects?page=1>; rel="prev", <https://git.other.test/api/v4/projects?page=2>; rel="next"',
+						'X-Next-Page' => '2',
+					),
+					'body'     => $body_to_return,
+				);
+			}
+		);
+
+		$rebound = $base->with_allowed_origins( array( 'https://git.other.test:443' ) );
+		self::assertTrue( $base->is_allowed_url( 'https://api.example.test/x' ) );
+		self::assertFalse( $rebound->is_allowed_url( 'https://api.example.test/x' ) );
+		self::assertTrue( $rebound->is_allowed_url( 'https://git.other.test/api/v4/projects' ) );
+		self::assertSame( 'https://git.other.test', BoundedHttpClient::extract_https_origin( 'https://GIT.OTHER.TEST:443/gitlab/api/v4' ) );
+
+		// Conditional 304 returns non-throwing cache hit and merges headers case-insensitively.
+		$cached = $rebound->request_conditional_json( 'GET', 'https://git.other.test/api/v4/projects', array( 'accept' => 'application/vnd.test+json' ) );
+		self::assertTrue( $cached['not_modified'] );
+		self::assertSame( 304, $cached['status'] );
+		self::assertNull( $cached['data'] );
+		self::assertSame(
+			array(
+				'User-Agent' => 'booster-test',
+				'accept'     => 'application/vnd.test+json',
+			),
+			$captured_headers
+		);
+		self::assertSame( 'https://git.other.test/api/v4/projects?page=2', BoundedHttpClient::next_link_url( $cached['response'] ) );
+		self::assertSame( 2, BoundedHttpClient::next_page_number( $cached['response'] ) );
+
+		// RFC 8288 Link parsing handles commas inside <URL> or quoted parameters and ignores quoted rel=next lookalikes.
+		self::assertSame(
+			'https://git.other.test/api/v4/projects?topic=wp,plugin&page=2',
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'LINK' => '<https://git.other.test/api/v4/projects?topic=wp,plugin&page=2>; rel="next"',
+					),
+				)
+			)
+		);
+		self::assertSame(
+			'https://git.other.test/p2',
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'Link' => '<https://git.other.test/p1>; title="Prev, page 1"; rel="prev", <https://git.other.test/p2>; title="Next, page 2"; rel="next collection"',
+					),
+				)
+			)
+		);
+		self::assertNull(
+			BoundedHttpClient::next_link_url(
+				array(
+					'headers' => array(
+						'Link' => '<https://git.other.test/p1>; title="x; rel=next"; rel="prev", <https://git.other.test/p2>; title="say \"hi\"; rel=next"; rel="last", <https://git.other.test/p3>; rel="prev"; rel="next"',
+					),
+				)
+			)
+		);
+
+		// request_no_content accepts 200, 202, 204 and rejects 201.
+		foreach ( array( 200, 202, 204 ) as $ok_status ) {
+			$status_to_return = $ok_status;
+			self::assertSame( $ok_status, $rebound->request_no_content( 'DELETE', 'https://git.other.test/hooks/1' )['status'] );
+		}
+		$status_to_return = 201;
+		try {
+			$rebound->request_no_content( 'DELETE', 'https://git.other.test/hooks/1' );
+			self::fail( 'HTTP 201 must fail request_no_content().' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'response_invalid', $failure->failure->reason );
+		}
+
+		// Per-request CRLF / duplicate-case header rejection.
+		foreach ( array(
+			array( 'X-Bad' => "val\r\nInjected: 1" ),
+			array(
+				'Accept' => 'a',
+				'accept' => 'b',
+			),
+		) as $bad_headers ) {
+			try {
+				$rebound->request( 'GET', 'https://git.other.test/x', $bad_headers );
+				self::fail( 'Unsafe or duplicate-case per-request headers must be rejected.' );
+			} catch ( InvalidArgumentException $exception ) {
+				self::assertStringContainsString( 'headers', $exception->getMessage() );
+			}
+		}
 	}
 }

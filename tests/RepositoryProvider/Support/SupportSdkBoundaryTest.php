@@ -31,6 +31,7 @@ final class SupportSdkBoundaryTest extends TestCase {
 	private const EXPECTED_SUPPORT_FILES = array(
 		'RAN/RepositoryProvider/Support/ArchivePreparationFlow.php',
 		'RAN/RepositoryProvider/Support/BoundedHttpClient.php',
+		'RAN/RepositoryProvider/Support/OperationRefused.php',
 		'RAN/RepositoryProvider/Support/PaginatedBrowser.php',
 		'RAN/RepositoryProvider/Support/StandardCredentialPolicy.php',
 		'RAN/RepositoryProvider/Support/StandardWebhookPolicy.php',

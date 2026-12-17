@@ -408,6 +408,94 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 		}
 	}
 
+	public function test_kind_change_with_retained_secret_revalidates_against_new_kind_format(): void {
+		$catalog  = new ProviderSecretPolicyCatalog();
+		$provider = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'patcheck' ),
+					'PAT Check',
+					'https://patcheck.example/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata( 'classic', 'Classic PAT', 'Token', 'ghp_...', array() ),
+							new CredentialKindMetadata( 'fine-grained', 'Fine-grained PAT', 'Token', 'github_pat_...', array() ),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'patcheck' );
+					}
+
+					public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
+						unset( $constants );
+
+						return null;
+					}
+
+					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+						if ( 'fine-grained' === ( $metadata['kind'] ?? '' ) && ! str_starts_with( $secret, 'fg_' ) ) {
+							throw new InvalidCredentialInput( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, 'Secret does not match fine-grained format.' );
+						}
+					}
+				};
+			}
+		};
+		( new ProviderRegistry( array( $provider ), $catalog ) );
+		$secrets = SecretsFileTestFactory::create( $this->path, array(), $catalog );
+		$id      = $secrets->save_credential(
+			'patcheck',
+			'cred_pat',
+			array(
+				'label'         => 'Classic token',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			'classic_token_value',
+			true
+		);
+
+		// Switching between kinds with identical host_determining fields without re-entering secret must re-run format validation.
+		try {
+			$secrets->save_credential(
+				'patcheck',
+				$id,
+				array(
+					'label'         => 'Fine-grained token',
+					'kind'          => 'fine-grained',
+					'configuration' => array(),
+				),
+				'',
+				true
+			);
+			self::fail( 'Changing credential kind with a retained mismatched secret must be rejected.' );
+		} catch ( InvalidCredentialInput $failure ) {
+			self::assertSame( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $failure->reason );
+		}
+		self::assertSame( 'classic', $secrets->credential_profiles( 'patcheck' )[ $id ]['kind'] ?? null );
+	}
+
 	private function create_registered_secrets(): SecretsFile {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$provider = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {

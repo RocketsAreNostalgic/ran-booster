@@ -42,8 +42,8 @@ $credential_feedback_for        = static function ( array $profile ) use ( $prov
 		'error'   => $matches ? ( $credential_validation_feedback['error'] ?? null ) : null,
 	);
 };
-$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for ): ?bool {
-	$has_validation = ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] );
+$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for, $credential_authority_held ): ?bool {
+	$has_validation = $credential_authority_held && ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] );
 	if ( ! $has_validation ) {
 		return null;
 	}
@@ -184,7 +184,7 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	}
 
 	if ( 'result' === $column ) {
-		if ( ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] ) ) {
+		if ( $credential_authority_held && ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] ) ) {
 			$credential_health_id          = (string) $profile['id'];
 			$feedback                      = $credential_feedback_for( $profile );
 			$credential_validation_message = $feedback['message'];
@@ -260,7 +260,7 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"<?php echo $require_secret ? ' data-require-secret="1"' : ''; ?> data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $edit_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php echo esc_html( $label ); ?></a>
 		<?php
 	};
-	if ( $profile['configured'] && $provider['capabilities']['credentials'] ) {
+	if ( $credential_authority_held && $profile['configured'] && $provider['capabilities']['credentials'] ) {
 		?>
 		<form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-credential-validation data-ran-booster-error-target="#ran-booster-credential-validation-error-<?php echo esc_attr( $profile['id'] ); ?>" hx-post="" hx-target="#ran-booster-credential-validation-error-<?php echo esc_attr( $profile['id'] ); ?>" hx-swap="outerHTML" hx-sync="this:drop">
 		<?php

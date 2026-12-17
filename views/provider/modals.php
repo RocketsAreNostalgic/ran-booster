@@ -324,7 +324,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 					</select>
 				</label>
 				<?php $render_validity_indicator( 'ran-booster-delete-access-replacement-error', 'replacement_id' ); ?>
-				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed. Choosing Default / public repository leaves private packages without an explicit credential; they will not authenticate unless a deployment constant or a single remaining saved credential covers them.', 'ran-booster' ); ?></span>
 			</div>
 			<div class="ran-booster-credential-modal__field" data-delete-credential-public-transfer hidden>
 				<label for="ran-booster-delete-access-transfer-public-lookup"><input id="ran-booster-delete-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-delete-access-transfer-public-lookup-help" data-delete-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>

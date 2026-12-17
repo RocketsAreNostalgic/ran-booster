@@ -227,6 +227,13 @@ final class CoreAdminInteractionFacade implements
 			$message
 		);
 	}
+	public function respond_to_provider_profile_warning( SignedAdminInteractionRequest $request, string $message ): never {
+		$this->flow->respond(
+			$request,
+			SignedAdminInteractionFlow::WARNING,
+			$message
+		);
+	}
 	public function respond_to_provider_profile_validation_failure(
 		SignedAdminInteractionRequest $request,
 		string $message,

@@ -64,7 +64,7 @@ class SecretsFile {
 	 */
 	public function __construct(
 		?string $path = null,
-		?array $constants = null,
+		#[\SensitiveParameter] ?array $constants = null,
 		?ProviderSecretPolicyCatalog $provider_policies = null,
 		?SiteKeyStore $key_store = null,
 		?EncryptedSecretsEnvelopeCodec $codec = null,
@@ -94,7 +94,7 @@ class SecretsFile {
 	}
 
 	/** @param array<string, mixed>|null $constants */
-	public static function webhook_profile_limit( ?array $constants = null ): int {
+	public static function webhook_profile_limit( #[\SensitiveParameter] ?array $constants = null ): int {
 		$name  = 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS';
 		$limit = null === $constants ? ( defined( $name ) ? constant( $name ) : null ) : ( $constants[ $name ] ?? null );
 
@@ -334,8 +334,9 @@ class SecretsFile {
 	 * Persist a provider credential record, optionally requiring an existing editable record.
 	 *
 	 * Refuses to retain secret material from a record past its self-destruct date or whenever
-	 * any host-determining configuration field changes; supplying a fresh secret replaces the
-	 * record while preserving its profile ID.
+	 * any host-determining configuration field changes, and re-validates retained secrets
+	 * against the provider format policy whenever the credential kind changes; supplying a
+	 * fresh secret replaces the record while preserving its profile ID.
 	 *
 	 * @param array<string, mixed> $metadata
 	 * @throws InvalidCredentialInput When secret retention is refused because a host-determining field changed or validation rejects input.
@@ -369,7 +370,9 @@ class SecretsFile {
 				$metadata['provider_destroy_on'] = $existing['provider_destroy_on'];
 			}
 		}
-		$record = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ! $retain_secret );
+		$submitted_kind = is_string( $metadata['kind'] ?? null ) ? trim( $metadata['kind'] ) : '';
+		$kind_changed   = is_array( $existing ) && $existing['kind'] !== $submitted_kind;
+		$record         = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ( ! $retain_secret || $kind_changed ) );
 		if ( $retain_secret && is_array( $existing ) && $this->host_determining_fields_changed( $provider_code, $existing, $record ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe copy verified by InvalidCredentialInput.
 			throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Enter the credential secret again when changing a host setting.' );
@@ -657,7 +660,7 @@ class SecretsFile {
 			self::WEBHOOKS,
 			$provider,
 			$id,
-			static fn ( array $record ): bool => (int) ( $record['revision'] ?? 0 ) === $expected_revision
+			static fn ( #[\SensitiveParameter] array $record ): bool => (int) ( $record['revision'] ?? 0 ) === $expected_revision
 		);
 	}
 

@@ -27,7 +27,7 @@ interface ProviderWebhookPolicy {
 	 * @param array<string, mixed> $metadata Non-secret webhook metadata.
 	 * @return array{label: string, scope: string, target: string, authority_id: string, secret: string}
 	 */
-	public function normalize_webhook( array $metadata, mixed $secret ): array;
+	public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array;
 
 	/**
 	 * @return list<string>
@@ -38,7 +38,7 @@ interface ProviderWebhookPolicy {
 	 * @param array<string, mixed> $constants Raw values for the declared constant names.
 	 * @return array{label: string, scope: string, target: string, authority_id: string, secret: string}|null
 	 */
-	public function webhook_from_constants( array $constants ): ?array;
+	public function webhook_from_constants( #[\SensitiveParameter] array $constants ): ?array;
 
 	public function authorize_webhook(
 		SignedWebhookVerification $verification,

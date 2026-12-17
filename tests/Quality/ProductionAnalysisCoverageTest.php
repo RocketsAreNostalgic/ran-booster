@@ -15,6 +15,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use FilesystemIterator;
 
+/** Verifies PHPStan level-8 coverage, profile guards, and runner isolation across shipped and development PHP. */
 final class ProductionAnalysisCoverageTest extends TestCase {
 
 	public function test_every_shipped_core_php_file_is_directly_analysed(): void {
@@ -181,13 +182,14 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$path = $fixture . '/tests/Admin/Split.php';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The real locked analyzer must reject an unannotated body violation immediately outside a precise exception.
 			file_put_contents( $path, "<?php\nfunction ran_core_accepted(): int { return 'intentional'; } // @phpstan-ignore return.type (Synthetic negative control.)\nfunction ran_core_new(): int { return 'invalid'; }\n" );
-			list( $status, $output ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $path );
-			self::assertSame( 1, $status, $output );
-			self::assertStringContainsString( 'return.type', $output );
+			list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $path );
+			$diagnostic                       = $this->format_process_output( $stdout, $stderr );
+			self::assertSame( 1, $status, $diagnostic );
+			self::assertStringContainsString( 'return.type', $stdout, $diagnostic );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Correcting only the adjacent violation must leave the intended exception accepted.
 			file_put_contents( $path, "<?php\nfunction ran_core_accepted(): int { return 'intentional'; } // @phpstan-ignore return.type (Synthetic negative control.)\nfunction ran_core_new(): int { return 1; }\n" );
-			list( $status, $output ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $path );
-			self::assertSame( 0, $status, $output );
+			list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $path );
+			self::assertSame( 0, $status, $this->format_process_output( $stdout, $stderr ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The finder must expose a maintained file silently converted into a symbol-only stub.
 			file_put_contents( $fixture . '/stub.neon', $config . "\tstubFiles:\n\t\t- tests/Admin/Split.php\n" );
 			self::assertNotContains( $path, $this->development_analysed_files( $fixture . '/stub.neon', false ) );
@@ -521,9 +523,10 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$path = $root . '/bin/new-command';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The locked analyzer must report the omitted invalid body when explicitly selected.
 			file_put_contents( $path, "<main>Template</main><?php function ran_entrypoint_probe(): int { return 'invalid'; }" );
-			list( $status, $output ) = $this->analyse_development_fixture( $root . '/analysis.neon', $path );
-			self::assertSame( 1, $status, $output );
-			self::assertStringContainsString( 'return.type', $output );
+			list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $root . '/analysis.neon', $path );
+			$diagnostic                       = $this->format_process_output( $stdout, $stderr );
+			self::assertSame( 1, $status, $diagnostic );
+			self::assertStringContainsString( 'return.type', $stdout, $diagnostic );
 		} finally {
 			foreach ( array( $path, $root . '/analysis.neon' ) as $file ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned inert source and configuration.
@@ -599,17 +602,19 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				$config = "includes:\n\t- " . $this->root() . '/' . $profile . "\n";
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Preserve the canonical profile and mutate only this private inherited configuration.
 				file_put_contents( $fixture . '/analysis.neon', $config );
-				list( $status, $output ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $fixture . '/invalid.php' );
-				self::assertSame( 1, $status, $output );
-				$json_start = strpos( $output, '{"totals"' );
-				self::assertNotFalse( $json_start, $output );
-				$report = json_decode( explode( "\n", substr( $output, $json_start ) )[0], true, 512, JSON_THROW_ON_ERROR );
+				list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $fixture . '/invalid.php' );
+				$diagnostic                       = $this->format_process_output( $stdout, $stderr );
+				self::assertSame( 1, $status, $diagnostic );
+				$json_start = strpos( $stdout, '{"totals"' );
+				self::assertNotFalse( $json_start, $diagnostic );
+				$report = json_decode( explode( "\n", substr( $stdout, $json_start ) )[0], true, 512, JSON_THROW_ON_ERROR );
 				self::assertSame( 'missingType.iterableValue', $report['files'][ $fixture . '/invalid.php' ]['messages'][0]['identifier'] );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Demonstrate real successful early exit before requiring the independent guard to reject the bootstrap.
 				file_put_contents( $fixture . '/analysis.neon', $config . "parameters:\n\tbootstrapFiles:\n\t\t- " . $fixture . "/stop.php\n" );
-				list( $status, $output ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $fixture . '/invalid.php' );
-				self::assertSame( 0, $status, $output );
-				self::assertSame( '', $output );
+				list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $fixture . '/invalid.php' );
+				$diagnostic                       = $this->format_process_output( $stdout, $stderr );
+				self::assertSame( 0, $status, $diagnostic );
+				self::assertSame( '', $stdout, $diagnostic );
 				try {
 					if ( 'phpstan.neon' === $profile ) {
 						$this->analysis_container( $fixture . '/analysis.neon' );
@@ -626,6 +631,48 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			foreach ( array( 'invalid.php', 'stop.php', 'analysis.neon' ) as $name ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned fixture.
 				unlink( $fixture . '/' . $name );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty private fixture directory.
+			rmdir( $fixture );
+		}
+	}
+
+	public function test_analyse_development_fixture_isolates_stdout_from_stderr(): void {
+		$fixture = sys_get_temp_dir() . '/ran-streams-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only a private stream-isolation fixture.
+		self::assertTrue( mkdir( $fixture, 0700 ) );
+		try {
+			$warning = 'PHP Warning:  PHP Startup: simulated_module: Unable to initialize module';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Provide a minimal valid analysis target for the disposable fixture.
+			file_put_contents( $fixture . '/target.php', '<?php function ran_stream_probe(): int { return 1; }' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate host PHP startup noise on stderr during an early-exit bootstrap.
+			file_put_contents( $fixture . '/stderr-stop.php', "<?php fwrite( STDERR, \"{$warning}\\n\" ); exit( 0 );" );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate mixed stderr noise and stdout output to ensure stdout detection remains strict.
+			file_put_contents( $fixture . '/stdout-stop.php', "<?php fwrite( STDERR, \"{$warning}\\n\" ); echo \"unexpected-stdout\\n\"; exit( 0 );" );
+
+			foreach ( array(
+				'stderr-stop.php' => '',
+				'stdout-stop.php' => 'unexpected-stdout',
+			) as $bootstrap => $expected_stdout ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Point the private config at the current early-exit bootstrap fixture.
+				file_put_contents( $fixture . '/analysis.neon', "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n\tbootstrapFiles:\n\t\t- " . $fixture . '/' . $bootstrap . "\n" );
+				list( $status, $stdout, $stderr ) = $this->analyse_development_fixture( $fixture . '/analysis.neon', $fixture . '/target.php' );
+				$diagnostic                       = $this->format_process_output( $stdout, $stderr );
+				self::assertSame( 0, $status, $diagnostic );
+				if ( '' === $expected_stdout ) {
+					self::assertSame( '', $stdout, $diagnostic );
+				} else {
+					self::assertStringContainsString( $expected_stdout, $stdout, $diagnostic );
+					self::assertStringNotContainsString( $warning, $stdout, $diagnostic );
+				}
+				self::assertStringContainsString( $warning, $stderr );
+			}
+		} finally {
+			foreach ( array( 'target.php', 'stderr-stop.php', 'stdout-stop.php', 'analysis.neon' ) as $name ) {
+				if ( is_file( $fixture . '/' . $name ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned stream fixture.
+					unlink( $fixture . '/' . $name );
+				}
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty private fixture directory.
 			rmdir( $fixture );
@@ -697,7 +744,11 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		return array( proc_close( $process ), $output );
 	}
 
-	/** @return array{int, string} */
+	/**
+	 * Run the locked PHPStan binary against a single fixture file with stdout isolated from stderr.
+	 *
+	 * @return array{int, string, string}
+	 */
 	private function analyse_development_fixture( string $config, string $file ): array {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Invoke only the locked local analyzer against the private fixture to prove actual body diagnostics.
 		$process = proc_open(
@@ -710,12 +761,23 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			dirname( $config )
 		);
 		self::assertIsResource( $process );
-		$output  = stream_get_contents( $pipes[1] );
-		$error   = stream_get_contents( $pipes[2] );
-		$output .= '' === $error ? '' : "\n" . $error;
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
 		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the test-owned analyzer stdout pipe.
 		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the test-owned analyzer stderr pipe.
-		return array( proc_close( $process ), $output );
+		self::assertIsString( $stdout );
+		self::assertIsString( $stderr );
+		return array( proc_close( $process ), $stdout, $stderr );
+	}
+
+	private function format_process_output( string $stdout, string $stderr ): string {
+		if ( '' === $stdout ) {
+			return $stderr;
+		}
+		if ( '' === $stderr ) {
+			return $stdout;
+		}
+		return $stdout . "\n" . $stderr;
 	}
 
 	/** @return list<string> */

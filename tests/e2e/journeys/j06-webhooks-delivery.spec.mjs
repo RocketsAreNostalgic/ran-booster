@@ -395,7 +395,7 @@ function captureJ06CredentialActivityAttribution(
 				provider_policies: $policies,
 				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
 			);
-			$evidence = new RAN\\Admin\\RepositoryBranchCheckEvidenceStore();
+			$evidence = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
 			$contexts = array();
 			foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
 				if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $label ) {
@@ -518,7 +518,7 @@ function cleanupJ06ActivityRows(
 					provider_policies: $policies,
 					availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
 				);
-				$evidence = new RAN\\Admin\\RepositoryBranchCheckEvidenceStore();
+				$evidence = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
 				foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
 					if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $cred_label ) {
 						$cred_contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
@@ -901,7 +901,7 @@ function readWebhookStateRecord(runtime, repositoryId) {
 	return JSON.parse(
 		wpEval(
 			`
-			$store  = new RAN\\Admin\\WebhookManagement\\WebhookStateStore();
+			$store  = new RAN\\Webhook\\WebhookStateStore();
 			$record = $store->find( 'gh', (string) getenv( 'E2E_J06_REPO_ID' ) );
 			echo wp_json_encode( $record );
 			`,
@@ -1493,6 +1493,35 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				'Webhook authentication failed.'
 			);
 
+			const readJ06WebhookQueueState = () =>
+				JSON.parse(
+					wpEval(
+						`
+						global $wpdb;
+						$table  = $wpdb->prefix . 'ran_booster_deployment_attempts';
+						$min_id = (int) getenv( 'E2E_J06_MIN_ATTEMPT_ID' );
+						$slug   = (string) getenv( 'E2E_J06_BRANCH_SLUG' );
+						$rows   = $wpdb->get_results(
+							$wpdb->prepare(
+								"SELECT id, correlation_id, state FROM {$table} WHERE id > %d AND package_slug = %s ORDER BY id ASC",
+								$min_id,
+								$slug
+							),
+							ARRAY_A
+						);
+						echo wp_json_encode( array(
+							'attempts'      => is_array( $rows ) ? $rows : array(),
+							'cronScheduled' => false !== wp_next_scheduled( 'ran_booster_run_deployment' ),
+						) );
+						`,
+						{
+							E2E_J06_MIN_ATTEMPT_ID: String(priorMaxAttemptId),
+							E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
+						},
+						{ runtime }
+					)
+				);
+
 			const acceptedPush = await postSignedGitHubWebhook(
 				runtime.baseUrl,
 				{
@@ -1503,12 +1532,14 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				}
 			);
 			expect(acceptedPush.status).toBe(202);
-			expect(acceptedPush.body).toMatchObject({
+			expect(acceptedPush.body).toEqual({
 				message: 'Webhook accepted.',
-				status: 'accepted',
-				accepted_targets: 1,
-				runner_status: 'scheduled',
 			});
+			const queueAfterAccept = readJ06WebhookQueueState();
+			expect(queueAfterAccept.attempts).toHaveLength(1);
+			expect(queueAfterAccept.attempts[0].state).toBe('queued');
+			expect(queueAfterAccept.cronScheduled).toBe(true);
+			const acceptedAttempt = queueAfterAccept.attempts[0];
 
 			const duplicatePush = await postSignedGitHubWebhook(
 				runtime.baseUrl,
@@ -1520,11 +1551,16 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				}
 			);
 			expect(duplicatePush.status).toBe(202);
-			expect(duplicatePush.body).toMatchObject({
-				correlation_id: acceptedPush.body.correlation_id,
-				accepted_targets: 1,
-				runner_status: 'already_scheduled',
+			expect(duplicatePush.body).toEqual({
+				message: 'Webhook accepted.',
 			});
+			const queueAfterDuplicate = readJ06WebhookQueueState();
+			expect(queueAfterDuplicate.attempts).toHaveLength(1);
+			expect(queueAfterDuplicate.attempts[0].id).toBe(acceptedAttempt.id);
+			expect(queueAfterDuplicate.attempts[0].correlation_id).toBe(
+				acceptedAttempt.correlation_id
+			);
+			expect(queueAfterDuplicate.cronScheduled).toBe(true);
 
 			const conflictPush = await postSignedGitHubWebhook(
 				runtime.baseUrl,
@@ -1550,7 +1586,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				{ phpBin: runtime.phpBin, wpCliBin: runtime.wpCliBin }
 			);
 
-			// Post-completion replay of the same delivery ID returns duplicate without scheduling a second run.
+			// Post-completion replay of the same delivery ID returns uniform 202 without scheduling a second run.
 			const postCronReplay = await postSignedGitHubWebhook(
 				runtime.baseUrl,
 				{
@@ -1561,11 +1597,17 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				}
 			);
 			expect(postCronReplay.status).toBe(202);
-			expect(postCronReplay.body).toMatchObject({
-				status: 'duplicate',
-				correlation_id: acceptedPush.body.correlation_id,
-				runner_status: 'not_required',
+			expect(postCronReplay.body).toEqual({
+				message: 'Webhook accepted.',
 			});
+			const queueAfterReplay = readJ06WebhookQueueState();
+			expect(queueAfterReplay.attempts).toHaveLength(1);
+			expect(queueAfterReplay.attempts[0].id).toBe(acceptedAttempt.id);
+			expect(queueAfterReplay.attempts[0].correlation_id).toBe(
+				acceptedAttempt.correlation_id
+			);
+			expect(queueAfterReplay.attempts[0].state).toBe('succeeded');
+			expect(queueAfterReplay.cronScheduled).toBe(false);
 
 			const deploymentReadback = JSON.parse(
 				wpEval(

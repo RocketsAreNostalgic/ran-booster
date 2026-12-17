@@ -165,7 +165,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->seed_management();
 		$response = $this->webhook();
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 1, $response->get_data()['accepted_targets'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 		self::assertCount( 1, $this->database->rows );
 		$row_key = array_key_first( $this->database->rows );
 		self::assertNotNull( $row_key );

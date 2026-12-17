@@ -179,10 +179,7 @@ final class WebhookControllerTest extends TestCase {
 		$response = $controller->receive( $request );
 
 		self::assertSame( 202, $response->get_status() );
-		self::assertSame( 'accepted', $response->get_data()['status'] );
-		self::assertSame( $correlation, $response->get_data()['correlation_id'] );
-		self::assertSame( 1, $response->get_data()['accepted_targets'] );
-		self::assertSame( 'unavailable', $response->get_data()['runner_status'] );
+		self::assertSame( array( 'message' => 'Webhook accepted.' ), $response->get_data() );
 		self::assertSame( self::NO_STORE, $response->get_headers()['Cache-Control'] );
 	}
 

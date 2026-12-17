@@ -1151,7 +1151,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				recordedDeliveryIds,
 			});
 			expect(firstPush.status).toBe(202);
-			expect(firstPush.body.accepted_targets).toBe(1);
+			expect(firstPush.body).toEqual({ message: 'Webhook accepted.' });
 
 			runDeploymentCron(runtime, priorMaxAttemptId, [
 				'e2e-j09-full-push-fail-1',
@@ -1196,7 +1196,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				recordedDeliveryIds,
 			});
 			expect(secondPush.status).toBe(202);
-			expect(secondPush.body.accepted_targets).toBe(1);
+			expect(secondPush.body).toEqual({ message: 'Webhook accepted.' });
 
 			runDeploymentCron(runtime, priorMaxAttemptId, [
 				'e2e-j09-full-push-fail-2',
@@ -1451,7 +1451,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				recordedDeliveryIds,
 			});
 			expect(failPush1.status).toBe(202);
-			expect(failPush1.body.accepted_targets).toBe(1);
+			expect(failPush1.body).toEqual({ message: 'Webhook accepted.' });
 			runDeploymentCron(runtime, priorMaxAttemptId, [
 				'e2e-j09-nojs-push-fail-1',
 			]);
@@ -1529,7 +1529,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				recordedDeliveryIds,
 			});
 			expect(failPush2.status).toBe(202);
-			expect(failPush2.body.accepted_targets).toBe(1);
+			expect(failPush2.body).toEqual({ message: 'Webhook accepted.' });
 			runDeploymentCron(runtime, priorMaxAttemptId, [
 				'e2e-j09-nojs-push-fail-2',
 			]);
@@ -1562,7 +1562,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 				recordedDeliveryIds,
 			});
 			expect(recoverPush.status).toBe(202);
-			expect(recoverPush.body.accepted_targets).toBe(1);
+			expect(recoverPush.body).toEqual({ message: 'Webhook accepted.' });
 			runDeploymentCron(runtime, priorMaxAttemptId, [
 				'e2e-j09-nojs-push-recover-3',
 			]);

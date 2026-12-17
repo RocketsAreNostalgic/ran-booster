@@ -124,7 +124,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<code>temporarily-offline</code>', $html );
 		self::assertStringContainsString( '<code>owner/exact-repository</code>', $html );
 		self::assertStringContainsString( '<code>stable-provider-id</code>', $html );
-		self::assertStringContainsString( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is <a href="https://example.test/wp-admin/admin.php?page=ran-booster-extensions">registered again</a>.', $html );
+		self::assertStringContainsString( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its supplying plugin is reinstalled or reactivated in <a href="https://example.test/wp-admin/plugins.php">Plugins</a>.', $html );
+		self::assertStringNotContainsString( 'page=ran-booster-extensions', $html );
 		self::assertStringNotContainsString( 'tab=temporarily-offline', $html, 'No control may link to the not-found tab of an unregistered provider.' );
 		self::assertStringContainsString( '<fieldset  disabled="disabled"', $html );
 		self::assertStringContainsString( 'temporarily-offline — Git provider unavailable', $html );
@@ -305,8 +306,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-extensions">Restore it</a>', $html );
-		self::assertStringNotContainsString( 'https://example.test/wp-admin/admin.php?page=ran-booster-extensions', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/plugins.php">Plugins</a>', $html );
+		self::assertStringNotContainsString( 'https://example.test/wp-admin/plugins.php', $html );
+		self::assertStringNotContainsString( 'page=ran-booster-extensions', $html );
 	}
 
 	public function test_list_view_labels_unavailable_provider_and_disables_only_deployment_action(): void {
@@ -376,7 +378,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( '>Automatic</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
 		self::assertStringNotContainsString( 'Branch · release · Push-to-Deploy', $html );
-		self::assertStringContainsString( 'The saved Git provider is unavailable. <a href="https://example.test/wp-admin/admin.php?page=ran-booster-extensions">Restore it</a> before deploying this package.', $html );
+		self::assertStringContainsString( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin in <a href="https://example.test/wp-admin/plugins.php">Plugins</a> before deploying this package.', $html );
+		self::assertStringNotContainsString( 'page=ran-booster-extensions', $html );
 		self::assertSame( 1, $this->status_badge_count( $html ) );
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-ui-badge' ) );
 		self::assertStringContainsString( 'Review package health, deploy saved branches', $html );

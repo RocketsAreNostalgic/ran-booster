@@ -323,15 +323,26 @@ final readonly class ProviderSettingsPresenter {
 	/**
 	 * Where an operator restores a Git provider that is not registered.
 	 *
-	 * @return array{page: string, tab?: string}
+	 * Routes GitHub and curated Extensions catalog providers to Booster pages; third-party
+	 * providers outside the catalog return an empty array so callers do not send operators to Extensions.
+	 *
+	 * @return array{page?: string, tab?: string}
 	 */
 	public function provider_restore_args( string $provider_code ): array {
-		return 'gh' === $provider_code && ( $this->providers->bundled_github_failed() || in_array( $this->providers->github_supplier(), array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) )
-			? array(
-				'page' => 'ran-booster',
-				'tab'  => 'gh',
-			)
-			: array( 'page' => 'ran-booster-extensions' );
+		if ( 'gh' === $provider_code ) {
+			return $this->providers->bundled_github_failed()
+				|| in_array( $this->providers->github_supplier(), array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true )
+				? array(
+					'page' => 'ran-booster',
+					'tab'  => 'gh',
+				)
+				: array( 'page' => 'ran-booster-extensions' );
+		}
+
+		return '' !== $provider_code
+			&& in_array( $provider_code, array_column( \RAN\Booster::extension_declarations( false ), 'provider_code' ), true )
+			? array( 'page' => 'ran-booster-extensions' )
+			: array();
 	}
 
 	/**

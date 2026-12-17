@@ -956,16 +956,30 @@ final class PackageStatusProjection {
 		}
 
 		if ( $provider_unavailable ) {
-			[ $link_open, $link_close ] = $status_link_tags(
-				add_query_arg( $provider_restore_args[ $provider_code ] ?? array( 'page' => 'ran-booster-extensions' ), $package_admin_url )
+			$restore_target   = self::unavailable_provider_restore_target(
+				$provider_code,
+				array_key_exists( $provider_code, $provider_restore_args ) ? $provider_restore_args[ $provider_code ] : null,
+				$package_admin_url,
+				$settings_linked
 			);
-			$status_line                = sprintf(
-				/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
-				esc_html( __( 'The saved Git provider is unavailable. %1$sRestore it%2$s before deploying this package.', 'ran-booster' ) ),
-				$link_open,
-				$link_close
-			);
-			$status_line_html = true;
+			$status_line_html = 'none' !== $restore_target['kind'];
+			$link_open        = '' !== $restore_target['url'] ? '<a href="' . esc_url( $restore_target['url'] ) . '">' : '';
+			$link_close       = '' !== $restore_target['url'] ? '</a>' : '';
+			$status_line      = match ( $restore_target['kind'] ) {
+				'booster' => sprintf(
+					/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
+					esc_html__( 'The saved Git provider is unavailable. %1$sRestore it%2$s before deploying this package.', 'ran-booster' ),
+					$link_open,
+					$link_close
+				),
+				'plugins' => sprintf(
+					/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag. */
+					esc_html__( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin in %1$sPlugins%2$s before deploying this package.', 'ran-booster' ),
+					$link_open,
+					$link_close
+				),
+				'none' => __( 'The saved Git provider is unavailable. Reinstall or reactivate its supplying plugin before deploying this package.', 'ran-booster' ),
+			};
 		} elseif ( ! $credential_available ) {
 			[ $link_open, $link_close ] = $status_link_tags(
 				add_query_arg(
@@ -1546,6 +1560,9 @@ final class PackageStatusProjection {
 			'provider_repository_identity_source' => $identity_source,
 			'selected_provider_option'            => $selected_provider_option,
 			'provider_unavailable'                => $provider_unavailable,
+			'provider_unavailable_lead_html'      => $provider_unavailable
+				? self::unavailable_provider_edit_lead_html( $stored_provider_code, $selected_provider_option, $package_provider_settings, $admin_url )
+				: '',
 			'provider_label'                      => $provider_label,
 			'release_managed'                     => $release_managed,
 			'package_mutation_available'          => $mutation_available,
@@ -1596,6 +1613,96 @@ final class PackageStatusProjection {
 			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
 		);
+	}
+
+	/**
+	 * Resolve where an operator restores an unavailable Git provider without sending third-party providers to Extensions.
+	 *
+	 * @param array<string, string>|null $restore_args Explicit Booster restore query args, empty when none apply, or null to infer.
+	 * @return array{kind: 'booster'|'plugins'|'none', url: string}
+	 */
+	private static function unavailable_provider_restore_target(
+		string $provider_code,
+		?array $restore_args,
+		string $admin_url,
+		bool $can_manage_options
+	): array {
+		$effective_args = $restore_args ?? match ( true ) {
+			'gh' === $provider_code => array(
+				'page' => 'ran-booster',
+				'tab'  => 'gh',
+			),
+			'' !== $provider_code && in_array( $provider_code, array_column( \RAN\Booster::extension_declarations( false ), 'provider_code' ), true ) => array(
+				'page' => 'ran-booster-extensions',
+			),
+			default => array(),
+		};
+
+		if ( array() !== $effective_args ) {
+			return array(
+				'kind' => 'booster',
+				'url'  => $can_manage_options ? add_query_arg( $effective_args, $admin_url ) : '',
+			);
+		}
+
+		$is_multisite = is_multisite();
+
+		return current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' )
+			? array(
+				'kind' => 'plugins',
+				'url'  => $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ),
+			)
+			: array(
+				'kind' => 'none',
+				'url'  => '',
+			);
+	}
+
+	/**
+	 * Build the escaped lead HTML for the package edit screen's unavailable-provider notice.
+	 *
+	 * @param array<string, mixed> $selected_provider_option
+	 * @param array<string, mixed> $package_provider_settings
+	 */
+	private static function unavailable_provider_edit_lead_html(
+		string $provider_code,
+		array $selected_provider_option,
+		array $package_provider_settings,
+		string $admin_url
+	): string {
+		if ( is_string( $selected_provider_option['unavailable_message'] ?? null ) ) {
+			return esc_html( $selected_provider_option['unavailable_message'] );
+		}
+
+		$restore_args = null;
+		if ( is_array( $package_provider_settings['restore_args'] ?? null ) ) {
+			$restore_args = array();
+			foreach ( $package_provider_settings['restore_args'] as $arg_key => $arg_value ) {
+				if ( is_string( $arg_key ) && is_string( $arg_value ) ) {
+					$restore_args[ $arg_key ] = $arg_value;
+				}
+			}
+		}
+
+		$target     = self::unavailable_provider_restore_target( $provider_code, $restore_args, $admin_url, current_user_can( 'manage_options' ) );
+		$link_open  = '' !== $target['url'] ? '<a href="' . esc_url( $target['url'] ) . '">' : '';
+		$link_close = '' !== $target['url'] ? '</a>' : '';
+
+		return match ( $target['kind'] ) {
+			'booster' => sprintf(
+				/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
+				esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
+				$link_open,
+				$link_close
+			),
+			'plugins' => sprintf(
+				/* translators: 1: opening link tag to WordPress Plugins; 2: closing link tag. */
+				esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its supplying plugin is reinstalled or reactivated in %1$sPlugins%2$s.', 'ran-booster' ),
+				$link_open,
+				$link_close
+			),
+			'none' => esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its supplying plugin is reinstalled or reactivated.', 'ran-booster' ),
+		};
 	}
 
 	/**

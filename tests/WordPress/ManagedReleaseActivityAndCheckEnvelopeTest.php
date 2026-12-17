@@ -995,7 +995,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	/** @return iterable<string, array{bool, string, string, string, string, string}> */
 	public static function pre_upgrader_install_cases(): iterable {
 		yield 'chosen release pre-upgrader failure' => array( false, 'failed', 'acquisition_failed', 'package.update', 'failed', 'install_failed' );
+		yield 'chosen release pre-upgrader uncertain' => array( false, 'failed', 'unverified_install_result', 'package.update', 'incomplete', 'release_update.unconfirmed' );
 		yield 'switch pre-upgrader refusal' => array( true, 'refused', 'confirmation_changed', 'package.switch', 'rejected', 'release_switch_refused' );
+		yield 'switch pre-upgrader uncertain' => array( true, 'failed', 'unverified_install_result', 'package.switch', 'incomplete', 'release_switch.unconfirmed' );
 		yield 'switch withdrawn before install' => array( true, 'withdraw_only', '', 'package.switch', 'rejected', 'release_switch_refused' );
 	}
 
@@ -1011,36 +1013,47 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		string $expected_reason
 	): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
-		$connection                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
-		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+		$package    = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
+		$connection = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity   = new \RAN\Activity\ActivityStore( $connection );
+		/** @var list<array<string, mixed>> $heard */
+		$heard                                       = array();
 		$GLOBALS['ran_booster_storage_test_options'] = array();
 		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
-		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
-		if ( $switching ) {
-			self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
-		}
-		if ( 'withdraw_only' === $report_status ) {
-			$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
-		} else {
-			$GLOBALS['ran_booster_read_only_check'] = array(
-				'calls'  => array(),
-				'answer' => array(
-					'status'               => $report_status,
-					'code'                 => $report_code,
-					'finalization_pending' => false,
-				),
-			);
-			ManagedReleaseTargetRegistrar::install_release( 'plugin', self::NATIVE_PLUGIN, '101', 'v2.0.0', false, '2.0.0' );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$heard ): void {
+			$heard[] = $record;
+		};
+		try {
+			[$registrar] = $this->native_plugin_registrar( $package, activity: $activity );
 			if ( $switching ) {
-				// Subsequent withdraw_switch() must not double-record the same switch failure.
-				$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
+				self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
 			}
-		}
+			if ( 'withdraw_only' === $report_status ) {
+				$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
+			} else {
+				$GLOBALS['ran_booster_read_only_check'] = array(
+					'calls'  => array(),
+					'answer' => array(
+						'status'               => $report_status,
+						'code'                 => $report_code,
+						'finalization_pending' => false,
+					),
+				);
+				ManagedReleaseTargetRegistrar::install_release( 'plugin', self::NATIVE_PLUGIN, '101', 'v2.0.0', false, '2.0.0' );
+				if ( $switching ) {
+					// Subsequent withdraw_switch() must not double-record the same switch failure.
+					$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
+				}
+			}
 
-		self::assertCount( 1, $connection->rows );
-		self::assertSame( $expected_operation, $connection->rows[0]['operation'] );
-		self::assertSame( $expected_status, $connection->rows[0]['status'] );
-		self::assertSame( $expected_reason, $connection->rows[0]['reason'] );
+			self::assertCount( 1, $connection->rows );
+			self::assertSame( $expected_operation, $connection->rows[0]['operation'] );
+			self::assertSame( $expected_status, $connection->rows[0]['status'] );
+			self::assertSame( $expected_reason, 'incomplete' === $expected_status ? $connection->rows[0]['stage'] : $connection->rows[0]['reason'] );
+			self::assertCount( 1, $heard );
+			self::assertSame( array( $expected_operation, 'incomplete' === $expected_status ? 'needs_attention' : $expected_status, $expected_reason ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
+		}
 	}
 }

@@ -9,8 +9,9 @@ use RAN\Storage\DeploymentWriteConnection;
 /** Keeps real rows so the store's own insert, completion, discard and summary SQL decide what a test sees. */
 final class InMemoryActivityConnection implements DeploymentWriteConnection {
 	/** @var list<array<string,mixed>> */
-	public array $rows      = array();
-	public bool $fail_reads = false;
+	public array $rows       = array();
+	public bool $fail_reads  = false;
+	public bool $fail_insert = false;
 
 	public function prepare( string $query, mixed ...$arguments ): mixed {
 		return (string) preg_replace_callback(
@@ -25,8 +26,13 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 
 	public function insert( string $table, array $data ): mixed {
 		unset( $table );
+		if ( $this->fail_insert ) {
+			return false;
+		}
 		$this->rows[] = array_merge(
 			array(
+				'stage'        => '',
+				'reason'       => '',
 				'effect'       => 'none',
 				'completed_at' => null,
 			),
@@ -84,6 +90,19 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 					$this->rows[ $index ]['deployment_attempt_id']  = 'NULL' === $match[6] ? null : (int) $match[6];
 					$this->rows[ $index ]['deployment_state']       = 'NULL' === $match[7] ? null : trim( $match[7], "'" );
 					$this->rows[ $index ]['deployment_resolved_at'] = 'NULL' === $match[8] ? null : trim( $match[8], "'" );
+					return 1;
+				}
+			}
+			return 0;
+		}
+		if ( 1 === preg_match( "/^UPDATE \\S+ SET stage = '((?:[^'\\\\]|\\\\.)*)', message = '((?:[^'\\\\]|\\\\.)*)'(?:, completed_at = '(.*?)')? WHERE id = (\\d+) AND status = 'incomplete'( AND completed_at IS NULL)?$/s", $query, $match ) ) {
+			foreach ( $this->rows as $index => $row ) {
+				if ( $row['id'] === (int) $match[4] && 'incomplete' === $row['status'] && ( '' === ( $match[5] ?? '' ) || null === $row['completed_at'] ) ) {
+					$this->rows[ $index ]['stage']   = stripslashes( $match[1] );
+					$this->rows[ $index ]['message'] = stripslashes( $match[2] );
+					if ( '' !== $match[3] ) {
+						$this->rows[ $index ]['completed_at'] = $match[3];
+					}
 					return 1;
 				}
 			}

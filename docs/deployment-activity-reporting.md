@@ -226,14 +226,20 @@ identifier screen. `subject_identity` is empty unless it has the shape of its
 subject type, and is always empty for a repository identity that a provider
 reported. That is a shape check, not secret detection.
 
-Starts, progress, an operator's review, a repeated write of a stored outcome
-and a repeated skip that Booster discards fire nothing. A deployment's outcome
-waits for its journal transaction: it fires after a verified `COMMIT` and is
-dropped on rollback. When nothing listens on `ran_booster_activity_recorded` or
-`all`, Booster neither reads the row back nor fires the action. With a listener
-attached, the action fires only if the stored record still holds that outcome;
-otherwise Booster logs one code-only `activity.recorded` / `unconfirmed` line
-when WordPress debug logging or Booster's capture is on.
+Starts, ordinary in-flight progress writes, an operator's review, a repeated
+write of a stored outcome and a repeated skip that Booster discards fire
+nothing. Unconfirmed non-deployment outcomes (release updates and switches,
+prospective release installs, package removals, package adoptions and Blueprint
+apply verification) keep their stored Activity row `incomplete` with the
+unconfirmed stage code while firing `ran_booster_activity_recorded` once with
+`status` set to `needs_attention` and `reason` set to that code. A deployment's
+outcome waits for its journal transaction: it fires after a verified `COMMIT`
+and is dropped on rollback. When nothing listens on
+`ran_booster_activity_recorded` or `all`, Booster neither reads the row back
+nor fires the action. With a listener attached, the action fires only if the
+stored record still holds that outcome; otherwise Booster logs one code-only
+`activity.recorded` / `unconfirmed` line when WordPress debug logging or
+Booster's capture is on.
 
 Listeners run synchronously in the request or worker that stored the outcome,
 so keep them quick and hand slow work off. Booster runs them after its own

@@ -1769,9 +1769,14 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_transporter_apply_reuses_delegated_owners_records_failures_and_unconfirmed_and_skips_no_change_or_skipped(): void {
-		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
-		$activity                                = new ActivityStore( $connection );
+		$connection = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity   = new ActivityStore( $connection );
+		/** @var list<array<string, mixed>> $heard */
+		$heard                                   = array();
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$heard ): void {
+			$heard[] = $record;
+		};
 		try {
 			// 1. Branch adoption through Transporter: exactly ONE package.adopt row (no duplicate).
 			$plugin = Plugin::from_wp_array(
@@ -1818,17 +1823,17 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 			// Review/Preview writes ZERO Activity rows.
 			$service->review( $blueprint );
-			self::assertCount( 0, $connection->inserted );
+			self::assertCount( 0, $connection->rows );
 
 			// Skipped row (adopt unchecked) & unauthorized ($can_install = false) write ZERO Activity rows.
 			self::assertSame( 'skipped', $service->apply( $blueprint, 0, 'adopt', array(), null, false, true, null )['status'] );
 			self::assertSame( 'failed', $service->apply( $blueprint, 0, 'adopt', array(), null, true, false, null )['status'] );
-			self::assertCount( 0, $connection->inserted );
+			self::assertCount( 0, $connection->rows );
 
 			// Selected Branch adoption writes EXACTLY ONE package.adopt row (no duplicate blueprint.apply row).
 			self::assertSame( 'adopted', $service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null )['status'] );
-			self::assertCount( 1, $connection->inserted );
-			self::assertSame( 'package.adopt', $connection->inserted[0]['operation'] );
+			self::assertCount( 1, $connection->rows );
+			self::assertSame( 'package.adopt', $connection->rows[0]['operation'] );
 
 			// 2. Already-managed no-change row writes ZERO Activity rows.
 			$managed_plugins = $this->createStub( PluginRepository::class );
@@ -1837,7 +1842,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$managed_plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
 			$managed_service = $this->service( $managed_plugins, $this->createStub( ThemeRepository::class ), $provider, $operations, activity: $activity );
 			self::assertSame( 'unchanged', $managed_service->apply( $blueprint, 0, 'managed', array(), null, false, true, null )['status'] );
-			self::assertCount( 1, $connection->inserted );
+			self::assertCount( 1, $connection->rows );
 
 			// 3. Prospective Release install through Transporter:
 			//    - Verified install writes EXACTLY ONE package.install row (no duplicate).
@@ -1894,8 +1899,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 			$installed = $release_service->apply( new PackageBlueprint( array( $release_package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
 			self::assertSame( 'installed', $installed['status'] );
-			self::assertCount( 2, $connection->inserted );
-			self::assertSame( 'package.install', $connection->inserted[1]['operation'] );
+			self::assertCount( 2, $connection->rows );
+			self::assertSame( 'package.install', $connection->rows[1]['operation'] );
 
 			// Now force post-delegation target_verified() mismatch (stored policy is MANUAL instead of DISABLED).
 			$state->installed = false;
@@ -1905,13 +1910,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$mismatch_service = $this->service( $release_plugins, $this->createStub( ThemeRepository::class ), $release_provider, prospective: $facade, store: $mismatched_store, activity: $activity );
 			$unconfirmed      = $mismatch_service->apply( new PackageBlueprint( array( $release_package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
 			self::assertSame( 'failed', $unconfirmed['status'] );
-			self::assertCount( 4, $connection->inserted );
-			self::assertSame( 'package.install', $connection->inserted[2]['operation'] );
-			self::assertSame( 'blueprint.apply', $connection->inserted[3]['operation'] );
-
-			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
-			self::assertCount( 1, $progress );
-			self::assertSame( 'blueprint.verification_unconfirmed', $progress[0]['args'][0] );
+			self::assertCount( 4, $connection->rows );
+			self::assertSame( 'package.install', $connection->rows[2]['operation'] );
+			self::assertSame( array( 'blueprint.apply', 'incomplete', 'blueprint.verification_unconfirmed' ), array( $connection->rows[3]['operation'], $connection->rows[3]['status'], $connection->rows[3]['stage'] ) );
+			self::assertCount( 4, $heard );
+			self::assertSame( array( 'blueprint.apply', 'needs_attention', 'blueprint.verification_unconfirmed' ), array( $heard[3]['operation'] ?? null, $heard[3]['status'] ?? null, $heard[3]['reason'] ?? null ) );
 
 			// 4. Non-delegated Apply rejection (stale candidate fingerprint) records ONE blueprint.apply rejected row.
 			$state->installed  = false;
@@ -1923,12 +1926,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			);
 			self::assertSame( 'blocked', $failed_apply->status );
 			self::assertSame( 'review_changed', $failed_apply->reason );
-			self::assertCount( 5, $connection->inserted );
-			self::assertSame( 'blueprint.apply', $connection->inserted[4]['operation'] );
-			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
-			self::assertSame( array( 'rejected', 'review_changed' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
+			self::assertCount( 5, $connection->rows );
+			self::assertSame( array( 'blueprint.apply', 'rejected', 'review_changed' ), array( $connection->rows[4]['operation'], $connection->rows[4]['status'], $connection->rows[4]['reason'] ) );
 		} finally {
-			unset( $GLOBALS['ran_booster_activity_options'] );
+			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
 		}
 	}
 

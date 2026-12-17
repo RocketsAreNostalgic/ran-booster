@@ -83,3 +83,51 @@ function fileperms( string $filename ): int|false {
 
 	return \fileperms( $filename );
 }
+
+/** @return array<int|string, int>|false */
+function stat( string $filename ): array|false {
+	if ( ran_booster_should_fault_fs_call( 'stat', $filename ) ) {
+		return \stat( $filename . '/.ran-booster-raced-missing' );
+	}
+
+	return \stat( $filename );
+}
+
+/** @return list<string>|false */
+function scandir( string $directory ): array|false {
+	if ( ran_booster_should_fault_fs_call( 'scandir', $directory ) ) {
+		return \scandir( $directory . '/.ran-booster-raced-missing' );
+	}
+
+	return \scandir( $directory );
+}
+
+function chmod( string $filename, int $permissions ): bool {
+	if ( ran_booster_should_fault_fs_call( 'chmod', $filename ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Trigger a genuine native chmod() E_WARNING so @-suppression is proven in the caller.
+		return \chmod( $filename . '/.ran-booster-raced-missing', $permissions );
+	}
+
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Delegate non-faulted native chmod() calls during isolated warning-suppression tests.
+	return \chmod( $filename, $permissions );
+}
+
+function rename( string $from, string $to ): bool {
+	if ( ran_booster_should_fault_fs_call( 'rename', $from ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Trigger a genuine native rename() E_WARNING so @-suppression is proven in the caller.
+		return \rename( $from . '/.ran-booster-raced-missing', $to );
+	}
+
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Delegate non-faulted native rename() calls during isolated warning-suppression tests.
+	return \rename( $from, $to );
+}
+
+function file_get_contents( string $filename ): string|false {
+	if ( ran_booster_should_fault_fs_call( 'file_get_contents', $filename ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Trigger a genuine native file_get_contents() E_WARNING so @-suppression is proven in the caller.
+		return \file_get_contents( $filename . '/.ran-booster-raced-missing' );
+	}
+
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Delegate non-faulted native file_get_contents() calls during isolated warning-suppression tests.
+	return \file_get_contents( $filename );
+}

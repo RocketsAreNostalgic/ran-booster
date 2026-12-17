@@ -1,4 +1,9 @@
 <?php
+/**
+ * Atomic, inode-verified wp-config.php editor for Booster's encrypted secrets directory constant.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -75,8 +80,8 @@ class WpConfigSecretsPathWriter {
 		}
 
 		$directory = dirname( $config_path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The configuration replacement boundary checks actual PHP-process writability alongside canonical path and inode checks.
-		if ( ! is_dir( $directory ) || is_link( $directory ) || ! is_writable( $directory ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The configuration replacement boundary checks actual PHP-process writability without path-bearing warnings.
+		if ( ! @is_dir( $directory ) || @is_link( $directory ) || ! @is_writable( $directory ) ) {
 			$this->fail( 'config_directory_invalid', 'The WordPress configuration directory is not safe and writable.' );
 		}
 		$this->inspect_config_path( $config_path );
@@ -145,7 +150,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/** @param list<array{0: int, 1: string, 2: int}|string> $tokens */
-	private function has_storage_marker( array $tokens ): bool {
+	private function has_storage_marker( #[\SensitiveParameter] array $tokens ): bool {
 		$marker = trim( self::OWNED_MARKER, ' /*.' );
 		$found  = false;
 		foreach ( $tokens as $token ) {
@@ -171,8 +176,8 @@ class WpConfigSecretsPathWriter {
 	 *
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function has_direct_storage_definition( array $tokens, string $directory ): bool {
-		$tokens = array_values( array_filter( $tokens, static fn ( array|string $token ): bool => ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) );
+	private function has_direct_storage_definition( #[\SensitiveParameter] array $tokens, string $directory ): bool {
+		$tokens = array_values( array_filter( $tokens, static fn ( #[\SensitiveParameter] array|string $token ): bool => ! is_array( $token ) || ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) );
 		if ( T_OPEN_TAG !== ( $tokens[0][0] ?? null ) ) {
 			return false;
 		}
@@ -197,7 +202,7 @@ class WpConfigSecretsPathWriter {
 
 			if ( T_IF === $token[0] ) {
 				// WordPress's stock wp-config.php places this guard before operator constants.
-				$guard       = array_map( static fn ( array|string $part ): string => is_array( $part ) ? $part[1] : $part, array_slice( $tokens, $index, 17 ) );
+				$guard       = array_map( static fn ( #[\SensitiveParameter] array|string $part ): string => is_array( $part ) ? $part[1] : $part, array_slice( $tokens, $index, 17 ) );
 				$guard[5]    = $this->provenance_string( $tokens[ $index + 5 ] ?? null );
 				$guard[11]   = $this->provenance_string( $tokens[ $index + 11 ] ?? null );
 				$debug_value = $guard[13] ?? '';
@@ -245,7 +250,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/** @param array{0: int, 1: string, 2: int}|string|null $token */
-	private function provenance_string( array|string|null $token ): ?string {
+	private function provenance_string( #[\SensitiveParameter] array|string|null $token ): ?string {
 		// Escaped double-quoted strings need PHP's full escape semantics.
 		return is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0]
 			&& ( ! str_starts_with( $token[1], '"' ) || ! str_contains( $token[1], '\\' ) )
@@ -286,8 +291,8 @@ class WpConfigSecretsPathWriter {
 		}
 
 		$directory = dirname( $config_path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The configuration replacement boundary checks actual PHP-process writability alongside canonical path and inode checks.
-		if ( ! is_dir( $directory ) || is_link( $directory ) || ! is_writable( $directory ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The configuration replacement boundary checks actual PHP-process writability without path-bearing warnings.
+		if ( ! @is_dir( $directory ) || @is_link( $directory ) || ! @is_writable( $directory ) ) {
 			$this->fail( 'config_directory_invalid', 'The WordPress configuration directory is not safe and writable.' );
 		}
 
@@ -349,12 +354,13 @@ class WpConfigSecretsPathWriter {
 	 */
 	private function inspect_config_path( string $path, bool $require_writable = true, bool $require_owner = true ): array {
 		clearstatcache( true, $path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The configuration replacement boundary checks actual PHP-process writability alongside canonical path and inode checks.
-		if ( is_link( $path ) || ! is_file( $path ) || ( $require_writable && ! is_writable( $path ) ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The configuration replacement boundary checks actual PHP-process writability without path-bearing warnings.
+		if ( @is_link( $path ) || ! @is_file( $path ) || ( $require_writable && ! @is_writable( $path ) ) ) {
 			$this->fail( 'config_file_invalid', 'The WordPress configuration is not a writable regular file.' );
 		}
 
-		$path_stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed config files fail closed without path-bearing lstat warnings.
+		$path_stat = @lstat( $path );
 		if ( false === $path_stat
 			|| 0100000 !== ( $path_stat['mode'] & 0170000 )
 			|| 1 !== $path_stat['nlink']
@@ -371,7 +377,8 @@ class WpConfigSecretsPathWriter {
 			$this->fail( 'config_owner_invalid', 'The WordPress configuration is not owned by the current process owner.' );
 		}
 
-		if ( ! is_readable( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unreadable or open_basedir-restricted config files fail closed without path-bearing warnings.
+		if ( ! @is_readable( $path ) ) {
 			$this->fail( 'config_read_failed', 'Could not open the WordPress configuration.' );
 		}
 
@@ -392,7 +399,8 @@ class WpConfigSecretsPathWriter {
 		}
 
 		clearstatcache( true, $path );
-		$after = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently removed config files fail closed without path-bearing lstat warnings.
+		$after = @lstat( $path );
 		if ( false === $after || ! $this->same_metadata( $path_stat, $after ) ) {
 			$this->fail( 'config_changed', 'The WordPress configuration changed while it was read.' );
 		}
@@ -411,7 +419,7 @@ class WpConfigSecretsPathWriter {
 		);
 	}
 
-	private function build_candidate( string $original, string $sidecar_path ): string {
+	private function build_candidate( #[\SensitiveParameter] string $original, string $sidecar_path ): string {
 		$line_ending = $this->line_ending( $original );
 		$tokens      = $this->tokens( $original );
 		$offset      = 0;
@@ -448,7 +456,7 @@ class WpConfigSecretsPathWriter {
 		return substr( $original, 0, $marker_at[0] ) . $definition . substr( $original, $marker_at[0] );
 	}
 
-	private function build_removal_candidate( string $original, string $sidecar_path ): ?string {
+	private function build_removal_candidate( #[\SensitiveParameter] string $original, string $sidecar_path ): ?string {
 		$span = $this->find_owned_definition_span( $original, $sidecar_path );
 		if ( null === $span ) {
 			return null;
@@ -463,7 +471,7 @@ class WpConfigSecretsPathWriter {
 	 *
 	 * @return array{offset: int, length: int}|null
 	 */
-	private function find_owned_definition_span( string $original, string $sidecar_path ): ?array {
+	private function find_owned_definition_span( #[\SensitiveParameter] string $original, string $sidecar_path ): ?array {
 		$tokens  = $this->tokens( $original );
 		$offset  = 0;
 		$matches = array();
@@ -504,7 +512,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	private function build_retarget_candidate(
-		string $original,
+		#[\SensitiveParameter] string $original,
 		string $current_sidecar_path,
 		string $replacement_sidecar_path
 	): ?string {
@@ -521,7 +529,7 @@ class WpConfigSecretsPathWriter {
 			. substr( $original, $span['offset'] + $span['length'] );
 	}
 
-	private function validate_removal_candidate( string $candidate, string $sidecar_path ): void {
+	private function validate_removal_candidate( #[\SensitiveParameter] string $candidate, string $sidecar_path ): void {
 		if ( strlen( $candidate ) > self::MAX_BYTES ) {
 			$this->fail( 'config_size_unsupported', 'The edited WordPress configuration would exceed the size limit.' );
 		}
@@ -531,7 +539,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	private function validate_retarget_candidate(
-		string $candidate,
+		#[\SensitiveParameter] string $candidate,
 		string $current_sidecar_path,
 		string $replacement_sidecar_path
 	): void {
@@ -543,7 +551,7 @@ class WpConfigSecretsPathWriter {
 		}
 	}
 
-	private function validate_candidate( string $candidate ): void {
+	private function validate_candidate( #[\SensitiveParameter] string $candidate ): void {
 		if ( strlen( $candidate ) > self::MAX_BYTES ) {
 			$this->fail( 'config_size_unsupported', 'The edited WordPress configuration would exceed the size limit.' );
 		}
@@ -570,7 +578,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param array{contents: string, dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int, size: int, mtime: int, ctime: int} $original
 	 */
-	private function replace_config( string $path, string $candidate, array $original, bool &$replacement_attempted ): void {
+	private function replace_config( string $path, #[\SensitiveParameter] string $candidate, #[\SensitiveParameter] array $original, bool &$replacement_attempted ): void {
 		$temporary = '';
 		$replaced  = null;
 
@@ -591,12 +599,18 @@ class WpConfigSecretsPathWriter {
 			$temporary = '';
 			$replaced  = $temporary_stat;
 
-			$installed = $this->read_installed( $path );
+			$installed          = $this->read_installed( $path );
+			$installed_identity = array(
+				'dev'   => $installed['dev'],
+				'ino'   => $installed['ino'],
+				'mode'  => $installed['mode'],
+				'nlink' => $installed['nlink'],
+			);
 			if ( $candidate !== $installed['contents']
 				|| ( $original['mode'] & 0777 ) !== ( $installed['mode'] & 0777 )
 				|| $original['uid'] !== $installed['uid']
 				|| $original['gid'] !== $installed['gid']
-				|| ! $this->same_identity( $replaced, $installed )
+				|| ! $this->same_identity( $replaced, $installed_identity )
 			) {
 				$this->fail( 'replacement_readback_failed', 'The installed WordPress configuration failed verification.' );
 			}
@@ -619,9 +633,10 @@ class WpConfigSecretsPathWriter {
 				$exception
 			);
 		} finally {
-			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
-				unlink( $temporary );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
+			if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction without leaking paths if raced.
+				@unlink( $temporary );
 			}
 		}
 	}
@@ -632,7 +647,7 @@ class WpConfigSecretsPathWriter {
 	 * @param array{contents: string, dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int, size: int, mtime: int, ctime: int} $original
 	 * @return array{0: string, 1: array{dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int}}
 	 */
-	private function stage_temporary_config( string $directory, string $contents, array $original ): array {
+	private function stage_temporary_config( string $directory, #[\SensitiveParameter] string $contents, #[\SensitiveParameter] array $original ): array {
 		list( $temporary, $handle ) = $this->create_temporary( $directory );
 		try {
 			$this->assert_temporary_handle( $handle, $temporary );
@@ -679,9 +694,10 @@ class WpConfigSecretsPathWriter {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the staged handle on failure before cleaning up its temporary file.
 				fclose( $handle );
 			}
-			if ( is_file( $temporary ) || is_link( $temporary ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed staging step.
-				unlink( $temporary );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
+			if ( @is_file( $temporary ) || @is_link( $temporary ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed staging step without leaking paths if raced.
+				@unlink( $temporary );
 			}
 			throw $failure;
 		}
@@ -691,10 +707,11 @@ class WpConfigSecretsPathWriter {
 	 * @param array{contents: string, dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int, size: int, mtime: int, ctime: int} $original
 	 * @param array{dev: int, ino: int} $replaced
 	 */
-	private function attempt_rollback( string $path, array $original, array $replaced ): void {
+	private function attempt_rollback( string $path, #[\SensitiveParameter] array $original, array $replaced ): void {
 		$temporary = '';
 		try {
-			$current = lstat( $path );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently removed config files abort rollback without path-bearing lstat warnings.
+			$current = @lstat( $path );
 			if ( false === $current || ! $this->same_identity( $replaced, $current ) || 1 !== $current['nlink'] ) {
 				return;
 			}
@@ -707,9 +724,10 @@ class WpConfigSecretsPathWriter {
 			// The original bytes remain in memory only; rollback is deliberately best-effort.
 			return;
 		} finally {
-			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed rollback transaction.
-				unlink( $temporary );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
+			if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed rollback transaction without leaking paths if raced.
+				@unlink( $temporary );
 			}
 		}
 	}
@@ -717,17 +735,15 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @return list<array{0: int, 1: string, 2: int}|string>
 	 */
-	private function tokens( string $contents ): array {
+	private function tokens( #[\SensitiveParameter] string $contents ): array {
 		try {
 			/** @var list<array{0: int, 1: string, 2: int}|string> $tokens */
 			$tokens = token_get_all( $contents, TOKEN_PARSE );
-		} catch ( ParseError $exception ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The parse exception is retained, not rendered.
+		} catch ( ParseError ) {
+			// Do not chain ParseError: its internal token_get_all() frame can retain raw wp-config.php contents.
 			throw new WpConfigPathWriteException(
 				'config_parse_failed',
-				'The WordPress configuration does not parse as supported PHP.',
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The chained filesystem exception is retained for rollback diagnostics, not rendered.
-				$exception
+				'The WordPress configuration does not parse as supported PHP.'
 			);
 		}
 
@@ -737,7 +753,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function contains_literal_constant_definition( array $tokens ): bool {
+	private function contains_literal_constant_definition( #[\SensitiveParameter] array $tokens ): bool {
 		foreach ( $this->literal_constant_definitions( $tokens ) as $name ) {
 			if ( in_array( $name, array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true ) ) {
 				return true;
@@ -751,7 +767,7 @@ class WpConfigSecretsPathWriter {
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 * @return list<string>
 	 */
-	private function literal_constant_definitions( array $tokens ): array {
+	private function literal_constant_definitions( #[\SensitiveParameter] array $tokens ): array {
 		$names = array();
 		foreach ( $tokens as $index => $token ) {
 			if ( is_array( $token ) && T_CONST === $token[0] && ! $this->has_member_or_function_prefix( $tokens, $index ) ) {
@@ -774,7 +790,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function is_define_token( array $tokens, int $index ): bool {
+	private function is_define_token( #[\SensitiveParameter] array $tokens, int $index ): bool {
 		$token = $tokens[ $index ] ?? null;
 		if ( ! is_array( $token ) ) {
 			return false;
@@ -789,7 +805,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function has_member_or_function_prefix( array $tokens, int $index ): bool {
+	private function has_member_or_function_prefix( #[\SensitiveParameter] array $tokens, int $index ): bool {
 		for ( $previous = $index - 1; $previous >= 0; --$previous ) {
 			$candidate = $tokens[ $previous ];
 			if ( is_array( $candidate )
@@ -811,7 +827,7 @@ class WpConfigSecretsPathWriter {
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 * @return list<string>
 	 */
-	private function literal_const_names( array $tokens, int $const_at ): array {
+	private function literal_const_names( #[\SensitiveParameter] array $tokens, int $const_at ): array {
 		$names          = array();
 		$depth          = 0;
 		$expecting_name = true;
@@ -865,7 +881,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function literal_define_name( array $tokens, int $define_at ): ?string {
+	private function literal_define_name( #[\SensitiveParameter] array $tokens, int $define_at ): ?string {
 		$index = $define_at + 1;
 		$this->skip_trivia( $tokens, $index );
 		if ( '(' !== ( $tokens[ $index ] ?? null ) ) {
@@ -886,7 +902,7 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function skip_trivia( array $tokens, int &$index ): void {
+	private function skip_trivia( #[\SensitiveParameter] array $tokens, int &$index ): void {
 		while ( isset( $tokens[ $index ] )
 			&& is_array( $tokens[ $index ] )
 			&& in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true )
@@ -895,7 +911,7 @@ class WpConfigSecretsPathWriter {
 		}
 	}
 
-	private function decode_php_string_literal( string $literal ): ?string {
+	private function decode_php_string_literal( #[\SensitiveParameter] string $literal ): ?string {
 		if ( strlen( $literal ) < 2 ) {
 			return null;
 		}
@@ -918,7 +934,7 @@ class WpConfigSecretsPathWriter {
 		return "'" . str_replace( array( '\\', "'" ), array( '\\\\', "\\'" ), $value ) . "'";
 	}
 
-	private function line_ending( string $contents ): string {
+	private function line_ending( #[\SensitiveParameter] string $contents ): string {
 		$without_cr_lf = str_replace( "\r\n", '', $contents );
 		if ( str_contains( $without_cr_lf, "\r" ) ) {
 			$this->fail( 'line_endings_unsupported', 'The WordPress configuration uses unsupported line endings.' );
@@ -940,7 +956,7 @@ class WpConfigSecretsPathWriter {
 	 * @param array<string, int|string> $first
 	 * @param array<string, int|string> $second
 	 */
-	private function same_snapshot( array $first, array $second ): bool {
+	private function same_snapshot( #[\SensitiveParameter] array $first, #[\SensitiveParameter] array $second ): bool {
 		return $first === $second;
 	}
 
@@ -1018,8 +1034,8 @@ class WpConfigSecretsPathWriter {
 		if ( false === $lock_stat || 0 !== $lock_stat['size'] || 0600 !== ( $lock_stat['mode'] & 0777 ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove our verified 0-byte 0600 edit lock while still holding LOCK_EX so ABSPATH stays clean.
-		unlink( $lock_path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Remove our verified 0-byte 0600 edit lock while still holding LOCK_EX without leaking paths if raced.
+		@unlink( $lock_path );
 	}
 
 	/**
@@ -1048,7 +1064,8 @@ class WpConfigSecretsPathWriter {
 	}
 
 	private function preserve_ownership( string $path, int $uid, int $gid ): bool {
-		$stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently removed temporary files fail closed without path-bearing lstat warnings.
+		$stat = @lstat( $path );
 		if ( false === $stat ) {
 			return false;
 		}
@@ -1060,7 +1077,8 @@ class WpConfigSecretsPathWriter {
 		}
 
 		clearstatcache( true, $path );
-		$stat = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently removed temporary files fail closed without path-bearing lstat warnings.
+		$stat = @lstat( $path );
 
 		return false !== $stat && $stat['uid'] === $uid && $stat['gid'] === $gid;
 	}
@@ -1078,8 +1096,8 @@ class WpConfigSecretsPathWriter {
 	 * @return resource
 	 */
 	protected function open_config_for_read( string $path ): mixed {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
-		$handle = fopen( $path, 'rb' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Native read handles permit bounded reads and handle/path inode validation without emitting path-bearing warnings on failure.
+		$handle = @fopen( $path, 'rb' );
 		if ( false === $handle ) {
 			$this->fail( 'config_read_failed', 'Could not open the WordPress configuration.' );
 		}
@@ -1091,11 +1109,12 @@ class WpConfigSecretsPathWriter {
 	 * @return resource
 	 */
 	protected function open_lock( string $path ): mixed {
-		if ( is_link( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink check fails closed without path-bearing warnings under open_basedir.
+		if ( @is_link( $path ) ) {
 			$this->fail( 'lock_invalid', 'The WordPress configuration edit lock is not safe.' );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The lock requires a native handle for flock and fstat without truncating existing bytes.
-		$handle = fopen( $path, 'c+b' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- The lock requires a native handle for flock and fstat without truncating existing bytes or emitting path-bearing warnings on failure.
+		$handle = @fopen( $path, 'c+b' );
 		if ( false === $handle ) {
 			$this->fail( 'lock_open_failed', 'Could not open the WordPress configuration edit lock.' );
 		}
@@ -1130,24 +1149,24 @@ class WpConfigSecretsPathWriter {
 	}
 
 	protected function change_permissions( string $path, int $mode ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set and verify native POSIX permission bits on the private file before it can be trusted or installed.
-		return chmod( $path, $mode );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Set and verify native POSIX permission bits on the private file without emitting path-bearing warnings on failure.
+		return @chmod( $path, $mode );
 	}
 
 	protected function change_owner( string $path, int $uid ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chown -- Atomic wp-config replacement must preserve the verified original native owner and group.
-		return chown( $path, $uid );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chown, WordPress.PHP.NoSilencedErrors.Discouraged -- Atomic wp-config replacement must preserve the verified original native owner without emitting path-bearing warnings on failure.
+		return @chown( $path, $uid );
 	}
 
 	protected function change_group( string $path, int $gid ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chgrp -- Atomic wp-config replacement must preserve the verified original native owner and group.
-		return chgrp( $path, $gid );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chgrp, WordPress.PHP.NoSilencedErrors.Discouraged -- Atomic wp-config replacement must preserve the verified original native group without emitting path-bearing warnings on failure.
+		return @chgrp( $path, $gid );
 	}
 
 	/**
 	 * @param resource $handle
 	 */
-	protected function write_handle( mixed $handle, string $contents ): int|false {
+	protected function write_handle( mixed $handle, #[\SensitiveParameter] string $contents ): int|false {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write through the verified native handle so short writes and flush failures preserve the atomic replacement boundary.
 		return fwrite( $handle, $contents );
 	}
@@ -1170,13 +1189,13 @@ class WpConfigSecretsPathWriter {
 	}
 
 	protected function read_back( string $path ): string|false {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read back exact local wp-config bytes to verify the same-directory replacement transaction.
-		return file_get_contents( $path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.NoSilencedErrors.Discouraged -- Read back exact local wp-config bytes to verify the same-directory replacement transaction without emitting path-bearing warnings on failure.
+		return @file_get_contents( $path );
 	}
 
 	protected function replace_path( string $source, string $destination ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Same-directory native rename supplies the atomic replacement required by the verified local-file transaction.
-		return rename( $source, $destination );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename, WordPress.PHP.NoSilencedErrors.Discouraged -- Same-directory native rename supplies the atomic replacement required by the verified local-file transaction without emitting path-bearing warnings on failure.
+		return @rename( $source, $destination );
 	}
 
 	/**

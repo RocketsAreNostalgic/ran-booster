@@ -15,9 +15,15 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\EncryptedSecretsStore;
+use RAN\Secrets\PosixFilesystemProbe;
 use RAN\Secrets\PosixLockedFile;
+use RAN\Secrets\PrivateLocationCandidateResolver;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Secrets\WpConfigPathWriteException;
+use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 
 final class SecretsFileStatFailureTest extends TestCase {
@@ -159,6 +165,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 		}
 
 		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture unsilenced native warnings while letting @-silenced calls pass cleanly.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$warnings ): bool {
@@ -187,6 +195,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 			}
 		} finally {
 			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
 			foreach ( array( $path, $path . '.lock' ) as $file ) {
 				if ( is_file( $file ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing the disposable fixture.
@@ -447,6 +457,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 		$GLOBALS['ran_booster_fs_warn_hits']  = 0;
 		$unsilenced                           = array();
 		$silenced                             = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture unsilenced and @-silenced native warnings separately to prove suppression.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$unsilenced, &$silenced ): bool {
@@ -463,6 +475,8 @@ final class SecretsFileStatFailureTest extends TestCase {
 			$result = $operation();
 		} finally {
 			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
 			$hits = $GLOBALS['ran_booster_fs_warn_hits'] ?? 0;
 			unset( $GLOBALS['ran_booster_fs_warn_fault'], $GLOBALS['ran_booster_fs_warn_hits'] );
 		}
@@ -504,6 +518,297 @@ final class SecretsFileStatFailureTest extends TestCase {
 		self::assertStringNotContainsString( $private_directory, $caught->getMessage() );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'sibling_fs_warning_fault_cases' )]
+	public function test_sibling_secrets_fs_warning_faults_stay_silent( string $subject ): void {
+		require __DIR__ . '/WarningOnFailureFsFunctions.php';
+		require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
+
+		$directory = $this->create_private_temp_dir( 'ran-booster-sibling-warn-' );
+		try {
+			if ( 'probe' === $subject ) {
+				$probe     = new PosixFilesystemProbe();
+				$candidate = $directory . '/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+				$faults    = array(
+					array(
+						'op'    => 'lstat',
+						'exact' => $directory,
+					),
+					array(
+						'op'     => 'fopen',
+						'needle' => '/.htaccess',
+						'mode'   => 'xb',
+					),
+					array(
+						'op'     => 'fopen',
+						'needle' => '/.probe-',
+						'mode'   => 'x+b',
+					),
+					array(
+						'op'     => 'chmod',
+						'needle' => '/.probe-',
+					),
+				);
+				foreach ( $faults as $fault ) {
+					self::assertFalse( $this->run_with_fs_warning_fault( $fault, 1, static fn (): bool => $probe->probe( $candidate ) ) );
+				}
+				$fresh_candidate = $directory . '/.ran-booster/0123456789abcdef0123456789abcde0/ran-booster-store.json';
+				$owned_leaf      = null;
+				self::assertTrue( $probe->probe( $fresh_candidate, $owned_leaf ) );
+				self::assertIsArray( $owned_leaf );
+				$this->run_with_fs_warning_fault(
+					array(
+						'op'    => 'scandir',
+						'exact' => dirname( $fresh_candidate ),
+					),
+					1,
+					static function () use ( $probe, $fresh_candidate, $owned_leaf ): void {
+						$probe->remove_owned_empty_leaf( $fresh_candidate, $owned_leaf );
+					}
+				);
+				self::assertDirectoryExists( dirname( $fresh_candidate ) );
+			} elseif ( 'resolver' === $subject ) {
+				$wp = $directory . '/account/site/public';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable WordPress topology for resolver warning test.
+				self::assertTrue( mkdir( $wp . '/wp-content/plugins/ran-booster', 0700, true ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable temporary boundary outside the site tree.
+				self::assertTrue( mkdir( $directory . '/tmp-boundary', 0700 ) );
+				$resolver  = new PrivateLocationCandidateResolver( $directory . '/tmp-boundary' );
+				$candidate = $directory . '/account/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+				self::assertFalse(
+					$this->run_with_fs_warning_fault(
+						array(
+							'op'    => 'lstat',
+							'exact' => $directory . '/account',
+						),
+						2,
+						static fn (): bool => $resolver->validate_configured( $candidate, $wp, $wp . '/wp-content', $wp . '/wp-content/plugins/ran-booster', $wp )
+					)
+				);
+			} elseif ( 'writer' === $subject ) {
+				$config = $directory . '/wp-config.php';
+				$target = $directory . '/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable wp-config.php for writer warning tests.
+				self::assertNotFalse( file_put_contents( $config, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match private 0600 wp-config permissions.
+				self::assertTrue( chmod( $config, 0600 ) );
+				$writer = new WpConfigSecretsPathWriter();
+				$cases  = array(
+					'config_file_invalid'          => array(
+						'op'    => 'lstat',
+						'exact' => $config,
+						'limit' => 1,
+					),
+					'config_read_failed'           => array(
+						'op'    => 'fopen',
+						'exact' => $config,
+						'mode'  => 'rb',
+						'limit' => 1,
+					),
+					'temporary_permissions_failed' => array(
+						'op'     => 'chmod',
+						'needle' => '.ran-booster-wp-config-',
+						'limit'  => 1,
+					),
+					'temporary_readback_failed'    => array(
+						'op'     => 'file_get_contents',
+						'needle' => '.ran-booster-wp-config-',
+						'limit'  => 1,
+					),
+					'replace_failed'               => array(
+						'op'     => 'rename',
+						'needle' => '.ran-booster-wp-config-',
+						'limit'  => 1,
+					),
+				);
+				foreach ( $cases as $expected_reason => $fault ) {
+					$caught = $this->run_with_fs_warning_fault(
+						$fault,
+						1,
+						static function () use ( $writer, $config, $target ): ?WpConfigPathWriteException {
+							try {
+								$writer->write( $config, $target );
+							} catch ( WpConfigPathWriteException $failure ) {
+								return $failure;
+							}
+							return null;
+						}
+					);
+					self::assertInstanceOf( WpConfigPathWriteException::class, $caught );
+					self::assertSame( $expected_reason, $caught->reason() );
+					self::assertStringNotContainsString( $directory, $caught->getMessage() );
+				}
+			} else {
+				$wp        = $directory . '/account/site/public';
+				$store_dir = $directory . '/account/.ran-booster/0123456789abcdef0123456789abcdef';
+				$candidate = $store_dir . '/ran-booster-store.json';
+				$config    = $wp . '/wp-config.php';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable WordPress and storage directories.
+				self::assertTrue( mkdir( $wp . '/wp-content/plugins/ran-booster', 0700, true ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable storage leaf directory.
+				self::assertTrue( mkdir( $store_dir, 0700, true ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable temporary boundary outside the site tree.
+				self::assertTrue( mkdir( $directory . '/tmp-boundary', 0700 ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable wp-config.php.
+				self::assertNotFalse( file_put_contents( $config, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+
+				$configured = $this->create_provisioner_fixture( $wp, $config, $candidate, $directory . '/tmp-boundary', true );
+				$status     = $this->run_with_fs_warning_fault(
+					array(
+						'op'    => 'lstat',
+						'exact' => $store_dir,
+						'limit' => 1,
+					),
+					1,
+					static fn (): SecretsStorageProvisioningResult => $configured->status()
+				);
+				self::assertSame( 'storage_directory_inspection_failed', $status->code() );
+				self::assertStringNotContainsString( $directory, $status->message() );
+
+				$unconfigured = $this->create_provisioner_fixture( $wp, $config, null, $directory . '/tmp-boundary', false );
+				$provisioned  = $this->run_with_fs_warning_fault(
+					array(
+						'op'    => 'stat',
+						'exact' => $config,
+						'limit' => 1,
+					),
+					1,
+					static fn (): SecretsStorageProvisioningResult => $unconfigured->provision()
+				);
+				self::assertSame( 'filesystem_device_mismatch', $provisioned->code(), 'Provision result: ' . $provisioned->code() . ' / ' . $provisioned->message() );
+				self::assertStringNotContainsString( $directory, $provisioned->message() );
+			}
+		} finally {
+			$this->remove_temp_dir( $directory );
+		}
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function sibling_fs_warning_fault_cases(): iterable {
+		yield 'PosixFilesystemProbe' => array( 'probe' );
+		yield 'PrivateLocationCandidateResolver' => array( 'resolver' );
+		yield 'WpConfigSecretsPathWriter' => array( 'writer' );
+		yield 'SecretsStorageProvisioner' => array( 'provisioner' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_open_basedir_restrictions_in_sibling_secrets_classes_stay_silent(): void {
+		require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
+
+		$allowed   = $this->create_private_temp_dir( 'ran-booster-obd-allowed-' );
+		$forbidden = '/ran-booster-obd-forbidden-' . bin2hex( random_bytes( 6 ) );
+		$candidate = $forbidden . '/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+		$repo_root = (string) realpath( dirname( __DIR__, 2 ) );
+		$temp_root = (string) realpath( sys_get_temp_dir() );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Tighten open_basedir in an isolated child process to prove @-suppression under real PHP open_basedir warnings.
+		self::assertNotFalse( ini_set( 'open_basedir', $repo_root . PATH_SEPARATOR . dirname( $temp_root ) ) );
+
+		$unsilenced = array();
+		$silenced   = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Raise error_reporting(E_ALL) so unsilenced E_WARNINGs have a non-zero mask while @-silenced calls mask to 0.
+		$previous_error_reporting = error_reporting( E_ALL );
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Separate unsilenced warnings from @-silenced open_basedir warnings.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$unsilenced, &$silenced ): bool {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read-only mask check distinguishes @-silenced calls from unsilenced warnings.
+				if ( 0 !== ( error_reporting() & $severity ) ) {
+					$unsilenced[] = array( $severity, $message );
+				} else {
+					$silenced[] = array( $severity, $message );
+				}
+				return true;
+			}
+		);
+
+		try {
+			$resolver = new PrivateLocationCandidateResolver( $allowed );
+			self::assertNull( $resolver->resolve( $forbidden . '/wp', $forbidden . '/wp/wp-content', $forbidden . '/wp/wp-content/plugins/ran-booster', $forbidden . '/wp' ) );
+			self::assertFalse( ( new PosixFilesystemProbe() )->probe( $candidate ) );
+
+			$writer_exception = null;
+			try {
+				( new WpConfigSecretsPathWriter() )->write( $forbidden . '/wp-config.php', $allowed . '/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json' );
+			} catch ( WpConfigPathWriteException $failure ) {
+				$writer_exception = $failure;
+			}
+			self::assertInstanceOf( WpConfigPathWriteException::class, $writer_exception );
+			self::assertSame( 'config_directory_invalid', $writer_exception->reason() );
+			self::assertStringNotContainsString( $forbidden, $writer_exception->getMessage() );
+
+			$provisioner = $this->create_provisioner_fixture( $allowed, '', $candidate, $allowed, true );
+			$status      = $provisioner->status();
+			self::assertSame( 'storage_directory_unavailable', $status->code() );
+			self::assertStringNotContainsString( $forbidden, $status->message() );
+		} finally {
+			restore_error_handler();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
+			error_reporting( $previous_error_reporting );
+			$this->remove_temp_dir( $allowed );
+		}
+
+		self::assertSame( array(), $unsilenced, 'open_basedir restrictions in Secrets classes must never emit unsilenced path-bearing warnings.' );
+		self::assertGreaterThanOrEqual( 4, count( $silenced ), 'Real PHP open_basedir warnings must have fired under @ suppression.' );
+	}
+
+	private function create_provisioner_fixture(
+		string $wp_root,
+		string $config_file,
+		?string $configured,
+		string $tmp_boundary,
+		bool $skip_candidate_validation
+	): SecretsStorageProvisioner {
+		return new class( $wp_root, $config_file, $configured, $tmp_boundary, $skip_candidate_validation ) extends SecretsStorageProvisioner {
+			public function __construct(
+				private readonly string $wp_root,
+				private readonly string $config_file,
+				private readonly ?string $configured,
+				string $tmp_boundary,
+				private readonly bool $skip_candidate_validation
+			) {
+				parent::__construct( new PrivateLocationCandidateResolver( $tmp_boundary ) );
+			}
+
+			protected function wordpress_root(): string {
+				return $this->wp_root;
+			}
+
+			protected function content_directory(): string {
+				return $this->wp_root . '/wp-content';
+			}
+
+			protected function plugin_directory(): string {
+				return $this->wp_root . '/wp-content/plugins/ran-booster';
+			}
+
+			protected function document_root(): string {
+				return $this->wp_root;
+			}
+
+			/** @return list<string> */
+			protected function included_files(): array {
+				return '' === $this->config_file ? array() : array( $this->config_file );
+			}
+
+			protected function configured_path(): ?string {
+				return $this->configured;
+			}
+
+			protected function is_multisite_installation(): bool {
+				return false;
+			}
+
+			protected function has_database_site_key(): bool {
+				return false;
+			}
+
+			protected function validate_configured_candidate( string $candidate, bool $operator_configured = false, bool $verified_automatic = false ): bool {
+				return $this->skip_candidate_validation || parent::validate_configured_candidate( $candidate, $operator_configured, $verified_automatic );
+			}
+		};
+	}
+
 	private function create_private_temp_dir( string $prefix ): string {
 		$root = realpath( sys_get_temp_dir() );
 		self::assertIsString( $root );
@@ -524,7 +829,9 @@ final class SecretsFileStatFailureTest extends TestCase {
 				continue;
 			}
 			$entry_path = $directory . '/' . $entry;
-			if ( is_file( $entry_path ) || is_link( $entry_path ) ) {
+			if ( is_dir( $entry_path ) && ! is_link( $entry_path ) ) {
+				$this->remove_temp_dir( $entry_path );
+			} elseif ( is_file( $entry_path ) || is_link( $entry_path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing disposable fixture entry.
 				chmod( $entry_path, 0600 );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture entry owned by this test.

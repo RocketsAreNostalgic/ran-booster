@@ -84,6 +84,41 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertSame( 'bitbucket-deploy', $provider->request->get_credential_id() );
 	}
 
+	public function test_accessible_browse_owner_filter_matches_nested_group_prefixes_on_segment_boundaries(): void {
+		$gl       = ProviderCode::parse( 'gl' );
+		$provider = $this->browser_provider(
+			$gl,
+			array(
+				new RepositoryDescriptor( $gl, 'group/subgroup/project-a', 'project-a', 'id-1', true, 'main', 'gl-cred' ),
+				new RepositoryDescriptor( $gl, 'Group/Subgroup/deep/project-b', 'project-b', 'id-2', true, 'main', 'gl-cred' ),
+				new RepositoryDescriptor( $gl, 'group/subgroup-2/project-c', 'project-c', 'id-3', true, 'main', 'gl-cred' ),
+				new RepositoryDescriptor( $gl, 'group/other/project-d', 'project-d', 'id-4', true, 'main', 'gl-cred' ),
+			)
+		);
+		$_POST    = array(
+			'provider'      => 'gl',
+			'mode'          => 'accessible',
+			'credential_id' => 'gl-cred',
+			'owner'         => 'group/subgroup',
+		);
+
+		$result   = $this->controller( $provider, array( 'gl-cred' ) )->handle();
+		$locators = array_column( $result['data']['repositories'], 'locator' );
+
+		self::assertTrue( $result['success'] );
+		self::assertSame( array( 'Group/Subgroup/deep/project-b', 'group/subgroup/project-a' ), $locators );
+
+		$_POST['owner'] = 'group/subgroup/';
+		$trailing       = $this->controller( $provider, array( 'gl-cred' ) )->handle();
+		self::assertTrue( $trailing['success'] );
+		self::assertSame( array( 'Group/Subgroup/deep/project-b', 'group/subgroup/project-a' ), array_column( $trailing['data']['repositories'], 'locator' ) );
+
+		$_POST['owner'] = '/';
+		$slash_only     = $this->controller( $provider, array( 'gl-cred' ) )->handle();
+		self::assertTrue( $slash_only['success'] );
+		self::assertSame( array(), array_column( $slash_only['data']['repositories'], 'locator' ) );
+	}
+
 	public function test_accessible_browse_requires_one_selected_credential(): void {
 		$provider = $this->browser_provider( ProviderCode::parse( 'bb' ), array() );
 		$_POST    = array(

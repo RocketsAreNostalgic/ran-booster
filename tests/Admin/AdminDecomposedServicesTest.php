@@ -108,6 +108,34 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertSame( array( 'outcome' => 'unavailable' ), $service->confirm_repository( $missing_provider_package ) );
 	}
 
+	public function test_repository_inventory_presenter_encodes_nested_group_repository_urls_per_segment(): void {
+		$nested_pkg = $this->package( 'site/site.php', 'gl', 'group/subgroup/site', 'repo-gl-1', PackageSource::BRANCH );
+		$plugins    = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $nested_pkg ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$provider = new ExternalFixtureProvider( 'gl' );
+		$secrets  = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn( array() );
+
+		$inventory = new ProviderRepositoryInventoryPresenter(
+			new ProviderRegistry( array( $provider ) ),
+			$secrets,
+			$plugins,
+			$themes
+		);
+
+		$all = $inventory->managed_repositories( 'gl', $provider, false );
+		self::assertTrue( $all['available'] );
+		self::assertCount( 1, $all['repositories'] );
+		$repo = $all['repositories'][0];
+		self::assertSame(
+			rtrim( $provider->get_metadata()->repository_url_base, '/' ) . '/group/subgroup/site',
+			$repo['repository_url'] ?? null
+		);
+	}
+
 	public function test_repository_inventory_presenter_groups_repositories_conflicts_and_retention(): void {
 		$branch_pkg  = $this->package( 'alpha/alpha.php', 'gh', 'Owner/Alpha', 'repo-1', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
 		$release_pkg = $this->package( 'beta/beta.php', 'gh', 'Owner/Alpha', 'repo-1', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL );

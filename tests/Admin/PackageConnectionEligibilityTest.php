@@ -32,7 +32,9 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'w.org'                                   => array( 'w.org/plugin/akismet', null ),
 			'vendor site'                             => array( 'https://vendor.example/updates/my-plugin', null ),
 			'GitHub owner only'                       => array( 'https://github.com/owner', null ),
-			'GitHub deeper path'                      => array( 'https://github.com/owner/repo/releases', null ),
+			'GitLab nested group path'                => array( 'https://gitlab.com/group/team/site', self::match( 'gl', 'group/team/site' ) ),
+			'GitHub deeper path (provider-neutral, validated on submit)' => array( 'https://github.com/owner/repo/releases', self::match( 'gh', 'owner/repo/releases' ) ),
+			'GitHub dot-segment deeper path'          => array( 'https://github.com/owner/repo/../releases', null ),
 			'GitHub lookalike host'                   => array( 'https://github.com.example/owner/repo', null ),
 			'GitHub subdomain'                        => array( 'https://www.github.com/owner/repo', null ),
 			'GitHub with query'                       => array( 'https://github.com/owner/repo?x=1', null ),
@@ -45,7 +47,7 @@ final class PackageConnectionEligibilityTest extends TestCase {
 	/** @param array{provider: string, repository: string}|null $expected */
 	#[DataProvider( 'update_uri_matrix' )]
 	public function test_an_update_uri_offers_a_link_only_for_an_active_provider_repository_or_false( string $update_uri, ?array $expected ): void {
-		$eligibility = new PackageConnectionEligibility( array( self::github(), self::bitbucket() ), self::record() );
+		$eligibility = new PackageConnectionEligibility( array( self::github(), self::bitbucket(), self::gitlab() ), self::record() );
 
 		self::assertSame( $expected, $eligibility->connection( 'my-plugin/my-plugin.php', $update_uri ) );
 	}
@@ -220,8 +222,10 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		$long_repo = 'owner/' . str_repeat( 'r', 120 );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'owner/repo.name_1' ) );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'github/.github' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'group/team/site' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'org/dept/team/project' ) );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( $long_repo ) );
-		foreach ( array( 'owner', 'owner/repo/extra', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
+		foreach ( array( 'owner', 'owner//repo', 'group/./repo', 'group/../repo', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
 		}
 	}
@@ -286,6 +290,10 @@ final class PackageConnectionEligibilityTest extends TestCase {
 
 	private static function bitbucket(): ProviderMetadata {
 		return new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
+	}
+
+	private static function gitlab(): ProviderMetadata {
+		return new ProviderMetadata( ProviderCode::parse( 'gl' ), 'GitLab', 'https://gitlab.com/', 'Group' );
 	}
 
 	/**

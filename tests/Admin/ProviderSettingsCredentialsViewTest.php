@@ -107,6 +107,58 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( '&lt;img src=x onerror=alert(1)&gt;', $html );
 	}
 
+	public function test_credentials_list_displays_escaped_selectable_id_without_secret_values(): void {
+		$secret_canary                = 'ghp_secret_canary_never_render_9876543210';
+		$credential_id                = 'cred_a1b2c3d4e5f6g7h8i9j0k1l2';
+		$provider                     = $this->provider_without_optional_settings();
+		$provider['credential_kinds'] = array(
+			array(
+				'code'               => 'token',
+				'label'              => 'Token',
+				'secret_label'       => 'Token',
+				'secret_placeholder' => '',
+				'fields'             => array(),
+			),
+		);
+		$credential_profiles          = array();
+		foreach ( array(
+			$credential_id                   => 'Deploy PAT',
+			'cred_<script>alert(1)</script>' => 'Escaped "Label"',
+		) as $id => $label ) {
+			$credential_profiles[] = array(
+				'id'            => $id,
+				'label'         => $label,
+				'kind'          => 'token',
+				'configuration' => array(),
+				'configured'    => true,
+				'source'        => 'file',
+				'editable'      => true,
+				'usage'         => array(
+					'available' => true,
+					'total'     => 0,
+					'packages'  => array(),
+				),
+				'secret'        => $secret_canary,
+			);
+		}
+		$webhook_profiles   = array();
+		$provider_view      = 'credentials';
+		$provider_view_data = $this->provider_view_data( get_defined_vars() );
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<span class="screen-reader-text">Credential ID: </span>', $html );
+		self::assertStringContainsString( '<code data-copy-value>' . $credential_id . '</code>', $html );
+		self::assertStringContainsString( 'aria-label="Copy credential ID for Deploy PAT"', $html );
+		self::assertStringContainsString( '<code data-copy-value>cred_&lt;script&gt;alert(1)&lt;/script&gt;</code>', $html );
+		self::assertStringContainsString( 'aria-label="Copy credential ID for Escaped &quot;Label&quot;"', $html );
+		self::assertStringNotContainsString( '<script>alert(1)</script>', $html );
+		self::assertStringNotContainsString( $secret_canary, $html );
+	}
+
 	public function test_provider_settings_omits_unsupported_credential_and_webhook_controls(): void {
 		$provider            = $this->provider_without_optional_settings();
 		$credential_profiles = array();

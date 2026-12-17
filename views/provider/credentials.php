@@ -117,10 +117,28 @@ $credential_delete_base = isset( $credential_return_url ) && is_string( $credent
 $render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $confirm_package_labels ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
+		$credential_id     = is_string( $profile['id'] ?? null ) ? trim( $profile['id'] ) : '';
 		?>
 		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php if ( '' !== $profile['configuration_label'] ) { ?>
 			<p class="description"><?php echo esc_html( $profile['configuration_label'] ); ?></p>
+			<?php
+		}
+		if ( '' !== $credential_id ) {
+			$credential_label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
+			$copy_value       = $credential_id;
+			$copy_label       = '' !== $credential_label
+				? sprintf(
+					/* translators: %s: saved credential display label. */
+					__( 'Copy credential ID for %s', 'ran-booster' ),
+					$credential_label
+				)
+				: __( 'Copy credential ID', 'ran-booster' );
+			?>
+			<div>
+				<span class="screen-reader-text"><?php esc_html_e( 'Credential ID:', 'ran-booster' ); ?> </span>
+				<?php require __DIR__ . '/../copy-displayed-value.php'; ?>
+			</div>
 			<?php
 		}
 		return;

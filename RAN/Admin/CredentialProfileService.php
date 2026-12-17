@@ -275,8 +275,12 @@ final readonly class CredentialProfileService {
 					}
 					$this->record_valid_expiry( $provider, $saved_id, $pre_check['result']->expiry, $material_tag );
 				}
+				$implicit_fallback_changed = null === $id && ! isset( $profiles_before[ SecretsFile::CONSTANT_PROFILE ] ) && count( $profiles_before ) <= 1;
+				if ( $implicit_fallback_changed ) {
+					$this->invalidate_branch_evidence( $provider, 'save-access-profile', 'repository branch evidence invalidation failed after credential save' );
+				}
 				$implicit_private_broken = 0;
-				if ( null === $id && ! isset( $profiles_before[ SecretsFile::CONSTANT_PROFILE ] ) && 1 === count( $profiles_before ) ) {
+				if ( $implicit_fallback_changed && 1 === count( $profiles_before ) ) {
 					try {
 						$implicit_private_broken = $this->credential_usage->count_implicit_private_fallback( $provider );
 					} catch ( \RuntimeException ) {

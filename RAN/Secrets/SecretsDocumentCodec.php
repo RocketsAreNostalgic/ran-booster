@@ -235,10 +235,11 @@ final class SecretsDocumentCodec {
 	 */
 	public function validate_credential(
 		string $provider,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] mixed $secret,
 		bool $submitted = false
 	): array {
+		unset( $metadata['secret'] );
 		$retention = $this->parse_self_destruct_fields( $metadata );
 		unset( $metadata['self_destruct'], $metadata['destroy_on'], $metadata['provider_destroy_on'] );
 
@@ -292,7 +293,7 @@ final class SecretsDocumentCodec {
 	 */
 	public function validate_webhook(
 		string $provider,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] mixed $secret,
 		bool $submitted = false
 	): array {

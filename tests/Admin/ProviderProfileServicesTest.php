@@ -440,6 +440,9 @@ final class ProviderProfileServicesTest extends TestCase {
 		$lock = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willReturn( 'lock-token' );
 		$lock->method( 'release' )->willReturn( true );
+		$evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$evidence->expects( self::once() )->method( 'bump_provider_generation' )->with( 'fixture' );
+		$evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'cred_sole' );
 		$service = new CredentialProfileService(
 			$registry,
 			$secrets,
@@ -447,7 +450,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages' ),
 			new InMemoryPublicRepositoryLookupProfileStore(),
 			new InMemoryCredentialExpiryObservationStore(),
-			new RepositoryBranchCheckEvidenceStore()
+			$evidence
 		);
 
 		$second = $service->save( $provider, null, 'Second token', 'api-token', array(), 'second-secret' );

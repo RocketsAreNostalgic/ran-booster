@@ -34,9 +34,9 @@ interface ProviderCredentialPolicy {
 	public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array;
 
 	/**
-	 * Validate newly submitted or replacement credential material.
+	 * Validate newly submitted or replacement credential material, and retained secrets when an edit changes kind.
 	 *
-	 * Existing saved, constant, and imported credentials deliberately bypass this
+	 * Unchanged-kind edits, constant, and imported credentials deliberately bypass this
 	 * check so provider format changes do not make historical material unreadable.
 	 * Providers without extra submission rules implement a no-op body.
 	 *

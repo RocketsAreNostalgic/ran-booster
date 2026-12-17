@@ -269,7 +269,7 @@ class SecretsFile {
 	 */
 	public function with_temporary_credential(
 		ProviderCode|string $provider,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] string $secret,
 		#[\SensitiveParameter] callable $operation
 	): mixed {
@@ -345,7 +345,7 @@ class SecretsFile {
 	public function save_credential(
 		ProviderCode|string $provider,
 		?string $id,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] ?string $secret,
 		bool $submitted = false,
 		bool $require_existing = false
@@ -575,7 +575,7 @@ class SecretsFile {
 	public function save_webhook(
 		ProviderCode|string $provider,
 		?string $id,
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] ?string $secret,
 		?bool &$value_changed = null
 	): string {

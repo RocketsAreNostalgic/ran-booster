@@ -12,7 +12,7 @@ namespace RAN\Tests\Security;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CredentialProfileService;
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer};
-use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy};
+use RAN\RepositoryProvider\{AuthenticatedPreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderSecretPolicyCatalog, ProviderWebhookPolicy};
 use RAN\Secrets\SecretsDocumentCodec;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -212,6 +212,8 @@ final class CredentialParameterTraceTest extends TestCase {
 			SecretsDocumentCodec::class . '::assert_webhook_collection($records)',
 			SecretsDocumentCodec::class . '::credential_destroyed($record)',
 			SecretsDocumentCodec::class . '::credential_destroy_on($record)',
+			SecretsDocumentCodec::class . '::validate_credential($metadata)',
+			SecretsDocumentCodec::class . '::validate_webhook($metadata)',
 			ProviderCredentialPolicy::class . '::normalize_credential($secret)',
 			ProviderCredentialPolicy::class . '::credential_from_constants($constants)',
 			ProviderWebhookPolicy::class . '::normalize_webhook($secret)',
@@ -224,11 +226,28 @@ final class CredentialParameterTraceTest extends TestCase {
 	}
 
 	public function test_sensitive_parameter_redacts_secret_records_in_exception_traces(): void {
-		$canary = 'trace-redaction-secret-canary-9876543210';
-		$codec  = new SecretsDocumentCodec( array( 'RAN_BOOSTER_GITHUB_TOKEN' => $canary ), new ProviderSecretPolicyCatalog() );
+		$canary            = 'trace-redaction-secret-canary-9876543210';
+		$provider          = ProviderCode::parse( 'fixture' );
+		$received_metadata = null;
+		$credential_policy = $this->createStub( ProviderCredentialPolicy::class );
+		$credential_policy->method( 'get_provider' )->willReturn( $provider );
+		$credential_policy->method( 'normalize_credential' )->willReturnCallback(
+			static function ( array $metadata, #[\SensitiveParameter] mixed $secret ) use ( &$received_metadata ): array {
+				$received_metadata = $metadata;
+				unset( $secret );
+				throw new \RuntimeException( 'Force credential trace inspection.' );
+			}
+		);
+		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
+		$webhook_policy->method( 'get_provider' )->willReturn( $provider );
+		$webhook_policy->method( 'normalize_webhook' )->willThrowException( new \RuntimeException( 'Force webhook trace inspection.' ) );
 
-		try {
-			$codec->assert_webhook_collection(
+		$catalog = new ProviderSecretPolicyCatalog();
+		$catalog->register( $provider, $credential_policy, $webhook_policy );
+		$codec = new SecretsDocumentCodec( array( 'RAN_BOOSTER_GITHUB_TOKEN' => $canary ), $catalog );
+
+		$cases = array(
+			static fn () => $codec->assert_webhook_collection(
 				array(
 					'wh_a' => array(
 						'label'        => 'A',
@@ -240,12 +259,42 @@ final class CredentialParameterTraceTest extends TestCase {
 						'secret'       => $canary,
 					),
 				)
-			);
-			self::fail( 'Expected invalid webhook scope to throw.' );
-		} catch ( \RuntimeException $failure ) {
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
-			self::assertStringNotContainsString( $canary, var_export( $failure->getTrace(), true ) );
+			),
+			static fn () => $codec->revalidate_stored_credential(
+				'fixture',
+				array(
+					'label'         => 'Fixture token',
+					'kind'          => 'api-token',
+					'configuration' => array(),
+					'secret'        => $canary,
+				)
+			),
+			static fn () => $codec->revalidate_stored_webhook(
+				'fixture',
+				array(
+					'label'        => 'Fixture webhook',
+					'scope'        => 'owner',
+					'target'       => 'acme',
+					'authority_id' => '',
+					'revision'     => 1,
+					'origin'       => 'manual',
+					'secret'       => $canary,
+				)
+			),
+		);
+
+		foreach ( $cases as $invoke ) {
+			try {
+				$invoke();
+				self::fail( 'Expected invalid or throwing codec check to throw.' );
+			} catch ( \RuntimeException $failure ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove secret redaction.
+				self::assertStringNotContainsString( $canary, var_export( $failure->getTrace(), true ) );
+			}
 		}
+
+		self::assertIsArray( $received_metadata );
+		self::assertArrayNotHasKey( 'secret', $received_metadata );
 	}
 
 	private function should_audit_parameter( ReflectionParameter $parameter, bool $is_secrets_namespace ): bool {
@@ -258,7 +307,7 @@ final class CredentialParameterTraceTest extends TestCase {
 			return false;
 		}
 
-		return ( $is_secrets_namespace && in_array( $name, array( 'record', 'records', 'document' ), true ) )
+		return ( $is_secrets_namespace && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
 			|| 1 === preg_match( self::CARRIERS, $name );
 	}
 }

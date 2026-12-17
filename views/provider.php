@@ -40,6 +40,7 @@
  * @var bool $repository_integration_available
  * @var bool $storage_unavailable
  * @var bool|null $storage_setup_on_save
+ * @var array{status?: string, reason_code?: string, message: string, settings_url?: string}|null $storage_manual_setup
  * @var bool|null $file_mods_disabled
  * @var list<array<string, mixed>>|null $webhook_profiles
  * @var array<string, mixed>|null $webhook_assistance_readiness
@@ -275,6 +276,31 @@ if ( 'overview' !== $provider_view ) {
 				'id'         => $file_mods_notice_id,
 				'classes'    => array( 'ran-booster-provider__notice' ),
 				'attributes' => array( 'data-ran-booster-file-mods-notice' => true ),
+			)
+		);
+	}
+	$provider_http_notice = $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings )
+		? \RAN\Admin\ProviderSettingsPresenter::insecure_transport_notice( 'provider' )
+		: null;
+	if ( null !== $provider_http_notice ) {
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			$provider_http_notice['message'],
+			array(
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-http-transport-notice' => $provider_http_notice['mode'] ),
+			)
+		);
+	}
+	$webhook_endpoint_plain_http  = $has_webhook_settings && is_string( $webhook_endpoint ?? null ) && 0 === stripos( trim( $webhook_endpoint ), 'http://' );
+	$overview_shows_https_blocker = 'overview' === $provider_view && 'push-to-deploy' === $provider_task && $webhook_assistance_provider_capable && ! $webhook_assistance_site_ready;
+	if ( null === $provider_http_notice && $webhook_endpoint_plain_http && ! $overview_shows_https_blocker && ( 'signing-secrets' === $provider_view || $is_repository_detail || ( 'overview' === $provider_view && 'push-to-deploy' === $provider_task ) ) ) {
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			__( 'This site’s webhook endpoint URL uses plain HTTP. Use an HTTPS site URL so Git providers can deliver webhooks securely; manual updates and inbound verification are not blocked.', 'ran-booster' ),
+			array(
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-webhook-http-endpoint-notice' => true ),
 			)
 		);
 	}

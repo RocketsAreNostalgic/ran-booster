@@ -249,6 +249,19 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 		<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Create a Blueprint here or open one from another site.', 'ran-booster' ); ?></p>
 	</header>
 
+	<?php
+	$portability_http_notice = \RAN\Admin\ProviderSettingsPresenter::insecure_transport_notice( 'transporter' );
+	if ( null !== $portability_http_notice ) {
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			$portability_http_notice['message'],
+			array(
+				'attributes' => array( 'data-ran-booster-http-transport-notice' => $portability_http_notice['mode'] ),
+			)
+		);
+	}
+	?>
+
 	<section class="ran-booster-card ran-booster-portability__chooser" data-ran-booster-card="transporter" aria-labelledby="ran-booster-portability-mode-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
 		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">

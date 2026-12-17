@@ -43,6 +43,8 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 			'manage_options'  => true,
 			'install_plugins' => true,
 			'install_themes'  => true,
+			'update_plugins'  => true,
+			'update_themes'   => true,
 		);
 		$GLOBALS['ran_booster_plugin_row_multisite']         = false;
 		$GLOBALS['ran_booster_plugin_row_basename']          = 'ran-booster/ran-booster.php';

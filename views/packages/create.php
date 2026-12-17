@@ -27,8 +27,11 @@ if ( ! defined( 'WPINC' ) ) {
 
 // The dispatcher verifies the action nonce before this template repopulates submitted values.
 
-$connect_identifier    = isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
-$connect_data          = isset( $connect_choices ) && is_array( $connect_choices ) ? $connect_choices : null;
+$can_connect           = current_user_can( 'manage_options' )
+	&& current_user_can( 'theme' === $package_view->get_type() ? 'install_themes' : 'install_plugins' )
+	&& current_user_can( 'theme' === $package_view->get_type() ? 'update_themes' : 'update_plugins' );
+$connect_identifier    = $can_connect && isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
+$connect_data          = $can_connect && isset( $connect_choices ) && is_array( $connect_choices ) ? $connect_choices : null;
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
@@ -103,7 +106,7 @@ foreach ( $connect_data['choices'] ?? array() as $connect_choice ) {
 $selected_connect         = null === $selected_connect_choice ? '' : $selected_connect;
 $repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
 	? wp_unslash( (string) $submitted_package['repository'] )
-	: ( isset( $connect_repository ) && is_string( $connect_repository )
+	: ( $can_connect && isset( $connect_repository ) && is_string( $connect_repository )
 		? $connect_repository
 		: ( isset( $return_repository ) && is_string( $return_repository ) ? $return_repository : '' ) );
 $branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
@@ -115,7 +118,7 @@ $branch_auto_filled_value = isset( $submitted_package['branch_auto_filled_value'
 $branch_was_auto_filled   = '' !== $branch_auto_filled_value && trim( $branch_value ) === $branch_auto_filled_value;
 $subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
-	: ( isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
+	: ( $can_connect && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
 $connect_working_copy     = is_array( $selected_connect_choice ) ? $selected_connect_choice['working_copy'] : '';
 // A working copy connects link-only, so Updates is fixed to Disabled (#1424).
 $deployment_policy                   = '' !== $connect_working_copy
@@ -125,7 +128,7 @@ $deployment_policy                   = '' !== $connect_working_copy
 		: \RAN\Deployment\DeploymentPolicy::MANUAL->value );
 $provider_code                       = isset( $submitted_package['provider'] ) && is_scalar( $submitted_package['provider'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
-	: ( isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
+	: ( $can_connect && isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
 $provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
 	? (string) preg_replace( '/[\x00-\x1F\x7F]/u', '', wp_unslash( (string) $submitted_package['provider_repository_id'] ) )
 	: '';

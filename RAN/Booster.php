@@ -831,9 +831,13 @@ class Booster {
 		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure | \RAN\Storage\PackageStorageFailure | \InvalidArgumentException ) {
 			return $unavailable;
 		}
-		$eligibility = null;
-		$capability  = 'plugin' === $type ? 'install_plugins' : 'install_themes';
-		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() && current_user_can( $capability ) ) {
+		$eligibility        = null;
+		$install_capability = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		$update_capability  = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
+			&& current_user_can( 'manage_options' )
+			&& current_user_can( $install_capability )
+			&& current_user_can( $update_capability ) ) {
 			try {
 				$providers = array_values( $this->service( ProviderRegistry::class )->metadata() );
 			} catch ( \Throwable ) {

@@ -1361,7 +1361,8 @@ class Dashboard {
 		$type = $package_view->get_type();
 		if ( ! RuntimeSupport::current()->allows_managed_operations()
 			|| ! current_user_can( 'manage_options' )
-			|| ! current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' ) ) {
+			|| ! current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' )
+			|| ! current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' ) ) {
 			return null;
 		}
 		try {
@@ -1489,11 +1490,13 @@ class Dashboard {
 	 * @return array{connect_identifier?: string, connect_repository?: string, connect_provider?: string, connect_subdirectory?: string}
 	 */
 	private function requested_connection( string $type = 'plugin', array $choices = array() ): array {
-		$capability = 'theme' === $type ? 'install_themes' : 'install_plugins';
+		$install_capability = 'theme' === $type ? 'install_themes' : 'install_plugins';
+		$update_capability  = 'theme' === $type ? 'update_themes' : 'update_plugins';
 		if ( ! RuntimeSupport::from_multisite( is_multisite() )->allows_managed_operations()
 			|| ! RuntimeSupport::current()->allows_managed_operations()
 			|| ! current_user_can( 'manage_options' )
-			|| ! current_user_can( $capability ) ) {
+			|| ! current_user_can( $install_capability )
+			|| ! current_user_can( $update_capability ) ) {
 			return array();
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; connecting validates the target and nonce.

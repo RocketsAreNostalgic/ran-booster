@@ -342,13 +342,29 @@ final readonly class GeneralSettingsAdminService {
 			$recovery = null;
 		}
 
-		return ( new SecretsStorageSetupPresenter() )->build(
+		$payload = ( new SecretsStorageSetupPresenter() )->build(
 			$result,
 			$settings_url,
 			$abspath,
 			$can_activate_plugins,
 			$recovery
 		);
+		if ( $can_activate_plugins
+			&& null !== $recovery
+			&& null !== $payload['recovery']
+			&& 'reset_available' === $recovery['state']
+			&& SecretsStorageProvisioningResult::MANUAL_REQUIRED === $result->status()
+			&& null === $result->candidate_path()
+			&& null === $result->path_source()
+			&& null !== $recovery['confirmation']
+		) {
+			$payload['recovery']['state']              = 'reset_available';
+			$payload['recovery']['can_reset']          = ! $payload['file_mods_disabled'];
+			$payload['recovery']['reset_confirmation'] = $recovery['confirmation'];
+			$payload['recovery']['reset_scope']        = 'database_key';
+		}
+
+		return $payload;
 	}
 
 	/**

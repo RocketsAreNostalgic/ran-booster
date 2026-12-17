@@ -37,6 +37,7 @@ final readonly class SettingsAdminController {
 		'create-secure-storage',
 		'adopt-secure-storage',
 		'reset-empty-storage',
+		'reset-database-key',
 	);
 
 	/**
@@ -65,7 +66,7 @@ final readonly class SettingsAdminController {
 		match ( $action ) {
 			'save-general-settings', 'check-core-updates' => $this->general_settings_action( $action, $request, $is_htmx ),
 			'overview-presentation' => $this->overview_presentation( $request ),
-			'create-secure-storage', 'adopt-secure-storage', 'reset-empty-storage' => $this->secure_storage_action( $action, $request ),
+			'create-secure-storage', 'adopt-secure-storage', 'reset-empty-storage', 'reset-database-key' => $this->secure_storage_action( $action, $request ),
 			default => null,
 		};
 	}
@@ -138,6 +139,21 @@ final readonly class SettingsAdminController {
 				'flash_code'       => 'storage_reset',
 				'fields'           => array( 'action', 'reset_confirmation' ),
 			),
+			'reset-database-key' => array(
+				'denied'           => __( 'You do not have sufficient permissions to reset the Booster database encryption key.', 'ran-booster' ),
+				'nonce'            => 'ran-booster-reset-database-key',
+				'unavailable_text' => __( 'Database encryption key reset is unavailable.', 'ran-booster' ),
+				'log_message'      => 'secrets database key reset failed',
+				'diagnostic_id'    => 'storage_reset_failed',
+				'activity_failure' => 'storage_reset_failed',
+				'event'            => 'secrets_storage_reset_failed',
+				'operation'        => 'reset_database_key',
+				'step'             => 'reset',
+				'failure_text'     => __( 'The database encryption key could not be reset safely.', 'ran-booster' ),
+				'failure_key'      => 'storage_reset_failed',
+				'flash_code'       => 'storage_reset',
+				'fields'           => array( 'action', 'reset_confirmation' ),
+			),
 			default => null,
 		};
 		if ( null === $config ) {
@@ -171,7 +187,9 @@ final readonly class SettingsAdminController {
 				$result = $this->secrets_storage->adopt_recovery( $token );
 			} else {
 				$confirmation = is_string( $unslashed['reset_confirmation'] ?? null ) ? $unslashed['reset_confirmation'] : '';
-				$result       = $this->secrets_storage->reset_orphaned_storage( $confirmation );
+				$result       = 'reset-empty-storage' === $action
+					? $this->secrets_storage->reset_orphaned_storage( $confirmation )
+					: $this->secrets_storage->reset_unconfigured_database_key( $confirmation );
 			}
 		} catch ( Throwable $failure ) {
 			$threw = true;
@@ -191,7 +209,7 @@ final readonly class SettingsAdminController {
 			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'] );
 		}
 
-		$should_redirect = 'reset-empty-storage' === $action
+		$should_redirect = in_array( $action, array( 'reset-empty-storage', 'reset-database-key' ), true )
 			? 'storage_reset' === $result->code()
 			: $result->requires_next_request_verification();
 		$outcome_code    = $should_redirect
@@ -313,7 +331,7 @@ final readonly class SettingsAdminController {
 		$operation = match ( $action ) {
 			'create-secure-storage' => 'storage.provision',
 			'adopt-secure-storage'  => 'storage.adopt',
-			'reset-empty-storage'   => 'storage.reset',
+			'reset-empty-storage', 'reset-database-key' => 'storage.reset',
 			default                 => null,
 		};
 		if ( null === $operation ) {
@@ -332,6 +350,9 @@ final readonly class SettingsAdminController {
 				'adopt-secure-storage'  => $succeeded
 					? __( 'Encrypted credential storage recovered.', 'ran-booster' )
 					: __( 'Encrypted credential storage recovery did not complete.', 'ran-booster' ),
+				'reset-database-key'    => $succeeded
+					? __( 'Orphaned database encryption key reset.', 'ran-booster' )
+					: __( 'Database encryption key reset did not complete.', 'ran-booster' ),
 				default                 => $succeeded
 					? __( 'Empty credential storage reset.', 'ran-booster' )
 					: __( 'Empty credential storage reset did not complete.', 'ran-booster' ),

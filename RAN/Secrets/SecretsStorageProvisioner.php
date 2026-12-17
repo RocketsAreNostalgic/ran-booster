@@ -23,8 +23,9 @@ use Throwable;
  */
 class SecretsStorageProvisioner {
 
-	private const RECOVERY_MAX_ENTRIES = 64;
-	public const RESET_CONFIRMATION    = 'RESET STORAGE';
+	private const RECOVERY_MAX_ENTRIES           = 64;
+	public const RESET_CONFIRMATION              = 'RESET STORAGE';
+	public const RESET_DATABASE_KEY_CONFIRMATION = 'RESET DATABASE KEY';
 
 	/** @var list<string> */
 	private const array WP_CONFIG_WRITE_CODES = array(
@@ -50,7 +51,8 @@ class SecretsStorageProvisioner {
 		private readonly PrivateLocationCandidateResolver $resolver = new PrivateLocationCandidateResolver(),
 		private readonly PosixFilesystemProbe $probe = new PosixFilesystemProbe(),
 		private readonly WpConfigSecretsPathWriter $writer = new WpConfigSecretsPathWriter(),
-		private readonly ?SecretsFile $secrets = null
+		private readonly ?SecretsFile $secrets = null,
+		private readonly ?SiteKeyStore $key_store = null
 	) {
 	}
 
@@ -131,7 +133,7 @@ class SecretsStorageProvisioner {
 			if ( $this->has_database_site_key() ) {
 				return SecretsStorageProvisioningResult::manual_required(
 					'storage_key_present_without_path',
-					__( 'An existing database encryption key is present, but no encrypted storage path constant is configured. Point RAN_BOOSTER_ENCRYPTED_SECRETS_DIR at the existing encrypted file from the source site, or remove the existing database key (ran_booster_secrets_key_v1) before setting up fresh storage.', 'ran-booster' )
+					__( 'An existing database encryption key is present, but no encrypted storage path constant is configured. Point RAN_BOOSTER_ENCRYPTED_SECRETS_DIR at this site\'s own copy of the encrypted file, or reset the database key in Settings → Secure credential storage to start fresh with isolated storage.', 'ran-booster' )
 				);
 			}
 		} catch ( Throwable ) {
@@ -374,7 +376,7 @@ class SecretsStorageProvisioner {
 			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			'wp_config_unavailable' === $code                    => __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
 			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			'storage_key_present_without_path' === $code         => __( 'Nothing was saved. An existing database encryption key is present without a configured storage path. Open Secure credential storage in Settings to point to the existing file or start fresh.', 'ran-booster' ),
+			'storage_key_present_without_path' === $code         => __( 'Nothing was saved. An existing database encryption key is present without a configured storage path. Open Secure credential storage in Settings to configure this site\'s own encrypted file or reset the database key.', 'ran-booster' ),
 			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			default                                              => __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
 		};
@@ -393,6 +395,9 @@ class SecretsStorageProvisioner {
 	 */
 	public function recovery_state( SecretsStorageProvisioningResult $status ): ?array {
 		$current = $status->candidate_path();
+		if ( SecretsStorageProvisioningResult::MANUAL_REQUIRED === $status->status() && null === $current ) {
+			return $this->unconfigured_database_key_recovery_state( $status );
+		}
 		if ( SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION !== $status->status()
 			|| null === $current
 			|| in_array( $status->code(), array( 'configured_path_unsafe', 'storage_key_unavailable' ), true )
@@ -600,6 +605,54 @@ class SecretsStorageProvisioner {
 		}
 
 		return SecretsStorageProvisioningResult::storage_reset( $current, $source );
+	}
+
+	/**
+	 * Remove only the orphaned database encryption key when no encrypted storage path constant is configured.
+	 */
+	public function reset_unconfigured_database_key( string $phrase ): SecretsStorageProvisioningResult {
+		$status = $this->status();
+		if ( null !== $this->configured_path() ) {
+			return $this->reset_failure(
+				$status,
+				'storage_reset_refused',
+				__( 'Database key reset is only available when no encrypted storage path is configured.', 'ran-booster' )
+			);
+		}
+		if ( ! hash_equals( self::RESET_DATABASE_KEY_CONFIRMATION, $phrase ) ) {
+			return $this->reset_failure(
+				$status,
+				'storage_reset_request_invalid',
+				__( 'The database key reset request is invalid. Review the current storage state and try again.', 'ran-booster' )
+			);
+		}
+		$offer = $this->recovery_state( $status );
+		if ( SecretsStorageProvisioningResult::MANUAL_REQUIRED !== $status->status()
+			|| 'storage_key_present_without_path' !== $status->code()
+			|| null === $offer
+			|| 'reset_available' !== $offer['state']
+		) {
+			return $this->reset_failure(
+				$status,
+				'storage_reset_state_changed',
+				__( 'The credential storage state changed and was not reset. Review it again before continuing.', 'ran-booster' )
+			);
+		}
+
+		try {
+			$this->delete_unconfigured_database_site_key();
+		} catch ( Throwable ) {
+			return $this->reset_failure(
+				$status,
+				'storage_reset_failed',
+				__( 'The database encryption key could not be reset safely. No reset was confirmed.', 'ran-booster' )
+			);
+		}
+
+		return SecretsStorageProvisioningResult::manual_required(
+			'storage_reset',
+			__( 'The orphaned database encryption key was removed. You can now set up fresh encrypted storage.', 'ran-booster' )
+		);
 	}
 
 	public function adopt_recovery( string $token ): SecretsStorageProvisioningResult {
@@ -832,7 +885,63 @@ class SecretsStorageProvisioner {
 
 	/** Report whether a site encryption key already exists in the database without mutating storage. */
 	protected function has_database_site_key(): bool {
+		if ( null !== $this->key_store ) {
+			return null !== $this->key_store->load( false );
+		}
+
 		return null !== $this->secrets && $this->secrets->has_site_key();
+	}
+
+	/** Remove only the exact database site-key option without touching any filesystem path. */
+	protected function delete_unconfigured_database_site_key(): void {
+		$store = $this->key_store ?? ( null !== $this->secrets ? new SiteKeyStore() : null );
+		if ( null === $store ) {
+			throw new SecretsStorageUnavailable( 'Encrypted storage is unavailable.' );
+		}
+		$key = $store->load( false );
+		if ( null === $key ) {
+			throw new SecretsStorageUnavailable( 'The database encryption key is no longer present.' );
+		}
+		if ( ! $store->delete_exact( $key ) ) {
+			throw new SecretsStorageUnavailable( 'The database encryption key changed before reset.' );
+		}
+	}
+
+	/**
+	 * Offer an explicit database-key reset only when no storage path is configured and the DB key exists.
+	 *
+	 * @return array{
+	 *     state: 'reset_available',
+	 *     message: string,
+	 *     candidate_path: null,
+	 *     token: null,
+	 *     confirmation: string
+	 * }|null
+	 */
+	private function unconfigured_database_key_recovery_state( SecretsStorageProvisioningResult $status ): ?array {
+		if ( ! in_array( $status->code(), array( 'storage_key_present_without_path', 'storage_reset_request_invalid', 'storage_reset_failed' ), true )
+			|| null !== $this->configured_path()
+		) {
+			return null;
+		}
+		try {
+			if ( ! $this->has_database_site_key() ) {
+				return null;
+			}
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		return array(
+			'state'          => 'reset_available',
+			'message'        => __(
+				'Booster found a database encryption key, but no encrypted storage path constant is configured on this site. Point wp-config.php at this site\'s own copy of the encrypted file to keep existing credentials, or reset the database key to remove only the ran_booster_secrets_key_v1 option without touching any files on disk.',
+				'ran-booster'
+			),
+			'candidate_path' => null,
+			'token'          => null,
+			'confirmation'   => self::RESET_DATABASE_KEY_CONFIRMATION,
+		);
 	}
 
 	private function supported_posix_platform(): bool {

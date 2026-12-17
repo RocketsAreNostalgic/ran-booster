@@ -54,6 +54,9 @@ $storage_recovery_state       = null !== $storage_recovery && is_string( $storag
 $storage_adopt_unavailable    = $storage_file_mods_disabled && 'available' === $storage_recovery_state && empty( $storage_recovery['can_adopt'] );
 $storage_reset_unavailable    = $storage_file_mods_disabled && 'reset_available' === $storage_recovery_state && ! $storage_can_reset;
 $storage_is_reset             = $storage_can_reset || $storage_reset_unavailable;
+$storage_is_key_reset         = $storage_is_reset
+	&& ( 'database_key' === ( $storage_recovery['reset_scope'] ?? null )
+		|| ( 'manual_required' === $storage_status && null === $storage_candidate_path && null === $storage_path_source ) );
 $storage_custom_recovery_only = 'blocked' === $storage_recovery_state && 'automatic' !== $storage_path_source;
 $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secrets_storage['discarded_candidates'] ?? null )
 	? array()
@@ -123,11 +126,12 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 						<h4>
 							<?php
 							echo esc_html(
-								$storage_is_reset
-									? __( 'Start over with empty credential storage', 'ran-booster' )
-									: ( $storage_custom_recovery_only
-										? __( 'Storage recovery required', 'ran-booster' )
-										: __( 'Existing Booster storage found', 'ran-booster' ) )
+								match ( true ) {
+									$storage_is_key_reset         => __( 'Reset database encryption key', 'ran-booster' ),
+									$storage_is_reset             => __( 'Start over with empty credential storage', 'ran-booster' ),
+									$storage_custom_recovery_only => __( 'Storage recovery required', 'ran-booster' ),
+									default                       => __( 'Existing Booster storage found', 'ran-booster' ),
+								}
 							);
 							?>
 						</h4>
@@ -171,21 +175,39 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 								?>
 							<?php } ?>
 						<?php } elseif ( $storage_can_reset || $storage_reset_unavailable ) { ?>
-							<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
+							<?php
+							$storage_reset_button_label = $storage_is_key_reset
+								? __( 'Reset database key', 'ran-booster' )
+								: __( 'Reset credential storage', 'ran-booster' );
+							?>
+							<?php if ( $storage_is_key_reset ) { ?>
+								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This removes only the ran_booster_secrets_key_v1 database option on this site without touching any files on disk. If this site is a staging copy, the source site’s files are untouched and this site can set up fresh isolated storage immediately. Any encrypted file that still relies on this site’s copy of the key will become unreadable here.', 'ran-booster' ); ?></p>
+							<?php } else { ?>
+								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
+							<?php } ?>
 							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>
 							<?php if ( $storage_can_reset ) { ?>
 								<?php
+								$storage_reset_action    = $storage_is_key_reset ? 'reset-database-key' : 'reset-empty-storage';
+								$storage_reset_nonce     = $storage_is_key_reset ? 'ran-booster-reset-database-key' : 'ran-booster-reset-empty-storage';
 								$storage_reset_phrase    = (string) $storage_recovery['reset_confirmation'];
 								$storage_reset_has_error = 'storage_reset_request_invalid' === $storage_reason_code;
-								/* translators: %s is the exact confirmation phrase the administrator must type. */
-								$storage_reset_error_message = sprintf( __( 'Type %s exactly to confirm resetting credential storage.', 'ran-booster' ), $storage_reset_phrase );
-								$storage_reset_describedby   = $storage_reset_has_error
+								if ( $storage_is_key_reset ) {
+									/* translators: %s is the exact confirmation phrase the administrator must type. */
+									$storage_reset_error_message = sprintf( __( 'Type %s exactly to confirm resetting the database key.', 'ran-booster' ), $storage_reset_phrase );
+									$storage_reset_busy_message  = __( 'Resetting database encryption key. This can take a few seconds.', 'ran-booster' );
+								} else {
+									/* translators: %s is the exact confirmation phrase the administrator must type. */
+									$storage_reset_error_message = sprintf( __( 'Type %s exactly to confirm resetting credential storage.', 'ran-booster' ), $storage_reset_phrase );
+									$storage_reset_busy_message  = __( 'Resetting credential storage. This can take a few seconds.', 'ran-booster' );
+								}
+								$storage_reset_describedby = $storage_reset_has_error
 									? 'ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help'
 									: 'ran-booster-reset-confirmation-help';
 								?>
 								<form class="ran-booster-onboarding__storage-actions ran-booster-settings-field" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" novalidate data-ran-booster-storage-reset-form data-ran-booster-submit-busy>
-									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reset-empty-storage' ); ?>
-									<input type="hidden" name="ran_booster[action]" value="reset-empty-storage">
+									<?php \RAN\Admin\Component\NonceField::print( $storage_reset_nonce ); ?>
+									<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $storage_reset_action ); ?>">
 									<label for="ran-booster-reset-confirmation">
 										<?php
 										// translators: %s is the exact confirmation phrase the administrator must type.
@@ -195,12 +217,12 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-ran-booster-reset-confirmation="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-error-target="ran-booster-reset-confirmation-error" data-error-message="<?php echo esc_attr( $storage_reset_error_message ); ?>" aria-describedby="<?php echo esc_attr( $storage_reset_describedby ); ?>"<?php echo $storage_reset_has_error ? ' aria-invalid="true" autofocus' : ''; ?>>
 									<p id="ran-booster-reset-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="reset_confirmation"<?php echo $storage_reset_has_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $storage_reset_has_error ? $storage_reset_error_message : '' ); ?></span></p>
 									<p id="ran-booster-reset-confirmation-help" class="description"><?php esc_html_e( 'Match uppercase letters and spaces exactly.', 'ran-booster' ); ?></p>
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Resetting credential storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $storage_reset_busy_message ); ?>"><?php echo esc_html( $storage_reset_button_label ); ?></button>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } else { ?>
 								<p class="ran-booster-onboarding__storage-actions">
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php echo esc_html( $storage_reset_button_label ); ?></button>
 								</p>
 							<?php } ?>
 						<?php } elseif ( ! $storage_custom_recovery_only ) { ?>
@@ -246,7 +268,11 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
 							<p><?php esc_html_e( 'If you are replacing a Booster-written setting, remove the existing definition and its “RAN Booster encrypted secrets storage.” comment before adding your own verified path.', 'ran-booster' ); ?></p>
-							<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
+							<?php if ( $storage_is_key_reset ) { ?>
+								<p><?php esc_html_e( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching ran-booster-store.json and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ); ?></p>
+							<?php } else { ?>
+								<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
+							<?php } ?>
 					</div>
 				</details>
 				</div>

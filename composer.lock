@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "cbc35361c4441392387fac772ad41a49",
+    "content-hash": "f29568f74e7c6869f0f0331897a9c3c2",
     "packages": [
         {
             "name": "ran/booster-github-provider",
-            "version": "v1.0.0-beta.36",
+            "version": "v1.0.0-beta.38",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git",
-                "reference": "0c611c100498d527099fa3b065601fd9751b4aef"
+                "reference": "f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/0c611c100498d527099fa3b065601fd9751b4aef",
-                "reference": "0c611c100498d527099fa3b065601fd9751b4aef",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff",
+                "reference": "f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff",
                 "shasum": ""
             },
             "require": {
@@ -110,20 +110,20 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider"
             },
-            "time": "2026-12-13T16:13:31+00:00"
+            "time": "2026-12-17T04:20:34+00:00"
         },
         {
             "name": "ran/updater-support",
-            "version": "v1.0.0-beta.13",
+            "version": "v1.0.0-beta.14",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "1ba3df194fc680dcaa13748c6a906f170e4abc51"
+                "reference": "d194b49eef121f39619b15c6da8a41c98d5ca7d2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/1ba3df194fc680dcaa13748c6a906f170e4abc51",
-                "reference": "1ba3df194fc680dcaa13748c6a906f170e4abc51",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/d194b49eef121f39619b15c6da8a41c98d5ca7d2",
+                "reference": "d194b49eef121f39619b15c6da8a41c98d5ca7d2",
                 "shasum": ""
             },
             "require": {
@@ -221,7 +221,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-12T09:17:09+00:00"
+            "time": "2026-12-14T00:40:51+00:00"
         },
         {
             "name": "ran/wp-branch-updater",
@@ -365,16 +365,16 @@
         },
         {
             "name": "ran/wp-release-updater",
-            "version": "v1.0.0-beta.30",
+            "version": "v1.0.0-beta.32",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater.git",
-                "reference": "0a65368fc814e0c0903142754ed80bc077f9ec2d"
+                "reference": "c35895397523ea355722177ecfd8d3460ec20784"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/0a65368fc814e0c0903142754ed80bc077f9ec2d",
-                "reference": "0a65368fc814e0c0903142754ed80bc077f9ec2d",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/c35895397523ea355722177ecfd8d3460ec20784",
+                "reference": "c35895397523ea355722177ecfd8d3460ec20784",
                 "shasum": ""
             },
             "require": {
@@ -390,7 +390,7 @@
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.0",
                 "ran/coding-standards": "^1.0",
-                "ran/updater-support": "1.0.0-beta.11",
+                "ran/updater-support": "1.0.0-beta.14",
                 "szepeviktor/phpstan-wordpress": "^2.0"
             },
             "type": "library",
@@ -464,7 +464,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater"
             },
-            "time": "2026-12-13T12:57:56+00:00"
+            "time": "2026-12-16T14:34:28+00:00"
         }
     ],
     "packages-dev": [

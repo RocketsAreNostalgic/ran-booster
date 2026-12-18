@@ -167,6 +167,10 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}', $workflow );
 		self::assertStringContainsString( 'WINDOWS_PORTABILITY_RESULT: ${{ needs.windows-portability.result }}', $workflow );
 		self::assertStringContainsString( 'PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}', $workflow );
+		self::assertStringContainsString(
+			'run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php',
+			$workflow
+		);
 	}
 
 	public function test_terminal_quality_rejects_missing_or_failed_evidence(): void {

@@ -191,16 +191,18 @@ final class WindowsPortabilityProofTest extends TestCase {
 		);
 		self::assertSame( $archive_sha256, $validated );
 		self::assertFileDoesNotExist( $allocated_path );
-		$readonly = $this->workspace . DIRECTORY_SEPARATOR . 'readonly.tmp';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Fixture for writable-before-unlink proof.
+		$readonly_dir = $this->workspace . DIRECTORY_SEPARATOR . 'readonly-copy';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Fixture directory for ReleaseArtifactCustodian::remove_copy() read-only cleanup proof.
+		self::assertTrue( mkdir( $readonly_dir, 0700 ) );
+		$readonly = $readonly_dir . DIRECTORY_SEPARATOR . 'archive.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Fixture for ReleaseArtifactCustodian writable-before-unlink proof.
 		file_put_contents( $readonly, 'locked' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mark fixture read-only before testing writable-before-unlink.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mark fixture read-only to prove ReleaseArtifactCustodian::remove_copy() restores writability before unlink.
 		self::assertTrue( chmod( $readonly, 0444 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permission before unlinking on Windows.
-		self::assertTrue( chmod( $readonly, 0600 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Confirm read-only-then-writable unlink succeeds cleanly.
-		self::assertTrue( unlink( $readonly ) );
+		$remove_copy = new ReflectionMethod( ReleaseArtifactCustodian::class, 'remove_copy' );
+		self::assertTrue( $remove_copy->invoke( null, $readonly, $readonly_dir ) );
 		self::assertFileDoesNotExist( $readonly );
+		self::assertDirectoryDoesNotExist( $readonly_dir );
 	}
 
 	public function test_temporary_debug_capture_cleans_up_staging_files_and_deletes_cleanly(): void {

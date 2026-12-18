@@ -1262,7 +1262,7 @@ jobs:
           find . -path ./vendor -prune -o -path ./node_modules -prune -o -path ./ran-booster-workbench -prune -o -type f -name '*.php' -print0 | xargs -0 -r -P 4 -n1 php -l > /dev/null
 
       - name: Run Windows portability proof
-        run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings tests/Runtime/WindowsPortabilityProofTest.php
+        run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php
 
   quality:
     name: Quality

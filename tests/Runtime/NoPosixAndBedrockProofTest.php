@@ -271,6 +271,12 @@ PHP;
 			foreach ( array( true, false ) as $operator_configured ) {
 				self::assertFalse( $resolver->validate_configured( $candidate, $this->abspath, $this->wp_content_dir, $this->wp_plugin_dir . '/ran-booster', $this->document_root, $operator_configured, false, array( $this->wp_plugin_dir ) ), 'Boundary must reject ' . $label );
 			}
+			// Without DOCUMENT_ROOT, inner WordPress boundaries still reject independently while a bare web-root sibling is no longer masked by DOCUMENT_ROOT.
+			self::assertSame(
+				'document_root' === $label,
+				$resolver->validate_configured( $candidate, $this->abspath, $this->wp_content_dir, $this->wp_plugin_dir . '/ran-booster', null, true, false, array( $this->wp_plugin_dir ) ),
+				'Independent boundary check without DOCUMENT_ROOT failed for ' . $label
+			);
 			$status = $this->bedrock_provisioner( $candidate, null )->status();
 			self::assertSame( SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $status->status(), 'Provisioner must reject ' . $label );
 			self::assertSame( 'configured_path_unsafe', $status->code(), 'Expected configured_path_unsafe for ' . $label );

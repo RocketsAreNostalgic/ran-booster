@@ -56,6 +56,15 @@ class DeploymentCoordinator {
 
 	private bool $last_webhook_admission_committed = false;
 
+	private static bool $shutdown_handler_registered = false;
+
+	/**
+	 * Active execution frame armed for PHP fatal-exit settlement; cleared in `finally` to avoid retaining references.
+	 *
+	 * @var array{coordinator: self, attempt: DeploymentAttempt, unattended: bool}|null
+	 */
+	private static ?array $active_shutdown_guard = null;
+
 	public function __construct(
 		private DeploymentAttemptRepository $attempts,
 		private PluginRepository $plugins,
@@ -373,12 +382,15 @@ class DeploymentCoordinator {
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
 			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref, $unattended ): DeploymentOutcome {
+				$previous_guard = $this->arm_shutdown_guard( $attempt, $unattended );
 				try {
 					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref, $unattended );
 				} catch ( Throwable $failure ) {
 					$installed    = null;
 					$resolved_ref = null;
 					return $this->settle_after_throw( $attempt, $failure, $unattended );
+				} finally {
+					self::$active_shutdown_guard = $previous_guard;
 				}
 			}
 		);
@@ -401,6 +413,118 @@ class DeploymentCoordinator {
 	}
 
 	/**
+	 * Arm the process-local shutdown guard for one claimed running attempt, registering the PHP shutdown
+	 * callback lazily once per process so repeated runs neither stack closures nor retain object graphs.
+	 *
+	 * @return array{coordinator: self, attempt: DeploymentAttempt, unattended: bool}|null Previous guard frame.
+	 */
+	private function arm_shutdown_guard( DeploymentAttempt $attempt, bool $unattended ): ?array {
+		if ( ! self::$shutdown_handler_registered ) {
+			self::$shutdown_handler_registered = true;
+			register_shutdown_function(
+				static function (): void {
+					self::handle_fatal_shutdown( error_get_last() );
+				}
+			);
+		}
+
+		$previous                    = self::$active_shutdown_guard;
+		self::$active_shutdown_guard = array(
+			'coordinator' => $this,
+			'attempt'     => $attempt,
+			'unattended'  => $unattended,
+		);
+
+		return $previous;
+	}
+
+	/**
+	 * Settle the active deployment attempt when PHP enters shutdown with the guard still armed.
+	 *
+	 * @param array{type: int, message: string, file: string, line: int}|null $last_error Fatal error payload from `error_get_last()`.
+	 */
+	private static function handle_fatal_shutdown( #[\SensitiveParameter] ?array $last_error = null ): void {
+		$guard                       = self::$active_shutdown_guard;
+		self::$active_shutdown_guard = null;
+		if ( null === $guard ) {
+			return;
+		}
+
+		try {
+			$guard['coordinator']->settle_after_shutdown( $guard['attempt'], $guard['unattended'], $last_error );
+		} catch ( Throwable ) {
+			// Shutdown handlers must never throw.
+			return;
+		}
+	}
+
+	/**
+	 * Reconcile a still-running attempt when PHP terminates fatally before `finally` can disarm the guard.
+	 *
+	 * @param array{type: int, message: string, file: string, line: int}|null $last_error Fatal error payload from `error_get_last()`.
+	 */
+	private function settle_after_shutdown( DeploymentAttempt $attempt, bool $unattended, #[\SensitiveParameter] ?array $last_error ): void {
+		$context = $attempt->log_context() + array(
+			'correlation_id' => $attempt->get_correlation_id(),
+			'step'           => 'shutdown_guard',
+			'reason'         => self::classify_fatal_exit( $last_error ),
+			'peak_memory_mb' => self::peak_memory_mb(),
+		);
+		BoosterLogger::log( 'deployment execution terminated unexpectedly', $context );
+		try {
+			$settled = $this->reconcile_running_attempt( $attempt );
+		} catch ( Throwable $storage ) {
+			BoosterLogger::log_exception( 'deployment attempt left running', $storage, $context );
+			return;
+		}
+		if ( null !== $settled ) {
+			$this->finished_outcome( $settled, $unattended );
+		}
+	}
+
+	/**
+	 * Map a PHP shutdown error array to a closed fatal-exit reason without retaining paths, traces, or prose.
+	 *
+	 * @param array{type: int, message: string, file: string, line: int}|null $last_error
+	 */
+	private static function classify_fatal_exit( #[\SensitiveParameter] ?array $last_error ): string {
+		if ( null === $last_error ) {
+			return 'abrupt_exit';
+		}
+
+		return match ( $last_error['type'] ) {
+			E_ERROR => match ( true ) {
+				1 === preg_match( '/\bAllowed memory size of \d+ bytes exhausted\b|\bOut of memory\b/i', $last_error['message'] ) => 'fatal_memory_exhausted',
+				1 === preg_match( '/\bMaximum execution time of \d+ seconds? exceeded\b/i', $last_error['message'] ) => 'fatal_time_exceeded',
+				default => 'fatal_error',
+			},
+			E_PARSE => 'fatal_parse_error',
+			E_COMPILE_ERROR => 'fatal_compile_error',
+			E_CORE_ERROR => 'fatal_core_error',
+			E_USER_ERROR => 'fatal_user_error',
+			E_RECOVERABLE_ERROR => 'fatal_recoverable_error',
+			default => 'abrupt_exit',
+		};
+	}
+
+	/** Return process peak real-allocated memory rounded to one decimal megabyte. */
+	private static function peak_memory_mb(): float {
+		return round( memory_get_peak_usage( true ) / 1048576, 1 );
+	}
+
+	/**
+	 * Reconcile an attempt this process owned when it is still running; returns null if already terminal.
+	 */
+	private function reconcile_running_attempt( DeploymentAttempt $attempt ): ?DeploymentAttempt {
+		$current = $this->attempts->find_exact( $attempt->get_id() );
+		if ( null !== $current && DeploymentState::RUNNING !== $current->get_state() ) {
+			return null;
+		}
+
+		return $this->attempts->reconcile_confirmed_stopped( $attempt->get_id(), runner_throw: true );
+	}
+
+	/**
 	 * This process owned the claim and has stopped executing it, so the existing
 	 * confirmed-stopped transition applies. A row already terminal keeps the
 	 * original failure; an unwritable row stays running and is reported as such.
@@ -409,15 +533,11 @@ class DeploymentCoordinator {
 		$context = $attempt->log_context() + array(
 			'correlation_id' => $attempt->get_correlation_id(),
 			'step'           => 'execute_running',
+			'peak_memory_mb' => self::peak_memory_mb(),
 		);
 		BoosterLogger::log_exception( 'deployment execution threw', $failure, $context );
 		try {
-			$current = $this->attempts->find_exact( $attempt->get_id() );
-			if ( null !== $current && DeploymentState::RUNNING !== $current->get_state() ) {
-				$settled = null;
-			} else {
-				$settled = $this->attempts->reconcile_confirmed_stopped( $attempt->get_id(), runner_throw: true );
-			}
+			$settled = $this->reconcile_running_attempt( $attempt );
 		} catch ( Throwable $storage ) {
 			BoosterLogger::log_exception( 'deployment attempt left running', $storage, $context );
 			$data = $attempt->safe_data();
@@ -508,8 +628,9 @@ class DeploymentCoordinator {
 		BoosterLogger::log(
 			'attempt finished',
 			$finished->log_context() + array(
-				'step'         => 'attempt_finished',
-				'outcome_code' => $outcome->get_code(),
+				'step'           => 'attempt_finished',
+				'outcome_code'   => $outcome->get_code(),
+				'peak_memory_mb' => self::peak_memory_mb(),
 			)
 		);
 		$data = $finished->safe_data();

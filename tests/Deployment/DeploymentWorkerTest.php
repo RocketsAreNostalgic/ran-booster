@@ -401,6 +401,7 @@ final class DeploymentWorkerTest extends TestCase {
 
 		self::assertStringContainsString( 'deployment worker failed', $lines );
 		self::assertStringContainsString( '"exception_class":"RuntimeException","exception_code":"42"', $lines );
+		self::assertSame( 1, preg_match( '/deployment worker failed \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
 		self::assertStringNotContainsString( 'token', $lines );
 		self::assertStringNotContainsString( '/var/www', $lines );
 	}
@@ -413,6 +414,7 @@ final class DeploymentWorkerTest extends TestCase {
 
 		self::assertStringContainsString( 'deployment worker storage failure', $lines );
 		self::assertStringContainsString( '"exception_class":"RAN\\\\Deployment\\\\DeploymentStorageFailure"', $lines );
+		self::assertSame( 1, preg_match( '/deployment worker storage failure \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
 		self::assertStringNotContainsString( DeploymentStorageFailure::unavailable()->getMessage(), $lines );
 	}
 

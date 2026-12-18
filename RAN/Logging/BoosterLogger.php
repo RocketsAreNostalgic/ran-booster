@@ -68,6 +68,15 @@ final class BoosterLogger {
 		'invalid_field_format',
 		'missing_identifier',
 		'repository_renamed',
+		'abrupt_exit',
+		'fatal_memory_exhausted',
+		'fatal_time_exceeded',
+		'fatal_parse_error',
+		'fatal_compile_error',
+		'fatal_core_error',
+		'fatal_user_error',
+		'fatal_recoverable_error',
+		'fatal_error',
 	);
 
 	/** @var array<string, true> */
@@ -86,6 +95,7 @@ final class BoosterLogger {
 		'operation'        => true,
 		'outcome_code'     => true,
 		'package_slug'     => true,
+		'peak_memory_mb'   => true,
 		'plugin_count'     => true,
 		'provider'         => true,
 		'reason'           => true,
@@ -319,6 +329,13 @@ final class BoosterLogger {
 			}
 
 			if ( 'branch_refusal' === $key && 'target_is_working_copy' !== $value ) {
+				continue;
+			}
+
+			if ( 'peak_memory_mb' === $key ) {
+				if ( ( is_int( $value ) || is_float( $value ) ) && is_finite( (float) $value ) && $value >= 0 ) {
+					$safe[ $key ] = round( (float) $value, 1 );
+				}
 				continue;
 			}
 

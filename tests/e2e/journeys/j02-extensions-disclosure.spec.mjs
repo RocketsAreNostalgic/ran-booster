@@ -15,6 +15,7 @@
  *   Extensions :target details reveal, native <details> disclosure, and <noscript>.
  */
 
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
@@ -32,41 +33,84 @@ import {
 	trackBrowserErrors,
 	wpEval,
 } from '../helpers/session.mjs';
+import { REPO_ROOT } from '../helpers/wp-env.mjs';
+import {
+	loadListedExtensionCompatAllowlist,
+	validateExtensionCardCompatibility,
+} from '../unit/j02-extension-compat.mjs';
 
 const EXPECTED_EXTENSION_NAMES = ['Bitbucket Cloud', 'WP Pusher Migrator'];
+const COMPAT_ALLOWLIST_PATH = path.join(
+	REPO_ROOT,
+	'scripts/listed-extension-compat-allowlist.json'
+);
 
 function readExpectedExtensionCards() {
 	const raw = wpEval(`
 		if ( ! function_exists( 'get_plugins' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
+		$core_version = '';
+		if ( defined( 'RAN_BOOSTER_VERSION' ) && is_string( constant( 'RAN_BOOSTER_VERSION' ) ) ) {
+			$core_version = trim( constant( 'RAN_BOOSTER_VERSION' ) );
+		} else {
+			$booster_class = new ReflectionClass( RAN\\Booster::class );
+			$booster_file  = $booster_class->getFileName();
+			if ( is_string( $booster_file ) && '' !== $booster_file ) {
+				$plugin_file = dirname( $booster_file, 2 ) . '/ran-booster.php';
+				if ( is_readable( $plugin_file ) && function_exists( 'get_file_data' ) ) {
+					$headers      = get_file_data( $plugin_file, array( 'version' => 'Version' ), 'plugin' );
+					$core_version = is_string( $headers['version'] ?? null ) ? trim( $headers['version'] ) : '';
+				}
+			}
+		}
 		$installed = get_plugins();
 		$cards     = array();
 		foreach ( RAN\\Booster::extension_declarations( false ) as $declaration ) {
-			$compatible = true;
-			foreach ( $declaration['required_apis'] as $marker => $version ) {
-				if ( ! defined( $marker ) || constant( $marker ) !== $version ) {
-					$compatible = false;
-					break;
+			$required_apis   = is_array( $declaration['required_apis'] ?? null ) ? $declaration['required_apis'] : array();
+			$mismatched_apis = array();
+			foreach ( $required_apis as $marker => $version ) {
+				$live_value = defined( $marker ) ? constant( $marker ) : null;
+				if ( ! is_int( $live_value ) || $live_value !== $version ) {
+					$mismatched_apis[] = array(
+						'apiConstant'     => (string) $marker,
+						'requiredVersion' => $version,
+						'coreVersion'     => is_int( $live_value ) && $live_value > 0 ? $live_value : null,
+					);
 				}
 			}
+			$compatible   = array() !== $required_apis && array() === $mismatched_apis;
 			$is_installed = is_array( $installed ) && array_key_exists( $declaration['plugin'], $installed );
 			$cards[]      = array(
+				'id'                  => is_string( $declaration['id'] ?? null ) ? $declaration['id'] : '',
 				'name'                => $declaration['name'],
 				'expectInstallButton' => $compatible && ! $is_installed,
+				'requiredApisCount'   => count( $required_apis ),
+				'mismatchedApis'      => $mismatched_apis,
 			);
 		}
-		echo wp_json_encode( $cards );
+		echo wp_json_encode(
+			array(
+				'coreVersion' => $core_version,
+				'cards'       => $cards,
+			)
+		);
 	`);
-	const cards = JSON.parse(raw);
+	const { coreVersion, cards } = JSON.parse(raw);
 	expect(
 		cards.map((card) => card.name),
 		'Expected fixed extension catalogue to contain Bitbucket Cloud and WP Pusher Migrator.'
 	).toEqual(EXPECTED_EXTENSION_NAMES);
-	expect(
-		cards.some((card) => card.expectInstallButton),
-		'Expected at least one compatible fixed-catalogue extension with an Install button.'
-	).toBe(true);
+
+	const allowlistIndex = loadListedExtensionCompatAllowlist(
+		COMPAT_ALLOWLIST_PATH
+	);
+	const compatibility = validateExtensionCardCompatibility({
+		coreVersion,
+		cards,
+		allowlistIndex,
+	});
+	expect(compatibility.ok, compatibility.message).toBe(true);
 	return cards;
 }
 

@@ -676,6 +676,7 @@ class DeploymentCoordinator {
 		if ( 'webhook' !== $data['source']
 			|| 'update' !== $data['operation']
 			|| 'branch' !== $data['package_source']
+			|| null !== $data['mutation_started_at']
 			|| null === $request->adoption_token
 			|| null === $request->installed_identifier
 			|| null === $declaration->expected_head
@@ -686,7 +687,7 @@ class DeploymentCoordinator {
 			return null;
 		}
 
-		$last_succeeded_sha = $this->last_succeeded_commit_sha( $data['package_type'], $request );
+		$last_succeeded_sha = $this->last_succeeded_commit_sha( $attempt );
 		if ( null === $last_succeeded_sha || ! hash_equals( strtolower( $last_succeeded_sha ), strtolower( $declaration->expected_head ) ) ) {
 			return null;
 		}
@@ -753,27 +754,35 @@ class DeploymentCoordinator {
 
 	/**
 	 * Return the resolved commit SHA of this adoption lifetime's latest succeeded deployment when its
-	 * repository, branch, subdirectory, and installed identifier still match `$request`.
+	 * source revision, repository, branch, subdirectory, and installed identifier still match `$attempt`
+	 * and no newer attempt has crossed the filesystem mutation fence.
 	 */
-	private function last_succeeded_commit_sha( string $package_type, DeploymentRequest $request ): ?string {
+	private function last_succeeded_commit_sha( DeploymentAttempt $attempt ): ?string {
+		$data            = $attempt->safe_data();
+		$request         = $attempt->get_request();
 		$last_successful = $this->attempts->package_activity_summary(
-			$package_type,
+			$data['package_type'],
 			$request->package_slug,
 			$request->adoption_token
 		)['last_successful'];
 		if ( null === $last_successful ) {
 			return null;
 		}
+		$last_data    = $last_successful->safe_data();
 		$last_request = $last_successful->get_request();
-		if ( $last_request->repository !== $request->repository
+		if ( $last_data['package_source_revision'] !== $data['package_source_revision']
+			|| $last_request->repository !== $request->repository
 			|| $last_request->configured_branch !== $request->configured_branch
 			|| $last_request->subdirectory !== $request->subdirectory
 			|| $last_request->installed_identifier !== $request->installed_identifier
 		) {
 			return null;
 		}
-		$resolved = $last_successful->safe_data()['resolved_ref'];
+		$resolved = $last_data['resolved_ref'];
 		if ( ! is_string( $resolved ) || '' === trim( $resolved ) ) {
+			return null;
+		}
+		if ( $this->attempts->has_later_mutating_attempt( $data['package_type'], $request->package_slug, $last_successful->get_id() ) ) {
 			return null;
 		}
 

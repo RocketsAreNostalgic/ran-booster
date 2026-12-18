@@ -242,44 +242,110 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 				include_beta: true
 			);
 
-			$alpha_body = '{"repository":"owner/repository","repository_id":"1001"}';
-			$beta_body  = '{"repository":"owner/beta","repository_id":"2002"}';
+			$commit_a = str_repeat( 'a', 40 );
+			$commit_b = str_repeat( 'b', 40 );
+			$commit_c = str_repeat( 'c', 40 );
+			$commit_d = str_repeat( 'd', 40 );
+			$commit_e = str_repeat( 'e', 40 );
+			$alpha    = static fn ( string $commit ): string => '{"repository":"owner/repository","repository_id":"1001","commit":"' . $commit . '"}';
+			$beta     = static fn ( string $commit ): string => '{"repository":"owner/beta","repository_id":"2002","commit":"' . $commit . '"}';
 
-			// 1. First signed push for example is admitted and queued at T=0.
-			$first = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_1', $alpha_body ) ) );
+			// 1. First signed push (Commit A) for example is admitted and queued at T=0.
+			$body_a = $alpha( $commit_a );
+			$first  = $stack['processor']->handle( 'gh', $this->request_callback( $body_a, $this->signed_headers( 'msg_cd_a1', $body_a ) ) );
 			self::assertSame( 202, $first->get_status() );
 			self::assertSame( array( 'message' => 'Webhook accepted.' ), $first->get_data() );
 			self::assertCount( 1, $this->attempt_database->rows );
 			self::assertCount( 1, $this->attempt_database->activity_rows );
 
-			// 2. Second signed push for same target at T+30s is skipped by cooldown: zero new rows, zero Activity churn, zero secret/IP/path leaks.
-			$now    = new DateTimeImmutable( '2026-12-12 12:00:30 UTC' );
-			$second = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_2', $alpha_body ) ) );
-			self::assertSame( 202, $second->get_status() );
-			self::assertSame( array( 'message' => 'Webhook accepted.' ), $second->get_data() );
+			// 2. While Commit A is queued: duplicate push of Commit A at T+10s is cooled down; distinct Commit B at T+15s IS admitted.
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:10 UTC' );
+			$dup_a = $stack['processor']->handle( 'gh', $this->request_callback( $body_a, $this->signed_headers( 'msg_cd_a_dup', $body_a ) ) );
+			self::assertSame( 202, $dup_a->get_status() );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $dup_a->get_data() );
 			self::assertCount( 1, $this->attempt_database->rows );
 			self::assertCount( 1, $this->attempt_database->activity_rows );
-			$response_text = implode( ' ', array_map( 'strval', $second->get_data() ) );
+			$response_text = implode( ' ', array_map( 'strval', $dup_a->get_data() ) );
 			self::assertStringNotContainsString( $this->secret, $response_text );
 			self::assertStringNotContainsString( 'example', $response_text );
 
-			// 3. Push for a DIFFERENT target (beta) during example's cooldown proceeds normally.
-			$beta = $stack['processor']->handle( 'gh', $this->request_callback( $beta_body, $this->signed_headers( 'msg_cd_beta', $beta_body ) ) );
-			self::assertSame( 202, $beta->get_status() );
+			$now    = new DateTimeImmutable( '2026-12-12 12:00:15 UTC' );
+			$body_b = $alpha( $commit_b );
+			$push_b = $stack['processor']->handle( 'gh', $this->request_callback( $body_b, $this->signed_headers( 'msg_cd_b1', $body_b ) ) );
+			self::assertSame( 202, $push_b->get_status() );
 			self::assertCount( 2, $this->attempt_database->rows );
-			self::assertSame( 'beta', $this->attempt_database->rows[1]['package_slug'] );
+			self::assertSame( $commit_b, $this->attempt_database->rows[1]['requested_ref'] );
 			self::assertCount( 2, $this->attempt_database->activity_rows );
 
-			// 4. Finish example's first attempt; another webhook push at T+59s is STILL cooled down, while Manual Reinstall bypasses cooldown.
-			$claimed_alpha = $stack['attempts']->claim_next();
-			self::assertNotNull( $claimed_alpha );
-			$stack['attempts']->finish( $claimed_alpha->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
-
-			$now   = new DateTimeImmutable( '2026-12-12 12:00:59 UTC' );
-			$third = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_3', $alpha_body ) ) );
-			self::assertSame( 202, $third->get_status() );
+			// 3. While Commit A is running: duplicate push of newest SHA (Commit B) is cooled down; distinct Commit C IS admitted.
+			$running_a = $stack['attempts']->claim_next();
+			self::assertNotNull( $running_a );
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:20 UTC' );
+			$dup_b = $stack['processor']->handle( 'gh', $this->request_callback( $body_b, $this->signed_headers( 'msg_cd_b_dup', $body_b ) ) );
+			self::assertSame( 202, $dup_b->get_status() );
 			self::assertCount( 2, $this->attempt_database->rows );
 			self::assertCount( 2, $this->attempt_database->activity_rows );
+
+			$body_c = $alpha( $commit_c );
+			$push_c = $stack['processor']->handle( 'gh', $this->request_callback( $body_c, $this->signed_headers( 'msg_cd_c1', $body_c ) ) );
+			self::assertSame( 202, $push_c->get_status() );
+			self::assertCount( 3, $this->attempt_database->rows );
+			self::assertSame( $commit_c, $this->attempt_database->rows[2]['requested_ref'] );
+
+			// 4. Finish A (succeeded), B (succeeded), and C (failed): duplicate Commit C is cooled down; quick-fix Commit D IS admitted.
+			$stack['attempts']->finish( $running_a->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_b = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_b );
+			$stack['attempts']->finish( $claimed_b->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_c = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_c );
+			$stack['attempts']->finish( $claimed_c->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:30 UTC' );
+			$dup_c = $stack['processor']->handle( 'gh', $this->request_callback( $body_c, $this->signed_headers( 'msg_cd_c_dup', $body_c ) ) );
+			self::assertSame( 202, $dup_c->get_status() );
+			self::assertCount( 3, $this->attempt_database->rows );
+
+			$body_d = $alpha( $commit_d );
+			$push_d = $stack['processor']->handle( 'gh', $this->request_callback( $body_d, $this->signed_headers( 'msg_cd_d1', $body_d ) ) );
+			self::assertSame( 202, $push_d->get_status() );
+			self::assertCount( 4, $this->attempt_database->rows );
+			self::assertSame( $commit_d, $this->attempt_database->rows[3]['requested_ref'] );
+
+			// 5. After Commit D succeeds: duplicate Commit D is cooled down; different target (beta) and new Commit E ARE admitted.
+			$claimed_d = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_d );
+			$stack['attempts']->finish( $claimed_d->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:40 UTC' );
+			$dup_d = $stack['processor']->handle( 'gh', $this->request_callback( $body_d, $this->signed_headers( 'msg_cd_d_dup', $body_d ) ) );
+			self::assertSame( 202, $dup_d->get_status() );
+			self::assertCount( 4, $this->attempt_database->rows );
+
+			$beta_body = $beta( $commit_d );
+			$push_beta = $stack['processor']->handle( 'gh', $this->request_callback( $beta_body, $this->signed_headers( 'msg_cd_beta', $beta_body ) ) );
+			self::assertSame( 202, $push_beta->get_status() );
+			self::assertCount( 5, $this->attempt_database->rows );
+			self::assertSame( 'beta', $this->attempt_database->rows[4]['package_slug'] );
+
+			$body_e = $alpha( $commit_e );
+			$push_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e1', $body_e ) ) );
+			self::assertSame( 202, $push_e->get_status() );
+			self::assertCount( 6, $this->attempt_database->rows );
+			self::assertSame( $commit_e, $this->attempt_database->rows[5]['requested_ref'] );
+
+			// Finish Commit E (and beta); within 60s of Commit E (T+99s), duplicate Commit E is cooled down while Manual Reinstall bypasses.
+			$claimed_beta = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_beta );
+			$stack['attempts']->finish( $claimed_beta->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_e = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_e );
+			$stack['attempts']->finish( $claimed_e->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:01:39 UTC' );
+			$dup_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e_dup', $body_e ) ) );
+			self::assertSame( 202, $dup_e->get_status() );
+			self::assertCount( 6, $this->attempt_database->rows );
 
 			$manual_request = new DeploymentRequest(
 				'owner/repository',
@@ -307,20 +373,20 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 				)
 			);
 			self::assertSame( 1, $manual_batch['queued'] );
-			self::assertCount( 3, $this->attempt_database->rows );
-			self::assertSame( 'manual', $this->attempt_database->rows[2]['source'] );
+			self::assertCount( 7, $this->attempt_database->rows );
+			self::assertSame( 'manual', $this->attempt_database->rows[6]['source'] );
 
-			// 5. At T+60s (exact cooldown boundary), a fresh webhook push for example proceeds normally.
-			$now    = new DateTimeImmutable( '2026-12-12 12:01:00 UTC' );
-			$fourth = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_4', $alpha_body ) ) );
-			self::assertSame( 202, $fourth->get_status() );
-			self::assertCount( 4, $this->attempt_database->rows );
-			self::assertSame( 'webhook', $this->attempt_database->rows[3]['source'] );
-			self::assertSame( 'example', $this->attempt_database->rows[3]['package_slug'] );
+			// 6. At T+100s (exact 60s after Commit E's admission at T+40s), a fresh push of Commit E proceeds normally.
+			$now     = new DateTimeImmutable( '2026-12-12 12:01:40 UTC' );
+			$after_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e_after', $body_e ) ) );
+			self::assertSame( 202, $after_e->get_status() );
+			self::assertCount( 8, $this->attempt_database->rows );
+			self::assertSame( 'webhook', $this->attempt_database->rows[7]['source'] );
+			self::assertSame( $commit_e, $this->attempt_database->rows[7]['requested_ref'] );
 
 			$log_text = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 			self::assertSame(
-				2,
+				5,
 				substr_count( $log_text, '[ran-booster] webhook target skipped (cooldown) {"operation":"update","package_slug":"example","provider":"gh","source":"webhook"}' )
 			);
 			self::assertStringNotContainsString( $this->secret, $log_text );
@@ -606,6 +672,7 @@ final readonly class WebhookAdmissionBoundaryProvider implements RepositoryProvi
 		$decoded       = json_decode( $request->get_body(), true );
 		$repository    = is_array( $decoded ) && is_string( $decoded['repository'] ?? null ) ? $decoded['repository'] : 'owner/repository';
 		$repository_id = is_array( $decoded ) && is_string( $decoded['repository_id'] ?? null ) ? $decoded['repository_id'] : '1001';
+		$commit        = is_array( $decoded ) && is_string( $decoded['commit'] ?? null ) ? $decoded['commit'] : str_repeat( 'a', 40 );
 
 		return WebhookEnvelope::events(
 			new PushEvent(
@@ -613,7 +680,7 @@ final readonly class WebhookAdmissionBoundaryProvider implements RepositoryProvi
 				$repository,
 				$repository_id,
 				'main',
-				str_repeat( 'a', 40 ),
+				$commit,
 				(string) $request->get_header( 'webhook-id' )
 			)
 		);

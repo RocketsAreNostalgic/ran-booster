@@ -293,19 +293,23 @@ final class DeploymentAttemptRepository {
 				$blocked_packages     = array();
 				$cooled_down_packages = array();
 				foreach ( $locked_keys as $target ) {
-					$package_key = $target['package_type'] . "\0" . $target['request']->package_slug;
+					$package_key        = $target['package_type'] . "\0" . $target['request']->package_slug;
+					$newest_webhook_row = null;
 					foreach ( $this->lock_package_history( $target['package_type'], $target['request']->package_slug ) as $history_row ) {
 						if ( self::row_is_unresolved_needs_attention( $history_row ) ) {
 							$blocked_packages[ $package_key ] = true;
-							unset( $cooled_down_packages[ $package_key ] );
 							break;
 						}
-						if ( $cooldown_seconds > 0
-							&& ! isset( $cooled_down_packages[ $package_key ] )
-							&& self::row_within_webhook_cooldown( $history_row, $now_utc, $cooldown_seconds )
-						) {
-							$cooled_down_packages[ $package_key ] = true;
+						if ( 'webhook' === ( $history_row->source ?? null ) ) {
+							$newest_webhook_row = $history_row;
 						}
+					}
+					if ( ! isset( $blocked_packages[ $package_key ] )
+						&& $cooldown_seconds > 0
+						&& null !== $newest_webhook_row
+						&& self::row_within_webhook_cooldown( $newest_webhook_row, $target['requested_ref'], $now_utc, $cooldown_seconds )
+					) {
+						$cooled_down_packages[ $package_key ] = true;
 					}
 				}
 
@@ -875,6 +879,29 @@ final class DeploymentAttemptRepository {
 		}
 
 		return $summary;
+	}
+
+	/**
+	 * Report whether any attempt for this package newer than `$after_attempt_id` crossed the
+	 * filesystem mutation fence (`mutation_started_at IS NOT NULL`).
+	 *
+	 * @internal Shared with DeploymentCoordinator for no-op webhook HEAD verification.
+	 */
+	public function has_later_mutating_attempt( string $package_type, string $package_slug, int $after_attempt_id ): bool {
+		$this->assert_package_type( $package_type );
+		$this->assert_package_slug( $package_slug );
+		$id   = $this->positive_id( $after_attempt_id );
+		$rows = $this->session->read_rows(
+			$this->session->prepare(
+				'SELECT id FROM %i WHERE package_type = %s AND package_slug = %s AND id > %d AND mutation_started_at IS NOT NULL LIMIT 1',
+				$this->table_name,
+				$package_type,
+				$package_slug,
+				$id
+			)
+		);
+
+		return array() !== $rows;
 	}
 
 	/**
@@ -1535,8 +1562,12 @@ final class DeploymentAttemptRepository {
 			&& ( null === ( $row->resolved_at ?? null ) || null === ( $row->resolved_by ?? null ) );
 	}
 
-	private static function row_within_webhook_cooldown( object $row, string $now_utc, int $cooldown_seconds ): bool {
+	private static function row_within_webhook_cooldown( object $row, string $incoming_ref, string $now_utc, int $cooldown_seconds ): bool {
 		if ( 'webhook' !== ( $row->source ?? null ) ) {
+			return false;
+		}
+		$existing_ref = $row->requested_ref ?? null;
+		if ( ! is_string( $existing_ref ) || '' === $existing_ref || ! hash_equals( strtolower( $existing_ref ), strtolower( $incoming_ref ) ) ) {
 			return false;
 		}
 		$created_at = $row->created_at ?? null;

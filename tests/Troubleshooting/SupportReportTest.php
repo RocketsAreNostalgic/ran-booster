@@ -325,6 +325,126 @@ final class SupportReportTest extends TestCase {
 		self::assertCount( 8, SupportReport::safe_diagnostic_results( array_fill( 0, 100, $rows[0] ) ) );
 	}
 
+	public function test_deployment_worker_diagnostic_codes_pass_through_and_redact_unallowlisted_codes_and_prose(): void {
+		$this->environment();
+		$allowed_cases = array(
+			array( 'pass', 'local.deployment_worker.ready', 'deployment worker: ready', 'No action indicated by this result.' ),
+			array( 'fail', 'local.deployment_worker.unavailable', 'deployment worker: unavailable', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.loopback_failed', 'deployment worker: loopback failed', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.cron_lock_stuck', 'deployment worker: cron lock stuck', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.cron_disabled', 'deployment worker: cron disabled', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.wakeup_overdue', 'deployment worker: wakeup overdue', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.wakeup_missing', 'deployment worker: wakeup missing', 'Review the immediate diagnostic results locally.' ),
+			array( 'warning', 'local.deployment_worker.cron_backlog', 'deployment worker: cron backlog', 'Review the immediate diagnostic results locally.' ),
+		);
+
+		$hostile_row = static fn ( string $status, string $code ): array => array(
+			'status'      => $status,
+			'code'        => $code,
+			'message'     => 'Worker failed at /var/www/private/wp-cron.php for https://user:pass@private.example/wp-cron.php (Authorization: Bearer ghp_secretcanary1234567890)',
+			'remediation' => 'Email admin@private.example after checking /srv/private-site/wp-config.php',
+		);
+
+		$rows = array();
+		foreach ( $allowed_cases as list( $status, $code ) ) {
+			$rows[] = $hostile_row( $status, $code );
+		}
+
+		$safe = SupportReport::safe_diagnostic_results( $rows );
+		self::assertCount( 8, $safe );
+		foreach ( $allowed_cases as $index => list( $status, $code, $message, $remediation ) ) {
+			self::assertSame(
+				array(
+					'status'      => $status,
+					'code'        => $code,
+					'message'     => $message,
+					'remediation' => $remediation,
+				),
+				$safe[ $index ]
+			);
+		}
+
+		$unallowlisted_codes = array(
+			'local.deployment_worker.unknown_code',
+			'local.deployment_worker.loopback_failed.extra',
+			'local.deployment_worker./var/www/wp-cron.php',
+			'local.deployment_worker.https://private.example/wp-cron.php',
+			'local.deployment_worker.ghp_secretcanary1234567890',
+			"local.deployment_worker.cron_backlog\0private",
+		);
+		$unallowlisted_rows  = array();
+		foreach ( $unallowlisted_codes as $code ) {
+			$unallowlisted_rows[] = $hostile_row( 'warning', $code );
+		}
+		$unallowlisted_rows[] = $hostile_row( 'invalid_status_canary', 'local.deployment_worker.wakeup_overdue' );
+
+		$safe_unallowlisted = SupportReport::safe_diagnostic_results( $unallowlisted_rows );
+		self::assertCount( count( $unallowlisted_rows ), $safe_unallowlisted );
+		foreach ( array_slice( $safe_unallowlisted, 0, count( $unallowlisted_codes ) ) as $row ) {
+			self::assertSame(
+				array(
+					'status'      => 'warning',
+					'code'        => 'provider.check',
+					'message'     => 'Provider result details omitted by the sharing policy.',
+					'remediation' => 'Review the immediate diagnostic results locally.',
+				),
+				$row
+			);
+		}
+		self::assertSame(
+			array(
+				'status'      => 'Unknown',
+				'code'        => 'local.deployment_worker.wakeup_overdue',
+				'message'     => 'deployment worker: wakeup overdue',
+				'remediation' => 'Review the immediate diagnostic results locally.',
+			),
+			$safe_unallowlisted[ count( $unallowlisted_codes ) ]
+		);
+
+		$memory                  = new DiagnosticRunMemory();
+		$runs                    = new DiagnosticRunFixture( $memory );
+		$retained_run            = $this->diagnostic_run();
+		$retained_run['results'] = array(
+			$hostile_row( 'warning', 'local.deployment_worker.cron_backlog' ),
+			$hostile_row( 'warning', 'local.deployment_worker.private_unlisted_canary' ),
+		);
+		self::assertTrue( $runs->save( 'gh', $retained_run ) );
+
+		$report = new SupportReport( new InstallationFacts( new ProviderRegistry() ), $runs, themes: $this->empty_themes(), clock: static fn(): float => 1100.0 );
+		$text   = $report->generate(
+			array(),
+			array(
+				'state' => 'completed',
+				'local' => array(
+					$hostile_row( 'warning', 'local.deployment_worker.loopback_failed' ),
+					$hostile_row( 'warning', 'local.deployment_worker.cron_disabled' ),
+				),
+			)
+		)['text'];
+		$data   = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
+
+		self::assertSame(
+			array( 'local.deployment_worker.loopback_failed', 'local.deployment_worker.cron_disabled' ),
+			array_column( $data['sections']['diagnostics']['data']['fresh']['local'], 'code' )
+		);
+		self::assertSame(
+			array( 'local.deployment_worker.cron_backlog', 'provider.check' ),
+			array_column( $data['sections']['diagnostics']['data']['retained']['runs'][0]['results'], 'code' )
+		);
+
+		$serialized_outputs = implode(
+			' ',
+			array(
+				$text,
+				(string) wp_json_encode( $safe, JSON_UNESCAPED_SLASHES ),
+				(string) wp_json_encode( $safe_unallowlisted, JSON_UNESCAPED_SLASHES ),
+			)
+		);
+		foreach ( array( '/var/www/', '/srv/private-site/', 'https://', 'private.example', 'Authorization', 'Bearer', 'ghp_secretcanary', 'admin@', 'canary', 'unknown_code' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $serialized_outputs );
+		}
+	}
+
 	public function test_failure_log_lines_show_only_a_numeric_cause_code(): void {
 		$line = '[ran-booster] branch archive preparation failed {"attempt_id":17,"correlation_id":"' . str_repeat( 'a', 32 ) . '","exception_class":"private-class-canary","exception_code":"1010"}';
 		self::assertSame( 'branch archive preparation failed; attempt=17; correlation=' . str_repeat( 'a', 32 ) . '; outcome=Unknown; cause_code=1010', SupportReport::safe_log( $line ) );

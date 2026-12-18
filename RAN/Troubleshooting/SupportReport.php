@@ -792,7 +792,7 @@ final class SupportReport {
 			'filesystem'          => array( 'ready', 'unavailable', 'modifications_disabled', 'direct_unavailable' ),
 			'destinations'        => array( 'ready', 'unavailable' ),
 			'deployment_attempts' => array( 'ready', 'unavailable', 'retention_unavailable', 'retention_configuration_invalid', 'attention_required' ),
-			'deployment_worker'   => array( 'ready', 'unavailable', 'wakeup_missing' ),
+			'deployment_worker'   => array( 'ready', 'unavailable', 'loopback_failed', 'cron_lock_stuck', 'cron_disabled', 'wakeup_overdue', 'wakeup_missing', 'cron_backlog' ),
 		);
 		$remote          = array(
 			'credential' => array( 'valid', 'invalid', 'not_configured', 'unavailable', 'rate_limited', 'budget_exhausted' ),

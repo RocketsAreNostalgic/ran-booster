@@ -25,6 +25,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
@@ -2844,8 +2845,10 @@ final class PackageStatusProjection {
 		$php_unmet = $has_any_reason( array( 'archive_php_requirement_incompatible' ) ) || 'archive_php_requirement_incompatible' === $failure_code;
 		$wp_unmet  = $has_any_reason( array( 'archive_wordpress_requirement_incompatible' ) ) || 'archive_wordpress_requirement_incompatible' === $failure_code;
 		if ( $php_unmet || $wp_unmet || $has_any_reason( $compat_codes ) || in_array( $failure_code, $compat_codes, true ) ) {
-			$versions = DeploymentOutcome::compatibility_versions( $requires_php, $requires_wordpress, $failure_detail );
-			$message  = DeploymentOutcome::compatibility_requirement_sentence( 'release_zip', $php_unmet, $wp_unmet, $versions )
+			$decoded = ManagedReleaseSourceBridge::decode_compatibility_requirements( $failure_detail );
+			$req_php = is_string( $requires_php ) && '' !== $requires_php ? $requires_php : $decoded['requires_php'];
+			$req_wp  = is_string( $requires_wordpress ) && '' !== $requires_wordpress ? $requires_wordpress : $decoded['requires_wordpress'];
+			$message = self::format_release_compatibility_message( $php_unmet, $wp_unmet, $req_php, $req_wp )
 				?? match ( true ) {
 					$php_unmet && $wp_unmet => __( 'The release ZIP requires a different WordPress and PHP version.', 'ran-booster' ),
 					$php_unmet              => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
@@ -2903,6 +2906,38 @@ final class PackageStatusProjection {
 		}
 
 		return $result( $failures );
+	}
+
+	/** @internal Format a concise release-ZIP compatibility sentence showing required vs site PHP/WP versions. */
+	public static function format_release_compatibility_message( bool $php_unmet, bool $wp_unmet, mixed $requires_php = null, mixed $requires_wordpress = null ): ?string {
+		if ( ! $php_unmet && ! $wp_unmet ) {
+			$php_unmet = '' !== ManagedReleaseSourceBridge::valid_compatibility_version( $requires_php );
+			$wp_unmet  = '' !== ManagedReleaseSourceBridge::valid_compatibility_version( $requires_wordpress );
+		}
+		$req_php = $php_unmet ? ManagedReleaseSourceBridge::valid_compatibility_version( $requires_php ) : '';
+		$req_wp  = $wp_unmet ? ManagedReleaseSourceBridge::valid_compatibility_version( $requires_wordpress ) : '';
+		if ( '' === $req_php && '' === $req_wp ) {
+			return null;
+		}
+		$site_php  = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
+			? $match[1] : PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+		$site_wp   = ManagedReleaseSourceBridge::valid_compatibility_version( $GLOBALS['wp_version'] ?? ( function_exists( 'get_bloginfo' ) ? get_bloginfo( 'version' ) : null ) );
+		$sentences = array();
+		if ( $wp_unmet ) {
+			$sentences[] = match ( true ) {
+				/* translators: 1: required WordPress version, 2: current site WordPress version. */
+				'' !== $req_wp && '' !== $site_wp => sprintf( __( 'The release ZIP requires WordPress %1$s (this site runs WordPress %2$s).', 'ran-booster' ), $req_wp, $site_wp ),
+				/* translators: %s: required WordPress version. */
+				'' !== $req_wp => sprintf( __( 'The release ZIP requires WordPress %s.', 'ran-booster' ), $req_wp ),
+				default => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+			};
+		}
+		if ( $php_unmet ) {
+			/* translators: 1: required PHP version, 2: current site PHP version. */
+			$sentences[] = '' !== $req_php ? sprintf( __( 'The release ZIP requires PHP %1$s (this site runs PHP %2$s).', 'ran-booster' ), $req_php, $site_php ) : __( 'The release ZIP requires a different PHP version.', 'ran-booster' );
+		}
+
+		return implode( ' ', $sentences );
 	}
 
 	private static function single_zip_failure_message( string $reason, string $failure_code, string $failure_detail ): string {

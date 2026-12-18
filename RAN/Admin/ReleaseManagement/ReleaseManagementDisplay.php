@@ -234,9 +234,12 @@ final class ReleaseManagementDisplay {
 						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
 						<?php echo $operation_notice_html; ?>
 						<?php if ( $status_notice_visible ) { ?>
-							<?php $status_reason = null === $status->preflight() ? '' : $status->preflight()->reason_code(); ?>
+							<?php
+							$status_reason = null === $status->preflight() ? '' : $status->preflight()->reason_code();
+							$status_detail = null === $status->preflight() ? '' : $status->preflight()->detail_text();
+							?>
 							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-status-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-								<p><?php echo esc_html( $this->diagnostics->diagnostic_message( $failure_code, $status_reason ) ); ?></p>
+								<p><?php echo esc_html( $this->diagnostics->diagnostic_message( $failure_code, $status_reason, $status_detail ) ); ?></p>
 							</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 							<?php $this->render_failure_help( $failure_code, '', $status_reason ); ?></div>
 						<?php } ?>
@@ -1911,7 +1914,8 @@ final class ReleaseManagementDisplay {
 				);
 				$body_html = (string) ob_get_clean();
 			} else {
-				$rejection        = $this->diagnostics->managed_inspection_rejection_message( $reason, $outcome['code'] );
+				$reasons          = is_array( $data['rejection_reasons'] ?? null ) ? array_values( array_filter( $data['rejection_reasons'], 'is_string' ) ) : array();
+				$rejection        = $this->diagnostics->managed_inspection_rejection_message( $reason, $outcome['code'], is_string( $data['requires_php'] ?? null ) ? $data['requires_php'] : '', is_string( $data['requires_wordpress'] ?? null ) ? $data['requires_wordpress'] : '', $reasons );
 				$provider_failure = 'unable_to_check' === $outcome['code'] && is_string( $data['provider_failure'] ?? null )
 					? $this->diagnostics->provider_failure_message( $data['provider_failure'] )
 					: '';
@@ -3388,7 +3392,7 @@ final class ReleaseManagementDisplay {
 		$reason = is_string( $data['rejection_reason'] ?? null ) ? $data['rejection_reason'] : '';
 		if ( 'release_invalid' === $code ) {
 			$type_mismatch = 'package_type_mismatch' === $reason;
-			$error_html    = esc_html( $this->diagnostics->prospective_field_error_message( $reason, $type, $version_label, $branch_paused ) );
+			$error_html    = esc_html( $this->diagnostics->prospective_field_error_message( $reason, $type, $version_label, $branch_paused, is_string( $data['requires_php'] ?? null ) ? $data['requires_php'] : '', is_string( $data['requires_wordpress'] ?? null ) ? $data['requires_wordpress'] : '' ) );
 			if ( $type_mismatch && '' !== $other_install_url ) {
 				$other_label = 'theme' === $type ? __( 'Install a plugin', 'ran-booster' ) : __( 'Install a theme', 'ran-booster' );
 				$other_link  = '<a href="' . esc_url( $other_install_url ) . '">' . esc_html( $other_label ) . '</a>';
@@ -3464,7 +3468,7 @@ final class ReleaseManagementDisplay {
 					if ( '' !== $status->failure_code() ) {
 						$rows[ $identifier ]['status'] = $this->diagnostics->eligibility_explains_failure( $status )
 							? $this->diagnostics->eligibility_message( $status->eligibility(), $status->source() )
-							: $this->diagnostics->diagnostic_message( $status->failure_code(), null === $status->preflight() ? '' : $status->preflight()->reason_code() );
+							: $this->diagnostics->diagnostic_message( $status->failure_code(), $status->preflight()?->reason_code() ?? '', $status->preflight()?->detail_text() ?? '' );
 					} else {
 						$rows[ $identifier ]['status'] = $this->diagnostics->release_status_message( $status, $status->update_available() ? $status->latest_version() : '' );
 					}

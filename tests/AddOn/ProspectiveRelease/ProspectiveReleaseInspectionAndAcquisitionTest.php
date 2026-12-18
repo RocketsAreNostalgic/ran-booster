@@ -800,4 +800,99 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 		}
 	}
+
+	public function test_prospective_compatibility_versions_flow_end_to_end_to_rendered_field_error(): void {
+		require_once dirname( __DIR__, 2 ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
+		/** @var list<array{reason:string,detail:?string}> $rejections */
+		$rejections = array();
+		$bridge     = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+			inspect_override: static function () use ( &$rejections ): array {
+				return array(
+					'ok'             => false,
+					'code'           => 'package_incompatible',
+					'value'          => null,
+					'retry_after'    => null,
+					'cleanup_status' => 'complete',
+					'rejections'     => $rejections,
+				);
+			}
+		) )->bridge();
+		$registry   = new \RAN\RepositoryProvider\ProviderRegistry( array( new ProspectiveRepositoryProvider() ) );
+		$facade     = new NativeProspectiveReleaseFacade(
+			new \RAN\PackageRepositoryRequestResolver( $registry ),
+			new ProspectiveExecutor(),
+			new ProspectivePluginRepository(),
+			new ProspectiveThemeRepository(),
+			new ProspectiveUpdaterLock(),
+			$registry,
+			static fn ( string $type ): bool => in_array( $type, array( 'plugin', 'theme' ), true ),
+			static fn (): int => 7,
+			$this->source_guard(),
+			static fn (): bool => false,
+			static fn (): bool => false,
+			release_bridge: $bridge
+		);
+		$display    = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$site_php   = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $m ) ? $m[1] : PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+		$had_wp     = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp    = $GLOBALS['wp_version'] ?? null;
+
+		$entry  = static fn ( string $reason, ?string $detail ): array => array(
+			'reason' => $reason,
+			'detail' => $detail,
+		);
+		$render = function ( array $entries ) use ( &$rejections, $facade, $display ): string {
+			$rejections = $entries;
+			$result     = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v2.0.0', 'stable' );
+			ob_start();
+			$display->render_prospective_inspect_fragment(
+				array(
+					'type'       => 'plugin',
+					'identifier' => '',
+					'code'       => $result->code(),
+					'successful' => $result->successful(),
+					'data'       => $result->data(),
+				),
+				'plugin',
+				'v2.0.0',
+				false,
+				false,
+				'',
+				'GitHub',
+				'',
+				'',
+				''
+			);
+			return (string) ob_get_clean();
+		};
+
+		try {
+			$GLOBALS['wp_version'] = '6.7.2'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for prospective field error assertions.
+
+			$php_html = $render( array( $entry( 'header_requires_php_unmet', '9.0' ) ) );
+			self::assertStringContainsString( 'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').', $php_html );
+			self::assertStringNotContainsString( 'WordPress', $php_html );
+
+			$wp_html = $render( array( $entry( 'header_requires_wp_unmet', '9.9' ) ) );
+			self::assertStringContainsString( 'The release ZIP requires WordPress 9.9 (this site runs WordPress 6.7.2).', $wp_html );
+			self::assertStringNotContainsString( 'PHP', $wp_html );
+
+			$both_html = $render( array( $entry( 'header_requires_php_unmet', '9.0' ), $entry( 'header_requires_wp_unmet', '9.9' ) ) );
+			self::assertStringContainsString( 'The release ZIP requires WordPress 9.9 (this site runs WordPress 6.7.2). The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').', $both_html );
+
+			$evil_html = $render( array( $entry( 'header_requires_php_unmet', '9.0-visit.evil.example' ) ) );
+			self::assertStringContainsString( 'The published release is not compatible with this WordPress site.', $evil_html );
+			self::assertStringNotContainsString( 'visit.evil.example', $evil_html );
+
+			unset( $GLOBALS['wp_version'] );
+			$no_site_wp = $render( array( $entry( 'header_requires_wp_unmet', '9.9' ) ) );
+			self::assertStringContainsString( 'The release ZIP requires WordPress 9.9. No files were changed.', $no_site_wp );
+		} finally {
+			if ( $had_wp ) {
+				$GLOBALS['wp_version'] = $prev_wp; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
 }

@@ -15,6 +15,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
@@ -111,7 +112,17 @@ final class ManagedReleaseBrowserOperations {
 			if ( $revision !== $status->source_revision() || 'release_asset' !== $status->source() ) {
 				return $this->outcome( 'source_changed' );
 			}
-			$data = array( 'rejection_reason' => $inspection->reason_code() );
+			$data   = array( 'rejection_reason' => $inspection->reason_code() );
+			$compat = ManagedReleaseSourceBridge::decode_compatibility_requirements( $inspection->detail_text() );
+			if ( '' !== $compat['requires_php'] ) {
+				$data['requires_php'] = $compat['requires_php'];
+			}
+			if ( '' !== $compat['requires_wordpress'] ) {
+				$data['requires_wordpress'] = $compat['requires_wordpress'];
+			}
+			if ( count( $inspection->rejection_reasons() ) > 1 ) {
+				$data['rejection_reasons'] = $inspection->rejection_reasons();
+			}
 			if ( 'rate_limited' === $inspection->reason_code() ) {
 				$provider_failure = $this->releases->lookup_provider_failure();
 				if ( null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {

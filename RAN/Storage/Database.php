@@ -318,7 +318,7 @@ class Database {
 
 		$fresh = null === $installed_version && ! in_array( false, $missing_tables, true )
 			&& isset( $wpdb->options ) && is_string( $wpdb->options ) && '' !== $wpdb->options
-			&& ! defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) && ! defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+			&& ! defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
 			&& ! defined( 'RAN_BOOSTER_GITHUB_TOKEN' );
 		if ( $fresh ) {
 			$wpdb->last_error = '';

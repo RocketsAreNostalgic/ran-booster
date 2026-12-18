@@ -787,11 +787,9 @@ function inspectWebhookStorePosture(runtime, forbiddenTokens) {
 					throw new RuntimeException( 'Invalid forbidden token entry in stdin payload.' );
 				}
 			}
-			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-				? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-				: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-					? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-					: '' );
+			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
+				: '';
 			$exists       = is_string( $configured ) && '' !== $configured && file_exists( $configured );
 			$is_symlink   = is_string( $configured ) && '' !== $configured && is_link( $configured );
 			$is_regular   = $exists && ! $is_symlink && is_file( $configured );

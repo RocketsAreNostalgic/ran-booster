@@ -513,11 +513,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture/source bytes for the boundary assertion without WordPress filesystem indirection.
 			(string) file_get_contents( $this->config_path )
 		);
-		self::assertStringNotContainsString(
-			'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE',
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture/source bytes for the boundary assertion without WordPress filesystem indirection.
-			(string) file_get_contents( $this->config_path )
-		);
 
 		$provisioner->configured = $this->candidate;
 		$configured              = $provisioner->status();
@@ -628,64 +623,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_legacy_file_constant_blocks_otherwise_valid_directory_configuration(): void {
-		$wp_config_directory = $this->root . '/public';
-		$directory           = dirname( $wp_config_directory ) . '/operator-private';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $directory );
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $directory . '/legacy-secrets.json' );
-
-		$provisioner                             = $this->provisioner();
-		$provisioner->read_runtime_configuration = true;
-		$result                                  = $provisioner->status();
-
-		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $result->status() );
-		self::assertSame( 'configured_path_invalid', $result->code() );
-		self::assertNull( $provisioner->configuration_facts() );
-		self::assertNull( $result->candidate_path() );
-		self::assertNull( ( new SecretsFile() )->path() );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_legacy_file_constant_is_rejected_even_when_its_path_is_otherwise_valid(): void {
-		$wp_config_directory = $this->root . '/public';
-		$directory           = dirname( $wp_config_directory ) . '/operator-file';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $directory . '/ran-booster-store.json' );
-
-		$provisioner                             = $this->provisioner();
-		$provisioner->read_runtime_configuration = true;
-		$result                                  = $provisioner->status();
-
-		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $result->status() );
-		self::assertSame( 'configured_path_invalid', $result->code() );
-		self::assertNull( $provisioner->configuration_facts() );
-		self::assertNull( $result->candidate_path() );
-		self::assertNull( ( new SecretsFile() )->path() );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_raw_relative_directory_constant_is_rejected_by_both_consumers(): void {
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'relative/private' );
-
-		$provisioner                             = $this->provisioner();
-		$provisioner->read_runtime_configuration = true;
-		$result                                  = $provisioner->status();
-
-		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $result->status() );
-		self::assertSame( 'configured_path_invalid', $result->code() );
-		self::assertNull( $result->candidate_path() );
-		self::assertNull( ( new SecretsFile() )->path() );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_raw_relative_file_constant_is_rejected_by_both_consumers(): void {
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', 'relative/private/ran-booster-store.json' );
 
 		$provisioner                             = $this->provisioner();
 		$provisioner->read_runtime_configuration = true;

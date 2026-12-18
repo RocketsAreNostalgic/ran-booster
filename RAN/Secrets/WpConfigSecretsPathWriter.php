@@ -23,13 +23,12 @@ use Throwable;
  */
 class WpConfigSecretsPathWriter {
 
-	private const DIRECTORY_CONSTANT_NAME        = 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR';
-	private const UNSUPPORTED_FILE_CONSTANT_NAME = 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE';
-	private const OWNED_MARKER                   = '/* RAN Booster encrypted secrets storage. */';
-	private const MARKER                         = "/* That's all, stop editing! Happy publishing. */";
-	private const MAX_BYTES                      = 1048576;
-	private const LOCK_SUFFIX                    = '.ran-booster.lock';
-	private const TEMP_PREFIX                    = '.ran-booster-wp-config-';
+	private const DIRECTORY_CONSTANT_NAME = 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR';
+	private const OWNED_MARKER            = '/* RAN Booster encrypted secrets storage. */';
+	private const MARKER                  = "/* That's all, stop editing! Happy publishing. */";
+	private const MAX_BYTES               = 1048576;
+	private const LOCK_SUFFIX             = '.ran-booster.lock';
+	private const TEMP_PREFIX             = '.ran-booster-wp-config-';
 
 	/**
 	 * Reports whether replacement was attempted, including an unverified outcome.
@@ -556,19 +555,15 @@ class WpConfigSecretsPathWriter {
 			$this->fail( 'config_size_unsupported', 'The edited WordPress configuration would exceed the size limit.' );
 		}
 
-		$tokens = $this->tokens( $candidate );
-		if ( ! $this->contains_literal_constant_definition( $tokens ) ) {
-			$this->fail( 'candidate_parse_failed', 'The edited WordPress configuration did not contain the expected definition.' );
-		}
-
+		$tokens      = $this->tokens( $candidate );
 		$definitions = 0;
 		foreach ( $this->literal_constant_definitions( $tokens ) as $name ) {
 			if ( self::DIRECTORY_CONSTANT_NAME === $name ) {
 				++$definitions;
 			}
-			if ( self::UNSUPPORTED_FILE_CONSTANT_NAME === $name ) {
-				$this->fail( 'candidate_parse_failed', 'The edited WordPress configuration retained a legacy encrypted secrets definition.' );
-			}
+		}
+		if ( 0 === $definitions ) {
+			$this->fail( 'candidate_parse_failed', 'The edited WordPress configuration did not contain the expected definition.' );
 		}
 		if ( 1 !== $definitions ) {
 			$this->fail( 'candidate_parse_failed', 'The edited WordPress configuration is ambiguous.' );
@@ -754,13 +749,7 @@ class WpConfigSecretsPathWriter {
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
 	private function contains_literal_constant_definition( #[\SensitiveParameter] array $tokens ): bool {
-		foreach ( $this->literal_constant_definitions( $tokens ) as $name ) {
-			if ( in_array( $name, array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true ) ) {
-				return true;
-			}
-		}
-
-		return false;
+		return in_array( self::DIRECTORY_CONSTANT_NAME, $this->literal_constant_definitions( $tokens ), true );
 	}
 
 	/**

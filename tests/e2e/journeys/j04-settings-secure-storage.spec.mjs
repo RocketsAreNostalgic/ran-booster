@@ -140,7 +140,7 @@ function prepareCleanHarnessStorage(runtime) {
 				|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
 				throw new RuntimeException( 'Refusing Secure Storage setup outside a verified harness-owned site.' );
 			}
-			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) || defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ) {
+			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) {
 				throw new RuntimeException( 'Refusing Secure Storage setup: encrypted secrets path constant is already configured.' );
 			}
 			if ( false !== get_option( 'ran_booster_secrets_key_v1', false )
@@ -205,11 +205,9 @@ function restoreHarnessStorage(snapshot) {
 		$pre_entries  = json_decode( (string) getenv( 'E2E_J04_PRE_ENTRIES' ), true );
 		$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
 		$base_existed = '1' === (string) getenv( 'E2E_J04_BASE_EXISTED' );
-		$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-			? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-			: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-				: '' );
+		$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+			? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
+			: '';
 		if ( is_string( $configured ) && '' !== $configured ) {
 			$leaf      = dirname( $configured );
 			$leaf_name = basename( $leaf );

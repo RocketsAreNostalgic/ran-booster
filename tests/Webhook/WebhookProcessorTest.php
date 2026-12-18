@@ -1298,7 +1298,9 @@ final class WebhookProcessorTest extends TestCase {
 				->handle( 'gh', $this->request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )
 				->get_status()
 		);
-		self::assertSame( 0, ( $unsigned['writes'] )() );
+		self::assertSame( array(), $unsigned['store']->all() );
+		self::assertSame( 'signature_mismatch', $unsigned['store']->find_rejection( 'gh' )['reason'] ?? null );
+		self::assertSame( 1, ( $unsigned['writes'] )() );
 
 		// Store write failures never affect the webhook HTTP response.
 		$failing = $this->state_store( array(), false );
@@ -1427,7 +1429,7 @@ final class WebhookProcessorTest extends TestCase {
 				),
 			);
 
-			// 1. Unauthorized probes (wrong repo ID, wrong owner, spoofed locator for another repo ID, unmanaged repo ID with owner secret, locator without ID) must fail closed with 401 scope_mismatch and zero store writes.
+			// 1. Unauthorized probes (wrong repo ID, wrong owner, spoofed locator for another repo ID, unmanaged repo ID with owner secret, locator without ID) must fail closed with 401 scope_mismatch, leave repository verification unchanged, and retain only the bounded provider rejection reason.
 			$rejected_cases = array(
 				'repo secret targeting unrelated repo with locator' => array( '9999', 'owner-b/unrelated', $repo_secret ),
 				'repo secret targeting unrelated repo without locator' => array( '9999', null, $repo_secret ),
@@ -1446,8 +1448,10 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $secret ) ) );
 				self::assertSame( 401, $response->get_status(), $label );
 				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $response->get_data(), $label );
-				self::assertSame( 0, ( $store['writes'] )(), $label );
+				self::assertSame( $existing_state, $store['store']->all(), $label );
 				self::assertNull( $store['store']->find( 'gh', '9999' )['last_verified_at'] ?? null, $label );
+				self::assertSame( 'scope_mismatch', $store['store']->find_rejection( 'gh' )['reason'] ?? null, $label );
+				self::assertSame( 1, ( $store['writes'] )(), $label );
 				self::assertSame(
 					array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"scope_mismatch"}' ),
 					array_column( $capture->snapshot()['entries'], 'line' ),
@@ -1505,8 +1509,10 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $github_ping( 9999, 'owner-a/spoofed-name', $owner_secret ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $gh_owner_spoofed['writes'] )() );
+			self::assertSame( $existing_state, $gh_owner_spoofed['store']->all() );
 			self::assertNull( $gh_owner_spoofed['store']->find( 'gh', '9999' )['last_verified_at'] ?? null );
+			self::assertSame( 'scope_mismatch', $gh_owner_spoofed['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $gh_owner_spoofed['writes'] )() );
 
 			$gh_owner_unmanaged = $this->state_store();
 			self::assertSame(
@@ -1515,7 +1521,9 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $github_ping( 8888, 'owner-a/unmanaged', $owner_secret ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $gh_owner_unmanaged['writes'] )() );
+			self::assertSame( array(), $gh_owner_unmanaged['store']->all() );
+			self::assertSame( 'scope_mismatch', $gh_owner_unmanaged['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $gh_owner_unmanaged['writes'] )() );
 
 			$gh_repo_ok = $this->state_store();
 			self::assertSame(
@@ -1547,8 +1555,10 @@ final class WebhookProcessorTest extends TestCase {
 					->get_status(),
 				'repo secret without locator (unmanaged)'
 			);
-			self::assertSame( 0, ( $unmanaged_repo_store['writes'] )(), 'repo secret without locator (unmanaged)' );
+			self::assertSame( array(), $unmanaged_repo_store['store']->all(), 'repo secret without locator (unmanaged)' );
 			self::assertNull( $unmanaged_repo_store['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null, 'repo secret without locator (unmanaged)' );
+			self::assertSame( 'scope_mismatch', $unmanaged_repo_store['store']->find_rejection( 'gh' )['reason'] ?? null, 'repo secret without locator (unmanaged)' );
+			self::assertSame( 1, ( $unmanaged_repo_store['writes'] )(), 'repo secret without locator (unmanaged)' );
 
 			// 4. An owner-scoped secret authorizes a probe carrying a matching trusted repository locator.
 			$owner_ok = $this->state_store();
@@ -1581,9 +1591,11 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $conflict_store['writes'] )() );
+			self::assertSame( array(), $conflict_store['store']->all() );
+			self::assertSame( 'scope_mismatch', $conflict_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $conflict_store['writes'] )() );
 
-			// 6. Both storage read failures and empty managed-repository lookups fail closed with 401 and zero writes for owner-scoped and repository-pinned secrets.
+			// 6. Both storage read failures and empty managed-repository lookups fail closed with 401 and leave repository verification empty while recording bounded scope_mismatch.
 			$failing_plugins = $this->createStub( PluginRepository::class );
 			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
 			foreach ( array(
@@ -1598,7 +1610,9 @@ final class WebhookProcessorTest extends TestCase {
 						->get_status(),
 					$label
 				);
-				self::assertSame( 0, ( $storage_fail_store['writes'] )(), $label );
+				self::assertSame( array(), $storage_fail_store['store']->all(), $label );
+				self::assertSame( 'scope_mismatch', $storage_fail_store['store']->find_rejection( 'gh' )['reason'] ?? null, $label );
+				self::assertSame( 1, ( $storage_fail_store['writes'] )(), $label );
 			}
 			$empty_plugins = $this->createStub( PluginRepository::class );
 			$empty_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
@@ -1611,7 +1625,9 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $empty_lookup_store['writes'] )() );
+			self::assertSame( array(), $empty_lookup_store['store']->all() );
+			self::assertSame( 'scope_mismatch', $empty_lookup_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $empty_lookup_store['writes'] )() );
 
 			// 7. Distinct-case opaque provider locators are preserved verbatim (never lowercased or trimmed) so case-sensitive providers decide equivalence themselves.
 			$case_sensitive_policy = new class() implements ProviderWebhookPolicy {
@@ -1693,7 +1709,9 @@ final class WebhookProcessorTest extends TestCase {
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $case_store['writes'] )() );
+			self::assertSame( array(), $case_store['store']->all() );
+			self::assertSame( 'scope_mismatch', $case_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $case_store['writes'] )() );
 			self::assertSame( array( 'TenantA/OpaqueRepo', 'tenanta/OpaqueRepo' ), $case_sensitive_policy->seen_locators );
 
 			// 8. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
@@ -1759,7 +1777,9 @@ final class WebhookProcessorTest extends TestCase {
 			$defensive_response  = $this->processor( $probe( '9999', 'owner-b/unrelated', $inconsistent_policy ), new WebhookProcessorCoordinator(), $same_bytes_profiles, $defensive_store['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) );
 			self::assertSame( 401, $defensive_response->get_status() );
-			self::assertSame( 0, ( $defensive_store['writes'] )() );
+			self::assertSame( array(), $defensive_store['store']->all() );
+			self::assertSame( 'scope_mismatch', $defensive_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $defensive_store['writes'] )() );
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );
 			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
@@ -2665,8 +2685,10 @@ final class WebhookProcessorTest extends TestCase {
 			self::assertSame( 401, $spoof_response->get_status() );
 			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $spoof_response->get_data() );
 			self::assertSame( 0, $spoof_spy->calls );
-			self::assertSame( 0, ( $spoof_store['writes'] )() );
+			self::assertSame( array(), $spoof_store['store']->all() );
 			self::assertNull( $spoof_store['store']->find( 'gh', '9999' ) );
+			self::assertSame( 'scope_mismatch', $spoof_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $spoof_store['writes'] )() );
 			self::assertSame(
 				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"scope_mismatch"}' ),
 				array_column( $capture->snapshot()['entries'], 'line' )
@@ -2697,8 +2719,10 @@ final class WebhookProcessorTest extends TestCase {
 			self::assertSame( 401, $transfer_resp->get_status() );
 			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $transfer_resp->get_data() );
 			self::assertSame( 0, $transfer_spy->calls );
-			self::assertSame( 0, ( $transfer_store['writes'] )() );
+			self::assertSame( array(), $transfer_store['store']->all() );
 			self::assertNull( $transfer_store['store']->find( 'gh', '456' ) );
+			self::assertSame( 'scope_mismatch', $transfer_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $transfer_store['writes'] )() );
 			self::assertSame(
 				array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"scope_mismatch"}' ),
 				array_column( $capture->snapshot()['entries'], 'line' )
@@ -2712,8 +2736,10 @@ final class WebhookProcessorTest extends TestCase {
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_a_secret ) ) );
 			self::assertSame( 401, $mixed_resp->get_status() );
 			self::assertSame( 0, $mixed_spy->calls );
-			self::assertSame( 0, ( $mixed_store['writes'] )() );
+			self::assertSame( array(), $mixed_store['store']->all() );
 			self::assertNull( $mixed_store['store']->find( 'gh', '123' ) );
+			self::assertSame( 'scope_mismatch', $mixed_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+			self::assertSame( 1, ( $mixed_store['writes'] )() );
 
 			// 5. Managed-package storage read failures on push fail closed with retryable 500/503 before coordinator admission or passive verification.
 			$failing_plugins = $this->createStub( PluginRepository::class );
@@ -2757,6 +2783,122 @@ final class WebhookProcessorTest extends TestCase {
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
+		}
+	}
+
+	public function test_rejected_webhook_intake_records_bounded_throttled_reason_without_leaking_request_data(): void {
+		// 1. Every closed WebhookRejected::REASONS code is accepted with UTC timestamp and zero extra fields.
+		$all_reasons_store = $this->state_store();
+		$base_epoch        = 1788429600;
+		foreach ( WebhookRejected::REASONS as $index => $reason ) {
+			$timestamp = gmdate( 'Y-m-d\TH:i:s\Z', $base_epoch + ( $index * WebhookStateStore::REJECTION_THROTTLE_SECONDS ) );
+			self::assertSame(
+				WebhookStateStore::WRITE_APPLIED,
+				$all_reasons_store['store']->record_rejected( 'gh', $reason, $timestamp ),
+				$reason
+			);
+			self::assertSame(
+				array(
+					'schema_version' => WebhookStateStore::SCHEMA_VERSION,
+					'reason'         => $reason,
+					'rejected_at'    => $timestamp,
+				),
+				$all_reasons_store['store']->find_rejection( 'gh' ),
+				$reason
+			);
+		}
+		// Single-slot overwrite: all reasons share one slot per provider.
+		self::assertSame( array( 'gh' ), array_keys( $all_reasons_store['store']->all_rejections() ) );
+		self::assertSame( array(), $all_reasons_store['store']->all() );
+
+		// 2. Arbitrary/unknown reasons, invalid dates, and invalid provider codes are refused with zero writes.
+		$reject_invalid = $this->state_store();
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $reject_invalid['store']->record_rejected( 'gh', 'arbitrary_reason', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $reject_invalid['store']->record_rejected( 'gh', 'ghp_secretcanary1234567890', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $reject_invalid['store']->record_rejected( 'gh', 'signature_missing', '2026-02-31T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $reject_invalid['store']->record_rejected( 'gh', 'signature_missing', 'not-a-timestamp' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $reject_invalid['store']->record_rejected( '@bad', 'signature_missing', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( 0, ( $reject_invalid['writes'] )() );
+		self::assertSame( array(), $reject_invalid['store']->all_rejections() );
+
+		// 3. Per-provider 60-second write-rate throttle bounds writes to 1 within the window and preserves repo rows.
+		$throttled = $this->state_store();
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_verified( 'gh', '4001', '2026-09-03T09:50:00Z', 'owner_hook' ) );
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00.000001Z' ) );
+		self::assertSame( 2, ( $throttled['writes'] )() );
+		// Within the 60s window (including 59.999999s later and earlier timestamps), writes are skipped even when the reason changes.
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $throttled['store']->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:00:00.000001Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $throttled['store']->record_rejected( 'gh', 'signature_malformed', '2026-09-03T10:01:00.000000Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $throttled['store']->record_rejected( 'gh', 'scope_mismatch', '2026-09-03T09:59:00Z' ) );
+		self::assertSame( 2, ( $throttled['writes'] )() );
+		self::assertSame( 'signature_missing', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
+		// Independent provider writes cleanly without touching gh.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_rejected( 'bb', 'signature_mismatch', '2026-09-03T10:00:10Z' ) );
+		self::assertSame( 3, ( $throttled['writes'] )() );
+		// At exactly +60.000000s, gh overwrites its single slot in place.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:01:00.000001Z' ) );
+		self::assertSame( 4, ( $throttled['writes'] )() );
+		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
+		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'bb' )['reason'] ?? null );
+		// Repository verification rows remain intact across rejection writes, and rejection rows survive repo updates.
+		self::assertSame( 'owner_hook', $throttled['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->delete( 'gh', '4001' ) );
+		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
+
+		// 4. End-to-end WebhookProcessor 401 flood is throttled to 1 write and leaks zero payload/header/signature/secret/IP data.
+		$secret_canary    = 'super-secret-signing-key-canary-' . str_repeat( 's', 16 );
+		$payload_canary   = '{"secret_payload":"payload-canary-987654","ip":"203.0.113.42"}';
+		$signature_canary = 'sha256=' . str_repeat( 'a', 64 );
+		$materials        = array(
+			'repo_secret' => array(
+				'scope'        => 'repository',
+				'target'       => 'owner/repo',
+				'authority_id' => '4001',
+				'secret'       => $secret_canary,
+			),
+		);
+		$registry         = new ProviderRegistry(
+			array(
+				new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( '4001', 'owner/repo' ) ),
+			)
+		);
+		$intake_store     = $this->state_store();
+		$processor        = $this->processor( $registry, new WebhookProcessorCoordinator(), $materials, $intake_store['store'] );
+
+		// First unauthenticated 401 (missing header) writes once.
+		$missing_response = $processor->handle(
+			'gh',
+			$this->request(
+				$payload_canary,
+				array(
+					'X-Forwarded-For' => '203.0.113.42',
+					'X-Custom-Header' => 'header-canary-value',
+				)
+			)
+		);
+		self::assertSame( 401, $missing_response->get_status() );
+		self::assertSame( 1, ( $intake_store['writes'] )() );
+		self::assertSame( 'signature_missing', $intake_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+
+		// Rapid burst of 5 more 401s (mismatch + malformed) stays bounded to 1 write total.
+		for ( $attempt = 0; $attempt < 5; ++$attempt ) {
+			$burst_headers  = 0 === $attempt % 2
+				? array( 'X-Hub-Signature-256' => $signature_canary )
+				: array( 'X-Hub-Signature-256' => 'malformed-signature-canary' );
+			$burst_response = $processor->handle( 'gh', $this->request( $payload_canary, $burst_headers ) );
+			self::assertSame( 401, $burst_response->get_status() );
+		}
+		self::assertSame( 1, ( $intake_store['writes'] )() );
+
+		// Unknown provider (404) never writes to WebhookStateStore.
+		self::assertSame( 404, $processor->handle( 'unknown-provider', $this->request( $payload_canary, array() ) )->get_status() );
+		self::assertSame( 1, ( $intake_store['writes'] )() );
+		self::assertNull( $intake_store['store']->find_rejection( 'unknown-provider' ) );
+
+		// Serialized stored option contains zero secret, payload, header, signature, or IP data.
+		$serialized = serialize( ( $intake_store['get'] )() ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Inspect exact persisted bytes for zero-leakage assertion.
+		foreach ( array( $secret_canary, $payload_canary, 'payload-canary-987654', '203.0.113.42', 'header-canary-value', $signature_canary, 'malformed-signature-canary', 'X-Hub-Signature-256' ) as $canary ) {
+			self::assertStringNotContainsString( $canary, $serialized );
 		}
 	}
 

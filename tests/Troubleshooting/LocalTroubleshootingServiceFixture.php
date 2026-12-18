@@ -9,6 +9,7 @@ use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Webhook\WebhookStateStore;
 
 
 final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingService {
@@ -66,9 +67,10 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		string $theme_directory,
 		?DeploymentAttemptRepository $deployment_attempts = null,
 		?WordPressWorkerWakeup $worker_wakeup = null,
-		?Database $database = null
+		?Database $database = null,
+		?WebhookStateStore $webhook_state = null
 	) {
-		parent::__construct( $secrets, $deployment_attempts, $worker_wakeup, $database );
+		parent::__construct( $secrets, $deployment_attempts, $worker_wakeup, $database, $webhook_state );
 		$this->temporary_directory = $temporary_directory;
 		$this->plugin_directory    = $plugin_directory;
 		$this->theme_directory     = $theme_directory;

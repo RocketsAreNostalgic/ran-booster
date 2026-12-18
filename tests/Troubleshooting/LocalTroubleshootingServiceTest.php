@@ -9,10 +9,12 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Webhook\WebhookStateStore;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
@@ -737,6 +739,69 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertSame( array( $this->temporary_directory . '/zero-inode-marker' ), $zero_inode_service->inspected_paths );
 	}
 
+	public function test_diagnose_surfaces_retained_webhook_intake_rejections_safely_for_every_closed_reason(): void {
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$store   = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+		$service = $this->service( null, $store );
+
+		// With no rejections stored, baseline 5-row local diagnostics remain unchanged.
+		$empty_payload = $service->diagnose();
+		self::assertCount( 5, $empty_payload['results'] );
+
+		// Every closed WebhookRejected::REASONS code produces a FailureText-safe WARNING diagnostic row.
+		$base_epoch = 1788429600;
+		foreach ( WebhookRejected::REASONS as $index => $reason ) {
+			$timestamp = gmdate( 'Y-m-d\TH:i:s', $base_epoch + ( $index * WebhookStateStore::REJECTION_THROTTLE_SECONDS ) ) . '.123456Z';
+			self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_rejected( 'gh', $reason, $timestamp ), $reason );
+			$payload = $service->diagnose();
+			self::assertCount( 6, $payload['results'], $reason );
+			$row = $payload['results'][5];
+			self::assertSame( ProviderDiagnosticResult::WARNING, $row->status, $reason );
+			self::assertSame( 'local.webhook_intake.rejected', $row->code, $reason );
+			self::assertStringContainsString( $reason, $row->message, $reason );
+			self::assertStringContainsString( WebhookStateStore::utc_seconds( $timestamp ), $row->message, $reason );
+		}
+
+		// Signature missing vs mismatch guidance is clearly distinguished.
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$store->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00Z' );
+		$missing_row = $service->diagnose()['results'][5];
+		self::assertStringContainsString( 'missing webhook signature header', $missing_row->message );
+		self::assertStringContainsString( 'stripping the signature header', $missing_row->remediation );
+
+		$store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:05:00Z' );
+		$mismatch_row = $service->diagnose()['results'][5];
+		self::assertStringContainsString( 'did not match any saved signing secret', $mismatch_row->message );
+
+		// Multiple providers are ordered newest-first and bounded safely when > 3 providers are present.
+		$store->record_rejected( 'bb', 'signature_malformed', '2026-09-03T10:10:00Z' );
+		$store->record_rejected( 'gl', 'profiles_missing', '2026-09-03T10:02:00Z' );
+		$store->record_rejected( 'gt', 'scope_mismatch', '2026-09-03T10:01:00Z' );
+		$multi_row = $service->diagnose()['results'][5];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $multi_row->status );
+		self::assertLessThanOrEqual( 512, strlen( $multi_row->message ) );
+		self::assertStringContainsString( 'bb signature_malformed at 2026-09-03T10:10:00Z', $multi_row->message );
+		self::assertStringContainsString( 'gh signature_mismatch at 2026-09-03T10:05:00Z', $multi_row->message );
+		self::assertStringContainsString( 'and 1 more provider.', $multi_row->message );
+	}
+
 	/** @return list<string> */
 	private function directories(): array {
 		return array(
@@ -747,12 +812,16 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 	}
 
-	private function service( ?string $secrets_path = null ): LocalTroubleshootingServiceFixture {
+	private function service( ?string $secrets_path = null, ?WebhookStateStore $webhook_state = null ): LocalTroubleshootingServiceFixture {
 		return new LocalTroubleshootingServiceFixture(
 			new SecretsFile( $secrets_path ?? $this->secrets_directory . '/secrets.json', array() ),
 			$this->temporary_directory,
 			$this->plugin_directory,
-			$this->theme_directory
+			$this->theme_directory,
+			null,
+			null,
+			null,
+			$webhook_state
 		);
 	}
 

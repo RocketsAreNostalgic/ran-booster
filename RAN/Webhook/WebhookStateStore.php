@@ -1,6 +1,6 @@
 <?php
 /**
- * Per-repository passive webhook verification and signing-secret provenance store.
+ * Per-repository passive webhook verification, signing-secret provenance, and per-provider last-rejected intake store.
  *
  * @package RAN\Booster
  */
@@ -12,14 +12,17 @@ namespace RAN\Webhook;
 use Closure;
 use InvalidArgumentException;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\WebhookRejected;
 use Throwable;
 
 /**
- * Minimal per-repository webhook state stored under Core's existing option.
+ * Minimal webhook state stored under Core's existing autoload-off option.
  *
- * Keeps only passive inbound delivery verification (`last_verified_at`,
+ * Keeps per-repository passive inbound delivery verification (`last_verified_at`,
  * `last_verified_secret_id`) and optional provenance for a Booster-created
- * repository signing secret (`created_secret_id`, `created_secret_revision`).
+ * repository signing secret (`created_secret_id`, `created_secret_revision`),
+ * plus a fixed single-slot, write-throttled last-rejected intake record per
+ * provider storing only the closed `WebhookRejected::REASONS` code and UTC timestamp.
  * Legacy schema-5 rows fail strict parsing, are ignored on read, and drop out
  * on the next CAS write.
  *
@@ -31,17 +34,25 @@ use Throwable;
  *   created_secret_id:?string,
  *   created_secret_revision:?int
  * }
+ * @phpstan-type WebhookRejectionRecord array{
+ *   schema_version:6,
+ *   reason:string,
+ *   rejected_at:string
+ * }
  */
 final class WebhookStateStore {
-	public const OPTION_NAME     = 'ran_booster_assisted_hooks_installations';
-	public const SCHEMA_VERSION  = 6;
-	public const WRITE_APPLIED   = 'applied';
-	public const WRITE_UNCHANGED = 'unchanged';
-	public const WRITE_CONFLICT  = 'conflict';
-	public const WRITE_FAILED    = 'failed';
+	public const OPTION_NAME                = 'ran_booster_assisted_hooks_installations';
+	public const SCHEMA_VERSION             = 6;
+	public const REJECTION_THROTTLE_SECONDS = 60;
+	public const WRITE_APPLIED              = 'applied';
+	public const WRITE_UNCHANGED            = 'unchanged';
+	public const WRITE_CONFLICT             = 'conflict';
+	public const WRITE_FAILED               = 'failed';
 
-	private const CAS_ATTEMPTS = 5;
-	private const MAX_RECORDS  = 1000;
+	private const CAS_ATTEMPTS          = 5;
+	private const MAX_RECORDS           = 1000;
+	private const MAX_REJECTION_RECORDS = 32;
+	private const REJECTION_KEY_PREFIX  = '@rejected:';
 
 	/** @var Closure(string,mixed,mixed,bool): bool */
 	private Closure $compare_and_swap;
@@ -81,6 +92,13 @@ final class WebhookStateStore {
 			: Closure::fromCallable( $compare_and_swap );
 		$this->read_snapshot    = null === $read_snapshot
 			? static function (): array {
+				if ( ! function_exists( 'get_option' ) ) {
+					return array(
+						'exists' => false,
+						'value'  => array(),
+					);
+				}
+
 				$missing = new \stdClass();
 				$value   = get_option( self::OPTION_NAME, $missing );
 
@@ -118,6 +136,92 @@ final class WebhookStateStore {
 		}
 
 		return $this->all()[ $key ] ?? null;
+	}
+
+	/**
+	 * Return the latest recorded webhook intake rejection per provider, keyed by provider code.
+	 *
+	 * @return array<string, WebhookRejectionRecord>
+	 */
+	public function all_rejections(): array {
+		$snapshot   = ( $this->read_snapshot )();
+		$rejections = $this->parse_map( $snapshot['value'] )['rejections'];
+		ksort( $rejections );
+
+		return $rejections;
+	}
+
+	/** @return WebhookRejectionRecord|null */
+	public function find_rejection( string $provider_code ): ?array {
+		try {
+			$provider = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidArgumentException ) {
+			return null;
+		}
+
+		return $this->all_rejections()[ $provider ] ?? null;
+	}
+
+	/**
+	 * Record the latest rejected webhook intake reason and UTC timestamp for a provider.
+	 *
+	 * Stores only the closed `WebhookRejected::REASONS` code and UTC timestamp in a fixed
+	 * single slot per provider, skipping writes while a rejection for that provider was
+	 * already recorded within `REJECTION_THROTTLE_SECONDS`.
+	 *
+	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
+	 */
+	public function record_rejected(
+		string $provider_code,
+		string $reason,
+		string $rejected_at
+	): string {
+		if ( ! in_array( $reason, WebhookRejected::REASONS, true ) ) {
+			return self::WRITE_FAILED;
+		}
+		$incoming_parts = self::parse_timestamp_parts( $rejected_at );
+		if ( null === $incoming_parts ) {
+			return self::WRITE_FAILED;
+		}
+
+		try {
+			$provider = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidArgumentException ) {
+			return self::WRITE_FAILED;
+		}
+
+		$snapshot = ( $this->read_snapshot )();
+		$parsed   = $this->parse_map( $snapshot['value'] );
+		if ( ! $parsed['writable'] ) {
+			return self::WRITE_FAILED;
+		}
+
+		$rejections = $parsed['rejections'];
+		$existing   = $rejections[ $provider ] ?? null;
+		if ( null !== $existing ) {
+			$existing_parts = self::parse_timestamp_parts( $existing['rejected_at'] );
+			if ( null !== $existing_parts && self::within_rejection_throttle( $existing_parts, $incoming_parts ) ) {
+				return self::WRITE_UNCHANGED;
+			}
+		} elseif ( count( $rejections ) >= self::MAX_REJECTION_RECORDS ) {
+			return self::WRITE_FAILED;
+		}
+
+		$rejections[ $provider ] = array(
+			'schema_version' => self::SCHEMA_VERSION,
+			'reason'         => $reason,
+			'rejected_at'    => $rejected_at,
+		);
+
+		$next = self::storage_map( $parsed['records'], $rejections );
+		if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $next, $snapshot['exists'] ) ) {
+			$this->refresh_option_cache();
+
+			return self::WRITE_APPLIED;
+		}
+		$this->refresh_option_cache();
+
+		return self::WRITE_FAILED;
 	}
 
 	/**
@@ -315,7 +419,8 @@ final class WebhookStateStore {
 				return self::WRITE_FAILED;
 			}
 
-			if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $next, $snapshot['exists'] ) ) {
+			$stored = self::storage_map( $next, $parsed['rejections'] );
+			if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $stored, $snapshot['exists'] ) ) {
 				$this->refresh_option_cache();
 
 				return self::WRITE_APPLIED;
@@ -327,24 +432,49 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * Parse valid schema-6 rows and silently skip legacy/malformed rows so old
-	 * schema-5 entries drop out on the next CAS write.
+	 * Parse valid schema-6 repository and provider-rejection rows, silently skipping
+	 * legacy/malformed rows so old schema-5 entries drop out on the next CAS write.
 	 *
-	 * @return array{records:array<string, WebhookStateRecord>,writable:bool,dropped:bool}
+	 * @return array{
+	 *   records:array<string, WebhookStateRecord>,
+	 *   rejections:array<string, WebhookRejectionRecord>,
+	 *   writable:bool,
+	 *   dropped:bool
+	 * }
 	 */
 	private function parse_map( mixed $raw ): array {
-		if ( ! is_array( $raw ) || count( $raw ) > self::MAX_RECORDS ) {
+		if ( ! is_array( $raw ) || count( $raw ) > self::MAX_RECORDS + self::MAX_REJECTION_RECORDS ) {
 			return array(
-				'records'  => array(),
-				'writable' => false,
-				'dropped'  => false,
+				'records'    => array(),
+				'rejections' => array(),
+				'writable'   => false,
+				'dropped'    => false,
 			);
 		}
 
-		$records = array();
-		$dropped = false;
+		$records    = array();
+		$rejections = array();
+		$dropped    = false;
 		foreach ( $raw as $key => $row ) {
-			if ( ! is_string( $key ) || ! self::valid_storage_key( $key ) ) {
+			if ( ! is_string( $key ) ) {
+				$dropped = true;
+				continue;
+			}
+
+			if ( str_starts_with( $key, self::REJECTION_KEY_PREFIX ) ) {
+				$provider = substr( $key, strlen( self::REJECTION_KEY_PREFIX ) );
+				$parsed   = self::valid_rejection_provider( $provider ) && count( $rejections ) < self::MAX_REJECTION_RECORDS
+					? $this->parse_rejection_row( $row )
+					: null;
+				if ( null === $parsed ) {
+					$dropped = true;
+					continue;
+				}
+				$rejections[ $provider ] = $parsed;
+				continue;
+			}
+
+			if ( ! self::valid_storage_key( $key ) || count( $records ) >= self::MAX_RECORDS ) {
 				$dropped = true;
 				continue;
 			}
@@ -359,9 +489,54 @@ final class WebhookStateStore {
 		}
 
 		return array(
-			'records'  => $records,
-			'writable' => true,
-			'dropped'  => $dropped,
+			'records'    => $records,
+			'rejections' => $rejections,
+			'writable'   => true,
+			'dropped'    => $dropped,
+		);
+	}
+
+	/**
+	 * Combine repository records and provider rejection slots into the single option map.
+	 *
+	 * @param array<string, WebhookStateRecord>     $records
+	 * @param array<string, WebhookRejectionRecord> $rejections
+	 * @return array<string, WebhookStateRecord|WebhookRejectionRecord>
+	 */
+	private static function storage_map( array $records, array $rejections ): array {
+		$stored = $records;
+		foreach ( $rejections as $provider => $rejection ) {
+			$stored[ self::REJECTION_KEY_PREFIX . $provider ] = $rejection;
+		}
+
+		return $stored;
+	}
+
+	/** @return WebhookRejectionRecord|null */
+	private function parse_rejection_row( mixed $raw ): ?array {
+		$expected = array( 'schema_version', 'reason', 'rejected_at' );
+		if ( ! is_array( $raw )
+			|| count( $raw ) !== count( $expected )
+			|| array() !== array_diff( array_keys( $raw ), $expected )
+			|| self::SCHEMA_VERSION !== $raw['schema_version']
+		) {
+			return null;
+		}
+
+		$reason      = $raw['reason'];
+		$rejected_at = $raw['rejected_at'];
+		if ( ! is_string( $reason )
+			|| ! in_array( $reason, WebhookRejected::REASONS, true )
+			|| ! is_string( $rejected_at )
+			|| null === self::parse_timestamp_parts( $rejected_at )
+		) {
+			return null;
+		}
+
+		return array(
+			'schema_version' => self::SCHEMA_VERSION,
+			'reason'         => $reason,
+			'rejected_at'    => $rejected_at,
 		);
 	}
 
@@ -442,6 +617,47 @@ final class WebhookStateStore {
 
 	public static function valid_timestamp( string $timestamp ): bool {
 		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z\z/D', $timestamp );
+	}
+
+	private static function valid_rejection_provider( string $provider ): bool {
+		try {
+			return ProviderCode::parse( $provider )->value === $provider;
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/** @return array{seconds: int, micros: int}|null */
+	private static function parse_timestamp_parts( string $timestamp ): ?array {
+		if ( ! self::valid_timestamp( $timestamp ) ) {
+			return null;
+		}
+		$format = 20 === strlen( $timestamp ) ? 'Y-m-d\TH:i:s\Z' : 'Y-m-d\TH:i:s.u\Z';
+		$parsed = \DateTimeImmutable::createFromFormat( '!' . $format, $timestamp, new \DateTimeZone( 'UTC' ) );
+		if ( false === $parsed || $parsed->format( $format ) !== $timestamp ) {
+			return null;
+		}
+
+		return array(
+			'seconds' => (int) $parsed->format( 'U' ),
+			'micros'  => (int) $parsed->format( 'u' ),
+		);
+	}
+
+	/**
+	 * @param array{seconds: int, micros: int} $existing
+	 * @param array{seconds: int, micros: int} $incoming
+	 */
+	private static function within_rejection_throttle( array $existing, array $incoming ): bool {
+		$delta_seconds = $incoming['seconds'] - $existing['seconds'];
+
+		return $delta_seconds < self::REJECTION_THROTTLE_SECONDS
+			|| ( self::REJECTION_THROTTLE_SECONDS === $delta_seconds && $incoming['micros'] < $existing['micros'] );
+	}
+
+	/** Format a valid stored UTC timestamp to whole-second ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). */
+	public static function utc_seconds( string $timestamp ): string {
+		return substr( $timestamp, 0, 19 ) . 'Z';
 	}
 
 	public static function compare_timestamps( string $left, string $right ): int {

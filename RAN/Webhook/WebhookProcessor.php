@@ -121,6 +121,7 @@ final readonly class WebhookProcessor {
 			// An unreadable secrets store is Booster's fault, so the provider may retry; every other refusal stays 401.
 			$status = 'secret_store_unavailable' === $reason ? 503 : $this->rejection_status( $exception->get_status_code() );
 			BoosterLogger::capture_webhook( $reason );
+			$this->record_intake_rejection( $provider_code, $reason );
 			if ( in_array( $reason, DeploymentCoordinator::REJECTED_DELIVERY_REASONS, true ) ) {
 				$this->coordinator->record_rejected_delivery( $provider, $reason );
 			}
@@ -170,6 +171,26 @@ final readonly class WebhookProcessor {
 		}
 
 		return $headers;
+	}
+
+	/**
+	 * Persist only the closed rejection reason and UTC timestamp for this provider,
+	 * subject to WebhookStateStore's single-slot overwrite and write-rate throttle.
+	 */
+	private function record_intake_rejection( ProviderCode $provider_code, string $reason ): void {
+		if ( null === $this->webhook_state ) {
+			return;
+		}
+		try {
+			$this->webhook_state->record_rejected(
+				$provider_code->value,
+				$reason,
+				WebhookStateStore::now_utc()
+			);
+		} catch ( Throwable ) {
+			// Best-effort diagnostic retention must never alter or block the webhook response.
+			return;
+		}
 	}
 
 	/**

@@ -16,6 +16,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageModel;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Webhook\WebhookStateStore;
 use Throwable;
 
 /**
@@ -31,7 +32,8 @@ class LocalTroubleshootingService {
 		private readonly SecretsFile $secrets,
 		private readonly ?DeploymentAttemptRepository $deployment_attempts = null,
 		private readonly ?WordPressWorkerWakeup $worker_wakeup = null,
-		private readonly ?Database $database = null
+		private readonly ?Database $database = null,
+		private readonly ?WebhookStateStore $webhook_state = null
 	) {
 	}
 
@@ -77,15 +79,21 @@ class LocalTroubleshootingService {
 
 		$snapshot  = $this->deployment_snapshot();
 		$retention = $this->retention_configuration();
+		$results   = array(
+			$runtime,
+			$this->filesystem_result(),
+			$this->destination_result(),
+			$this->deployment_attempts_result( $snapshot, $retention ),
+			$this->deployment_worker_result( $snapshot ),
+		);
+
+		$webhook_rejection = $this->webhook_rejection_result();
+		if ( null !== $webhook_rejection ) {
+			$results[] = $webhook_rejection;
+		}
 
 		return array(
-			'results' => array(
-				$runtime,
-				$this->filesystem_result(),
-				$this->destination_result(),
-				$this->deployment_attempts_result( $snapshot, $retention ),
-				$this->deployment_worker_result( $snapshot ),
-			),
+			'results' => $results,
 			'partial' => false,
 		);
 	}
@@ -545,6 +553,106 @@ class LocalTroubleshootingService {
 			sprintf( 'The sequential worker state is available (%d queued, %d running).', $queued, $running ),
 			'No action is required.'
 		);
+	}
+
+	/**
+	 * Report any retained per-provider last-rejected webhook intake reason and UTC timestamp.
+	 */
+	private function webhook_rejection_result(): ?ProviderDiagnosticResult {
+		$rejections = $this->webhook_rejections();
+		if ( array() === $rejections ) {
+			return null;
+		}
+
+		$providers = array_keys( $rejections );
+		usort(
+			$providers,
+			static function ( string $left, string $right ) use ( $rejections ): int {
+				$time_order = WebhookStateStore::compare_timestamps( $rejections[ $right ]['rejected_at'], $rejections[ $left ]['rejected_at'] );
+
+				return 0 !== $time_order ? $time_order : strcmp( $left, $right );
+			}
+		);
+
+		if ( 1 === count( $providers ) ) {
+			$provider                      = $providers[0];
+			$record                        = $rejections[ $provider ];
+			list( $summary, $remediation ) = self::describe_webhook_rejection( $record['reason'] );
+			$timestamp                     = WebhookStateStore::utc_seconds( $record['rejected_at'] );
+
+			return new ProviderDiagnosticResult(
+				ProviderDiagnosticResult::WARNING,
+				'local.webhook_intake.rejected',
+				sprintf( 'Last rejected webhook intake for %s: %s (%s) at %s.', $provider, $record['reason'], $summary, $timestamp ),
+				$remediation
+			);
+		}
+
+		$parts = array();
+		foreach ( array_slice( $providers, 0, 3 ) as $provider ) {
+			$record          = $rejections[ $provider ];
+			list( $summary ) = self::describe_webhook_rejection( $record['reason'] );
+			$part            = sprintf( '%s %s at %s (%s)', $provider, $record['reason'], WebhookStateStore::utc_seconds( $record['rejected_at'] ), $summary );
+			if ( array() !== $parts && strlen( implode( '; ', array_merge( $parts, array( $part ) ) ) ) > 420 ) {
+				break;
+			}
+			$parts[] = $part;
+		}
+
+		$omitted = count( $providers ) - count( $parts );
+		$message = 'Last rejected webhook intake: ' . implode( '; ', $parts )
+			. ( $omitted > 0 ? sprintf( '; and %d more provider%s.', $omitted, 1 === $omitted ? '' : 's' ) : '.' );
+
+		return new ProviderDiagnosticResult(
+			ProviderDiagnosticResult::WARNING,
+			'local.webhook_intake.rejected',
+			$message,
+			'Review each provider Push-to-Deploy card to verify webhook signature headers, signing secrets, and repository scope.'
+		);
+	}
+
+	/**
+	 * Map a closed WebhookRejected reason code to plain-ASCII `[summary, remediation]` safe for FailureText::display().
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private static function describe_webhook_rejection( string $reason ): array {
+		return match ( $reason ) {
+			'signature_missing'               => array( 'missing webhook signature header', 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.' ),
+			'signature_malformed'             => array( 'malformed webhook signature header', 'Confirm the Git provider webhook uses the expected signature format and that no proxy alters or duplicates the signature header.' ),
+			'signature_mismatch'              => array( 'webhook signature did not match any saved signing secret', 'Verify that the webhook secret configured at the Git provider matches a saved Booster signing secret for this provider.' ),
+			'scope_mismatch'                  => array( 'matching signing secret is not scoped to the target repository', 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the provider tab.' ),
+			'profiles_missing'                => array( 'no webhook signing secrets saved for this provider', 'Add a webhook signing secret on the provider tab and configure the matching secret on the Git provider webhook.' ),
+			'profile_invalid'                 => array( 'saved webhook signing secret profile is invalid', 'Review and re-save the webhook signing secret on the provider tab.' ),
+			'profiles_over_limit'             => array( 'saved webhook signing secrets exceed the provider limit', 'Remove unused webhook signing secrets on the provider tab until the count is within the allowed limit.' ),
+			'secret_invalid'                  => array( 'saved webhook signing secret is invalid for the verification scheme', 'Replace the webhook signing secret with a valid secret meeting the provider verification requirements.' ),
+			'secret_store_unavailable'        => array( 'credentials sidecar was unavailable during webhook verification', 'Review Secure credential storage in Booster Settings to restore readable sidecar access.' ),
+			'timestamp_expired'               => array( 'webhook delivery timestamp fell outside the allowed window', 'Verify server clock synchronization and retry delivery from the Git provider.' ),
+			'delivery_replayed'               => array( 'duplicate webhook delivery ID was rejected by replay protection', 'Trigger a fresh webhook delivery rather than replaying an already-processed delivery ID.' ),
+			'verification_scheme_unsupported' => array( 'provider webhook verification scheme is unsupported', 'Update the Git provider integration plugin to a version compatible with this Booster release.' ),
+			'request_too_large'               => array( 'incoming webhook payload exceeded the size limit', 'Reduce webhook payload size or inspect the delivery payload in the Git provider webhook history.' ),
+			'payload_invalid'                 => array( 'incoming webhook payload could not be parsed', 'Confirm the Git provider webhook content type is set to JSON and inspect recent deliveries.' ),
+			'event_fanout_exceeded'           => array( 'incoming webhook exceeded the maximum events per delivery', 'Avoid oversized multi-event webhook payloads and inspect recent deliveries in the Git provider.' ),
+			'configured_ref_refused'          => array( 'incoming webhook targeted a refused ref format', 'Check the configured package branch name and ensure it does not contain credential-shaped segments.' ),
+			'invalid_request'                 => array( 'incoming webhook request failed validation', 'Confirm the Git provider sends POST requests directly to the Booster webhook payload URL without extra query parameters.' ),
+			default                           => array( 'incoming webhook delivery was rejected', 'Review the provider Push-to-Deploy card and enable temporary logging in Troubleshooting if needed.' ),
+		};
+	}
+
+	/**
+	 * Read-only seam for retained per-provider webhook intake rejections.
+	 *
+	 * @return array<string, array{schema_version:6, reason:string, rejected_at:string}>
+	 */
+	protected function webhook_rejections(): array {
+		if ( null === $this->webhook_state ) {
+			return array();
+		}
+		try {
+			return $this->webhook_state->all_rejections();
+		} catch ( Throwable ) {
+			return array();
+		}
 	}
 
 	/** @return array{queued: int, running: int, needs_attention: int}|null */

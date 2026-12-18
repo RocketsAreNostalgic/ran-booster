@@ -1635,15 +1635,25 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringContainsString( '<code>signature_mismatch</code>', $mismatch_html );
 		self::assertStringContainsString( '<time datetime="2026-09-03T10:02:00Z">2026-09-03 10:02:00 UTC</time>', $mismatch_html );
 
+		// Actionable 512 KiB + Reinstall guidance for request_too_large after throttle window elapses.
+		$store->record_rejected( 'gh', 'request_too_large', '2026-09-03T10:03:00Z' );
+		$too_large_html = $this->render_provider_view( array(), $store );
+		self::assertStringContainsString( 'data-ran-booster-webhook-last-rejected="request_too_large"', $too_large_html );
+		self::assertStringContainsString( 'Last rejected webhook intake: Webhook payload too large', $too_large_html );
+		self::assertStringContainsString( '512 KiB', $too_large_html );
+		self::assertStringContainsString( 'Reinstall', $too_large_html );
+		self::assertStringContainsString( '<code>request_too_large</code>', $too_large_html );
+		self::assertStringContainsString( '<time datetime="2026-09-03T10:03:00Z">2026-09-03 10:03:00 UTC</time>', $too_large_html );
+
 		// A subsequent verified delivery clears the rejection warning on Push-to-Deploy.
-		$store->record_verified( 'gh', '4001', '2026-09-03T10:03:00Z', 'owner_hook' );
+		$store->record_verified( 'gh', '4001', '2026-09-03T10:04:00Z', 'owner_hook' );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 
 		// Belt-and-suspenders: a stale stored rejection older than or equal to last_verified_at is suppressed at read time.
 		$storage['value']['@rejected:gh'] = array(
 			'schema_version' => WebhookStateStore::SCHEMA_VERSION,
 			'reason'         => 'signature_mismatch',
-			'rejected_at'    => '2026-09-03T10:03:00Z',
+			'rejected_at'    => '2026-09-03T10:04:00Z',
 		);
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 	}

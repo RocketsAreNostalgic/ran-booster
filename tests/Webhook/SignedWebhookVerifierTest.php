@@ -293,8 +293,16 @@ final class SignedWebhookVerifierTest extends TestCase {
 			self::assertSame( 'Webhook header policy is invalid.', $exception->getMessage() );
 		}
 
-		$this->expectException( WebhookRejected::class );
-		new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 262145 ), array(), array() );
+		$at_limit = new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 524288 ), array(), array() );
+		self::assertSame( 524288, strlen( $at_limit->get_body() ) );
+
+		try {
+			new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 524289 ), array(), array() );
+			self::fail( 'WebhookRequest must reject bodies larger than 512 KiB.' );
+		} catch ( WebhookRejected $exception ) {
+			self::assertSame( 413, $exception->get_status_code() );
+			self::assertSame( 'request_too_large', $exception->get_reason() );
+		}
 	}
 
 	public function test_explicit_hub_hmac_scheme_and_custom_header_keep_existing_behavior(): void {

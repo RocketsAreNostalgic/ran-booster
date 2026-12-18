@@ -62,9 +62,10 @@ abstract class AbstractPackageRepository {
 			'deployment_policy' => 10,
 			'source'            => 16,
 			'private'           => 1,
+			'has_subdirectory'  => 1,
 		);
 		$query  = $wpdb->prepare(
-			'SELECT LEFT(package,255) AS package,LEFT(repository,512) AS repository,LEFT(branch,255) AS branch,LEFT(package_type,3) AS package_type,LEFT(provider,32) AS provider,LEFT(deployment_policy,10) AS deployment_policy,LEFT(source,16) AS source,LEFT(private,1) AS private FROM %i WHERE package_type = %d ORDER BY id LIMIT %d',
+			'SELECT LEFT(package,255) AS package,LEFT(repository,512) AS repository,LEFT(branch,255) AS branch,LEFT(package_type,3) AS package_type,LEFT(provider,32) AS provider,LEFT(deployment_policy,10) AS deployment_policy,LEFT(source,16) AS source,LEFT(private,1) AS private,CASE WHEN subdirectory IS NOT NULL AND CHAR_LENGTH(TRIM(subdirectory)) > 0 THEN 1 ELSE 0 END AS has_subdirectory FROM %i WHERE package_type = %d ORDER BY id LIMIT %d',
 			ran_booster_table_name(),
 			$this->package_type(),
 			$limit + 1

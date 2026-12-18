@@ -29,6 +29,8 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 				'deployment_policy'     => 'disabled',
 				'source'                => 'branch',
 				'private'               => '1',
+				'has_subdirectory'      => '1',
+				'subdirectory'          => 'packages/private-monorepo-dir',
 				'credential_id'         => 'private credential',
 				'release_configuration' => 'private config',
 				'adoption_token'        => 'private adoption',
@@ -39,9 +41,12 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 		self::assertTrue( $snapshot['truncated'] );
 		self::assertCount( 100, $snapshot['records'] );
 		self::assertSame( str_repeat( 'p', 255 ), $snapshot['records'][0]['package'] );
-		self::assertSame( array( 'package', 'repository', 'branch', 'package_type', 'provider', 'deployment_policy', 'source', 'private' ), array_keys( $snapshot['records'][0] ) );
+		self::assertSame( array( 'package', 'repository', 'branch', 'package_type', 'provider', 'deployment_policy', 'source', 'private', 'has_subdirectory' ), array_keys( $snapshot['records'][0] ) );
+		self::assertSame( '1', $snapshot['records'][0]['has_subdirectory'] );
+		self::assertArrayNotHasKey( 'subdirectory', $snapshot['records'][0] );
 		$query = $connection->read_queries[0];
 		self::assertStringContainsString( 'LEFT(repository,512) AS repository', $query );
+		self::assertStringContainsString( 'AS has_subdirectory', $query );
 		self::assertStringEndsWith( 'WHERE package_type = 1 ORDER BY id LIMIT 101', $query );
 		foreach ( array( '*', 'credential_id', 'release_configuration', 'adoption_token', 'provider_repository_id' ) as $excluded ) {
 			self::assertStringNotContainsString( $excluded, $query );

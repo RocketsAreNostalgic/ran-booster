@@ -113,6 +113,7 @@ class Booster {
 		if ( $is_admin_request ) {
 			add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
 			add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
+			add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
 			add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
 			add_action(
 				'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
@@ -510,6 +511,153 @@ class Booster {
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Base64 is required for this SVG data URI.
 		return 'data:image/svg+xml;base64,' . base64_encode( $svg );
+	}
+
+	/**
+	 * Register the minimal read-only WordPress Dashboard status widget for administrators only (#2104).
+	 */
+	public function register_dashboard_widget(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		if ( ! $this->add_dashboard_widget( 'ran_booster_dashboard_widget', __( 'RAN Booster', 'ran-booster' ), array( $this, 'render_dashboard_widget' ) ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_add_inline_style' ) ) {
+			wp_add_inline_style( 'dashboard', $this->dashboard_widget_css() );
+		}
+	}
+
+	/** Host seam for WordPress's `wp_add_dashboard_widget()` registration helper. */
+	protected function add_dashboard_widget( string $widget_id, string $widget_name, callable $callback ): bool {
+		if ( ! function_exists( 'wp_add_dashboard_widget' ) ) {
+			return false;
+		}
+		wp_add_dashboard_widget( $widget_id, $widget_name, $callback );
+
+		return true;
+	}
+
+	/**
+	 * Render the strictly read-only WordPress Dashboard status widget from local state only.
+	 */
+	public function render_dashboard_widget(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$plugins       = $this->optional_service( \RAN\Storage\PluginRepository::class );
+		$themes        = $this->optional_service( \RAN\Storage\ThemeRepository::class );
+		$activity      = $this->optional_service( \RAN\Activity\ActivityStore::class );
+		$webhook_state = $this->optional_service( \RAN\Webhook\WebhookStateStore::class );
+		$presenter     = new \RAN\Admin\OnboardingPresenter();
+
+		$presenter->render_dashboard_widget(
+			$presenter->build_dashboard_widget(
+				$plugins instanceof \RAN\Storage\PluginRepository ? $plugins : null,
+				$themes instanceof \RAN\Storage\ThemeRepository ? $themes : null,
+				$activity instanceof \RAN\Activity\ActivityStore ? $activity : null,
+				$this->dashboard_widget_storage_summary(),
+				$this->dashboard_widget_credential_expiry(),
+				$webhook_state instanceof \RAN\Webhook\WebhookStateStore ? $webhook_state : null,
+				$this->dashboard_widget_version()
+			)
+		);
+	}
+
+	/**
+	 * Scoped inline CSS for `#ran_booster_dashboard_widget`, keeping Booster's admin bundle off `index.php`.
+	 */
+	private function dashboard_widget_css(): string {
+		$icon = $this->get_menu_icon();
+
+		return '#ran_booster_dashboard_widget{'
+			. '--ran-dash-mark:url("' . $icon . '");'
+			. '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}'
+			. '.postbox-header>h2::before{content:"";inline-size:18px;block-size:18px;flex-shrink:0;background-color:#12395b;-webkit-mask:var(--ran-dash-mark) center/contain no-repeat;mask:var(--ran-dash-mark) center/contain no-repeat}'
+			. '.ran-booster-dash{container-type:inline-size;display:grid;gap:12px;color:#1d2327;&,*{box-sizing:border-box}ul,li{margin:0}ul{padding:0;list-style:none}h3{margin:0 0 6px;font-size:12px;font-weight:600}h3,.rbd-th,.rbd-at,.rbd-ao,.ran-booster-dash__empty,.rbd-ver{color:#50575e}.rbd-th svg,.rbd-c.is-muted,.rbd-c.is-unknown,.rbd-ar,.rbd-sep{color:#646970}a:focus-visible{outline:2px solid var(--wp-admin-theme-color,#2271b1);outline-offset:2px;border-radius:2px;box-shadow:none}}'
+			. '.ran-booster-dash__alert a,a.rbd-ap,.ran-booster-dash__footer a{display:inline-flex;align-items:center;min-block-size:24px;color:#135e96}'
+			. '.ran-booster-dash__alert{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid #e6d59b;border-inline-start:4px solid #dba617;border-radius:2px;background:#fcf9e8;svg{flex-shrink:0;margin-block-start:1px;color:#8a5c00}&.is-error{border-color:#e6b3b3;border-inline-start-color:#b32d2e;background:#fcf0f1;svg{color:#b32d2e}}ul{flex:1;min-inline-size:0;display:grid;gap:4px}li{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;line-height:1.4}li>span{min-inline-size:0;overflow-wrap:anywhere}a{white-space:nowrap;flex-shrink:0;font-weight:600;&:hover{color:#0a4b78}}}'
+			. '.ran-booster-dash__tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;a{display:flex;flex-direction:column;justify-content:space-between;gap:4px;min-block-size:44px;padding:8px 10px;border:1px solid #dcdcde;border-radius:4px;background:#fff;color:#1d2327;text-decoration:none;&:hover{border-color:#2271b1;background:#f6f7f7}}.rbd-th{display:flex;align-items:center;gap:5px;font-size:12px;svg{flex-shrink:0}}.rbd-tf{display:flex;align-items:baseline;justify-content:space-between;gap:6px}.rbd-c{font-size:22px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums;color:#12395b;&.is-unknown{font-size:14px}}.rbd-ar:dir(rtl){transform:scaleX(-1)}}'
+			. '@container (max-width:240px){.ran-booster-dash__tiles{grid-template-columns:1fr}}'
+			. '.ran-booster-dash__activity{display:grid;gap:6px;li{display:flex;flex-direction:column;gap:4px;padding:7px 9px;border:1px solid #dcdcde;border-inline-start:4px solid #c3c4c7;border-radius:3px;background:#fff;&[data-ran-booster-activity-tone="ok"]{border-inline-start-color:#007c1d}&[data-ran-booster-activity-tone="error"]{border-inline-start-color:#b32d2e}&[data-ran-booster-activity-tone="warning"]{border-inline-start-color:#8a5c00}}.rbd-ah{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rbd-at{font-size:11.5px}.rbd-am{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;font-size:12.5px;line-height:1.35}.rbd-at,.rbd-am,.rbd-ap,.rbd-ao{min-inline-size:0;overflow-wrap:anywhere}.rbd-ap{font-weight:600}}'
+			. '.ran-wp-ui-badge{display:inline-block;padding:2px 7px;border-radius:8px;font-size:11.5px;font-weight:500;line-height:1.35;white-space:nowrap;&.is-stable-intent{background:#c2f8ca;color:#002900}&.is-high-intent{background:#fae5e1;color:#470000}&.is-medium-intent{background:#fde6be;color:#2e1900}&.is-informational-intent{background:#deebfa;color:#001b4f}&.is-none-intent{background:#fff;border:1px solid #c3c4c7;color:#1e1e1e}}'
+			. '.ran-booster-dash__empty{margin:0;padding:10px 12px;border:1px dashed #c3c4c7;border-radius:4px;background:#f6f7f7;font-size:12.5px;line-height:1.45;a{color:#135e96;font-weight:600}}'
+			. '.ran-booster-dash__footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin:0 -12px -12px;padding:8px 12px;background:#f6f7f7;border-top:1px solid #dcdcde;font-size:12px;nav{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}a{text-decoration:none;&:hover,&:focus-visible{color:#0a4b78;text-decoration:underline}}.rbd-ver{font-variant-numeric:tabular-nums}}'
+			. '@media (forced-colors:active){.postbox-header>h2::before{background-color:CanvasText;forced-color-adjust:none}.ran-wp-ui-badge{border:1px solid CanvasText}.ran-booster-dash__alert,.ran-booster-dash__alert.is-error,.ran-booster-dash__activity li[data-ran-booster-activity-tone="ok"],.ran-booster-dash__activity li[data-ran-booster-activity-tone="error"],.ran-booster-dash__activity li[data-ran-booster-activity-tone="warning"]{border-inline-start-color:Highlight}}'
+			. '}';
+	}
+
+	/**
+	 * Read local secure-storage availability codes without filesystem write probes or path disclosure.
+	 *
+	 * @return array{status: string, reason_code: string}|null
+	 */
+	private function dashboard_widget_storage_summary(): ?array {
+		$provisioner = $this->optional_service( \RAN\Secrets\SecretsStorageProvisioner::class );
+		if ( ! $provisioner instanceof \RAN\Secrets\SecretsStorageProvisioner ) {
+			return null;
+		}
+		try {
+			$result = $provisioner->status();
+
+			return array(
+				'status'      => $result->status(),
+				'reason_code' => $result->code(),
+			);
+		} catch ( \Throwable ) {
+			return array(
+				'status'      => 'unavailable',
+				'reason_code' => 'storage_status_unavailable',
+			);
+		}
+	}
+
+	/**
+	 * Read local credential expiry reminders captured for this request without contacting providers.
+	 *
+	 * @return array{status:string,total:?int,items:list<array{provider:string,provider_label:string,label:string,badge_label:string,stage:string,effective_expires_at:string,source:string,observed_at:?string,url:string}>}|null
+	 */
+	private function dashboard_widget_credential_expiry(): ?array {
+		$notice = $this->optional_service( \RAN\Admin\CredentialExpiryNotice::class );
+		if ( ! $notice instanceof \RAN\Admin\CredentialExpiryNotice ) {
+			return null;
+		}
+		try {
+			$summary = $notice->overview_summary();
+			if ( 'unknown' === $summary['status'] ) {
+				$notice->should_render();
+				$summary = $notice->overview_summary();
+			}
+
+			return $summary;
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/** Read Booster's declared Version header for the dashboard widget footer strip. */
+	private function dashboard_widget_version(): string {
+		if ( ! function_exists( 'get_file_data' ) ) {
+			return '';
+		}
+		$plugin_file = trailingslashit( $this->booster_path ?? dirname( __DIR__ ) ) . 'ran-booster.php';
+		if ( ! is_readable( $plugin_file ) ) {
+			return '';
+		}
+		$headers = get_file_data( $plugin_file, array( 'version' => 'Version' ), 'plugin' );
+
+		return is_string( $headers['version'] ?? null ) ? trim( $headers['version'] ) : '';
+	}
+
+	private function optional_service( string $alias ): ?object {
+		try {
+			$resolved = $this->service( $alias );
+
+			return is_object( $resolved ) ? $resolved : null;
+		} catch ( \Throwable ) {
+			return null;
+		}
 	}
 
 	/**

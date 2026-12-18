@@ -18,25 +18,18 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$alerts       = $dashboard_widget['alerts'] ?? array();
-$alert_tone   = $dashboard_widget['alert_tone'] ?? null;
-$inventory    = $dashboard_widget['inventory'] ?? array(
-	'plugins' => null,
-	'themes'  => null,
-);
-$activity     = $dashboard_widget['activity'] ?? array(
-	'available' => false,
-	'records'   => array(),
-);
-$records      = array_slice( is_array( $activity['records'] ?? null ) ? $activity['records'] : array(), 0, 3 );
-$overview_url = (string) ( $dashboard_widget['overview_url'] ?? '' );
-$plugins_url  = (string) ( $dashboard_widget['plugins_url'] ?? '' );
-$themes_url   = (string) ( $dashboard_widget['themes_url'] ?? '' );
-$activity_url = (string) ( $dashboard_widget['activity_url'] ?? '' );
-$version      = trim( (string) ( $dashboard_widget['version'] ?? '' ) );
+$alerts       = $dashboard_widget['alerts'];
+$alert_tone   = $dashboard_widget['alert_tone'];
+$plugin_count = $dashboard_widget['inventory']['plugins'];
+$theme_count  = $dashboard_widget['inventory']['themes'];
+$activity     = $dashboard_widget['activity'];
+$records      = $activity['records'];
+$overview_url = $dashboard_widget['overview_url'];
+$plugins_url  = $dashboard_widget['plugins_url'];
+$themes_url   = $dashboard_widget['themes_url'];
+$activity_url = $dashboard_widget['activity_url'];
+$version      = $dashboard_widget['version'];
 
-$plugin_count       = $inventory['plugins'] ?? null;
-$theme_count        = $inventory['themes'] ?? null;
 $plugin_count_text  = null === $plugin_count ? __( 'Unknown', 'ran-booster' ) : (string) $plugin_count;
 $theme_count_text   = null === $theme_count ? __( 'Unknown', 'ran-booster' ) : (string) $theme_count;
 $plugin_count_class = null === $plugin_count ? ' is-unknown' : ( 0 === $plugin_count ? ' is-muted' : '' );
@@ -119,7 +112,7 @@ $state_labels = array(
 
 	<div>
 		<h3><?php esc_html_e( 'Recent Activity', 'ran-booster' ); ?></h3>
-		<?php if ( empty( $activity['available'] ) ) { ?>
+		<?php if ( ! $activity['available'] ) { ?>
 			<p class="ran-booster-dash__empty">
 				<?php
 				echo wp_kses_post(
@@ -149,28 +142,18 @@ $state_labels = array(
 			<ul class="ran-booster-dash__activity">
 				<?php
 				foreach ( $records as $record ) {
-					$state            = is_string( $record['status'] ?? null ) ? $record['status'] : '';
-					$record_time      = is_string( $record['time'] ?? null ) ? $record['time'] : '';
-					$record_datetime  = is_string( $record['time_datetime'] ?? null ) ? $record['time_datetime'] : '';
-					$record_raw_sort  = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
-					$record_pkg_name  = is_string( $record['package_name'] ?? null ) ? $record['package_name'] : '';
-					$record_pkg_url   = is_string( $record['package_url'] ?? null ) ? $record['package_url'] : '';
-					$record_operation = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
-						? $record['operation_label']
-						: \RAN\Admin\OnboardingPresenter::operation_label( is_string( $record['operation'] ?? null ) ? $record['operation'] : '' );
+					$state           = $record['status'];
+					$record_time     = $record['time'];
+					$record_datetime = $record['time_datetime'] ?? '';
+					$record_pkg_name = $record['package_name'] ?? '';
+					$record_pkg_url  = $record['package_url'] ?? '';
 					?>
 					<li data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
 						<div class="rbd-ah">
-							<?php if ( '' !== $record_time ) { ?>
-								<?php if ( '' !== $record_datetime ) { ?>
-									<time class="rbd-at" datetime="<?php echo esc_attr( $record_datetime ); ?>"><?php echo esc_html( $record_time ); ?></time>
-								<?php } else { ?>
-									<span class="rbd-at"><?php echo esc_html( $record_time ); ?></span>
-								<?php } ?>
-							<?php } elseif ( '' !== $record_raw_sort ) { ?>
-								<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( $record_raw_sort, 'rbd-at' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?>
+							<?php if ( '' !== $record_time && '' !== $record_datetime ) { ?>
+								<time class="rbd-at" datetime="<?php echo esc_attr( $record_datetime ); ?>"><?php echo esc_html( $record_time ); ?></time>
 							<?php } else { ?>
-								<span class="rbd-at"></span>
+								<span class="rbd-at"><?php echo esc_html( $record_time ); ?></span>
 							<?php } ?>
 							<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge::markup() escapes every value. ?>
 						</div>
@@ -182,8 +165,8 @@ $state_labels = array(
 									<span class="rbd-ap"><?php echo esc_html( $record_pkg_name ); ?></span>
 								<?php } ?>
 							<?php } ?>
-							<?php if ( '' !== $record_operation ) { ?>
-								<span class="rbd-ao"><?php echo esc_html( $record_operation ); ?></span>
+							<?php if ( '' !== $record['operation_label'] ) { ?>
+								<span class="rbd-ao"><?php echo esc_html( $record['operation_label'] ); ?></span>
 							<?php } ?>
 						</div>
 					</li>

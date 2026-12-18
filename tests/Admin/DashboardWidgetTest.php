@@ -54,7 +54,7 @@ final class DashboardWidgetTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_repository_admin_inline_styles'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_activity_options'] );
+		unset( $GLOBALS['ran_booster_repository_admin_inline_styles'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_asset_test_enqueued_styles'], $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 	}
 
 	public function test_init_hooks_dashboard_setup_and_non_admin_cannot_register_or_render(): void {
@@ -99,10 +99,10 @@ final class DashboardWidgetTest extends TestCase {
 		$inline = $GLOBALS['ran_booster_repository_admin_inline_styles']['dashboard'] ?? array();
 		self::assertCount( 1, $inline );
 		self::assertStringStartsWith( '#ran_booster_dashboard_widget{', $inline[0] );
-		foreach ( array( '.postbox-header>h2::before', 'mask:', '18px', '#12395b', '@container (max-width:240px)', '@media (forced-colors:active)', 'CanvasText', 'Highlight' ) as $needle ) {
+		foreach ( array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#12395b', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__alert.is-error', 'CanvasText', 'Highlight' ) as $needle ) {
 			self::assertStringContainsString( $needle, $inline[0] );
 		}
-		self::assertLessThan( 6000, strlen( $inline[0] ) );
+		self::assertLessThan( 5500, strlen( $inline[0] ) );
 		self::assertSame( array( 'ran-booster-menu' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 	}

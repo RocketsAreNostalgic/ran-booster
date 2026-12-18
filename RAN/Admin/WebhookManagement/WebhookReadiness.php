@@ -519,13 +519,17 @@ final class WebhookReadiness {
 	}
 
 	/**
-	 * Preselect the package credential when the repository's packages
-	 * reference exactly one eligible management credential profile (#974).
+	 * Preselect the package credential only when the provider has a single
+	 * eligible management credential profile and the repository's packages
+	 * reference it. Leave the choice unselected when multiple eligible
+	 * credentials exist so separate download and webhook tokens do not
+	 * preselect a read-only package token.
 	 *
 	 * @param list<string> $credential_ids
 	 */
 	private function preselected_credential_id( string $provider_code, array $credential_ids ): ?string {
-		if ( ! $this->can_manage_credentials() ) {
+		$eligible = $this->credential_choices( $provider_code );
+		if ( 1 !== count( $eligible ) ) {
 			return null;
 		}
 		$distinct = array_values(
@@ -540,7 +544,10 @@ final class WebhookReadiness {
 			return null;
 		}
 
-		return $this->credential_profile_available( $provider_code, $distinct[0] ) ? $distinct[0] : null;
+		return hash_equals( $eligible[0]['id'], $distinct[0] )
+			&& $this->credential_profile_available( $provider_code, $distinct[0] )
+			? $distinct[0]
+			: null;
 	}
 
 	/**

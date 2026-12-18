@@ -772,9 +772,10 @@ final class ReleaseManagementDisplay {
 	public function render_switch_release_picker( string $channel, array $candidates, string $picker_message, string $selected_release_id = '' ): void {
 		$options = array();
 		foreach ( $candidates as $candidate ) {
+			$candidate_digest = (string) ( $candidate['artifact_sha256'] ?? '' );
 			if ( ( 'stable' === $channel && true === $candidate['prerelease'] ) || '' === $candidate['release_id'] || '' === $candidate['tag'] || '' === $candidate['version']
 				|| ! in_array( $candidate['version_relationship'], array( 'newer', 'same', 'older' ), true ) || 1 !== ( $candidate['zip_count'] ?? 0 )
-				|| '' === ( $candidate['artifact_identity'] ?? '' ) || 1 !== preg_match( '/\A[a-f0-9]{64}\z/', (string) ( $candidate['artifact_sha256'] ?? '' ) ) ) {
+				|| '' === ( $candidate['artifact_identity'] ?? '' ) || ( '' !== $candidate_digest && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $candidate_digest ) ) ) {
 				continue;
 			}
 			$choice_name = true === ( $candidate['latest_eligible'] ?? false )

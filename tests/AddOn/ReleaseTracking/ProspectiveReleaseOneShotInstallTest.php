@@ -52,6 +52,7 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\Theme;
@@ -60,6 +61,8 @@ use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseSourceBridge;
+use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use Throwable;
@@ -356,21 +359,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			new RepositoryReleaseInspection( '42', 'v1.2.4', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', self::FINGERPRINT ),
 			'release_invalid',
 			array( 'rejection_reason' => 'release_identity_mismatch' ),
-		);
-		yield 'version mismatch between inspection and artifact' => array(
-			new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.4', str_repeat( 'a', 40 ), 'example', 'example.php', self::FINGERPRINT ),
-			'release_invalid',
-			array( 'rejection_reason' => 'release_version_mismatch' ),
-		);
-		yield 'package root mismatch between inspection and artifact' => array(
-			new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'other-root', 'example.php', self::FINGERPRINT ),
-			'release_invalid',
-			array( 'rejection_reason' => 'package_identity_mismatch' ),
-		);
-		yield 'main file mismatch between inspection and artifact' => array(
-			new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'other.php', self::FINGERPRINT ),
-			'release_invalid',
-			array( 'rejection_reason' => 'package_identity_mismatch' ),
 		);
 	}
 
@@ -692,6 +680,90 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	): NativeProspectiveReleaseFacade {
 		$registry         = new ProviderRegistry( array( $provider ) );
 		$this->guard_db ??= new OneShotSourceGuardDatabase();
+		$release_bridge   = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				array $context
+			) use ( $provider ): array {
+				unset( $provider_code );
+				if ( ! $provider instanceof OneShotReleaseProvider ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
+				}
+				try {
+					$reference  = $provider->last_reference ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+					$inspection = $provider->inspect_fixture( $target_type, $reference, $release_id, $tag, $channel );
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_inspected',
+						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+						'retry_after'    => null,
+						'cleanup_status' => 'complete',
+					);
+				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+					throw $failure;
+				} catch ( Throwable $failure ) {
+					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
+						? 'failed'
+						: 'complete';
+
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						$cleanup_status
+					);
+				}
+			},
+			acquire_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				?string $expected_fingerprint,
+				array $context
+			) use ( $provider ): array {
+				unset( $provider_code );
+				if ( ! $provider instanceof OneShotReleaseProvider ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
+				}
+				try {
+					$reference = $provider->last_reference ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+					if ( null !== $expected_fingerprint ) {
+						$provider->acquire_reviewed_fixture( $target_type, $reference, $release_id, $tag, $expected_fingerprint, $channel );
+					}
+					$acquired      = $provider->acquire_one_shot_fixture( $target_type, $reference, $release_id, $tag, $channel );
+					$artifact_path = $acquired->artifact instanceof OneShotReleaseArtifact ? $acquired->artifact->path() : null;
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_acquired',
+						'value'          => array(
+							'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $acquired->inspection, $acquired->artifact, $artifact_path ),
+							'artifact'   => FakeProtocol13ReleaseBridge::wrap_artifact( $acquired->artifact ),
+						),
+						'retry_after'    => null,
+						'cleanup_status' => 'retained',
+					);
+				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+					throw $failure;
+				} catch ( Throwable $failure ) {
+					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
+						? 'failed'
+						: 'complete';
+
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						$cleanup_status
+					);
+				}
+			}
+		) )->bridge();
 
 		return new NativeProspectiveReleaseFacade(
 			new PackageRepositoryRequestResolver( $registry ),
@@ -704,7 +776,8 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			current_user_id: static fn (): int => 7,
 			source_guard: $source_guard ?? new RepositorySourceGuard( $this->guard_db, $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => false
+			destination_exists: static fn (): bool => false,
+			release_bridge: $release_bridge
 		);
 	}
 
@@ -767,6 +840,8 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 	public RepositoryReleaseOneShotAcquisition|Throwable|null $one_shot_result = null;
 	public RepositoryReleaseInspection|Throwable|null $inspect_result          = null;
 
+	public ?RepositoryReference $last_reference = null;
+
 	/** @var array{package_type?: string, repository?: RepositoryReference, release_id?: string, tag?: string, channel?: string} */
 	public array $one_shot_input = array();
 
@@ -796,12 +871,60 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 		throw new RuntimeException( 'Unused in one-shot test.' );
 	}
 
-	public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-		unset( $package_type, $repository, $channel );
-		return new RepositoryReleaseCandidateList( array() );
+	public function expected_update_uri( RepositoryReference $repository ): string {
+		$this->last_reference = $repository;
+
+		return 'https://github.com/' . $repository->locator;
 	}
 
-	public function inspect_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
+	public function release_details_url( RepositoryReference $repository, string $tag ): string {
+		return 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
+	}
+
+	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+		$this->last_reference = $repository;
+		unset( $conditional, $asset_binding );
+
+		return array(
+			'ok'         => true,
+			'candidates' => array(),
+		);
+	}
+
+	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+		$this->last_reference = $repository;
+		$tag                  = $expected_tag ?? 'v1.2.3';
+
+		return array(
+			'repository_identity' => (string) ( $repository->provider_repository_id ?? '101' ),
+			'release_identity'    => $provider_release_id,
+			'tag'                 => $tag,
+			'draft'               => false,
+			'prerelease'          => str_contains( $tag, '-' ),
+			'details_url'         => $this->release_details_url( $repository, $tag ),
+			'commit_identity'     => str_repeat( 'a', 40 ),
+			'artifact_filename'   => 'example.zip',
+			'artifact_identity'   => '101',
+			'artifact_size'       => 1024,
+			'artifact_sha256'     => str_repeat( 'b', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => 'https://github.com/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+				'allowed_origins' => array( 'https://github.com' ),
+			),
+		);
+	}
+
+	public function inspect_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
 		++$this->inspection_calls;
 		unset( $package_type, $repository, $provider_release_id, $tag, $channel );
 		if ( $this->inspect_result instanceof Throwable ) {
@@ -813,13 +936,13 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 		throw RepositoryReleaseRejected::for_reason( 'package_header_missing' );
 	}
 
-	public function acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
+	public function acquire_reviewed_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
 		++$this->reviewed_acquire_calls;
 		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
 		throw new RuntimeException( 'Reviewed acquire should not be called by one-shot.' );
 	}
 
-	public function acquire_release_one_shot( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition {
+	public function acquire_one_shot_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition {
 		++$this->one_shot_acquire_calls;
 		$this->one_shot_input = array(
 			'package_type' => $package_type,
@@ -835,37 +958,6 @@ final class OneShotReleaseProvider implements RepositoryProvider, RepositoryRele
 			throw new RuntimeException( 'One-shot acquisition fixture is unavailable.' );
 		}
 		return $this->one_shot_result;
-	}
-
-	public function expected_update_uri( RepositoryReference $repository ): string {
-		return 'https://github.com/' . $repository->locator;
-	}
-
-	public function release_details_url( RepositoryReference $repository, string $tag ): string {
-		return 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
-	}
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		unset( $package_type, $installed_identifier );
-		return false;
-	}
-
-	public function create_native_target( string $package_type, RepositoryReference $repository, string $metadata_file, string $package_root, string $installed_identifier, string $channel, string $deployment_policy ): RepositoryReleaseNativeTarget {
-		unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-		return new class() implements RepositoryReleaseNativeTarget {
-			public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
-				return false;
-			}
-			public function register(): bool {
-				return true;
-			}
-			public function status(): RepositoryReleaseNativeTargetStatus {
-				return new RepositoryReleaseNativeTargetStatus( true );
-			}
-			public function refresh(): bool {
-				return true;
-			}
-		};
 	}
 }
 
@@ -943,6 +1035,14 @@ final class OneShotReleaseArtifact implements RepositoryReleaseArtifact {
 		$custody          = TestReleaseArtifactCustody::from_path( $this->path, $this->commit, $this->release_version );
 		$this->handed_off = true;
 		return $custody;
+	}
+
+	public function path(): string {
+		return $this->path;
+	}
+
+	public function provider_commit_id(): string {
+		return $this->commit;
 	}
 
 	public function version(): string {

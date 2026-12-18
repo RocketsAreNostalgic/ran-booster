@@ -247,16 +247,30 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 	}
 
 	protected function registrar( mixed ...$arguments ): ManagedReleaseTargetRegistrar {
-		return new ManagedReleaseTargetRegistrar(
-			...array_merge(
-				$arguments,
-				array( 'source_guard' => $this->repository_guard() )
-			)
+		$merged = array_merge(
+			$arguments,
+			array( 'source_guard' => $this->repository_guard() )
 		);
+		if ( ! array_key_exists( 'release_bridge', $merged ) ) {
+			$providers = $merged['providers'] ?? ( $merged[4] ?? null );
+			if ( $providers instanceof ProviderRegistry ) {
+				$merged['release_bridge'] = RuntimeReleaseProvider::bridge( $providers );
+			}
+		}
+
+		return new ManagedReleaseTargetRegistrar( ...$merged );
 	}
 
 	protected function facade( mixed ...$arguments ): NativeReleaseTrackingFacade {
-		return new NativeReleaseTrackingFacade( ...array_merge( $arguments, array( 'source_guard' => $this->repository_guard() ) ) );
+		$merged = array_merge( $arguments, array( 'source_guard' => $this->repository_guard() ) );
+		if ( ! array_key_exists( 'release_bridge', $merged ) ) {
+			$providers = $merged['providers'] ?? ( $merged[5] ?? null );
+			if ( $providers instanceof ProviderRegistry ) {
+				$merged['release_bridge'] = RuntimeReleaseProvider::bridge( $providers );
+			}
+		}
+
+		return new NativeReleaseTrackingFacade( ...$merged );
 	}
 
 	protected function repository_guard(): RepositorySourceGuard {

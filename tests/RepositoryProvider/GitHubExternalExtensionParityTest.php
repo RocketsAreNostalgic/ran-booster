@@ -33,7 +33,8 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\Secrets\SecretsFile;
-use RAN_Booster_GitHubProviderExtensionFixture\ReleaseUpdaterRegistrar;
+use RAN\WordPress\ManagedReleaseSourceBridge;
+use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RuntimeException;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
@@ -44,7 +45,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_released_git_hub_package_composes_as_aphysically_separate_external_plugin(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 		define( 'RAN_BOOSTER_RUNTIME_MODE', 'single_site_supported' );
 		$GLOBALS['ran_booster_external_fixture_actions'] = array();
 
@@ -95,7 +96,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 			$this->prove_anonymous_public_browse( $registry );
 			$this->prove_archive_composition( $provider );
-			$this->prove_external_release_limit( $provider, $extension );
+			$this->prove_external_release_limit( $provider );
 			$this->assert_no_private_booster_imports( $extension );
 			$this->assert_self_update_is_provider_independent();
 		} finally {
@@ -120,8 +121,12 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 		$container->make( ProviderRegistry::class )->seal();
 		$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
+		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
+		$bridge = $container->make( ManagedReleaseSourceBridge::class );
 		try {
-			$provider->list_release_candidates(
+			$bridge->list_release_candidates(
+				'gh',
+				$provider,
 				'plugin',
 				new RepositoryReference( 'RocketsAreNostalgic/example-plugin', '987654321', false, null ),
 				'stable'
@@ -140,6 +145,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 				'stable',
 				null,
 				self::ARTIFACT_LIMIT,
+				false,
 			),
 			$updater->release_arguments
 		);
@@ -157,13 +163,13 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		self::assertStringContainsString( 'Requires Plugins: ran-booster', $entrypoint );
 		self::assertStringNotContainsString( 'vendor/autoload.php', $entrypoint );
 		self::assertStringContainsString( "require_once dirname( __DIR__ ) . '/vendor/autoload.php';", $plugin );
-		self::assertStringContainsString( 'vendor/ran/wp-release-updater/bootstrap.php', $plugin );
+		self::assertStringNotContainsString( 'wp-release-updater', $plugin );
 		self::assertStringContainsString( 'supersede_github( $factory )', $plugin );
 		self::assertStringNotContainsString( 'class_exists( ProviderRegistrationContext::class )', $plugin );
 		self::assertStringContainsString( 'ProviderRegistrationContext $registration_context', $plugin );
 		self::assertStringNotContainsString( 'RAN\\BoosterGitHubProvider\\', $plugin );
 		self::assertMatchesRegularExpression(
-			'/\$factory = static function \([\s\S]*?ProviderCredentialStore \$credentials,[\s\S]*?AuthenticatedWebhookDeliveryEvidenceReader \$delivery_evidence,[\s\S]*?ProviderRegistrationContext \$registration_context[\s\S]*?\): RepositoryProvider \{[\s\S]*?\$provider_class[\s\S]*?\$registrar,[\s\S]*?maximum_artifact_bytes\(\)[\s\S]*?\);[\s\S]*?\};/',
+			'/\$factory = static function \([\s\S]*?ProviderCredentialStore \$credentials,[\s\S]*?AuthenticatedWebhookDeliveryEvidenceReader \$delivery_evidence,[\s\S]*?ProviderRegistrationContext \$registration_context[\s\S]*?\): RepositoryProvider \{[\s\S]*?\$provider_class[\s\S]*?\$credentials,[\s\S]*?\$delivery_evidence,[\s\S]*?\$registration_context[\s\S]*?\);[\s\S]*?\};/',
 			$plugin
 		);
 		self::assertStringNotContainsString( 'CoreContainer', $plugin );
@@ -238,24 +244,25 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		$archive->cleanup();
 	}
 
-	private function prove_external_release_limit( object $provider, string $extension ): void {
+	private function prove_external_release_limit( object $provider ): void {
 		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
-		$registrar = ( new \ReflectionProperty( $provider::class, 'registrar' ) )->getValue( $provider );
-		self::assertInstanceOf( ReleaseUpdaterRegistrar::class, $registrar );
-		self::assertSame(
-			$extension . '/vendor/ran/wp-release-updater/bootstrap.php',
-			str_replace( '\\', '/', $registrar->inner_source() )
+		$updater = new Phase5BundledReleaseUpdater();
+		$bridge  = new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => self::ARTIFACT_LIMIT
 		);
 
 		try {
-			$provider->list_release_candidates(
+			$bridge->list_release_candidates(
+				'gh',
+				$provider,
 				'plugin',
 				new RepositoryReference( 'RocketsAreNostalgic/example-plugin', '987654321', false, null ),
 				'stable'
 			);
-			self::fail( 'The copied updater runtime is intentionally inactive in this unit fixture.' );
+			self::fail( 'The inert updater recorder must not produce a release listing.' );
 		} catch ( RuntimeException ) {
-			self::assertNotNull( $registrar->release_arguments() );
+			self::assertNotNull( $updater->release_arguments );
 		}
 
 		self::assertSame(
@@ -267,8 +274,9 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 				'stable',
 				null,
 				self::ARTIFACT_LIMIT,
+				false,
 			),
-			$registrar->release_arguments()
+			$updater->release_arguments
 		);
 	}
 
@@ -347,7 +355,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		);
 
 		$repository_root = dirname( __DIR__, 2 );
-		foreach ( array( 'booster-github-provider', 'wp-release-updater', 'updater-support' ) as $package ) {
+		foreach ( array( 'booster-github-provider', 'updater-support' ) as $package ) {
 			$this->copy_tree(
 				$repository_root . '/vendor/ran/' . $package,
 				$root . '/vendor/ran/' . $package
@@ -503,6 +511,10 @@ final class Phase5BundledReleaseUpdater {
 	}
 	public function with_native_mutation_callbacks( callable $begin, callable $complete ): self {
 		unset( $begin, $complete );
+		return $this;
+	}
+	public function with_release_source( string $source_identity, string $web_origin, callable $list_releases, callable $resolve_release, ?string $canonical_update_uri = null ): self {
+		unset( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri );
 		return $this;
 	}
 	public function releases( mixed ...$arguments ): object {

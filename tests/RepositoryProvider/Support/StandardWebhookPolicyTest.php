@@ -223,18 +223,19 @@ final class StandardWebhookPolicyTest extends TestCase {
 
 		// Reject sensitive headers, malformed header names, >16 retained headers, <32 min secret, >256 shared max, bad constants, bad scheme.
 		$invalid_builders = array(
-			'authorization'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Authorization' ), 'x-sig', static fn (): bool => true ),
-			'private-token'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Private-Token' ), 'x-sig', static fn (): bool => true ),
-			'proxy-auth'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Proxy-Authorization' ), 'x-sig', static fn (): bool => true ),
-			'cookie'            => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Cookie' ), 'x-sig', static fn (): bool => true ),
-			'set-cookie'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Set-Cookie' ), 'x-sig', static fn (): bool => true ),
-			'leading dash'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( '-x-event' ), 'x-sig', static fn (): bool => true ),
-			'trailing dash'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'x-event-' ), 'x-sig', static fn (): bool => true ),
-			'too many retained' => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array_map( static fn ( int $i ): string => 'x-h-' . $i, range( 1, 16 ) ), 'x-sig', static fn (): bool => true ),
-			'min secret < 32'   => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, min_secret_bytes: 16 ),
-			'shared > 256'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, max_secret_bytes: 300, verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN ),
-			'bad constant'      => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, constant_names: array( 'NOT_PREFIXED' ) ),
-			'bad scheme'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, verification_scheme: 'unknown-scheme' ),
+			'authorization'       => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Authorization' ), 'x-sig', static fn (): bool => true ),
+			'private-token'       => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Private-Token' ), 'x-sig', static fn (): bool => true ),
+			'proxy-auth'          => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Proxy-Authorization' ), 'x-sig', static fn (): bool => true ),
+			'cookie'              => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Cookie' ), 'x-sig', static fn (): bool => true ),
+			'set-cookie'          => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'Set-Cookie' ), 'x-sig', static fn (): bool => true ),
+			'leading dash'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( '-x-event' ), 'x-sig', static fn (): bool => true ),
+			'trailing dash'       => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array( 'x-event-' ), 'x-sig', static fn (): bool => true ),
+			'too many retained'   => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array_map( static fn ( int $i ): string => 'x-h-' . $i, range( 1, 16 ) ), 'x-sig', static fn (): bool => true ),
+			'min secret < 32'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, min_secret_bytes: 16 ),
+			'shared > 256'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, max_secret_bytes: 300, verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN ),
+			'bad constant'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, constant_names: array( 'NOT_PREFIXED' ) ),
+			'bad scheme'          => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, verification_scheme: 'unknown-scheme' ),
+			'std webhooks header' => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-custom-sig', static fn (): bool => true, verification_scheme: WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS ),
 		);
 		foreach ( $invalid_builders as $label => $builder ) {
 			try {

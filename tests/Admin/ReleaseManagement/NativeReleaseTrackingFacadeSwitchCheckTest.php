@@ -50,7 +50,9 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\SqlReadConnection;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\WordPress\RuntimeUpdaterFacade;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -534,8 +536,11 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$lock      = $this->createStub( WordPressUpdaterLock::class );
 		$providers = null === $provider ? new ProviderRegistry() : new ProviderRegistry( array( $provider ) );
 		$providers->seal();
-		$guard     = new RepositorySourceGuard( new SwitchFacadeSourceGuardDatabase(), $this->createStub( Database::class ) );
-		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, $guard, attempts: $attempts );
+		$guard          = new RepositorySourceGuard( new SwitchFacadeSourceGuardDatabase(), $this->createStub( Database::class ) );
+		$release_bridge = $provider instanceof SwitchFacadeReleaseProvider
+			? $provider->bridge()
+			: ( new FakeProtocol13ReleaseBridge() )->bridge();
+		$registrar      = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, $guard, attempts: $attempts, release_bridge: $release_bridge );
 
 		return new NativeReleaseTrackingFacade(
 			$plugins,
@@ -550,7 +555,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			source_guard: $guard,
 			check_without_offer: $enable_cooldown ? null : static fn (): null => null,
 			switch_install: $switch_install,
-			switch_check_store: $check_store
+			switch_check_store: $check_store,
+			release_bridge: $release_bridge
 		);
 	}
 
@@ -780,71 +786,121 @@ final class SwitchFacadeReleaseProvider implements RepositoryProvider, Repositor
 			return $this->release_url;
 		}
 
-		return '' === $tag ? '' : $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
+		return '' === $tag ? '' : 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
 	}
 
-	public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-		return ( $this->list_releases )( $package_type, $repository, $channel );
-	}
-
-	public function inspect_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseInspection {
-		return ( $this->inspect )( $package_type, $repository, $provider_release_id, $tag, $channel );
-	}
-
-	public function acquire_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $expected_fingerprint,
-		string $channel
-	): RepositoryReleaseArtifact {
-		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
-		throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
-	}
-
-	public function acquire_release_one_shot(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseOneShotAcquisition {
-		unset( $package_type, $repository, $provider_release_id, $tag, $channel );
-		throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
-	}
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		return true === ( $this->registered_targets[ $package_type . ':' . $installed_identifier ] ?? false );
-	}
-
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget {
-		$this->registered_targets[ $package_type . ':' . $installed_identifier ] = true;
-
-		return new RuntimeUpdaterFacade(
-			array(
-				'targetType'        => $package_type,
-				'repository'        => $repository,
-				'plugin_file'       => $metadata_file,
-				'pluginSlug'        => $package_root,
-				'installedIdentity' => $installed_identifier,
-				'channel'           => $channel,
-				'autoUpdatePolicy'  => $deployment_policy,
-			)
+	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+		unset( $conditional, $asset_binding );
+		$listed     = ( $this->list_releases )( 'plugin', $repository, 'stable' );
+		$candidates = array();
+		foreach ( $listed->candidates as $candidate ) {
+			$candidates[] = array(
+				'release_identity'      => $candidate->provider_release_id,
+				'tag'                   => $candidate->tag,
+				'version'               => $candidate->version,
+				'draft'                 => false,
+				'prerelease'            => $candidate->prerelease,
+				'publication_immutable' => $candidate->publication_immutable ?? false,
+				'provenance_verified'   => $candidate->provenance_verified ?? false,
+				'published_at'          => $candidate->published_at,
+				'details_url'           => 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $candidate->tag ),
+				'expected_asset_names'  => $candidate->expected_asset_names,
+				'artifact_identity'     => $candidate->artifact_identity,
+				'artifact_sha256'       => $candidate->artifact_sha256,
+			);
+		}
+		$envelope = array(
+			'candidates' => $candidates,
 		);
+		if ( true === $listed->search_exhausted ) {
+			$envelope['search_exhausted'] = true;
+		}
+		if ( null !== $listed->diagnostics ) {
+			$envelope['diagnostics'] = $listed->diagnostics;
+		}
+
+		return $envelope;
+	}
+
+	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+		$tag = $expected_tag ?? 'v2.0.0';
+
+		return array(
+			'repository_identity' => (string) ( $repository->provider_repository_id ?? '123456789' ),
+			'release_identity'    => $provider_release_id,
+			'tag'                 => $tag,
+			'draft'               => false,
+			'prerelease'          => str_contains( $tag, '-' ),
+			'details_url'         => $this->release_details_url( $repository, $tag ),
+			'commit_identity'     => str_repeat( 'a', 40 ),
+			'artifact_filename'   => 'example.zip',
+			'artifact_identity'   => '101',
+			'artifact_size'       => 1024,
+			'artifact_sha256'     => str_repeat( 'b', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => 'https://github.com/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+				'allowed_origins' => array( 'https://github.com' ),
+			),
+		);
+	}
+
+	public function bridge(): ManagedReleaseSourceBridge {
+		$provider = $this;
+		$runtime  = new FakeProtocol13ReleaseBridge(
+			inspect_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				array $context
+			) use ( $provider ): array {
+				unset( $provider_code );
+				try {
+					$reference  = new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+					$inspection = ( $provider->inspect )( $target_type, $reference, $release_id, $tag, $channel );
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_inspected',
+						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+						'retry_after'    => null,
+						'cleanup_status' => 'complete',
+					);
+				} catch ( ProviderRequestFailed $failure ) {
+					throw $failure;
+				} catch ( \Throwable $failure ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						'complete'
+					);
+				}
+			},
+			acquire_override: static fn (): array => FakeProtocol13ReleaseBridge::failure_envelope(
+				ManagedReleaseSourceBridge::translate_exception_to_envelope( RepositoryReleaseRejected::for_reason( 'release_invalid' ), true ),
+				'complete'
+			),
+			target_factory: static function ( string $target_type, array $options ) use ( $provider ): RuntimeUpdaterFacade {
+				$metadata_file = is_string( $options['metadata_file'] ?? null ) ? $options['metadata_file'] : '';
+				$installed_id  = 'theme' === $target_type ? basename( dirname( $metadata_file ) ) : basename( dirname( $metadata_file ) ) . '/' . basename( $metadata_file );
+				$provider->registered_targets[ $target_type . ':' . $installed_id ] = true;
+
+				return new RuntimeUpdaterFacade( $options );
+			},
+			has_registered_target: static fn ( string $target_type, string $installed_id ): bool => true === ( $provider->registered_targets[ $target_type . ':' . $installed_id ] ?? false )
+		);
+
+		return $runtime->bridge();
 	}
 }

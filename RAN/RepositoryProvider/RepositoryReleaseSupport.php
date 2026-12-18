@@ -1,7 +1,6 @@
 <?php
 /**
- * Cohesive optional provider capability for published release metadata, listing,
- * inspection, acquisition, and native WordPress release targets.
+ * Collapsed optional Provider API 17 capability for host-protocol published releases.
  *
  * @package RAN\Booster
  */
@@ -13,80 +12,109 @@ namespace RAN\RepositoryProvider;
 use RAN\Provider\ProviderCapability;
 
 /**
- * Optional Provider API 16 capability consolidating all published-release operations.
+ * Optional Provider API 17 capability supplying host-protocol release discovery and resolution.
+ *
+ * Booster Core and `ran/wp-release-updater` own 100% of download custody, redirect scrubbing,
+ * SHA-256 verification, ZIP validation, fingerprinting, and WordPress update hooks.
+ *
+ * @phpstan-type ReleaseConditionalHeaders array{etag?: ?string, last_modified?: ?string}
+ * @phpstan-type ReleaseRateLimit array{limited: bool, remaining: ?int, reset_at: ?int, retry_after: ?int}
+ * @phpstan-type ReleaseListCandidate array{
+ *     release_identity: string,
+ *     tag: string,
+ *     version?: ?string,
+ *     draft?: bool,
+ *     prerelease: bool,
+ *     publication_immutable?: ?bool,
+ *     provenance_verified?: ?bool,
+ *     published_at: string,
+ *     details_url: string,
+ *     expected_asset_names?: list<string>,
+ *     artifact_identity?: string,
+ *     artifact_sha256?: ?string
+ * }
+ * @phpstan-type ReleaseListResult array{
+ *     ok?: true,
+ *     not_modified?: bool,
+ *     search_exhausted?: bool,
+ *     conditional?: array{etag: ?string, last_modified: ?string},
+ *     rate_limit?: ReleaseRateLimit,
+ *     candidates: list<ReleaseListCandidate>
+ * }
+ * @phpstan-type ReleaseAssuranceFacts array{
+ *     exact_artifact_identity: bool,
+ *     exact_commit_identity: bool,
+ *     exact_reacquisition_supported: bool,
+ *     exact_release_identity: bool,
+ *     provenance_verified: bool,
+ *     publication_immutable: bool,
+ *     repository_identity_stable: bool,
+ *     trusted_digest_source: bool
+ * }
+ * @phpstan-type ReleaseDownloadDescriptor array{
+ *     url: string,
+ *     allowed_origins: non-empty-list<string>,
+ *     headers?: array<string, string>,
+ *     authorize?: ?callable(string): ?array<string, string>
+ * }
+ * @phpstan-type ResolvedRelease array{
+ *     ok?: true,
+ *     repository_identity: string,
+ *     release_identity: string,
+ *     tag: string,
+ *     draft?: bool,
+ *     prerelease: bool,
+ *     details_url: string,
+ *     commit_identity: ?string,
+ *     artifact_filename: string,
+ *     artifact_identity: string,
+ *     artifact_size: ?int,
+ *     artifact_sha256: ?string,
+ *     assurance_facts: ReleaseAssuranceFacts,
+ *     download: ReleaseDownloadDescriptor
+ * }
  */
 interface RepositoryReleaseSupport extends ProviderCapability {
+
+	/**
+	 * Return the canonical HTTPS `Update URI` expected in published package headers for this repository.
+	 *
+	 * @throws ProviderRequestFailed When credential/host context is unavailable to compute the URI.
+	 */
 	public function expected_update_uri( RepositoryReference $repository ): string;
 
+	/**
+	 * Return the canonical HTTPS host web page URL for one release tag (used in Core UI links).
+	 */
 	public function release_details_url( RepositoryReference $repository, string $tag ): string;
 
 	/**
-	 * Return at most eight candidates in provider-preferred inspection order.
+	 * List bounded candidate release metadata from the remote host for Protocol 13 discovery.
 	 *
-	 * @throws ProviderRequestFailed When provider access prevents listing candidates.
+	 * @param ReleaseConditionalHeaders $conditional   Optional conditional ETag/Last-Modified validators.
+	 * @param bool                      $asset_binding When true, include optional `artifact_identity` / `artifact_sha256` on candidates when known.
+	 * @return ReleaseListResult
+	 * @throws ProviderRequestFailed     When host access, credentials, rate limits, or plans prevent listing.
+	 * @throws RepositoryReleaseRejected When the host reports a closed release-level rejection.
 	 */
-	public function list_release_candidates(
-		string $package_type,
+	public function list_releases(
 		RepositoryReference $repository,
-		string $channel
-	): RepositoryReleaseCandidateList;
+		array $conditional = array(),
+		bool $asset_binding = false
+	): array;
 
 	/**
-	 * Inspect one exact published release without retaining its archive bytes.
+	 * Resolve one exact release's metadata and fresh Hop-1 download descriptor before every download.
 	 *
+	 * @param string      $provider_release_id Bounded opaque release identifier returned by `list_releases()`.
+	 * @param string|null $expected_tag        Optional expected release tag for tag-movement detection.
+	 * @return ResolvedRelease
+	 * @throws ProviderRequestFailed     When host access, credentials, rate limits, or plans prevent resolution.
 	 * @throws RepositoryReleaseRejected When the exact release is absent, invalid, or package-incompatible.
-	 * @throws ProviderRequestFailed     When provider access prevents inspection of the release.
 	 */
-	public function inspect_release(
-		string $package_type,
+	public function resolve_release(
 		RepositoryReference $repository,
 		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseInspection;
-
-	/**
-	 * Acquire and verify one exact published release matching the prior inspection fingerprint.
-	 *
-	 * @throws RepositoryReleaseRejected When acquisition rejects the release or cannot clean up its bytes.
-	 * @throws ProviderRequestFailed     When provider access prevents acquisition of the release.
-	 */
-	public function acquire_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $expected_fingerprint,
-		string $channel
-	): RepositoryReleaseArtifact;
-
-	/**
-	 * Acquire and verify one exact published release in a single request without a prior expected fingerprint.
-	 *
-	 * @throws RepositoryReleaseRejected When acquisition rejects the release or cannot clean up its bytes.
-	 * @throws ProviderRequestFailed     When provider access prevents acquisition of the release.
-	 */
-	public function acquire_release_one_shot(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseOneShotAcquisition;
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool;
-
-	/**
-	 * Create a target whose remote pre-download work runs only after Core's
-	 * earliest upgrader_pre_download authority fence.
-	 */
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget;
+		?string $expected_tag = null
+	): array;
 }

@@ -36,6 +36,7 @@ final readonly class GeneralSettingsAdminService {
 		'self_update_discovery',
 		'numeric',
 		'branch_sources',
+		'mutable_release_auto_updates',
 		'deployment_failure_emails',
 	);
 
@@ -186,13 +187,19 @@ final readonly class GeneralSettingsAdminService {
 			return $this->save_outcome( false, $attempted, $errors, $failed_scope, true, __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' ) );
 		}
 
-		if ( 'branch_sources' === $scope ) {
+		if ( in_array( $scope, array( 'branch_sources', 'mutable_release_auto_updates' ), true ) ) {
 			$lock_reason = $this->branch_sources_lock_reason();
 			if ( '' !== $lock_reason ) {
-				$this->log_general_save( 'save_branch_sources', 'capabilities' === $lock_reason ? 'forbidden' : $lock_reason );
-				$message = 'file_mods_disabled' === $lock_reason
-					? __( 'This site does not allow file changes, so branch sources cannot be changed.', 'ran-booster' )
-					: __( 'You do not have sufficient permissions to change branch sources.', 'ran-booster' );
+				$this->log_general_save( 'save_' . $scope, 'capabilities' === $lock_reason ? 'forbidden' : $lock_reason );
+				if ( 'mutable_release_auto_updates' === $scope ) {
+					$message = 'file_mods_disabled' === $lock_reason
+						? __( 'This site does not allow file changes, so automatic updates for mutable releases cannot be changed.', 'ran-booster' )
+						: __( 'You do not have sufficient permissions to change automatic updates for mutable releases.', 'ran-booster' );
+				} else {
+					$message = 'file_mods_disabled' === $lock_reason
+						? __( 'This site does not allow file changes, so branch sources cannot be changed.', 'ran-booster' )
+						: __( 'You do not have sufficient permissions to change branch sources.', 'ran-booster' );
+				}
 				return $this->save_outcome( false, array(), array(), $failed_scope, true, $message );
 			}
 		}
@@ -217,13 +224,15 @@ final readonly class GeneralSettingsAdminService {
 		$paused    = $sources && ! PackageSourceGate::allows( $scope );
 		$state     = $sources ? ( $paused ? 'paused' : 'allowed' ) : ( null === $discovery ? null : ( $discovery ? 'discovery_allowed' : 'discovery_disabled' ) );
 
+		$mutable_changed = 'saved' === $result && 'mutable_release_auto_updates' === $scope;
+
 		if ( $saved ) {
 			// The live descriptor admission fence remains authoritative even if local offer removal fails.
-			if ( false === $discovery || $paused ) {
+			if ( false === $discovery || $paused || $mutable_changed ) {
 				try {
 					delete_site_transient( 'update_plugins' );
-					if ( $paused ) {
-						// Paused downloads stay blocked regardless; this only removes offers made before the pause.
+					if ( $paused || $mutable_changed ) {
+						// Clear stale cached update offers so WordPress reflects paused or mutable auto-update changes immediately.
 						delete_site_transient( 'update_themes' );
 					}
 				} catch ( Throwable $exception ) {
@@ -237,7 +246,9 @@ final readonly class GeneralSettingsAdminService {
 						true,
 						$paused
 							? __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' )
-							: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' ),
+							: ( $mutable_changed
+								? __( 'Settings saved; cached update offers could not be cleared.', 'ran-booster' )
+								: __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' ) ),
 						true
 					);
 				}

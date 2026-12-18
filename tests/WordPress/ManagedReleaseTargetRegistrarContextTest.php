@@ -521,7 +521,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$store,
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
-			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 
@@ -681,7 +682,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$store,
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
-			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 
@@ -804,7 +806,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			new RuntimeReleaseStore(),
 			$lock,
 			$providers,
-			$guard
+			$guard,
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 
@@ -979,7 +982,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$store,
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
-			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 
@@ -1077,7 +1081,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$store,
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
-			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 
@@ -2537,7 +2542,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
 			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
-			self_plugin_identifier: 'ran-booster/ran-booster.php'
+			self_plugin_identifier: 'ran-booster/ran-booster.php',
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 
 		return array(

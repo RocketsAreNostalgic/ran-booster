@@ -162,8 +162,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$provider        = \RAN\BoosterGitHubProvider\V1\GitHubProvider::create(
 			$secrets->credentials_for( 'gh' ),
-			$this->createStub( \RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader::class ),
-			new \stdClass()
+			$this->createStub( \RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader::class )
 		);
 		$this->providers = new ProviderRegistry( array( $provider ), $policies );
 		$admin           = $provider->get_metadata()->admin;
@@ -187,7 +186,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertCount( 1, $profiles );
 		$id       = array_key_first( $profiles );
 		$original = $secrets->credential_material( 'gh', $id );
-		self::assertSame( array( 'owner' => '' ), $original['configuration'] ?? null );
+		self::assertSame( array(), $original['configuration'] ?? null );
 		self::assertSame( 'Classic form', $original['label'] ?? null );
 
 		$_POST['ran_booster']['id']     = $id;

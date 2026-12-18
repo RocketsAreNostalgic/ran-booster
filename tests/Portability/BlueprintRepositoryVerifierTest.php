@@ -130,7 +130,7 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 						'provider'      => 'gh',
 						'label'         => 'Imported credential',
 						'kind'          => 'classic',
-						'configuration' => array( 'owner' => '' ),
+						'configuration' => array(),
 						'secret'        => self::CLASSIC_TOKEN,
 						'source'        => 'temporary',
 						'immutable'     => true,

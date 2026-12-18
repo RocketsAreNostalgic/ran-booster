@@ -322,7 +322,7 @@ if ( count( $package_field_errors ) > 1 ) {
 					<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version><?php echo esc_html( sprintf( /* translators: %s: installed package version without leading v. */ __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ); ?></p>
 				<?php } ?>
 				<p class="ran-booster-package-summary__meta">
-					<?php if ( $provider_unavailable || '' === trim( $stored_repository_url_base ) ) { ?>
+					<?php if ( $provider_unavailable || '' === trim( $repository_url ) ) { ?>
 						<code><?php echo esc_html( (string) $package->repository ); ?></code>
 					<?php } else { ?>
 						<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->repository ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>

@@ -884,7 +884,8 @@ class Dashboard {
 						repository_branch_check_outcome: $repository_branch_check_outcome,
 						package_return_args: $edit_return_args,
 						release_management: $this->release_management,
-						repository_identity_conflict: $edit_repository_identity_conflict
+						repository_identity_conflict: $edit_repository_identity_conflict,
+						providers: $this->providers
 					);
 					$edit_data['repository_branch_check_outcome']     = $repository_branch_check_outcome;
 					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;

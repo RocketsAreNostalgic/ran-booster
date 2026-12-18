@@ -22,11 +22,12 @@ final class GeneralPreferenceStore {
 	private const BYTES_PER_MIB = 1024 * 1024;
 
 	private const SCOPES = array(
-		'hide_github'               => array( 'hide_github' ),
-		'self_update_discovery'     => array( 'self_update_discovery' ),
-		'numeric'                   => array( 'history_rows', 'history_days', 'max_download_bytes' ),
-		'branch_sources'            => array( 'branch_sources' ),
-		'deployment_failure_emails' => array( 'deployment_failure_emails' ),
+		'hide_github'                  => array( 'hide_github' ),
+		'self_update_discovery'        => array( 'self_update_discovery' ),
+		'numeric'                      => array( 'history_rows', 'history_days', 'max_download_bytes' ),
+		'branch_sources'               => array( 'branch_sources' ),
+		'mutable_release_auto_updates' => array( 'mutable_release_auto_updates' ),
+		'deployment_failure_emails'    => array( 'deployment_failure_emails' ),
 	);
 
 	/**
@@ -34,17 +35,18 @@ final class GeneralPreferenceStore {
 	 * saved only on its own, never by an all-fields save. A document without its counter is still
 	 * valid: the counter starts at zero.
 	 */
-	private const LATER_SCOPES         = array( 'branch_sources', 'deployment_failure_emails' );
-	private const ADDRESS_BOUND_SCOPES = array( 'branch_sources' );
+	private const LATER_SCOPES         = array( 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails' );
+	private const ADDRESS_BOUND_SCOPES = array( 'branch_sources', 'mutable_release_auto_updates' );
 
 	private const DEFAULTS = array(
-		'hide_github'               => false,
-		'self_update_discovery'     => true,
-		'history_rows'              => 2000,
-		'history_days'              => 30,
-		'max_download_bytes'        => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-		'branch_sources'            => false,
-		'deployment_failure_emails' => true,
+		'hide_github'                  => false,
+		'self_update_discovery'        => true,
+		'history_rows'                 => 2000,
+		'history_days'                 => 30,
+		'max_download_bytes'           => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
+		'branch_sources'               => false,
+		'mutable_release_auto_updates' => false,
+		'deployment_failure_emails'    => true,
 	);
 
 	/** @return array{exists:bool,token:string,malformed:bool} */
@@ -156,6 +158,15 @@ final class GeneralPreferenceStore {
 	public function self_update_discovery( bool $fresh = false ): ?bool {
 		$value = $this->saved_value( 'self_update_discovery', $fresh );
 		return is_bool( $value ) ? $value : null;
+	}
+
+	/** Whether automatic updates are allowed for mutable/unlocked releases (Off by default on every environment; overridable via RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES). */
+	public function allows_mutable_release_auto_updates( bool $fresh = false ): bool {
+		if ( defined( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES' ) ) {
+			return true === constant( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES' );
+		}
+
+		return true === $this->projection( $fresh )['mutable_release_auto_updates']['value'];
 	}
 
 	/** Whether deployment failure email notifications are enabled (On by default; overridable via RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS). */
@@ -329,7 +340,7 @@ final class GeneralPreferenceStore {
 		$parsed = array();
 		foreach ( $editable as $key ) {
 			$value = $submitted[ $key ];
-			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'deployment_failure_emails' ), true ) ) {
+			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails' ), true ) ) {
 				if ( ! is_string( $value ) || ! in_array( $value, array( '0', '1' ), true ) ) {
 					return null;
 				}
@@ -401,13 +412,14 @@ final class GeneralPreferenceStore {
 	 */
 	private function project( array $document ): array {
 		return array(
-			'hide_github'               => $this->boolean_projection( $document, 'hide_github', 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
-			'self_update_discovery'     => $this->self_update_projection( $document ),
-			'history_rows'              => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
-			'history_days'              => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
-			'max_download_bytes'        => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
-			'branch_sources'            => $this->source_override_projection( $document, 'branch_sources' ),
-			'deployment_failure_emails' => $this->boolean_projection( $document, 'deployment_failure_emails', 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
+			'hide_github'                  => $this->boolean_projection( $document, 'hide_github', 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
+			'self_update_discovery'        => $this->self_update_projection( $document ),
+			'history_rows'                 => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
+			'history_days'                 => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
+			'max_download_bytes'           => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
+			'branch_sources'               => $this->source_override_projection( $document, 'branch_sources' ),
+			'mutable_release_auto_updates' => $this->address_bound_override_projection( $document, 'mutable_release_auto_updates', 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES' ),
+			'deployment_failure_emails'    => $this->boolean_projection( $document, 'deployment_failure_emails', 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 		);
 	}
 
@@ -431,7 +443,16 @@ final class GeneralPreferenceStore {
 				'error'  => null,
 			);
 		}
-		$constant = 'RAN_BOOSTER_ALLOW_' . strtoupper( $key );
+		return $this->address_bound_override_projection( $document, $key, 'RAN_BOOSTER_ALLOW_' . strtoupper( $key ) );
+	}
+
+	/**
+	 * Projects an address-bound opt-in override (Off by default on every environment, including development).
+	 *
+	 * @param array<string,mixed> $document
+	 * @return array{value:bool,source:'default'|'saved'|'code',locked:bool,error:?string}
+	 */
+	private function address_bound_override_projection( array $document, string $preference_name, string $constant ): array {
 		if ( defined( $constant ) ) {
 			$value = constant( $constant );
 			return array(
@@ -441,8 +462,8 @@ final class GeneralPreferenceStore {
 				'error'  => is_bool( $value ) ? null : 'invalid_code',
 			);
 		}
-		$field   = $this->boolean_projection( $document, $key );
-		$address = $document[ $key . '_address' ] ?? null;
+		$field   = $this->boolean_projection( $document, $preference_name );
+		$address = $document[ $preference_name . '_address' ] ?? null;
 		$saved   = is_string( $address ) ? self::strip_www_prefix( $address ) : '';
 		if ( true === $field['value'] && ( '' === $saved || ! hash_equals( $saved, self::site_address() ) ) ) {
 			return array(
@@ -579,6 +600,7 @@ final class GeneralPreferenceStore {
 			'hide_github' => false,
 			'self_update_discovery' => true,
 			'branch_sources' => false,
+			'mutable_release_auto_updates' => false,
 			'deployment_failure_emails' => true,
 			default => throw new \LogicException( 'Unknown boolean preference.' ),
 		};

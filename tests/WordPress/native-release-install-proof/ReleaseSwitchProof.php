@@ -255,8 +255,8 @@ final class RAN_Booster_ReleaseSwitchProof {
 					'name'                 => basename( $this->archive( $number ) ),
 					'size'                 => filesize( $this->archive( $number ) ),
 					'state'                => 'uploaded',
-					// The digest disappears after authorisation, so the upgrader's fresh inspection refuses it.
-					'digest'               => $this->changed ? null : 'sha256:' . hash_file( 'sha256', $this->archive( $number ) ),
+					// The digest becomes corrupt after authorisation, so the upgrader's fresh inspection refuses it before download.
+					'digest'               => $this->changed ? 'sha256:corrupt' : 'sha256:' . hash_file( 'sha256', $this->archive( $number ) ),
 					'browser_download_url' => 'https://api.github.com/repos/' . $this->repository . '/releases/assets/' . $asset_id,
 				),
 			),

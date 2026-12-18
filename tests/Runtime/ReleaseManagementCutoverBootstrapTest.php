@@ -161,7 +161,7 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 			self::assertStringContainsString( $native_contract, $runner );
 		}
 		$native_proof = $this->source( 'tests/WordPress/native-lifecycle-installed-smoke.php' );
-		foreach ( array( 'GitHubProvider', 'GitHubReleaseNativeTarget', 'ManagedReleaseTargetRegistrar', 'after_setup_theme', 'ran_booster_native_update_unsupported_context' ) as $native_contract ) {
+		foreach ( array( 'GitHubProvider', 'ManagedReleaseNativeTarget', 'ManagedReleaseTargetRegistrar', 'after_setup_theme', 'ran_booster_native_update_unsupported_context' ) as $native_contract ) {
 			self::assertStringContainsString( $native_contract, $native_proof );
 		}
 	}

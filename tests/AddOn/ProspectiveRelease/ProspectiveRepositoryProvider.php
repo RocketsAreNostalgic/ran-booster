@@ -77,42 +77,6 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 		};
 	}
 
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		unset( $package_type, $installed_identifier );
-
-		return false;
-	}
-
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget {
-		unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-
-		return new class() implements RepositoryReleaseNativeTarget {
-			public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
-				return false;
-			}
-
-			public function register(): bool {
-				return true;
-			}
-
-			public function status(): RepositoryReleaseNativeTargetStatus {
-				return new RepositoryReleaseNativeTargetStatus( true );
-			}
-
-			public function refresh(): bool {
-				return true;
-			}
-		};
-	}
-
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
 		++self::$resolve_calls;
 		if ( null !== $this->resolve_failure ) {
@@ -136,21 +100,105 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 		throw new RuntimeException( 'Branch archive preparation is outside this test.' );
 	}
 
-	public function list_release_candidates(
-		string $package_type,
+	public function list_releases(
 		RepositoryReference $repository,
-		string $channel
-	): RepositoryReleaseCandidateList {
+		array $conditional = array(),
+		bool $asset_binding = false
+	): array {
 		++self::$listing_calls;
-		unset( $package_type, $repository, $channel );
+		unset( $conditional, $asset_binding );
 		if ( $this->candidate_list instanceof Throwable ) {
 			throw $this->candidate_list;
 		}
+		$list       = $this->candidate_list ?? new RepositoryReleaseCandidateList( array() );
+		$candidates = array();
+		foreach ( $list->candidates as $candidate ) {
+			$item = array(
+				'release_identity'      => $candidate->provider_release_id,
+				'tag'                   => $candidate->tag,
+				'version'               => $candidate->version,
+				'draft'                 => false,
+				'prerelease'            => $candidate->prerelease,
+				'publication_immutable' => $candidate->publication_immutable,
+				'provenance_verified'   => $candidate->provenance_verified,
+				'published_at'          => $candidate->published_at,
+				'details_url'           => $this->expected_update_uri_without_tracking( $repository ) . '/releases/tag/' . rawurlencode( $candidate->tag ),
+				'expected_asset_names'  => $candidate->expected_asset_names,
+			);
+			if ( '' !== $candidate->artifact_identity ) {
+				$item['artifact_identity'] = $candidate->artifact_identity;
+			}
+			if ( '' !== $candidate->artifact_sha256 ) {
+				$item['artifact_sha256'] = $candidate->artifact_sha256;
+			}
+			$candidates[] = $item;
+		}
+		$result = array(
+			'candidates' => $candidates,
+		);
+		if ( null !== $list->search_exhausted ) {
+			$result['search_exhausted'] = $list->search_exhausted;
+		}
+		if ( is_array( $list->diagnostics ) ) {
+			$wire_drops = array();
+			foreach ( $list->diagnostics['drops'] as $drop ) {
+				$wire_drops[] = array(
+					'release_identity' => null,
+					'reason'           => $drop['reason'],
+					'tag'              => $drop['tag'],
+				);
+			}
+			$result['diagnostics'] = array(
+				'scanned_count' => $list->diagnostics['scanned_count'],
+				'dropped_count' => $list->diagnostics['dropped_count'],
+				'drops'         => $wire_drops,
+				'truncated'     => $list->diagnostics['truncated'],
+			);
+		}
 
-		return $this->candidate_list ?? new RepositoryReleaseCandidateList( array() );
+		return $result;
 	}
 
-	public function inspect_release(
+	public function resolve_release(
+		RepositoryReference $repository,
+		string $provider_release_id,
+		?string $expected_tag = null
+	): array {
+		$tag = $expected_tag ?? 'v1.2.3';
+
+		return array(
+			'repository_identity' => (string) ( $repository->provider_repository_id ?? $this->repository_id ),
+			'release_identity'    => $provider_release_id,
+			'tag'                 => $tag,
+			'draft'               => false,
+			'prerelease'          => false,
+			'details_url'         => $this->expected_update_uri_without_tracking( $repository ) . '/releases/tag/' . rawurlencode( $tag ),
+			'commit_identity'     => str_repeat( 'a', 40 ),
+			'artifact_filename'   => 'example.zip',
+			'artifact_identity'   => 'asset-' . $provider_release_id,
+			'artifact_size'       => 1024,
+			'artifact_sha256'     => str_repeat( 'a', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => $this->expected_update_uri_without_tracking( $repository ) . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+				'allowed_origins' => array( 'gh' === $this->code ? 'https://github.com' : 'https://example.com' ),
+			),
+		);
+	}
+
+	/**
+	 * Produce the fixture's controlled inspection result for the test Protocol-13 runtime.
+	 */
+	public function inspect_fixture(
 		string $package_type,
 		RepositoryReference $repository,
 		string $provider_release_id,
@@ -174,12 +222,15 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 		return $inspection ?? self::default_inspection( $provider_release_id, $tag );
 	}
 
-	public function acquire_release(
+	/**
+	 * Produce the fixture's controlled acquisition artifact for the test Protocol-13 runtime.
+	 */
+	public function acquire_fixture(
 		string $package_type,
 		RepositoryReference $repository,
 		string $provider_release_id,
 		string $tag,
-		string $expected_fingerprint,
+		?string $expected_fingerprint,
 		string $channel
 	): RepositoryReleaseArtifact {
 		++self::$acquisition_calls;
@@ -188,13 +239,13 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 			'repository'   => $repository,
 			'release_id'   => $provider_release_id,
 			'tag'          => $tag,
-			'fingerprint'  => $expected_fingerprint,
+			'fingerprint'  => (string) ( $expected_fingerprint ?? '' ),
 			'channel'      => $channel,
 		);
 		if ( self::$acquisition instanceof Throwable ) {
 			throw self::$acquisition;
 		}
-		if ( self::EXPECTED_FINGERPRINT !== $expected_fingerprint ) {
+		if ( null !== $expected_fingerprint && self::EXPECTED_FINGERPRINT !== $expected_fingerprint ) {
 			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 		if ( ! self::$acquisition instanceof RepositoryReleaseArtifact ) {
@@ -204,23 +255,14 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 		return self::$acquisition;
 	}
 
-	public function acquire_release_one_shot(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseOneShotAcquisition {
-		$inspection = $this->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel );
-		$artifact   = $this->acquire_release( $package_type, $repository, $provider_release_id, $tag, $inspection->fingerprint, $channel );
+	private function expected_update_uri_without_tracking( RepositoryReference $repository ): string {
+		$encoded = implode( '/', array_map( 'rawurlencode', explode( '/', $repository->locator ) ) );
 
-		return new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
+		return ( 'gh' === $this->code ? 'https://github.com/' : 'https://example.com/' ) . $encoded;
 	}
 
 	public function expected_update_uri( RepositoryReference $repository ): string {
-		++self::$metadata_calls;
-
-		return ( 'gh' === $this->code ? 'https://github.com/' : 'https://example.com/' ) . $repository->locator;
+		return $this->expected_update_uri_without_tracking( $repository );
 	}
 
 	public function release_details_url( RepositoryReference $repository, string $tag ): string {
@@ -239,9 +281,5 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 			'example.php',
 			'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 		);
-	}
-
-	private function expected_update_uri_without_tracking( RepositoryReference $repository ): string {
-		return ( 'gh' === $this->code ? 'https://github.com/' : 'https://example.com/' ) . $repository->locator;
 	}
 }

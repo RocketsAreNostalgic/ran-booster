@@ -6818,7 +6818,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'Add the required WordPress plugin or theme header fields', $actions_without_tag['package_header_missing'] ?? '' );
 		self::assertStringContainsString( 'Fix malformed WordPress plugin or theme header values', $actions_without_tag['package_header_invalid'] ?? '' );
 		self::assertStringContainsString( 'Remove extra header files or duplicate header declarations', $actions_without_tag['package_header_ambiguous'] ?? '' );
-		self::assertStringContainsString( 'Add the exact Update URI:', $actions_without_tag['package_update_uri_missing'] ?? '' );
+		self::assertStringContainsString( 'Add the exact Update URI header', $actions_without_tag['package_update_uri_missing'] ?? '' );
 		self::assertStringContainsString( 'Change the Update URI header', $actions_without_tag['package_update_uri_invalid'] ?? '' );
 		self::assertStringContainsString( 'Align the packaged WordPress Version header', $actions_without_tag['release_version_mismatch'] ?? '' );
 		self::assertStringContainsString( 'valid version tag', $actions_without_tag['release_version_invalid'] ?? '' );

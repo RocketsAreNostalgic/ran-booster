@@ -152,7 +152,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 					'name'                 => basename( $this->archive( $number ) ),
 					'size'                 => filesize( $this->archive( $number ) ),
 					'state'                => 'uploaded',
-					'digest'               => $this->changed && 'assurance' === $this->scenario ? null : 'sha256:' . hash_file( 'sha256', $this->archive( $number ) ),
+					'digest'               => $this->changed && 'assurance' === $this->scenario ? 'sha256:corrupt' : 'sha256:' . hash_file( 'sha256', $this->archive( $number ) ),
 					'browser_download_url' => 'https://api.github.com/repos/' . $this->repository . '/releases/assets/' . ( 200 + $number ),
 				),
 			),

@@ -8,7 +8,7 @@ baseline; its uses of “currently” and “today” refer to that release.
 ## Supply GitHub from a plugin
 
 From beta.51, a plugin supplies `gh` by calling `supersede_github()` with a
-Provider API 16 factory from its `ran_booster_register_providers` callback:
+Provider API 17 factory from its `ran_booster_register_providers` callback:
 
 ```php
 if ( method_exists( $registry, 'supersede_github' ) ) {
@@ -26,7 +26,7 @@ through `register_with_credential_store()` is refused.
   plugin directories cannot be attributed, and its claim fails.
 - **Admission.** The factory's aggregate must report code `gh` and repository
   base `https://github.com/`, and pass the same registration checks as any
-  provider. A factory without the API 16 signature, one that throws, or one that
+  provider. A factory without the API 17 signature, one that throws, or one that
   returns anything else fails the claim.
 - **Failure and conflict.** A failed claim, or a second claim in the same
   request, leaves `gh` unavailable for that request. Core does not fall back to

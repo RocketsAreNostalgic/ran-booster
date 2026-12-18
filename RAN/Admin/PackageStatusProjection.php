@@ -23,6 +23,8 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentState;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Settings\GeneralPreferenceStore;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
@@ -120,7 +122,8 @@ final class PackageStatusProjection {
 	 *   version: string,
 	 *   message: string,
 	 *   docs_url: string,
-	 *   docs_label: string
+	 *   docs_label: string,
+	 *   docs_external: bool
 	 * }|null
 	 */
 	public static function release_not_immutable_warning(
@@ -128,11 +131,15 @@ final class PackageStatusProjection {
 		DeploymentPolicy|string $policy,
 		?bool $publication_immutable,
 		?bool $provenance_verified,
-		?string $release_version = null
+		?string $release_version = null,
+		?string $provider_code = null
 	): ?array {
 		$source_value = $source instanceof PackageSource ? $source->value : $source;
 		$policy_value = $policy instanceof DeploymentPolicy ? $policy->value : $policy;
 		if ( PackageSource::RELEASE_ASSET->value !== $source_value || DeploymentPolicy::AUTOMATIC->value !== $policy_value ) {
+			return null;
+		}
+		if ( ( new GeneralPreferenceStore() )->allows_mutable_release_auto_updates() ) {
 			return null;
 		}
 		$verdict = self::release_automatic_eligibility( $publication_immutable, $provenance_verified );
@@ -158,13 +165,31 @@ final class PackageStatusProjection {
 				: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
 		}
 
+		$is_github  = null === $provider_code || '' === $provider_code || 'gh' === $provider_code;
+		$docs_url   = $is_github ? self::IMMUTABLE_RELEASES_DOCS_URL : self::mutable_release_auto_updates_settings_url();
+		$docs_label = $is_github
+			? __( 'Immutable releases documentation', 'ran-booster' )
+			: __( 'Mutable release auto-update setting', 'ran-booster' );
+
 		return array(
-			'reason'     => 'not_immutable',
-			'version'    => $version,
-			'message'    => $message,
-			'docs_url'   => self::IMMUTABLE_RELEASES_DOCS_URL,
-			'docs_label' => __( 'Immutable releases documentation', 'ran-booster' ),
+			'reason'        => 'not_immutable',
+			'version'       => $version,
+			'message'       => $message,
+			'docs_url'      => $docs_url,
+			'docs_label'    => $docs_label,
+			'docs_external' => $is_github,
 		);
+	}
+
+	private static function mutable_release_auto_updates_settings_url(): string {
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
+			return network_admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
+		}
+		if ( function_exists( 'admin_url' ) ) {
+			return admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
+		}
+
+		return 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates';
 	}
 
 	/** Display label for a deployment policy. */
@@ -1076,7 +1101,8 @@ final class PackageStatusProjection {
 				$deployment_policy,
 				$row_immutability_facts['publication_immutable'],
 				$row_immutability_facts['provenance_verified'],
-				$row_immutability_facts['version']
+				$row_immutability_facts['version'],
+				$package->get_provider_code()
 			)
 			: null;
 
@@ -1212,7 +1238,8 @@ final class PackageStatusProjection {
 		?string $repository_branch_check_outcome = null,
 		bool $repository_identity_conflict = false,
 		?DeploymentAttempt $latest_attempt = null,
-		bool $package_working_copy = false
+		bool $package_working_copy = false,
+		?ProviderRegistry $providers = null
 	): array {
 		$provider_options = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
 		$has_submission   = is_array( $submitted_package );
@@ -1333,12 +1360,25 @@ final class PackageStatusProjection {
 		$stored_repository_url_base = is_string( $selected_provider_option['repository_url_base'] ?? null )
 			? $selected_provider_option['repository_url_base']
 			: '';
-		$repository_url             = '' !== trim( $stored_repository_url_base )
-			? $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' )
-			: '';
-		$admin_url                  = $package_view->get_admin_url();
-		$encoded_return_args        = array_map( 'rawurlencode', $package_return_args );
-		$install_another_url        = add_query_arg(
+		if ( null !== $providers && ! $provider_unavailable && '' !== $provider_code ) {
+			$saved_credential_id = trim( $package->get_credential_id() );
+			if ( '' === $saved_credential_id && $package->is_private() ) {
+				$saved_credential_id = trim( (string) ( $selected_provider_option['default_credential_id'] ?? '' ) );
+			}
+			$repository_url = $providers->resolve_repository_web_url(
+				$provider_code,
+				(string) $package->get_repository(),
+				(string) ( $package->get_provider_repository_id() ?? '' ),
+				'' !== $saved_credential_id ? $saved_credential_id : null
+			) ?? '';
+		} else {
+			$repository_url = ! $provider_unavailable && '' !== trim( $stored_repository_url_base )
+				? $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' )
+				: '';
+		}
+		$admin_url                 = $package_view->get_admin_url();
+		$encoded_return_args       = array_map( 'rawurlencode', $package_return_args );
+		$install_another_url       = add_query_arg(
 			array(
 				'page'        => $package_view->get_create_page_slug(),
 				'provider'    => $stored_provider_code,
@@ -1346,24 +1386,24 @@ final class PackageStatusProjection {
 			) + $encoded_return_args,
 			$admin_url
 		);
-		$settings_url               = add_query_arg(
+		$settings_url              = add_query_arg(
 			array(
 				'page'    => $package_view->get_page_slug(),
 				'package' => rawurlencode( $identifier_value ),
 			) + $encoded_return_args,
 			$admin_url
 		);
-		$settings_save_url          = $package_source_view !== $package_current_source
+		$settings_save_url         = $package_source_view !== $package_current_source
 			? add_query_arg( 'source_view', $package_source_view, $settings_url )
 			: $settings_url;
-		$show_branch_settings       = 'branch' === $package_source_view;
-		$show_branch_operations     = $show_branch_settings && ! $release_managed;
-		$branch_read_only           = $release_managed || $provider_unavailable;
-		$mutation_available         = $mutation_available && ! $package_source_unavailable;
-		$can_disable_updates_only   = $provider_unavailable
+		$show_branch_settings      = 'branch' === $package_source_view;
+		$show_branch_operations    = $show_branch_settings && ! $release_managed;
+		$branch_read_only          = $release_managed || $provider_unavailable;
+		$mutation_available        = $mutation_available && ! $package_source_unavailable;
+		$can_disable_updates_only  = $provider_unavailable
 			&& ! $package_source_unavailable
 			&& DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
-		$can_save_package_settings  = $mutation_available || $can_disable_updates_only;
+		$can_save_package_settings = $mutation_available || $can_disable_updates_only;
 
 		$is_multisite            = is_multisite();
 		$word_press_status       = PackagePagePresenter::wordpress_state( $package_view->get_type(), $identifier_value );
@@ -1419,7 +1459,8 @@ final class PackageStatusProjection {
 			$deployment_policy,
 			$immutability_facts['publication_immutable'],
 			$immutability_facts['provenance_verified'],
-			$immutability_facts['version']
+			$immutability_facts['version'],
+			$package->get_provider_code()
 		);
 		$update_source_update_available = $release_managed
 			&& is_array( $release_summary )
@@ -2314,7 +2355,8 @@ final class PackageStatusProjection {
 				$policy,
 				$publication_immutable,
 				$provenance_verified,
-				$warning_version
+				$warning_version,
+				is_string( $context['provider_code'] ?? null ) ? $context['provider_code'] : null
 			)
 			: null;
 		if ( null !== $immutability_warning ) {

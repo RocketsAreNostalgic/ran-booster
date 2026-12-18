@@ -826,6 +826,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			)
 		);
 		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repo' );
 		$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repo/releases/tag/v1.2.3' );
 		$provider->method( 'resolve_repository' )->willReturnCallback(
 			static function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ) use ( &$seen_lookups, $descriptor ): \RAN\RepositoryProvider\RepositoryDescriptor {
@@ -833,20 +834,70 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				return $descriptor;
 			}
 		);
-		$provider->method( 'list_release_candidates' )->willReturn(
-			new \RAN\RepositoryProvider\RepositoryReleaseCandidateList(
-				array(
-					new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ) ),
-				)
+		$provider->method( 'list_releases' )->willReturn(
+			array(
+				'candidates' => array(
+					array(
+						'release_identity'      => '42',
+						'tag'                   => 'v1.2.3',
+						'version'               => '1.2.3',
+						'prerelease'            => false,
+						'publication_immutable' => true,
+						'published_at'          => '2026-08-17T12:00:00Z',
+						'details_url'           => 'https://github.com/owner/repo/releases/tag/v1.2.3',
+						'expected_asset_names'  => array( 'example-1.2.3.zip' ),
+					),
+				),
 			)
 		);
-		$provider->method( 'inspect_release' )->willReturn(
-			new \RAN\RepositoryProvider\RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint )
+		$provider->method( 'resolve_release' )->willReturn(
+			array(
+				'repository_identity' => $provider_id,
+				'release_identity'    => '42',
+				'tag'                 => 'v1.2.3',
+				'draft'               => false,
+				'prerelease'          => false,
+				'details_url'         => 'https://github.com/owner/repo/releases/tag/v1.2.3',
+				'commit_identity'     => str_repeat( 'a', 40 ),
+				'artifact_filename'   => 'example-1.2.3.zip',
+				'artifact_identity'   => '42',
+				'artifact_size'       => 24,
+				'artifact_sha256'     => str_repeat( 'a', 64 ),
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => true,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => true,
+					'publication_immutable'         => true,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => true,
+				),
+				'download'            => array(
+					'url'             => 'https://github.com/owner/repo/releases/download/v1.2.3/example-1.2.3.zip',
+					'allowed_origins' => array( 'https://github.com' ),
+				),
+			)
 		);
+		$bridge = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+			inspect_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, array $context ) use ( $fingerprint ): array {
+				unset( $p, $t, $l, $id, $tag, $ch );
+				return array(
+					'ok'             => true,
+					'code'           => 'release_inspected',
+					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
+						$context,
+						new \RAN\RepositoryProvider\RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint )
+					),
+					'retry_after'    => null,
+					'cleanup_status' => 'complete',
+				);
+			}
+		) )->bridge();
 		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
 		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
 		$resolver = new \RAN\PackageRepositoryRequestResolver( $registry );
-		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry );
+		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry, $bridge );
 		$facade   = new \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade(
 			$resolver,
 			$this->createStub( \RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor::class ),
@@ -857,7 +908,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			can_manage: static fn (): bool => true,
 			current_user_id: static fn (): int => 7,
 			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => false
+			destination_exists: static fn (): bool => false,
+			release_bridge: $bridge
 		);
 		$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 		$controls = new \RAN\Admin\ReleaseManagement\ReleaseManagementControls(
@@ -958,6 +1010,10 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 						return \RAN\Tests\Support\TestReleaseArtifactCustody::from_path( $this->path, str_repeat( 'a', 40 ), '1.2.3' );
 					}
 
+					public function path(): string {
+						return $this->path;
+					}
+
 					public function version(): string {
 						return '1.2.3';
 					}
@@ -992,10 +1048,65 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$provider->method( 'resolve_repository' )->willReturn( $descriptor );
 			$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/example' );
 			$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/example/releases/tag/v1.2.3' );
-			$provider->method( 'inspect_release' )->willReturn(
-				new \RAN\RepositoryProvider\RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint )
+			$provider->method( 'list_releases' )->willReturn( array( 'candidates' => array() ) );
+			$provider->method( 'resolve_release' )->willReturn(
+				array(
+					'repository_identity' => 'repo-42',
+					'release_identity'    => '42',
+					'tag'                 => 'v1.2.3',
+					'draft'               => false,
+					'prerelease'          => false,
+					'details_url'         => 'https://github.com/owner/example/releases/tag/v1.2.3',
+					'commit_identity'     => str_repeat( 'a', 40 ),
+					'artifact_filename'   => 'example.zip',
+					'artifact_identity'   => '42',
+					'artifact_size'       => 24,
+					'artifact_sha256'     => str_repeat( 'a', 64 ),
+					'assurance_facts'     => array(
+						'exact_artifact_identity'       => true,
+						'exact_commit_identity'         => true,
+						'exact_reacquisition_supported' => true,
+						'exact_release_identity'        => true,
+						'provenance_verified'           => true,
+						'publication_immutable'         => true,
+						'repository_identity_stable'    => true,
+						'trusted_digest_source'         => true,
+					),
+					'download'            => array(
+						'url'             => 'https://github.com/owner/example/releases/download/v1.2.3/example.zip',
+						'allowed_origins' => array( 'https://github.com' ),
+					),
+				)
 			);
-			$provider->method( 'acquire_release' )->willReturnCallback( $make_artifact );
+			$connect_inspection = new \RAN\RepositoryProvider\RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint );
+			$connect_bridge     = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+				inspect_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, array $context ) use ( $connect_inspection ): array {
+					unset( $p, $t, $l, $id, $tag, $ch );
+					return array(
+						'ok'             => true,
+						'code'           => 'release_inspected',
+						'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $connect_inspection ),
+						'retry_after'    => null,
+						'cleanup_status' => 'complete',
+					);
+				},
+				acquire_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, ?string $fp, array $context ) use ( $connect_inspection, $make_artifact ): array {
+					unset( $p, $t, $l, $id, $tag, $ch, $fp );
+					$artifact = $make_artifact();
+					$path     = is_callable( array( $artifact, 'path' ) ) ? $artifact->path() : null;
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_acquired',
+						'value'          => array(
+							'inspection' => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $connect_inspection, $artifact, is_string( $path ) ? $path : null ),
+							'artifact'   => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::wrap_artifact( $artifact ),
+						),
+						'retry_after'    => null,
+						'cleanup_status' => 'retained',
+					);
+				}
+			) )->bridge();
 			self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
 
 			$installed_version = '2.0.0';
@@ -1054,7 +1165,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 
 			$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
 			$resolver = new \RAN\PackageRepositoryRequestResolver( $registry );
-			$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry );
+			$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry, $connect_bridge );
 			$facade   = new \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade(
 				$resolver,
 				$executor,
@@ -1074,7 +1185,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 						'working_copy' => $working_copy,
 					);
 				},
-				update_record: static fn (): bool => false
+				update_record: static fn (): bool => false,
+				release_bridge: $connect_bridge
 			);
 			$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 			$controls = new \RAN\Admin\ReleaseManagement\ReleaseManagementControls(

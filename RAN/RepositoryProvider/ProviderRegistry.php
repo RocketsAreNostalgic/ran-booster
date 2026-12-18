@@ -22,7 +22,7 @@ use RAN\RepositoryProvider\Admin\ProviderNavigationOrderer;
  * seal() so conflicting claimants invoke zero factories and receive zero credential stores.
  */
 final class ProviderRegistry {
-	public const int API_VERSION                  = 16;
+	public const int API_VERSION                  = 17;
 	public const string GITHUB_BUNDLED            = 'bundled';
 	public const string GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
 	public const string GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
@@ -108,7 +108,7 @@ final class ProviderRegistry {
 	 * The factory must construct its aggregate locally without network or other
 	 * side effects. Registration remains atomic after the aggregate is returned.
 	 *
-	 * Provider API 16 factories must declare a non-variadic, by-value third
+	 * Provider API 17 factories must declare a non-variadic, by-value third
 	 * parameter typed exactly ProviderRegistrationContext. The registry validates
 	 * that callable contract before invoking the factory.
 	 *
@@ -339,7 +339,7 @@ final class ProviderRegistry {
 	}
 
 	/**
-	 * Claim the `gh` code for this request with a Provider API 16 factory, from a
+	 * Claim the `gh` code for this request with a Provider API 17 factory, from a
 	 * `ran_booster_register_providers` callback. Core registers it at seal(), in
 	 * place of the bundled module. A claim is never replaced by the bundled module:
 	 * if its factory fails, or a second plugin also claims `gh`, GitHub is
@@ -845,6 +845,147 @@ final class ProviderRegistry {
 	private function assert_not_registering(): void {
 		if ( $this->registration_in_progress ) {
 			throw new LogicException( 'Repository provider registration is already in progress.' );
+		}
+	}
+
+	/**
+	 * Validate and canonicalize an HTTPS web URL (allowing ports 1..65535 and subpaths; normalizing :443).
+	 */
+	public static function canonical_https_web_url( ?string $raw ): ?string {
+		if ( null === $raw ) {
+			return null;
+		}
+		if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw ) ) {
+			return null;
+		}
+		$url = trim( $raw );
+		if (
+			'' === $url
+			|| strlen( $url ) > 2048
+			|| 1 === preg_match( '/[\x00-\x1F\x7F\s]/', $url )
+			|| false === filter_var( $url, FILTER_VALIDATE_URL )
+		) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- URL validation remains usable without WordPress runtime.
+		$parts = parse_url( $url );
+		if (
+			! is_array( $parts )
+			|| 'https' !== strtolower( $parts['scheme'] ?? '' )
+			|| '' === ( $parts['host'] ?? '' )
+			|| array_intersect_key( $parts, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) )
+		) {
+			return null;
+		}
+
+		$port_suffix = '';
+		if ( isset( $parts['port'] ) ) {
+			$port = (int) $parts['port'];
+			if ( 1 > $port || 65535 < $port ) {
+				return null;
+			}
+			$port_suffix = 443 === $port ? '' : ':' . $port;
+		}
+
+		$path = $parts['path'] ?? '';
+		if ( str_contains( $path, '\\' ) ) {
+			return null;
+		}
+		if ( '' !== $path ) {
+			foreach ( explode( '/', $path ) as $segment ) {
+				if ( '.' === $segment || '..' === $segment ) {
+					return null;
+				}
+			}
+		}
+
+		return 'https://' . strtolower( $parts['host'] ) . $port_suffix . $path;
+	}
+
+	/**
+	 * Resolve a repository's canonical HTTPS web URL without network calls.
+	 *
+	 * Providers implementing RepositoryWebUrlResolver own resolution completely: when they return null,
+	 * an invalid URL, or throw, Core returns null and never falls back to ProviderMetadata::$repository_url_base.
+	 */
+	public function resolve_repository_web_url(
+		ProviderCode|string $code,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		try {
+			$provider = $this->get( $code );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		$segments = explode( '/', trim( $locator, '/' ) );
+		if ( count( $segments ) < 2 ) {
+			return null;
+		}
+		foreach ( $segments as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+				return null;
+			}
+		}
+
+		if ( $provider instanceof RepositoryWebUrlResolver ) {
+			try {
+				return self::canonical_https_web_url(
+					$provider->repository_web_url( $locator, $provider_repository_id, $credential_id )
+				);
+			} catch ( \Throwable ) {
+				return null;
+			}
+		}
+
+		return self::canonical_https_web_url(
+			rtrim( $provider->get_metadata()->repository_url_base, '/' )
+			. '/'
+			. implode( '/', array_map( 'rawurlencode', $segments ) )
+		);
+	}
+
+	/**
+	 * Resolve a repository's canonical HTTPS webhook settings URL without network calls.
+	 *
+	 * Providers implementing RepositoryWebUrlResolver own resolution completely: when they return null,
+	 * an invalid URL, or throw, Core returns null and never falls back to ProviderWebhookPolicy.
+	 */
+	public function resolve_repository_webhook_settings_url(
+		ProviderCode|string $code,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		try {
+			$provider = $this->get( $code );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		if ( ! $provider instanceof WebhookNormalizer ) {
+			return null;
+		}
+
+		if ( $provider instanceof RepositoryWebUrlResolver ) {
+			try {
+				return self::canonical_https_web_url(
+					$provider->repository_webhook_settings_url( $locator, $provider_repository_id, $credential_id )
+				);
+			} catch ( \Throwable ) {
+				return null;
+			}
+		}
+
+		try {
+			return self::canonical_https_web_url(
+				$provider->get_webhook_policy()->repository_webhook_settings_url( $locator )
+			);
+		} catch ( \Throwable ) {
+			return null;
 		}
 	}
 

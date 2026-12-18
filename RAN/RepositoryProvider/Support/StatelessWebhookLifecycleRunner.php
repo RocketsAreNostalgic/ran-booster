@@ -119,7 +119,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			$hook_id
 		);
 		if ( $updated instanceof RepositoryWebhookOperationResult ) {
-			return $updated;
+			return $this->ensure_non_success_result( $updated, 'reconfigure_failed_ambiguous', $hook_id );
 		}
 		if ( true !== $updated ) {
 			return RepositoryWebhookOperationResult::ambiguous( 'reconfigure_failed_ambiguous', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
@@ -181,7 +181,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			$hook_id
 		);
 		if ( $pinged instanceof RepositoryWebhookOperationResult ) {
-			return $pinged;
+			return $this->ensure_non_success_result( $pinged, 'ping_request_failed_ambiguous', $hook_id );
 		}
 		if ( true !== $pinged ) {
 			return RepositoryWebhookOperationResult::ambiguous( 'ping_request_failed_ambiguous', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
@@ -210,7 +210,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			$hook_id
 		);
 		if ( $deleted instanceof RepositoryWebhookOperationResult ) {
-			return $deleted;
+			return $this->ensure_non_success_result( $deleted, 'remove_failed_ambiguous', $hook_id );
 		}
 		if ( true !== $deleted ) {
 			return RepositoryWebhookOperationResult::ambiguous( 'remove_failed_ambiguous', self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
@@ -252,7 +252,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			false
 		);
 		if ( $created instanceof RepositoryWebhookOperationResult ) {
-			return $created;
+			return $this->ensure_non_success_result( $created, 'setup_failed_ambiguous' );
 		}
 		$hook_id = $this->valid_hook_id( $created );
 		if ( null === $hook_id ) {
@@ -289,6 +289,17 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			$record = ( $this->read_hook )( $repository, $hook_id, $callback_url, $credential_profile_id );
 		} catch ( OperationRefused $refused ) {
 			throw $refused;
+		} catch ( ProviderRequestFailed $failure ) {
+			if (
+				in_array( $failure->failure->http_status, array( 404, 410 ), true )
+				&& in_array( $failure->failure->reason, array( 'repository_not_found', 'repository_not_found_or_no_access', 'ref_not_found', 'http_4xx_other' ), true )
+			) {
+				$this->assert_operation_allowed();
+
+				return false;
+			}
+
+			return null;
 		} catch ( Throwable ) {
 			return null;
 		}
@@ -384,14 +395,26 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		);
 	}
 
-	/** Every refusal before a remote change must have state `failed` so Core can safely release created secrets. */
+	/** Every refusal before a remote change must have state `failed` and never claim success or absence. */
 	private function ensure_pre_mutation_failed( RepositoryWebhookOperationResult $result ): RepositoryWebhookOperationResult {
-		if ( 'failed' === $result->state() ) {
+		if ( 'failed' === $result->state() && ! $result->succeeded() && ! $result->confirms_absence() ) {
 			return $result;
+		}
+		if ( $result->succeeded() || $result->confirms_absence() ) {
+			return RepositoryWebhookOperationResult::failed( 'operation_failed', 'Inspect the provider state before retrying; automatic retry is disabled.', observed_at: $this->now() );
 		}
 		$p = $result->to_array();
 
 		return RepositoryWebhookOperationResult::failed( $p['code'], $p['remediation'], $p['hook_id'], $p['configuration'], 'absent' === $p['delivery'] ? 'absent' : 'unknown', $p['observed_at'] );
+	}
+
+	/** Never let a mutation or ping closure bypass runner-owned readback by returning a succeeded or absence-confirming result. */
+	private function ensure_non_success_result( RepositoryWebhookOperationResult $result, string $fallback_code, ?string $hook_id = null ): RepositoryWebhookOperationResult {
+		if ( $result->succeeded() || $result->confirms_absence() ) {
+			return RepositoryWebhookOperationResult::ambiguous( $fallback_code, self::DEFAULT_AMBIGUOUS_REMEDIATION, $hook_id, observed_at: $this->now() );
+		}
+
+		return $result;
 	}
 
 	private function valid_hook_id( ?string $hook_id ): ?string {
@@ -438,7 +461,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 	private function pre_mutation_failure_result( ProviderFailure $failure ): RepositoryWebhookOperationResult {
 		return RepositoryWebhookOperationResult::failed(
 			$failure->reason,
-			self::remediation_for_failure( $failure ),
+			self::remediation_for_failure( $failure, true ),
 			observed_at: $this->now()
 		);
 	}
@@ -447,7 +470,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		if ( self::is_definite_pre_mutation_refusal( $failure ) ) {
 			return RepositoryWebhookOperationResult::failed(
 				$failure->reason,
-				self::remediation_for_failure( $failure ),
+				self::remediation_for_failure( $failure, true ),
 				$hook_id,
 				observed_at: $this->now()
 			);
@@ -455,7 +478,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 
 		return RepositoryWebhookOperationResult::ambiguous(
 			$failure->reason,
-			self::remediation_for_failure( $failure ),
+			self::remediation_for_failure( $failure, false ),
 			$hook_id,
 			observed_at: $this->now()
 		);
@@ -490,7 +513,9 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 		);
 	}
 
-	private static function remediation_for_failure( ProviderFailure $failure ): string {
+	private static function remediation_for_failure( ProviderFailure $failure, bool $pre_mutation = false ): string {
+		$no_change_transport = $pre_mutation || in_array( $failure->reason, array( 'dns_failed', 'blocked_by_site' ), true );
+
 		return match ( $failure->reason ) {
 			'credential_missing' => 'Select a saved credential and try again.',
 			'credential_store_unavailable' => 'Saved credentials are temporarily unavailable. Try again later.',
@@ -500,9 +525,13 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			'rate_limited', 'rate_limited_secondary' => 'The provider is rate limiting requests. Try again later.',
 			'repository_not_found_or_no_access', 'repository_not_found', 'owner_not_found', 'ref_not_found' => 'The repository could not be found with the selected credential.',
 			'repository_identity_changed' => 'This credential is for a different repository. Nothing was changed.',
-			'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'redirect_blocked', 'transport_other' => 'The provider could not be reached safely. Inspect the provider state before retrying.',
+			'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'redirect_blocked', 'transport_other' => $no_change_transport
+				? 'The provider could not be reached safely. No webhook changes were made; check connectivity and try again.'
+				: 'The provider could not be reached safely. Inspect the provider state before retrying.',
 			'http_4xx_other' => 'The provider refused the webhook request. Review the repository settings and try again.',
-			'http_5xx', 'response_invalid', 'response_too_large' => 'The provider returned an unexpected response. Inspect the provider state before retrying.',
+			'http_5xx', 'response_invalid', 'response_too_large' => $pre_mutation
+				? 'The provider returned an unexpected response. No webhook changes were made; try again.'
+				: 'The provider returned an unexpected response. Inspect the provider state before retrying.',
 			default => self::DEFAULT_AMBIGUOUS_REMEDIATION,
 		};
 	}

@@ -43,22 +43,16 @@ final class ProspectiveProviderWithoutAcquisition implements RepositoryProvider 
 		return $this->provider->prepare_archive( $request );
 	}
 
-	public function list_release_candidates(
-		string $package_type,
+	/**
+	 * @param array{etag?: ?string, last_modified?: ?string} $conditional
+	 * @return array<string, mixed>
+	 */
+	public function list_releases(
 		RepositoryReference $repository,
-		string $channel
-	): RepositoryReleaseCandidateList {
-		return $this->provider->list_release_candidates( $package_type, $repository, $channel );
-	}
-
-	public function inspect_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseInspection {
-		return $this->provider->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel );
+		array $conditional = array(),
+		bool $asset_binding = false
+	): array {
+		return $this->provider->list_releases( $repository, $conditional, $asset_binding );
 	}
 
 	public function expected_update_uri( RepositoryReference $repository ): string {

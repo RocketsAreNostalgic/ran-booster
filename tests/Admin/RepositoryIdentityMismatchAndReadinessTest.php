@@ -391,7 +391,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 				),
 			)
 		);
-		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, source_guard: $this->repository_guard() );
+		$bridge    = RuntimeReleaseProvider::bridge( $providers );
+		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, source_guard: $this->repository_guard(), release_bridge: $bridge );
 
 		return new NativeReleaseTrackingFacade(
 			$plugins,
@@ -402,7 +403,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$providers,
 			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true,
-			source_guard: $this->repository_guard()
+			source_guard: $this->repository_guard(),
+			release_bridge: $bridge
 		);
 	}
 
@@ -424,7 +426,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$this->updater_lock(),
 			$providers,
 			source_guard: $this->repository_guard(),
-			activity: $activity
+			activity: $activity,
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$registrar->register();
 

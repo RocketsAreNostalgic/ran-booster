@@ -53,25 +53,25 @@ final class ProviderContractsTest extends TestCase {
 		sort( $methods );
 		self::assertSame(
 			array(
-				'acquire_release',
-				'acquire_release_one_shot',
-				'create_native_target',
 				'expected_update_uri',
-				'has_registered_native_target',
-				'inspect_release',
-				'list_release_candidates',
+				'list_releases',
 				'release_details_url',
+				'resolve_release',
 			),
 			$methods
 		);
 
-		$factory = new \ReflectionMethod( RepositoryReleaseSupport::class, 'create_native_target' );
-		self::assertSame( RepositoryReleaseNativeTarget::class, (string) $factory->getReturnType() );
+		self::assertTrue( ( new \ReflectionClass( \RAN\RepositoryProvider\RepositoryWebUrlResolver::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
+		$url_methods = get_class_methods( \RAN\RepositoryProvider\RepositoryWebUrlResolver::class );
+		sort( $url_methods );
 		self::assertSame(
-			array( 'package_type', 'repository', 'metadata_file', 'package_root', 'installed_identifier', 'channel', 'deployment_policy' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $factory->getParameters() )
+			array(
+				'repository_web_url',
+				'repository_webhook_settings_url',
+			),
+			$url_methods
 		);
-		self::assertSame( RepositoryReference::class, (string) $factory->getParameters()[1]->getType() );
+
 		self::assertSame(
 			array( 'matches_check_source', 'register', 'status', 'refresh' ),
 			get_class_methods( RepositoryReleaseNativeTarget::class )
@@ -144,13 +144,21 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_release_candidate_listing_method_contract(): void {
-		$method = new \ReflectionMethod( RepositoryReleaseSupport::class, 'list_release_candidates' );
-		self::assertSame( RepositoryReleaseCandidateList::class, (string) $method->getReturnType() );
+		$list = new \ReflectionMethod( RepositoryReleaseSupport::class, 'list_releases' );
+		self::assertSame( 'array', (string) $list->getReturnType() );
 		self::assertSame(
-			array( 'package_type', 'repository', 'channel' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $method->getParameters() )
+			array( 'repository', 'conditional', 'asset_binding' ),
+			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $list->getParameters() )
 		);
-		self::assertSame( RepositoryReference::class, (string) $method->getParameters()[1]->getType() );
+		self::assertSame( RepositoryReference::class, (string) $list->getParameters()[0]->getType() );
+
+		$resolve = new \ReflectionMethod( RepositoryReleaseSupport::class, 'resolve_release' );
+		self::assertSame( 'array', (string) $resolve->getReturnType() );
+		self::assertSame(
+			array( 'repository', 'provider_release_id', 'expected_tag' ),
+			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $resolve->getParameters() )
+		);
+		self::assertSame( RepositoryReference::class, (string) $resolve->getParameters()[0]->getType() );
 	}
 
 	public function test_release_candidate_values_are_bounded_and_typed(): void {
@@ -468,8 +476,8 @@ final class ProviderContractsTest extends TestCase {
 			}
 		}
 		yield 'extra report field' => array( $report + array( 'message' => 'remote prose' ) );
-		foreach ( array( 42, '0', '01', '-1', str_repeat( '9', 20 ), 'private-id' ) as $identity ) {
-			yield 'identity ' . $identity => array( self::listing_report( array_replace( $drop, array( 'release_identity' => $identity ) ) ) );
+		foreach ( array( 42, '', "bad\nid", str_repeat( 'a', 192 ) ) as $identity ) {
+			yield 'identity ' . ( is_int( $identity ) ? (string) $identity : strlen( $identity ) ) => array( self::listing_report( array_replace( $drop, array( 'release_identity' => $identity ) ) ) );
 		}
 		foreach ( array( 'tag', 'reason' ) as $key ) {
 			$missing = $drop;
@@ -615,48 +623,42 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
-	public function test_release_inspection_method_contract(): void {
-		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'inspect_release' );
-		$parameters = $method->getParameters();
-		self::assertSame( RepositoryReleaseInspection::class, (string) $method->getReturnType() );
-		self::assertSame(
-			array( 'package_type', 'repository', 'provider_release_id', 'tag', 'channel' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $parameters )
+	public function test_release_list_and_resolve_method_contracts(): void {
+		$expected = new \ReflectionMethod( RepositoryReleaseSupport::class, 'expected_update_uri' );
+		self::assertSame( 'string', (string) $expected->getReturnType() );
+		self::assertSame( array( 'repository' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $expected->getParameters() ) );
+
+		$details = new \ReflectionMethod( RepositoryReleaseSupport::class, 'release_details_url' );
+		self::assertSame( 'string', (string) $details->getReturnType() );
+		self::assertSame( array( 'repository', 'tag' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $details->getParameters() ) );
+
+		$list        = new \ReflectionMethod( RepositoryReleaseSupport::class, 'list_releases' );
+		$list_params = $list->getParameters();
+		self::assertSame( 'array', (string) $list->getReturnType() );
+		self::assertSame( array( 'repository', 'conditional', 'asset_binding' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $list_params ) );
+		self::assertSame( RepositoryReference::class, (string) $list_params[0]->getType() );
+		self::assertSame( 'array', (string) $list_params[1]->getType() );
+		self::assertSame( 'bool', (string) $list_params[2]->getType() );
+
+		$resolve        = new \ReflectionMethod( RepositoryReleaseSupport::class, 'resolve_release' );
+		$resolve_params = $resolve->getParameters();
+		self::assertSame( 'array', (string) $resolve->getReturnType() );
+		self::assertSame( array( 'repository', 'provider_release_id', 'expected_tag' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $resolve_params ) );
+		self::assertSame( RepositoryReference::class, (string) $resolve_params[0]->getType() );
+		self::assertSame( 'string', (string) $resolve_params[1]->getType() );
+		self::assertSame( '?string', (string) $resolve_params[2]->getType() );
+		self::assertTrue( $resolve_params[2]->isOptional() );
+		self::assertNull( $resolve_params[2]->getDefaultValue() );
+
+		$methods = array_map(
+			static fn ( \ReflectionMethod $method ): string => $method->name,
+			( new \ReflectionClass( RepositoryReleaseSupport::class ) )->getMethods()
 		);
-		self::assertSame( 'string', (string) $parameters[0]->getType() );
-		self::assertSame( RepositoryReference::class, (string) $parameters[1]->getType() );
-		self::assertSame( 'string', (string) $parameters[2]->getType() );
-		self::assertSame( 'string', (string) $parameters[3]->getType() );
-		self::assertSame( 'string', (string) $parameters[4]->getType() );
+		sort( $methods );
+		self::assertSame( array( 'expected_update_uri', 'list_releases', 'release_details_url', 'resolve_release' ), $methods );
 	}
 
-	public function test_release_acquisition_method_contract(): void {
-		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'acquire_release' );
-		$parameters = $method->getParameters();
-		self::assertSame( RepositoryReleaseArtifact::class, (string) $method->getReturnType() );
-		self::assertSame(
-			array( 'package_type', 'repository', 'provider_release_id', 'tag', 'expected_fingerprint', 'channel' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $parameters )
-		);
-		self::assertSame( RepositoryReference::class, (string) $parameters[1]->getType() );
-		foreach ( array( 0, 2, 3, 4, 5 ) as $index ) {
-			self::assertSame( 'string', (string) $parameters[ $index ]->getType() );
-		}
-	}
-
-	public function test_release_one_shot_acquisition_method_contract_and_readonly_value(): void {
-		$method     = new \ReflectionMethod( RepositoryReleaseSupport::class, 'acquire_release_one_shot' );
-		$parameters = $method->getParameters();
-		self::assertSame( RepositoryReleaseOneShotAcquisition::class, (string) $method->getReturnType() );
-		self::assertSame(
-			array( 'package_type', 'repository', 'provider_release_id', 'tag', 'channel' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $parameters )
-		);
-		self::assertSame( RepositoryReference::class, (string) $parameters[1]->getType() );
-		foreach ( array( 0, 2, 3, 4 ) as $index ) {
-			self::assertSame( 'string', (string) $parameters[ $index ]->getType() );
-		}
-
+	public function test_release_one_shot_acquisition_readonly_value(): void {
 		$value_class = new \ReflectionClass( RepositoryReleaseOneShotAcquisition::class );
 		self::assertTrue( $value_class->isFinal() );
 		self::assertTrue( $value_class->isReadOnly() );

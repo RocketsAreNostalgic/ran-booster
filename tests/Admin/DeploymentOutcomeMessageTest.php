@@ -285,6 +285,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'deployment_release_source_blocked' => 'Use Published releases or WordPress Updates',
 			'deployment_maintenance_active'     => 'Check whether an update is still running',
 			'source_paused'                     => 'paused by a site setting',
+			'provider_plan_feature_unavailable' => 'plan',
 		);
 		$defined_failed_codes = array_filter(
 			( new \ReflectionClass( DeploymentOutcome::class ) )->getConstants(),

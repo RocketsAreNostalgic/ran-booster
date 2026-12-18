@@ -102,7 +102,10 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 			: self::DEFAULT_MAX_SECRET_BYTES;
 		$effective_max_bytes  = $max_secret_bytes ?? $scheme_max_bytes;
 		$normalized_signature = self::validate_header_name( $signature_header );
-		$normalized_retained  = array();
+		if ( WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS === $verification_scheme && 'webhook-signature' !== $normalized_signature ) {
+			throw new InvalidArgumentException( 'Standard Webhooks verification requires the webhook-signature header.' );
+		}
+		$normalized_retained = array();
 		foreach ( $retained_headers as $header ) {
 			$normalized_retained[ self::validate_header_name( $header ) ] = true;
 		}

@@ -251,14 +251,18 @@ final readonly class SettingsAdminController {
 	/** @param array<string, mixed> $request */
 	private function general_settings_action( string $action, array $request, bool $is_htmx ): void {
 		$is_save          = 'save-general-settings' === $action;
-		$is_branch_source = $is_save && 'branch_sources' === ( $request['scope'] ?? null );
+		$is_source_policy = $is_save && in_array( $request['scope'] ?? null, array( 'branch_sources', 'mutable_release_auto_updates' ), true );
 		if ( ! current_user_can( 'manage_options' )
 			|| ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) )
-			|| ( $is_branch_source && ( ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) ) ) {
+			|| ( $is_source_policy && ( ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) ) ) {
 			wp_die( esc_html__( 'You cannot perform this Settings action.', 'ran-booster' ) );
 		}
-		if ( $is_branch_source && PackageMutationGuard::file_mods_disabled() ) {
-			wp_die( esc_html__( 'This site does not allow file changes, so Booster cannot change branch sources.', 'ran-booster' ) );
+		if ( $is_source_policy && PackageMutationGuard::file_mods_disabled() ) {
+			wp_die(
+				'mutable_release_auto_updates' === ( $request['scope'] ?? null )
+					? esc_html__( 'This site does not allow file changes, so Booster cannot change automatic updates for mutable releases.', 'ran-booster' )
+					: esc_html__( 'This site does not allow file changes, so Booster cannot change branch sources.', 'ran-booster' )
+			);
 		}
 		$nonce_action = $is_save ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
 		if ( $is_save ) {

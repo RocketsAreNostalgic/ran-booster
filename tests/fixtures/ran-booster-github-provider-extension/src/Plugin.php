@@ -30,17 +30,14 @@ final class Plugin {
 		}
 
 		require_once dirname( __DIR__ ) . '/vendor/autoload.php';
-		$inner_registrar = require dirname( __DIR__ ) . '/vendor/ran/wp-release-updater/bootstrap.php';
-		$registrar       = new ReleaseUpdaterRegistrar( $inner_registrar );
-		$provider_class  = __NAMESPACE__ . '\\PrefixedGitHubProvider\\V1\\GitHubProvider';
+		$provider_class = __NAMESPACE__ . '\\PrefixedGitHubProvider\\V1\\GitHubProvider';
 
 		$factory = static function (
 			ProviderCredentialStore $credentials,
 			AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
 			ProviderRegistrationContext $registration_context
 		) use (
-			$provider_class,
-			$registrar
+			$provider_class
 		): RepositoryProvider {
 			$create = array( $provider_class, 'create' );
 			if ( ! is_callable( $create ) ) {
@@ -49,7 +46,7 @@ final class Plugin {
 			$provider = $create(
 				$credentials,
 				$delivery_evidence,
-				$registrar,
+				static fn (): bool => $registration_context->operation_allowed(),
 				static fn (): int => $registration_context->maximum_artifact_bytes()
 			);
 			if ( ! $provider instanceof RepositoryProvider ) {
@@ -65,6 +62,6 @@ final class Plugin {
 	private static function has_compatible_core(): bool {
 		return ( ! defined( 'RAN_BOOSTER_RUNTIME_MODE' ) || 'single_site_supported' === RAN_BOOSTER_RUNTIME_MODE )
 			&& defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' )
-			&& 16 === RAN_BOOSTER_PROVIDER_API_VERSION;
+			&& 17 === RAN_BOOSTER_PROVIDER_API_VERSION;
 	}
 }

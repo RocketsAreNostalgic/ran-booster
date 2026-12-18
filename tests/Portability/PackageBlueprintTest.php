@@ -953,6 +953,20 @@ final class PackageBlueprintTest extends TestCase {
 		BlueprintPackage::from_array( $record );
 	}
 
+	public function test_release_asset_blueprint_accepts_null_commit_for_commitless_providers(): void {
+		$record                        = $this->release_record();
+		$record['selection']['commit'] = null;
+
+		$package = BlueprintPackage::from_array( $record );
+		self::assertIsArray( $package->selection );
+		self::assertArrayHasKey( 'commit', $package->selection );
+		self::assertNull( $package->selection['commit'] );
+
+		$json = ( new PackageBlueprint( array( $package ) ) )->canonical_json();
+		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
+		self::assertStringContainsString( '"commit":null', $json );
+	}
+
 	/** @return array<string, mixed> */
 	private function release_record(): array {
 		$record              = $this->package( identifier: 'release/release.php' )->to_array();

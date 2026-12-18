@@ -176,7 +176,7 @@ add_filter(
 );
 
 $ran_booster_origin = WP_PLUGIN_DIR . '/ran-booster/';
-foreach ( array( GitHubProvider::class, RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class, RAN\WordPress\ManagedReleaseTargetRegistrar::class ) as $ran_booster_class ) {
+foreach ( array( GitHubProvider::class, RAN\WordPress\ManagedReleaseNativeTarget::class, RAN\WordPress\ManagedReleaseTargetRegistrar::class ) as $ran_booster_class ) {
 	$ran_booster_file = ( new ReflectionClass( $ran_booster_class ) )->getFileName();
 	if ( ! is_string( $ran_booster_file ) || ! str_starts_with( $ran_booster_file, $ran_booster_origin ) ) {
 		throw new RuntimeException( 'The native lifecycle class is not from the installed Core archive.' );
@@ -201,8 +201,9 @@ if ( ! $ran_booster_provider instanceof GitHubProvider ) {
 if ( 1 > did_action( 'after_setup_theme' ) ) {
 	throw new RuntimeException( 'The installed request has not crossed the native activation boundary.' );
 }
+$ran_booster_target_registrar = $ran_booster_container->make( RAN\WordPress\ManagedReleaseTargetRegistrar::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
-$targets = ( new ReflectionProperty( GitHubProvider::class, 'native_targets' ) )->getValue( $ran_booster_provider );
+$targets = ( new ReflectionProperty( RAN\WordPress\ManagedReleaseTargetRegistrar::class, 'targets' ) )->getValue( $ran_booster_target_registrar );
 if ( ! is_array( $targets ) || count( $targets ) < count( $ran_booster_items ) ) {
 	throw new RuntimeException( 'The fresh installed request did not register every managed GitHub target.' );
 }
@@ -242,8 +243,7 @@ foreach ( $ran_booster_items as $ran_booster_item_index => $ran_booster_item ) {
 	if ( 'theme' === $ran_booster_item['type'] && get_stylesheet() === $ran_booster_item['identifier'] ) {
 		throw new RuntimeException( 'The C4 inactive theme fixture is active.' );
 	}
-	$ran_booster_key    = $ran_booster_item['type'] . ':' . $ran_booster_item['identifier'];
-	$ran_booster_target = $targets[ $ran_booster_key ] ?? null;
+	$ran_booster_target = $ran_booster_target_registrar->target( $ran_booster_item['type'], $ran_booster_item['identifier'] );
 	if ( ! is_object( $ran_booster_target ) || ! method_exists( $ran_booster_target, 'status' ) ) {
 		throw new RuntimeException( 'The installed Core target key is absent.' );
 	}

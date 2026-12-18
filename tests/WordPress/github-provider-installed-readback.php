@@ -2,7 +2,7 @@
 
 // Executed by WP-CLI against the installed release ZIP in a disposable site.
 
-if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 17 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
 	throw new RuntimeException( 'The installed runtime does not expose Provider API 16.' );
 }
 

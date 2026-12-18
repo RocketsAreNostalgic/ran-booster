@@ -28,11 +28,11 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		'tests/RepositoryProvider/GitHubExternalExtensionParityTest.php',
 		// Proves the real readiness message keeps its delivery time through the display screen.
 		'tests/RepositoryProvider/GitHubWebhookReadinessMessageTest.php',
+		'tests/RepositoryProvider/Support/SupportHttpWordPressFunctions.php',
 		'tests/RepositoryProvider/Support/ShippedSecretPolicyCatalog.php',
 		// Proves the installation report shows every value the shipped provider declares.
 		'tests/Webhook/SignedWebhookVerifierTest.php',
 		'tests/Webhook/WebhookProcessorTest.php',
-		'tests/WordPress/ManagedReleaseRuntimeTest.php',
 		'tests/WordPress/github-provider-installed-readback.php',
 		'tests/WordPress/native-lifecycle-installed-smoke.php',
 		// The offline portability fixture supplies gh with the shipped GitHub credential policy.

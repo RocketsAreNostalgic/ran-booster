@@ -140,6 +140,8 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, \WeakReference<self>> Active registrar per target key for static install_release() fallback recording. */
 	private static array $active_registrars = array();
 
+	private ?ManagedReleaseSourceBridge $release_bridge = null;
+
 	/**
 	 * @param (callable(): void)|null $on_self_update
 	 */
@@ -153,10 +155,17 @@ final class ManagedReleaseTargetRegistrar {
 		private readonly ?string $self_plugin_identifier = null,
 		private ?\RAN\Activity\ActivityStore $activity = null,
 		private ?DeploymentAttemptRepository $attempts = null,
-		?callable $on_self_update = null
+		?callable $on_self_update = null,
+		?ManagedReleaseSourceBridge $release_bridge = null
 	) {
 		$this->source_guard   = $source_guard ?? new RepositorySourceGuard();
 		$this->on_self_update = null === $on_self_update ? null : \Closure::fromCallable( $on_self_update );
+		$this->release_bridge = $release_bridge;
+	}
+
+	/** Return Core's centralized Protocol 13 release bridge when configured. */
+	public function release_bridge(): ?ManagedReleaseSourceBridge {
+		return $this->release_bridge;
 	}
 
 	public function register(): void {
@@ -942,19 +951,19 @@ final class ManagedReleaseTargetRegistrar {
 		}
 	}
 
-	/** Called only by the bound GitHub registrar after private staging verification. */
+	/** Called only by Core's bound Protocol-13 registrar after private staging verification. */
 	public function begin_provider_native_mutation( string $type, string $identity ): string {
 		$key     = self::key( $type, $identity );
 		$pending = $this->native_updates[ $key ] ?? null;
-		if ( null === $pending || 'gh' !== $pending['authority']['provider'] || null === $pending['lock'] ) {
-			throw new \RuntimeException( 'GitHub native lock ownership is unavailable.' );
+		if ( null === $pending || null === $pending['lock'] ) {
+			throw new \RuntimeException( 'Managed release native lock ownership is unavailable.' );
 		}
 		if ( isset( $pending['native_owner'] ) ) {
-			throw new \RuntimeException( 'GitHub native mutation already has an owner.' );
+			throw new \RuntimeException( 'Managed release native mutation already has an owner.' );
 		}
 		if ( $pending['lock'] !== $this->updater_lock->current_token()
 			|| ( $pending['automatic'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'wp_maybe_auto_update' ) ) ) ) {
-			throw new \RuntimeException( 'GitHub native authority is unavailable.' );
+			throw new \RuntimeException( 'Managed release native authority is unavailable.' );
 		}
 		$snapshot = $this->native_authority_snapshot( $type, $identity, true );
 		if ( ! $snapshot['release'] || $pending['authority'] !== $snapshot['authority'] || ! $this->native_target_is_active( $type, $identity ) ) {
@@ -966,7 +975,7 @@ final class ManagedReleaseTargetRegistrar {
 		}
 		// The authority reads above can run foreign code; admit only the lock this update staged.
 		if ( $pending['lock'] !== $this->updater_lock->current_token() ) {
-			throw new \RuntimeException( 'GitHub native lock ownership changed before mutation.' );
+			throw new \RuntimeException( 'Managed release native lock ownership changed before mutation.' );
 		}
 		$owner                                        = bin2hex( random_bytes( 16 ) );
 		$this->native_updates[ $key ]['native_owner'] = $owner;
@@ -980,10 +989,10 @@ final class ManagedReleaseTargetRegistrar {
 		$pending = $this->native_updates[ $key ] ?? null;
 		$switch  = $this->switches[ $key ] ?? null;
 		if ( null === $pending || ( $pending['native_owner'] ?? null ) !== $owner ) {
-			throw new \RuntimeException( 'GitHub native completion owner changed.' );
+			throw new \RuntimeException( 'Managed release native completion owner changed.' );
 		}
 		if ( ! in_array( $outcome, array( 'verified_success', 'uncertain' ), true ) ) {
-			throw new \RuntimeException( 'GitHub native completion outcome is invalid.' );
+			throw new \RuntimeException( 'Managed release native completion outcome is invalid.' );
 		}
 		$committed = false;
 		$refused   = 'verified_success' === $outcome ? 'commit_refused' : 'outcome_uncertain';
@@ -1018,7 +1027,7 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			$committed = 'verified_success' === $outcome;
 			if ( ! $pending['automatic'] && null !== $pending['lock'] && ! $this->updater_lock->release( $pending['lock'] ) ) {
-				throw new \RuntimeException( 'GitHub native lock release failed.' );
+				throw new \RuntimeException( 'Managed release native lock release failed.' );
 			}
 		} finally {
 			unset( $this->native_updates[ $key ], $this->switches[ $key ] );
@@ -1090,8 +1099,8 @@ final class ManagedReleaseTargetRegistrar {
 		if ( isset( $pending['switch_upgrader'] ) && $pending['switch_upgrader'] !== $upgrader ) {
 			return;
 		}
-		if ( isset( $pending['native_owner'] ) && 'gh' === ( $pending['authority']['provider'] ?? null ) ) {
-			// The updater's private finalization owns completion and exact lock release.
+		if ( isset( $pending['native_owner'] ) ) {
+			// The updater's private finalization owns completion and exact lock release for every provider.
 			return;
 		}
 		unset( $this->native_updates[ $key ] );
@@ -1108,14 +1117,10 @@ final class ManagedReleaseTargetRegistrar {
 		$operation  = $is_switch ? 'release_switch' : 'native_release_update';
 		$type       = $pending['target']['type'];
 		$identifier = $pending['target']['identifier'];
-		// GitHub completes only through its private finalization, and this path never commits a switch.
-		$announce = ! $failed && 'gh' !== $provider && ! $is_switch;
+		// Protocol-13 targets complete strictly through private finalization, so this fallback path only handles failures and lock release.
 		if ( $pending['automatic'] || null === $pending['lock'] ) {
 			if ( $failed ) {
 				$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], $is_switch, 'native release update failed', 'upgrader_failed', 'failed', 'upgrader_failed' );
-			} elseif ( $announce && $pending['automatic'] ) {
-				$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], false, 'native release update completed', 'update_completed', 'succeeded', 'release_updated' );
-				$this->announce_installed( $pending, false );
 			}
 
 			return;
@@ -1148,9 +1153,6 @@ final class ManagedReleaseTargetRegistrar {
 		$release();
 		if ( $failed ) {
 			$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], $is_switch, 'native release update failed', 'upgrader_failed', 'failed', 'upgrader_failed' );
-		} elseif ( $released && $announce ) {
-			$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], false, 'native release update completed', 'update_completed', 'succeeded', 'release_updated' );
-			$this->announce_installed( $pending, false );
 		} elseif ( ! $released ) {
 			$this->record_native_activity(
 				$is_switch ? 'package.switch' : 'package.update',
@@ -1308,12 +1310,12 @@ final class ManagedReleaseTargetRegistrar {
 			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate', 'candidate_not_newer' => 'succeeded',
 			'candidate_rejected', 'candidate_not_eligible', 'candidate_admission_rejected' => 'rejected',
 			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted' => 'skipped',
-			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited' => 'failed',
+			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable' => 'failed',
 			default => null,
 		};
 		if ( null === $expected || $event['status'] !== $expected
 			|| ! in_array( $event['relationship'], array( null, 'newer', 'same', 'older', 'invalid' ), true )
-			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified' ), true ) ) {
+			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified', 'plan_feature_unavailable' ), true ) ) {
 			return;
 		}
 		$facts = array();
@@ -1581,13 +1583,17 @@ final class ManagedReleaseTargetRegistrar {
 			|| ! $this->configuration_matches_package( $type, $identifier, $configuration ) ) {
 			throw new \RuntimeException( 'The managed release target is ineligible.' );
 		}
+		if ( null === $this->release_bridge ) {
+			throw new \RuntimeException( 'Managed release source bridge is unavailable.' );
+		}
 		$releases      = $this->providers->require_capability( $provider_code, RepositoryReleaseSupport::class );
 		$metadata_file = $this->metadata_path( $type, $configuration, $identifier );
-		$target        = $releases->create_native_target(
+		$target        = $this->release_bridge->create_native_target(
+			$provider_code,
+			$releases,
 			$type,
 			$package->get_repository()->reference,
 			$metadata_file,
-			$configuration->package_root(),
 			$identifier,
 			$configuration->channel(),
 			self::effective_policy( $package )

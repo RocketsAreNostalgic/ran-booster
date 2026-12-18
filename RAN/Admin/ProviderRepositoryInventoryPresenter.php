@@ -124,6 +124,8 @@ final readonly class ProviderRepositoryInventoryPresenter {
 				}
 			}
 
+			$package_credential_id = $this->effective_package_credential_id( $provider_code, $package );
+
 			return array(
 				'provider_code'        => $provider_code,
 				'retained'             => false,
@@ -131,7 +133,9 @@ final readonly class ProviderRepositoryInventoryPresenter {
 				'repository'           => $match,
 				'webhook_settings_url' => (string) ( $this->repository_webhook_settings_url(
 					$provider,
-					(string) $package->get_repository()
+					(string) $package->get_repository(),
+					(string) ( $repository_id ?? '' ),
+					$package_credential_id
 				) ?? '' ),
 				'identity_conflicts'   => $this->identity_conflict_packages( $provider_code, $package ),
 			);
@@ -181,9 +185,15 @@ final readonly class ProviderRepositoryInventoryPresenter {
 		}
 
 		$provider_webhooks_url = '';
+		$package_credential_id = $this->effective_package_credential_id( $provider_code, $package );
 		try {
 			$provider              = $this->providers->get( $provider_code );
-			$provider_webhooks_url = (string) ( $this->repository_webhook_settings_url( $provider, $repository ) ?? '' );
+			$provider_webhooks_url = (string) ( $this->repository_webhook_settings_url(
+				$provider,
+				$repository,
+				$repository_id,
+				$package_credential_id
+			) ?? '' );
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Retained local evidence remains useful while a provider is unavailable.
 		} catch ( Throwable ) {
 			// The retained local evidence remains useful while a provider is unavailable.
@@ -243,9 +253,10 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			);
 		}
 
-		$owners       = array();
-		$repositories = array();
-		$conflicts    = WebhookReadiness::identity_conflicts( array_column( $packages, 'package' ) );
+		$owners         = array();
+		$repositories   = array();
+		$row_cred_lists = array();
+		$conflicts      = WebhookReadiness::identity_conflicts( array_column( $packages, 'package' ) );
 		foreach ( $packages as $index => $entry ) {
 			$package = $entry['package'];
 			$source  = $package->get_source();
@@ -269,6 +280,10 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			if ( 2 === count( $parts ) && '' !== trim( $parts[0] ) ) {
 				$owners[ strtolower( $parts[0] ) ] = $parts[0];
 			}
+			$package_credential_id = $this->effective_package_credential_id( $provider, $package );
+			if ( null !== $package_credential_id ) {
+				$row_cred_lists[ $key ][ $package_credential_id ] = true;
+			}
 			if ( ! isset( $repositories[ $key ] ) ) {
 				$repositories[ $key ] = array(
 					'target'                        => $target,
@@ -288,10 +303,8 @@ final readonly class ProviderRepositoryInventoryPresenter {
 						'manual'    => 0,
 						'disabled'  => 0,
 					),
-					'repository_url'                => $identity_conflict ? null : $this->repository_url( $repository_provider, $target ),
-					'webhook_settings_url'          => PackageSource::BRANCH === $source && ! $identity_conflict
-						? $this->repository_webhook_settings_url( $repository_provider, $target )
-						: null,
+					'repository_url'                => null,
+					'webhook_settings_url'          => null,
 				);
 			}
 			if ( $identity_conflict ) {
@@ -299,8 +312,6 @@ final readonly class ProviderRepositoryInventoryPresenter {
 				$repositories[ $key ]['identity_conflict']    = true;
 				$repositories[ $key ]['repository_url']       = null;
 				$repositories[ $key ]['webhook_settings_url'] = null;
-			} elseif ( PackageSource::BRANCH === $source && null === $repositories[ $key ]['webhook_settings_url'] ) {
-				$repositories[ $key ]['webhook_settings_url'] = $this->repository_webhook_settings_url( $repository_provider, $target );
 			}
 
 			$repositories[ $key ]['sources'][ $source->value ] = true;
@@ -328,7 +339,25 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			}
 		}
 
-		foreach ( $repositories as &$repository ) {
+		foreach ( $repositories as $key => &$repository ) {
+			if ( ! $repository['identity_conflict'] ) {
+				$row_creds                    = array_keys( $row_cred_lists[ $key ] ?? array() );
+				$row_credential_id            = 1 === count( $row_creds ) ? (string) $row_creds[0] : null;
+				$repository['repository_url'] = $this->repository_url(
+					$repository_provider,
+					$repository['target'],
+					$repository['repository_id'],
+					$row_credential_id
+				);
+				if ( isset( $repository['sources'][ PackageSource::BRANCH->value ] ) ) {
+					$repository['webhook_settings_url'] = $this->repository_webhook_settings_url(
+						$repository_provider,
+						$repository['target'],
+						$repository['repository_id'],
+						$row_credential_id
+					);
+				}
+			}
 			sort( $repository['package_references'], SORT_STRING );
 			sort( $repository['branch_package_references'], SORT_STRING );
 			usort( $repository['package_summaries'], static fn ( array $left, array $right ): int => strcmp( $left['identifier'], $right['identifier'] ) );
@@ -543,52 +572,66 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			&& current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' );
 	}
 
-	private function repository_url( RepositoryProvider $provider, string $locator ): ?string {
-		$segments = explode( '/', trim( $locator, '/' ) );
-		if ( count( $segments ) < 2 ) {
-			return null;
-		}
-		foreach ( $segments as $segment ) {
-			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
-				return null;
-			}
-		}
-
-		return rtrim( $provider->get_metadata()->repository_url_base, '/' )
-			. '/'
-			. implode( '/', array_map( 'rawurlencode', $segments ) );
+	private function repository_url(
+		RepositoryProvider $provider,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		return $this->providers->resolve_repository_web_url(
+			$provider->get_metadata()->code,
+			$locator,
+			$provider_repository_id,
+			$credential_id
+		);
 	}
 
-	private function repository_webhook_settings_url( RepositoryProvider $provider, string $locator ): ?string {
-		if ( ! $provider instanceof WebhookNormalizer ) {
+	private function effective_package_credential_id( string $provider_code, Package $package ): ?string {
+		$credential_id = trim( $package->get_credential_id() );
+		if ( '' !== $credential_id ) {
+			return $credential_id;
+		}
+		if ( ! $package->is_private() ) {
 			return null;
 		}
-
 		try {
-			$raw = $provider->get_webhook_policy()->repository_webhook_settings_url( $locator );
-			if ( null === $raw ) {
-				return null;
+			$profiles = $this->secrets->credential_profiles( $provider_code );
+			if ( isset( $profiles[ SecretsFile::CONSTANT_PROFILE ] ) && true === ( $profiles[ SecretsFile::CONSTANT_PROFILE ]['configured'] ?? false ) ) {
+				return SecretsFile::CONSTANT_PROFILE;
 			}
-			$url = trim( $raw );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Display payload remains usable without WordPress runtime.
-			$parts = parse_url( $url );
-
-			if (
-				'' === $url
-				|| strlen( $url ) > 2048
-				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $url )
-				|| false === filter_var( $url, FILTER_VALIDATE_URL )
-				|| false === $parts
-				|| 'https' !== strtolower( $parts['scheme'] ?? '' )
-				|| '' === ( $parts['host'] ?? '' )
-				|| array_intersect_key( $parts, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) )
-			) {
-				return null;
+			$configured = array();
+			foreach ( $profiles as $id => $profile ) {
+				if ( is_array( $profile ) && true === ( $profile['configured'] ?? false ) ) {
+					$profile_id = is_string( $profile['id'] ?? null ) && '' !== trim( $profile['id'] )
+						? trim( $profile['id'] )
+						: ( is_string( $id ) ? trim( $id ) : '' );
+					if ( '' !== $profile_id ) {
+						$configured[] = $profile_id;
+					}
+				}
 			}
-
-			return $url;
+			if ( 1 === count( $configured ) ) {
+				return $configured[0];
+			}
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fallback to null leaves unresolvable private hosts omitted rather than failing inventory display.
 		} catch ( Throwable ) {
-			return null;
+			// Unavailable secret storage leaves default credential unresolved.
 		}
+
+		return null;
+	}
+
+	private function repository_webhook_settings_url(
+		RepositoryProvider $provider,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		return $this->providers->resolve_repository_webhook_settings_url(
+			$provider->get_metadata()->code,
+			$locator,
+			$provider_repository_id,
+			$credential_id
+		);
 	}
 }

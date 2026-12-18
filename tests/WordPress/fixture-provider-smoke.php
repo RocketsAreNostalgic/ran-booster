@@ -2,7 +2,7 @@
 
 // Executed by WP-CLI inside a disposable WordPress installation.
 
-if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 17 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
 	throw new RuntimeException( 'Provider API 16 is unavailable.' );
 }
 

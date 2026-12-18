@@ -12,14 +12,18 @@ namespace RAN\RepositoryProvider;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use InvalidArgumentException;
 
-/** Path-free evidence from inspection of one exact release archive. */
+/**
+ * Core-owned path-free evidence from inspection of one exact release archive.
+ *
+ * @internal Core release projection value; not part of the Provider API 17 surface.
+ */
 final readonly class RepositoryReleaseInspection {
 	/** @throws InvalidArgumentException When any release, package, or artifact field violates contract bounds. */
 	public function __construct(
 		public string $provider_release_id,
 		public string $tag,
 		public string $version,
-		public string $provider_commit_id,
+		public ?string $provider_commit_id,
 		public string $package_root,
 		public string $main_file,
 		public string $fingerprint,
@@ -31,7 +35,7 @@ final readonly class RepositoryReleaseInspection {
 		if ( ! $this->bounded_opaque_value( $provider_release_id, 191 )
 			|| ! $this->bounded_opaque_value( $tag, 100 )
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $version )
-			|| ! $this->bounded_opaque_value( $provider_commit_id, 191 )
+			|| ( null !== $provider_commit_id && ! $this->bounded_opaque_value( $provider_commit_id, 191 ) )
 			|| ! PackageDirectory::is_valid_name( $package_root )
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:php|css)\z/D', $main_file )
 			|| 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint )

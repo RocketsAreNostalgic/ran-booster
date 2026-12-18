@@ -15,7 +15,6 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
-use RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
@@ -286,8 +285,8 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			self::assertSame( 'prerelease', $targets[2]['channel'] );
 		self::assertArrayNotHasKey( 'nativeUpdateObserver', $targets[0] );
 		self::assertArrayNotHasKey( 'nativeUpdateObserver', $targets[2] );
-		self::assertInstanceOf( RuntimeUpdaterFacade::class, $registrar->target( 'plugin', 'installed-example/example.php' ) );
-		self::assertInstanceOf( RuntimeUpdaterFacade::class, $registrar->target( 'theme', 'example-theme' ) );
+		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'plugin', 'installed-example/example.php' ) );
+		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'theme', 'example-theme' ) );
 		$pre_download = array_values(
 			array_filter(
 				$GLOBALS['ran_booster_runtime_actions'],
@@ -486,6 +485,9 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 				return array();
 			}
 		};
+		$providers = $this->release_metadata_registry(
+			target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
+		);
 		$registrar = new ManagedReleaseTargetRegistrar(
 			$plugins,
 			$themes,
@@ -496,10 +498,9 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 				)
 			),
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(
-				target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
-			),
-			new RepositorySourceGuard( $database, $this->createStub( Database::class ) )
+			$providers,
+			new RepositorySourceGuard( $database, $this->createStub( Database::class ) ),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 
 		$registrar->register();
@@ -704,23 +705,25 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 				return $this->current_status;
 			}
 		};
-		$target  = new GitHubReleaseNativeTarget(
-			new class() {
-				public function theme( mixed ...$arguments ): object {
-					unset( $arguments );
+		$target  = new \RAN\WordPress\ManagedReleaseNativeTarget(
+			new \RAN\WordPress\ManagedReleaseUpdaterRegistrar(
+				new class() {
+					public function theme( mixed ...$arguments ): object {
+						unset( $arguments );
 
-					return new \stdClass();
+						return new \stdClass();
+					}
 				}
-			},
+			),
+			'github',
 			'theme',
 			'/wordpress/wp-content/themes/example-theme/style.css',
 			'owner/example-theme',
 			'123456789',
-			null,
 			'stable',
 			'manual'
 		);
-		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $updater );
+		( new \ReflectionProperty( \RAN\WordPress\ManagedReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $updater );
 		self::assertTrue( $target->status()->active );
 		$registrar = $this->registrar(
 			$plugins,
@@ -731,7 +734,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$this->release_metadata_registry( target_factory: static fn ( mixed ...$options ): object => $target )
 		);
 		$registrar->register();
-		self::assertSame( $target, $registrar->target( 'theme', 'example-theme' ), $registrar->failure_code( 'theme', 'example-theme' ) );
+		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'theme', 'example-theme' ), $registrar->failure_code( 'theme', 'example-theme' ) );
 		$facade = $this->facade(
 			$plugins,
 			$themes,

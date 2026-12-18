@@ -174,13 +174,14 @@ final class InstallationFacts {
 	public function core_configuration(): array {
 		$rows                 = self::core_runtime_constants();
 		$preference_constants = array(
-			'hide_github'               => 'RAN_BOOSTER_HIDE_GITHUB_UI',
-			'self_update_discovery'     => 'RAN_BOOSTER_SELF_UPDATE_MODE',
-			'history_rows'              => 'RAN_BOOSTER_HISTORY_ROWS',
-			'history_days'              => 'RAN_BOOSTER_HISTORY_DAYS',
-			'max_download_bytes'        => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
-			'branch_sources'            => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
-			'deployment_failure_emails' => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
+			'hide_github'                  => 'RAN_BOOSTER_HIDE_GITHUB_UI',
+			'self_update_discovery'        => 'RAN_BOOSTER_SELF_UPDATE_MODE',
+			'history_rows'                 => 'RAN_BOOSTER_HISTORY_ROWS',
+			'history_days'                 => 'RAN_BOOSTER_HISTORY_DAYS',
+			'max_download_bytes'           => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
+			'branch_sources'               => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
+			'mutable_release_auto_updates' => 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES',
+			'deployment_failure_emails'    => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
 		);
 		try {
 			foreach ( ( new GeneralPreferenceStore() )->projection() as $key => $field ) {

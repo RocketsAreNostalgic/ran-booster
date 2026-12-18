@@ -51,6 +51,16 @@ final class BlueprintRepositoryVerifier {
 		return null !== $metadata ? $metadata->repository_url_base : null;
 	}
 
+	/** Resolve a repository's canonical HTTPS web URL respecting RepositoryWebUrlResolver with no fallback. */
+	public function resolve_repository_web_url(
+		string $provider,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		return $this->providers->resolve_repository_web_url( $provider, $locator, $provider_repository_id, $credential_id );
+	}
+
 	/**
 	 * Resolve one credential-reference-only public candidate without accepting
 	 * a caller assertion about stable identity or repository privacy.
@@ -271,7 +281,13 @@ final class BlueprintRepositoryVerifier {
 		if ( ! $matches ) {
 			return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_IDENTITY_MISMATCH );
 		}
-		$verified = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'] );
+		$verified_web_url = $this->providers->resolve_repository_web_url(
+			$package->provider,
+			$observation['locator'],
+			$observation['id'],
+			$credential_id
+		);
+		$verified         = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'], $verified_web_url );
 		if ( null === $release_reviewer ) {
 			return $verified;
 		}

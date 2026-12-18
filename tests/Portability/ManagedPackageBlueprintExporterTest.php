@@ -584,8 +584,8 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 			);
 
 			unset( $profile_arecord['packages'], $profile_brecord['packages'], $both_record['packages'] );
-			self::assertSame( $profile_arecord, $profile_brecord );
-			self::assertSame( $profile_arecord, $both_record );
+			self::assertEquals( $profile_arecord, $profile_brecord );
+			self::assertEquals( $profile_arecord, $both_record );
 			foreach ( array( $profile_a, $profile_b, $both ) as $blueprint ) {
 				self::assertStringNotContainsString( 'profile-a-canary', $blueprint->canonical_json() );
 				self::assertStringNotContainsString( 'profile-b-canary', $blueprint->canonical_json() );

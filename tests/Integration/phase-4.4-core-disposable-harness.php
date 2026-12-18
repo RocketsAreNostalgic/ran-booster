@@ -221,7 +221,7 @@ function ran_booster_phase44_worker(): void {
 	require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 	require_once ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
 	$origin = WP_PLUGIN_DIR . '/ran-booster';
-	foreach ( array( RAN\Booster::class, RAN\Deployment\PreparedArtifact::class, RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade::class, RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class ) as $class ) {
+	foreach ( array( RAN\Booster::class, RAN\Deployment\PreparedArtifact::class, RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade::class, RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class ) as $class ) { // @phpstan-ignore class.notFound (Historical beta27 class loaded only from the tested release ZIP, not present in API 17 source.)
 		$file = ( new ReflectionClass( $class ) )->getFileName();
 		if ( ! is_string( $file ) || ! str_starts_with( $file, $origin . '/' ) ) {
 			throw new RuntimeException( 'A Core class did not originate in the installed release.' );
@@ -336,8 +336,8 @@ function ran_booster_phase44_native( string $site, string $type, string $policy,
 		'type'    => $type,
 	);
 	// Invoke the constructor loaded from the historical beta27 artifact, not the current Composer provider contract.
-	$target = ( new ReflectionClass( RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class ) )->newInstanceArgs( array( $type, 'plugin' === $type ? WP_PLUGIN_DIR . '/' . $id : get_theme_root() . '/' . $id . '/style.css', 'phase44-owner/' . $slug, '101', $slug, $id, static fn (): string => 'phase44-token', 'stable', $policy ) );
-	if ( ! $target->register() ) {
+	$target = ( new ReflectionClass( RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class ) )->newInstanceArgs( array( $type, 'plugin' === $type ? WP_PLUGIN_DIR . '/' . $id : get_theme_root() . '/' . $id . '/style.css', 'phase44-owner/' . $slug, '101', $slug, $id, static fn (): string => 'phase44-token', 'stable', $policy ) ); // @phpstan-ignore class.notFound (Historical beta27 class loaded only from the tested release ZIP, not present in API 17 source.)
+	if ( ! $target->register() ) { // @phpstan-ignore class.notFound (Historical beta27 class loaded only from the tested release ZIP, not present in API 17 source.)
 		throw new RuntimeException( 'Installed Core target registration failed.' );
 	}
 	$headers = 'plugin' === $type ? get_plugin_data( WP_PLUGIN_DIR . '/' . $id, false, false ) : get_file_data(

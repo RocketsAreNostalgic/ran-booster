@@ -77,7 +77,7 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 		$themes->method( 'all_deployment_themes' )->willReturn( array( 'registered' => $theme ) );
 		$store = $this->createStub( \RAN\WordPress\ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'registered', 'style.css' ) );
-		$database      = new class() {
+		$database     = new class() {
 			public string $last_error = '';
 			/** @return array<array-key, mixed> */
 			public function prepare( string $query, mixed ...$arguments ): array {
@@ -95,10 +95,8 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 				return array();
 			}
 		};
-		$source_guard  = new \RAN\Storage\RepositorySourceGuard( $database, $this->createStub( \RAN\Storage\Database::class ) );
-		$native_target = $this->createStub( \RAN\RepositoryProvider\RepositoryReleaseNativeTarget::class );
-		$native_target->method( 'register' )->willReturn( true );
-		$provider = $this->createStubForIntersectionOfInterfaces(
+		$source_guard = new \RAN\Storage\RepositorySourceGuard( $database, $this->createStub( \RAN\Storage\Database::class ) );
+		$provider     = $this->createStubForIntersectionOfInterfaces(
 			array(
 				\RAN\RepositoryProvider\RepositoryProvider::class,
 				\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
@@ -106,7 +104,7 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 		);
 		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
 		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'create_native_target' )->willReturn( $native_target );
+		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/example' );
 		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
 		$providers->seal();
 
@@ -116,7 +114,12 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 			$store,
 			$this->createStub( \RAN\WordPress\WordPressUpdaterLock::class ),
 			$providers,
-			$source_guard
+			$source_guard,
+			release_bridge: ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge(
+				native_mutation_begin: static fn ( string $type, string $id ): string => $type . ':' . $id,
+				native_mutation_complete: static function (): void {
+				}
+			)
 		);
 		$registrar->register();
 		self::assertNotNull( $registrar->target( 'theme', 'registered' ) );

@@ -481,11 +481,15 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 	}
 
 	public function test_runtime_release_provider_default_target_accepts_the_named_contract_arguments(): void {
-		$target = ( new RuntimeReleaseProvider() )->create_native_target(
+		$providers = $this->release_metadata_registry();
+		$provider  = $providers->require_capability( 'gh', \RAN\RepositoryProvider\RepositoryReleaseSupport::class );
+		$bridge    = RuntimeReleaseProvider::bridge( $providers );
+		$target    = $bridge->create_native_target(
+			'gh',
+			$provider,
 			'plugin',
 			new RepositoryReference( 'owner/example', '123456789', false, null ),
-			'/tmp/example.php',
-			'example',
+			'/tmp/example/example.php',
 			'example/example.php',
 			'stable',
 			'manual'
@@ -512,6 +516,17 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				"theme\0example-theme" => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ),
 			)
 		);
+		$updater   = new RuntimeUpdaterFacade(
+			diagnostics: array(
+				'state'                => 'ready',
+				'code'                 => 'release_available',
+				'offered_version'      => '2.0.0',
+				'last_check'           => 1_700_000_000,
+				'next_check'           => 1_700_003_600,
+				'installed_version'    => '1.0.0',
+				'version_relationship' => 'newer',
+			)
+		);
 		$registrar = $this->registrar(
 			$plugins,
 			$themes,
@@ -519,17 +534,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
-				target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade(
-					diagnostics: array(
-						'state'                => 'ready',
-						'code'                 => 'release_available',
-						'offered_version'      => '2.0.0',
-						'last_check'           => 1_700_000_000,
-						'next_check'           => 1_700_003_600,
-						'installed_version'    => '1.0.0',
-						'version_relationship' => 'newer',
-					)
-				)
+				target_factory: static fn ( mixed ...$options ): object => $updater
 			),
 		);
 		$registrar->register();
@@ -563,9 +568,9 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( 'refresh_unchecked', $facade->refresh( 'theme', 'example-theme', 1 )->code() );
 		self::assertSame( array( array( 'theme', 'example-theme' ) ), $refreshes );
 		$target = $registrar->target( 'theme', 'example-theme' );
-		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
+		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $target );
 		// The scoped filter resets only its own target, so the whole-type target refresh never runs.
-		self::assertSame( 0, $target->refreshes() );
+		self::assertSame( 0, $updater->refreshes() );
 		// An updater that does not answer, or answers without a report, fails with no type-wide fallback.
 		foreach ( array( null, 'yes', array( 'status' => 'succeeded' ), array( 'reason' => 'update_available' ) ) as $unanswered ) {
 			$answer->value = $unanswered;
@@ -574,7 +579,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertCount( 5, $refreshes );
 		self::assertFalse( $facade->refresh( 'theme', 'example-theme', 2 )->successful() );
 		self::assertCount( 5, $refreshes );
-		self::assertSame( 0, $target->refreshes() );
+		self::assertSame( 0, $updater->refreshes() );
 		self::assertSame( 0, $lock->acquires );
 		self::assertSame( array(), $lock->releases );
 	}

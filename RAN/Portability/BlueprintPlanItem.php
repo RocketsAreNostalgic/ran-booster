@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Portability;
 
 use InvalidArgumentException;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryLocator;
 
 /** Validated Blueprint target classification enforcing closed action/reason invariants. */
@@ -21,7 +22,8 @@ final readonly class BlueprintPlanItem {
 		public TargetPackageAction $action,
 		public TargetPackageReason $reason,
 		public ?array $release_review = null,
-		public ?string $verified_repository = null
+		public ?string $verified_repository = null,
+		public ?string $verified_web_url = null
 	) {
 		$valid_reasons = match ( $action ) {
 			TargetPackageAction::INSTALL,
@@ -68,6 +70,14 @@ final readonly class BlueprintPlanItem {
 				throw new InvalidArgumentException( 'The verified repository applies only to verified portability items.' );
 			}
 			RepositoryLocator::require_valid( $verified_repository );
+		}
+		if ( null !== $verified_web_url ) {
+			if ( ! in_array( $action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT, TargetPackageAction::MANAGED ), true ) ) {
+				throw new InvalidArgumentException( 'The verified web URL applies only to verified portability items.' );
+			}
+			if ( null === ProviderRegistry::canonical_https_web_url( $verified_web_url ) ) {
+				throw new InvalidArgumentException( 'The verified web URL must be a canonical HTTPS URL.' );
+			}
 		}
 	}
 

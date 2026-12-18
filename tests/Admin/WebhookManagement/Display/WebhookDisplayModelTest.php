@@ -845,6 +845,61 @@ final class WebhookDisplayModelTest extends TestCase {
 		}
 	}
 
+	public function test_ping_unsupported_renders_informational_validate_and_success_setup_notices(): void {
+		$model = $this->display_model(
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'        => 'cred_1',
+					'label'     => 'Repo token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			)
+		);
+
+		$validate_panel = $model->panel(
+			'gh',
+			'Bitbucket',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories',
+			'configuration_confirmed',
+			true,
+			null,
+			null,
+			'ping_unsupported',
+			'validate',
+			'succeeded',
+			'failed'
+		);
+		self::assertIsArray( $validate_panel );
+		self::assertIsArray( $validate_panel['result'] );
+		self::assertSame( 'notice-info', $validate_panel['result']['class'] );
+		self::assertArrayNotHasKey( 'listen', $validate_panel['result'] );
+		self::assertStringContainsString( 'Bitbucket does not support test pings', $validate_panel['result']['lines'][1]['text'] ?? '' );
+
+		$setup_panel = $model->panel(
+			'gh',
+			'Bitbucket',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories',
+			'configured_pending_delivery',
+			true,
+			null,
+			null,
+			'ping_unsupported',
+			'upsert',
+			'succeeded',
+			'failed'
+		);
+		self::assertIsArray( $setup_panel );
+		self::assertIsArray( $setup_panel['result'] );
+		self::assertSame( 'notice-success', $setup_panel['result']['class'] );
+		self::assertStringContainsString( 'Webhook set up. Bitbucket does not support test pings', $setup_panel['result']['message'] );
+	}
+
 	private function release_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( $identifier );

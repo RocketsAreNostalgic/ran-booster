@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core value object holding bounded release listing candidates and diagnostics.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,11 @@ namespace RAN\RepositoryProvider;
 use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\FailureText;
 
+/**
+ * Core-owned bounded release candidate list projection.
+ *
+ * @internal Core release projection value; not part of the Provider API 17 surface.
+ */
 final readonly class RepositoryReleaseCandidateList {
 
 	private const LISTING_REASONS = array( 'release_metadata_invalid', 'release_immutable_invalid', 'release_publication_invalid', 'release_page_invalid', 'release_draft', 'tag_not_version', 'prerelease_not_allowed' );
@@ -64,7 +74,11 @@ final readonly class RepositoryReleaseCandidateList {
 				return null;
 			}
 			if ( ! $projected && null !== $drop['release_identity']
-				&& ( ! is_string( $drop['release_identity'] ) || 1 !== preg_match( '/\A[1-9][0-9]{0,18}\z/D', $drop['release_identity'] ) ) ) {
+				&& ( ! is_string( $drop['release_identity'] )
+					|| '' === $drop['release_identity']
+					|| strlen( $drop['release_identity'] ) > 191
+					|| 1 !== preg_match( '//u', $drop['release_identity'] )
+					|| 1 === preg_match( '/[\p{C}\p{Z}\s]/u', $drop['release_identity'] ) ) ) {
 				return null;
 			}
 			if ( ! in_array( $drop['reason'], self::LISTING_REASONS, true ) ) {

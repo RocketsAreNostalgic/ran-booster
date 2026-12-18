@@ -11,6 +11,7 @@ namespace RAN\Admin\ReleaseManagement;
 
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Interaction\AdminHttpTransport;
@@ -828,24 +829,121 @@ final class ReleaseSwitchWorkflowController {
 		}
 		if ( null !== $chosen && $chosen['release_identity'] !== $latest['release_identity'] ) {
 			// An explicitly chosen earlier release is confirmed on its own.
+			$bound = $this->bind_measured_switch_digest( $type, $identifier, $revision, $channel, $enable_nonce, $chosen );
+			if ( ! $bound['ok'] ) {
+				return $bound['error'];
+			}
+
 			return array(
 				'successful' => true,
 				'code'       => 'ready',
-				'data'       => $chosen,
+				'data'       => $bound['option'],
 			);
 		}
+		$bound_latest = $this->bind_measured_switch_digest( $type, $identifier, $revision, $channel, $enable_nonce, $latest );
+		if ( ! $bound_latest['ok'] ) {
+			return $bound_latest['error'];
+		}
+		$latest = $bound_latest['option'];
 		if ( '' !== $skipped_version && 1 === ReleaseVersion::compare( $skipped_version, $latest['release_version'] ) ) {
 			$latest['fallback_message'] = $this->display->switch_fallback_message( $skipped_reason, $skipped_version );
 		}
 		$fallback = $match ?? $newest_older;
 		if ( null !== $fallback && 'newer' === $latest['relationship'] ) {
-			$latest['matching_release'] = $fallback;
+			$bound_fallback = $this->bind_measured_switch_digest( $type, $identifier, $revision, $channel, $enable_nonce, $fallback );
+			if ( $bound_fallback['ok'] ) {
+				$latest['matching_release'] = $bound_fallback['option'];
+			}
 		}
 
 		return array(
 			'successful' => true,
 			'code'       => 'ready',
 			'data'       => $latest,
+		);
+	}
+
+	/**
+	 * When a provider listing omits pre-download artifact_sha256, inspect the selected candidate so confirmation binds the measured digest.
+	 *
+	 * @param SwitchOption $option
+	 * @return array{ok: true, option: SwitchOption}|array{ok: false, error: SwitchError}
+	 */
+	private function bind_measured_switch_digest(
+		string $type,
+		string $identifier,
+		int $revision,
+		string $channel,
+		string $enable_nonce,
+		array $option
+	): array {
+		if ( '' !== $option['artifact_sha256'] ) {
+			return array(
+				'ok'     => true,
+				'option' => $option,
+			);
+		}
+		$preflight = self::request_boundary(
+			fn (): ?ReleaseTrackingPreflight => $this->releases->inspect_candidate(
+				$type,
+				$identifier,
+				$revision,
+				$option['release_identity'],
+				$option['release_tag'],
+				$channel,
+				true
+			),
+			null
+		);
+		if ( null === $preflight || ! $preflight->ready() ) {
+			if ( null !== $preflight && 'rate_limited' === $preflight->reason_code() ) {
+				return array(
+					'ok'    => false,
+					'error' => $this->rate_limited_payload( $this->releases->lookup_rate_limit(), null !== $this->releases->anonymous_rate_limit_provider() ),
+				);
+			}
+			$reason = null !== $preflight ? $preflight->reason_code() : ( $this->releases->lookup_provider_failure() ?? '' );
+
+			return array(
+				'ok'    => false,
+				'error' => $this->preflight_error_payload(
+					null !== $preflight && '' !== $preflight->reason_code() ? 'release_unavailable' : 'unable_to_check',
+					$reason,
+					'',
+					$type,
+					$identifier
+				),
+			);
+		}
+		$measured_sha = self::bounded_release_token( $preflight->artifact_sha256, 64 );
+		if ( '' === $measured_sha || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $measured_sha )
+			|| '' === $preflight->artifact_identity || ! hash_equals( $option['artifact_identity'], $preflight->artifact_identity ) ) {
+			return array(
+				'ok'    => false,
+				'error' => $this->preflight_error_payload( 'invalid_release_assets' ),
+			);
+		}
+		$option['artifact_sha256']         = $measured_sha;
+		$option['confirmed_release_nonce'] = wp_create_nonce(
+			$this->confirmed_release_nonce_action(
+				$type,
+				$identifier,
+				$revision,
+				$channel,
+				$option['release_identity'],
+				$option['release_tag'],
+				$option['release_version'],
+				'older' === $option['relationship'],
+				$option['installed_version'],
+				$enable_nonce,
+				$option['artifact_identity'],
+				$measured_sha
+			)
+		);
+
+		return array(
+			'ok'     => true,
+			'option' => $option,
 		);
 	}
 

@@ -27,7 +27,7 @@ final readonly class BoundProviderCredentialStore implements ProviderCredentialS
 	}
 
 	public function credential_profiles(): array {
-		return $this->secrets->credential_profiles( $this->provider );
+		return $this->secrets->credential_profiles_including_temporary( $this->provider );
 	}
 
 	public function credential_material( ?string $id = null ): ?array {

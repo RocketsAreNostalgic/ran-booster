@@ -1902,6 +1902,20 @@ final class PackageStatusProjectionTest extends TestCase {
 			'Automatic won\'t install this release: the release provenance isn\'t verified.',
 			$empty_version_not_attested['message']
 		);
+		self::assertTrue( $empty_version_not_attested['docs_external'] );
+
+		$non_github_warning = PackageStatusProjection::release_not_immutable_warning(
+			PackageSource::RELEASE_ASSET,
+			DeploymentPolicy::AUTOMATIC,
+			false,
+			false,
+			'1.2.3',
+			'bb'
+		);
+		self::assertIsArray( $non_github_warning );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates', $non_github_warning['docs_url'] );
+		self::assertSame( 'Mutable release auto-update setting', $non_github_warning['docs_label'] );
+		self::assertFalse( $non_github_warning['docs_external'] );
 
 		// Confirm Core's rule agrees with NativePackageUpdater::automatic_eligible() for every boolean pair.
 		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );

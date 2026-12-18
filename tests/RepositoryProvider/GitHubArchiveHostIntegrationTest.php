@@ -138,7 +138,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			self::fail( 'A delayed GitHub webhook commit must not replace the current branch head.' );
 		} catch ( StaleDeployment $exception ) {
 			self::assertSame( 409, $exception->getCode() );
-			self::assertSame( 'The GitHub deployment event is stale because the configured branch has moved.', $exception->getMessage() );
+			self::assertSame( 'The deployment event is stale because the configured branch has moved.', $exception->getMessage() );
 		}
 
 		self::assertCount( 2, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
@@ -474,7 +474,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		self::assertSame( array(), \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
 		self::assertSame(
-			array( 'private-profile', 'private-profile', 'private-profile' ),
+			array( 'private-profile', 'private-profile', 'private-profile', 'private-profile' ),
 			$secrets->lookups
 		);
 
@@ -576,8 +576,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	private function provider( RepositoryResolverSecretsStub $secrets ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			$secrets,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

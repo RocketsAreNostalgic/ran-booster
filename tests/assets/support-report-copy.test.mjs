@@ -565,3 +565,64 @@ test('detached button or status cannot announce a delayed result', async () => {
 		assert.equal(current.classes.has('is-copied'), false);
 	}
 });
+
+test('plain-text summary copy writes sanitized summary, announces status, and handles denied clipboard', async () => {
+	const copied = [];
+	const click = fixture({ writeText: async (value) => copied.push(value) });
+	const current = report('{"schema_version":2}');
+	const summaryText =
+		'RAN Booster Support Summary\nBooster: 1.0.0-beta.60\nStorage: healthy (source=constant)';
+	const summaryButton = {
+		disabled: false,
+		isConnected: true,
+		dataset: {
+			supportReportSummary: summaryText,
+			copiedMessage: 'Plain-text summary copied to the clipboard.',
+			copyFailedMessage:
+				'Clipboard access failed. Copy the diagnostic report manually.',
+		},
+		closest: () => ({
+			querySelector: (selector) =>
+				({
+					'[data-copy-value-status]': current.status,
+					'[data-copy-value-button]': current.copy,
+				})[selector] ?? null,
+		}),
+	};
+	await click({
+		target: {
+			closest: (selector) =>
+				selector === '[data-support-report-summary-copy]'
+					? summaryButton
+					: null,
+		},
+	});
+	assert.deepEqual(copied, [summaryText]);
+	assert.equal(
+		current.status.textContent,
+		'Plain-text summary copied to the clipboard.'
+	);
+	assert.equal(current.statusClasses.has('screen-reader-text'), false);
+	assert.equal(click.timers.size, 1);
+	[...click.timers.values()][0]();
+	assert.equal(current.status.textContent, '');
+
+	const failClick = fixture({
+		writeText: async () => {
+			throw new Error('denied');
+		},
+	});
+	await failClick({
+		target: {
+			closest: (selector) =>
+				selector === '[data-support-report-summary-copy]'
+					? summaryButton
+					: null,
+		},
+	});
+	assert.equal(
+		current.status.textContent,
+		'Clipboard access failed. Copy the diagnostic report manually.'
+	);
+	assert.equal(failClick.timers.size, 0);
+});

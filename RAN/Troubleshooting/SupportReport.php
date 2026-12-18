@@ -178,6 +178,8 @@ final class SupportReport {
 		'storage_recovery_failed',
 	);
 
+	private const array WORKER_OUTCOMES = array( 'ready', 'unavailable', 'loopback_failed', 'cron_lock_stuck', 'cron_disabled', 'wakeup_overdue', 'wakeup_missing', 'cron_backlog' );
+
 	private const PARTIAL = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
 	/** Fixed codes emitted by Booster's native targets and the GitHub provider: 'github_updater_' plus the release updater's inactive codes, its bare failure codes, and Booster's own. */
 	private const UPDATER_CODES = array(
@@ -784,6 +786,68 @@ final class SupportReport {
 	}
 
 	/**
+	 * Build a concise, strictly credential-free plain-text support summary from a generated JSON report.
+	 *
+	 * Re-validates every extracted field against closed vocabularies so untrusted input cannot smuggle
+	 * raw paths, tokens, secrets, or arbitrary prose into clipboard output.
+	 */
+	public static function plain_text_summary( string $json ): string {
+		if ( '' === trim( $json ) ) {
+			return '';
+		}
+		try {
+			$decoded = json_decode( $json, true, 16, JSON_THROW_ON_ERROR );
+		} catch ( \JsonException ) {
+			return '';
+		}
+		if ( ! is_array( $decoded ) || ! is_array( $decoded['sections'] ?? null ) ) {
+			return '';
+		}
+		$sections         = $decoded['sections'];
+		$section_data     = static fn ( string $key ): array => is_array( $sections[ $key ]['data'] ?? null ) ? $sections[ $key ]['data'] : array();
+		$environment_data = $section_data( 'environment' );
+		$activity_state   = self::choice( $sections['activity']['state'] ?? null, array( 'Included', 'Truncated', 'Unavailable', 'Not included' ) );
+		$records          = is_array( $sections['activity']['data']['records'] ?? null ) ? $sections['activity']['data']['records'] : null;
+
+		$lines = array(
+			'RAN Booster Support Summary',
+			'Captured: ' . self::iso_timestamp( $decoded['capture_started_at'] ?? null ),
+			'Coverage: ' . self::choice( $decoded['coverage'] ?? null, array( 'Included', 'Partial', 'Unavailable' ) ),
+			'Booster: ' . InstallationFacts::version( $section_data( 'installation' )['version'] ?? null ),
+			'WordPress: ' . InstallationFacts::version( $environment_data['wordpress'] ?? null ),
+			'PHP: ' . InstallationFacts::version( $environment_data['php'] ?? null ),
+			'Database: ' . InstallationFacts::version( $environment_data['database'] ?? null ),
+			'PHP INI error_log: ' . self::choice( $environment_data['php_ini_error_log'] ?? null, array( 'Configured; value withheld', 'Default' ) ),
+			'Storage: ' . self::summary_storage_status( $sections['storage']['state'] ?? null, $section_data( 'storage' ) ),
+			'Worker health: ' . self::summary_worker_health( $section_data( 'diagnostics' ) ),
+			'Recent Activity (last 5):',
+		);
+
+		if ( ! in_array( $activity_state, array( 'Included', 'Truncated' ), true ) || null === $records ) {
+			$lines[] = '- ' . $activity_state;
+		} elseif ( array() === $records ) {
+			$lines[] = '- None recorded';
+		} else {
+			foreach ( array_slice( $records, 0, 5 ) as $record ) {
+				if ( ! is_array( $record ) ) {
+					continue;
+				}
+				$lines[] = sprintf(
+					'- %s | %s | %s (%s) | %s | ref:%s',
+					self::summary_activity_timestamp( $record['started_at'] ?? null ),
+					self::choice( $record['operation'] ?? null, self::OPERATIONS ),
+					self::choice( $record['status'] ?? null, array( 'incomplete', 'queued', 'running', 'succeeded', 'failed', 'needs_attention', 'rejected', 'skipped', 'resolved' ) ),
+					self::reason( $record['reason'] ?? null ),
+					self::summary_subject( $record['subject'] ?? null ),
+					self::hex( $record['correlation'] ?? null, 32 )
+				);
+			}
+		}
+
+		return implode( "\n", $lines );
+	}
+
+	/**
 	 * Never retain provider prose, even when it is safe for local display.
 	 * @param list<array{status:string,code:string,message:string,remediation:string}> $results
 	 * @return list<array{status:string,code:string,message:string,remediation:string}>
@@ -796,7 +860,7 @@ final class SupportReport {
 			'filesystem'          => array( 'ready', 'unavailable', 'modifications_disabled', 'direct_unavailable' ),
 			'destinations'        => array( 'ready', 'unavailable' ),
 			'deployment_attempts' => array( 'ready', 'unavailable', 'retention_unavailable', 'retention_configuration_invalid', 'attention_required' ),
-			'deployment_worker'   => array( 'ready', 'unavailable', 'loopback_failed', 'cron_lock_stuck', 'cron_disabled', 'wakeup_overdue', 'wakeup_missing', 'cron_backlog' ),
+			'deployment_worker'   => self::WORKER_OUTCOMES,
 		);
 		$remote          = array(
 			'credential' => array( 'valid', 'invalid', 'not_configured', 'unavailable', 'rate_limited', 'budget_exhausted' ),
@@ -908,14 +972,17 @@ final class SupportReport {
 
 	/** @return array{string,array<string,mixed>} */
 	private function packages(): array {
-		$data      = array(
+		$data               = array(
 			'coverage' => 'bounded_recorded_management_rows',
 			'types'    => array(),
 			'records'  => array(),
 		);
-		$remaining = 100;
-		$complete  = true;
-		$truncated = false;
+		$remaining          = 100;
+		$complete           = true;
+		$truncated          = false;
+		$active_stylesheet  = '';
+		$installed_themes   = array();
+		$parent_stylesheets = array();
 		foreach ( array(
 			'plugin' => $this->plugins,
 			'theme'  => $this->themes,
@@ -934,20 +1001,155 @@ final class SupportReport {
 				'state'    => $snapshot['truncated'] ? 'Truncated' : 'Included',
 				'included' => count( $snapshot['records'] ),
 			);
+			if ( 'plugin' === $type && array() !== $snapshot['records'] ) {
+				self::ensure_plugin_admin_api();
+			}
+			if ( 'theme' === $type && array() !== $snapshot['records'] ) {
+				$active_stylesheet  = self::active_theme_stylesheet();
+				$installed_themes   = self::installed_themes();
+				$parent_stylesheets = self::parent_theme_stylesheets( $installed_themes );
+			}
 			foreach ( $snapshot['records'] as $row ) {
 				--$remaining;
-				$data['records'][] = array(
-					'type'       => $type,
-					'package'    => $this->identity( 'Package', $row['package'] ?? '' ),
-					'repository' => $this->identity( 'Repository', $row['repository'] ?? '' ),
-					'ref'        => $this->identity( 'Ref', $row['branch'] ?? '' ),
-					'provider'   => $this->provider( $row['provider'] ?? '' ),
-					'policy'     => self::choice( $row['deployment_policy'] ?? null, array( 'disabled', 'manual', 'automatic' ) ),
-					'source'     => self::choice( $row['source'] ?? null, array( 'branch', 'release_asset' ) ),
+				$package_id = is_string( $row['package'] ?? null ) ? $row['package'] : '';
+				$record     = array(
+					'type'         => $type,
+					'package'      => $this->identity( 'Package', $package_id ),
+					'repository'   => $this->identity( 'Repository', $row['repository'] ?? '' ),
+					'ref'          => $this->identity( 'Ref', $row['branch'] ?? '' ),
+					'provider'     => $this->provider( $row['provider'] ?? '' ),
+					'policy'       => self::choice( $row['deployment_policy'] ?? null, array( 'disabled', 'manual', 'automatic' ) ),
+					'source'       => self::choice( $row['source'] ?? null, array( 'branch', 'release_asset' ) ),
+					'active'       => 'plugin' === $type
+						? self::is_managed_plugin_active( $package_id )
+						: ( '' !== $package_id && $active_stylesheet === $package_id ),
+					'subdirectory' => self::has_subdirectory( $row ),
 				);
+				if ( 'theme' === $type ) {
+					$theme_flags               = self::theme_runtime_flags( $package_id, $installed_themes, $parent_stylesheets );
+					$record['theme_kind']      = $theme_flags['theme_kind'];
+					$record['theme_hierarchy'] = $theme_flags['theme_hierarchy'];
+				}
+				$data['records'][] = $record;
 			}
 		}
 		return array( $truncated ? 'Truncated' : ( $complete ? 'Included' : 'Unavailable' ), $data );
+	}
+
+	/** @param array<string, mixed> $row */
+	private static function has_subdirectory( array $row ): bool {
+		$flag = $row['has_subdirectory'] ?? null;
+		if ( null !== $flag ) {
+			return true === $flag || 1 === $flag || '1' === $flag;
+		}
+		$raw = $row['subdirectory'] ?? null;
+		if ( is_bool( $raw ) ) {
+			return $raw;
+		}
+
+		return is_string( $raw ) && '' !== trim( $raw );
+	}
+
+	private static function ensure_plugin_admin_api(): void {
+		if ( ! function_exists( 'is_plugin_active' ) && ! function_exists( __NAMESPACE__ . '\\is_plugin_active' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+	}
+
+	private static function is_managed_plugin_active( string $identifier ): bool {
+		if ( '' === $identifier ) {
+			return false;
+		}
+		if ( function_exists( __NAMESPACE__ . '\\is_plugin_active' ) || function_exists( 'is_plugin_active' ) ) {
+			return is_plugin_active( $identifier );
+		}
+		if ( function_exists( __NAMESPACE__ . '\\get_option' ) || function_exists( 'get_option' ) ) {
+			$active = get_option( 'active_plugins', array() );
+
+			return is_array( $active ) && in_array( $identifier, $active, true );
+		}
+
+		return false;
+	}
+
+	private static function active_theme_stylesheet(): string {
+		if ( function_exists( __NAMESPACE__ . '\\get_stylesheet' ) || function_exists( 'get_stylesheet' ) ) {
+			return (string) get_stylesheet();
+		}
+		if ( function_exists( __NAMESPACE__ . '\\wp_get_theme' ) || function_exists( 'wp_get_theme' ) ) {
+			return (string) wp_get_theme()->get_stylesheet();
+		}
+
+		return '';
+	}
+
+	/** @return array<string, object> */
+	private static function installed_themes(): array {
+		if ( ! function_exists( __NAMESPACE__ . '\\wp_get_themes' ) && ! function_exists( 'wp_get_themes' ) ) {
+			return array();
+		}
+		$themes = array();
+		foreach ( wp_get_themes() as $stylesheet => $theme ) {
+			if ( is_object( $theme ) ) {
+				$themes[ (string) $stylesheet ] = $theme;
+			}
+		}
+
+		return $themes;
+	}
+
+	/**
+	 * @param array<string, object> $installed_themes
+	 * @return array<string, true>
+	 */
+	private static function parent_theme_stylesheets( array $installed_themes ): array {
+		$parents = array();
+		foreach ( $installed_themes as $stylesheet => $candidate ) {
+			$template = method_exists( $candidate, 'get_template' ) ? (string) $candidate->get_template() : '';
+			$own      = method_exists( $candidate, 'get_stylesheet' ) ? (string) $candidate->get_stylesheet() : $stylesheet;
+			if ( '' !== $template && $template !== $own ) {
+				$parents[ $template ] = true;
+			}
+		}
+
+		return $parents;
+	}
+
+	/**
+	 * Resolve closed theme_kind and theme_hierarchy flags without exposing theme names or parent slugs.
+	 *
+	 * @param array<string, object> $installed_themes
+	 * @param array<string, true>   $parent_stylesheets
+	 * @return array{theme_kind:'block'|'classic'|'unknown',theme_hierarchy:'standalone'|'parent'|'child'|'unknown'}
+	 */
+	private static function theme_runtime_flags( string $stylesheet, array $installed_themes, array $parent_stylesheets ): array {
+		$unknown = array(
+			'theme_kind'      => 'unknown',
+			'theme_hierarchy' => 'unknown',
+		);
+		if ( '' === $stylesheet ) {
+			return $unknown;
+		}
+		$theme = $installed_themes[ $stylesheet ] ?? null;
+		if ( null === $theme && ( function_exists( __NAMESPACE__ . '\\wp_get_theme' ) || function_exists( 'wp_get_theme' ) ) ) {
+			$candidate = wp_get_theme( $stylesheet );
+			$theme     = is_object( $candidate ) ? $candidate : null;
+		}
+		if ( null === $theme || ! method_exists( $theme, 'exists' ) || ! $theme->exists() ) {
+			return $unknown;
+		}
+		$theme_kind = method_exists( $theme, 'is_block_theme' )
+			? ( $theme->is_block_theme() ? 'block' : 'classic' )
+			: 'unknown';
+		$own        = method_exists( $theme, 'get_stylesheet' ) ? (string) $theme->get_stylesheet() : $stylesheet;
+		$template   = method_exists( $theme, 'get_template' ) ? (string) $theme->get_template() : '';
+		$is_child   = ( method_exists( $theme, 'parent' ) && false !== $theme->parent() )
+			|| ( '' !== $template && $template !== $own );
+
+		return array(
+			'theme_kind'      => $theme_kind,
+			'theme_hierarchy' => $is_child ? 'child' : ( isset( $parent_stylesheets[ $own ] ) ? 'parent' : 'standalone' ),
+		);
 	}
 
 	/**
@@ -1414,6 +1616,75 @@ final class SupportReport {
 
 	private static function timestamp( mixed $value ): string {
 		return is_string( $value ) && preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}Z?\z/', $value ) === 1 ? $value . ( str_ends_with( $value, 'Z' ) ? '' : ' UTC' ) : 'Unknown';
+	}
+
+	private static function iso_timestamp( mixed $value ): string {
+		return is_string( $value ) && 1 === preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})\z/', $value )
+			? $value
+			: 'Unknown';
+	}
+
+	private static function summary_activity_timestamp( mixed $value ): string {
+		return is_string( $value ) && 1 === preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z| UTC)\z/', $value )
+			? $value
+			: 'Unknown';
+	}
+
+	/** @param array<string, mixed> $storage_data */
+	private static function summary_storage_status( mixed $section_state, array $storage_data ): string {
+		$state = self::choice( $section_state, array( 'Included', 'Partial', 'Unavailable', 'Truncated', 'Not included' ) );
+		if ( 'Included' !== $state ) {
+			return $state;
+		}
+		$status = self::choice( $storage_data['state'] ?? null, array( 'actionable', 'configured', 'unknown', 'unavailable', 'healthy', 'not_configured' ) );
+		$source = self::closed_string( $storage_data['configuration_source'] ?? null, array( 'constant', 'none' ) );
+
+		return null !== $source ? $status . ' (source=' . $source . ')' : $status;
+	}
+
+	/** @param array<string, mixed> $diagnostics_data */
+	private static function summary_worker_health( array $diagnostics_data ): string {
+		$groups = array();
+		if ( is_array( $diagnostics_data['fresh']['local'] ?? null ) ) {
+			$groups[] = $diagnostics_data['fresh']['local'];
+		}
+		if ( is_array( $diagnostics_data['retained']['runs'] ?? null ) ) {
+			foreach ( $diagnostics_data['retained']['runs'] as $run ) {
+				if ( is_array( $run['results'] ?? null ) ) {
+					$groups[] = $run['results'];
+				}
+			}
+		}
+		foreach ( $groups as $results ) {
+			foreach ( $results as $result ) {
+				if ( ! is_array( $result ) || ! is_string( $result['code'] ?? null ) || ! str_starts_with( $result['code'], 'local.deployment_worker.' ) ) {
+					continue;
+				}
+				$outcome = substr( $result['code'], strlen( 'local.deployment_worker.' ) );
+				if ( ! in_array( $outcome, self::WORKER_OUTCOMES, true ) ) {
+					continue;
+				}
+				$status = self::choice( $result['status'] ?? null, array( 'pass', 'warning', 'fail', 'not_configured' ) );
+
+				return $status . ' (' . $result['code'] . ')';
+			}
+		}
+		$fresh_state = self::closed_string( $diagnostics_data['fresh']['state'] ?? null, array( 'unavailable', 'permission_skipped', 'completed', 'local_incomplete' ) );
+
+		return null !== $fresh_state ? 'Not observed (' . $fresh_state . ')' : 'Not observed';
+	}
+
+	private static function summary_subject( mixed $value ): string {
+		if ( ! is_string( $value ) ) {
+			return 'Unknown';
+		}
+		if ( 'Site' === $value || in_array( $value, array_values( self::catalogued_provider_labels() ), true ) ) {
+			return $value;
+		}
+
+		return 1 === preg_match( '/\A(?:Package|Repository|Provider|Subject) (?:[1-9][0-9]{0,5}|unknown)\z/', $value )
+			? $value
+			: 'Unknown';
 	}
 
 	/** Project only closed Core-owned branch causes (updater reason or replaced outcome); reject untrusted values (#854). */

@@ -58,6 +58,9 @@ final class InstallationFacts {
 		foreach ( array( 'memory_limit', 'max_execution_time', 'post_max_size', 'upload_max_filesize', 'max_input_vars' ) as $key ) {
 			$value        = ini_get( $key );
 			$rows[ $key ] = is_string( $value ) && preg_match( '/\A-?[0-9]{1,12}[KMG]?\z/i', $value ) === 1 ? $value : 'Unknown';
+			if ( 'memory_limit' === $key ) {
+				$rows['PHP peak memory'] = self::format_megabytes( memory_get_peak_usage( true ) );
+			}
 		}
 		foreach ( array( 'max_input_time', 'default_socket_timeout', 'max_file_uploads', 'error_reporting' ) as $key ) {
 			$rows[ 'PHP INI ' . $key ] = self::ini_number( $key );
@@ -65,7 +68,7 @@ final class InstallationFacts {
 		foreach ( array( 'file_uploads', 'allow_url_fopen', 'display_errors', 'log_errors', 'opcache.enable' ) as $key ) {
 			$rows[ 'PHP INI ' . $key ] = self::ini_boolean( $key );
 		}
-		foreach ( array( 'open_basedir', 'sys_temp_dir', 'upload_tmp_dir', 'curl.cainfo', 'openssl.cafile', 'openssl.capath' ) as $key ) {
+		foreach ( array( 'open_basedir', 'sys_temp_dir', 'upload_tmp_dir', 'error_log', 'curl.cainfo', 'openssl.cafile', 'openssl.capath' ) as $key ) {
 			$rows[ 'PHP INI ' . $key ] = self::ini_presence( $key );
 		}
 		$upload_limit                       = function_exists( 'wp_max_upload_size' ) ? wp_max_upload_size() : null;
@@ -83,29 +86,44 @@ final class InstallationFacts {
 			$rows[ $flag ] = defined( $flag ) ? ( (bool) constant( $flag ) ? 'Enabled' : 'Disabled' ) : 'Default';
 		}
 		// Closed, zero-plugin-name policy summary safe for verbatim SupportReport export.
-		$rows['File modifications'] = defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' )
+		$rows['File modifications']     = defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' )
 			? 'Disabled (DISALLOW_FILE_MODS)'
 			: ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'ran_booster_diagnostics' )
 				? 'Disabled (file_mod_allowed filter)'
 				: 'Allowed' );
-		foreach ( array( 'WP_HTTP_BLOCK_EXTERNAL', 'WP_CACHE' ) as $flag ) {
-			$rows[ $flag ] = defined( $flag ) ? ( (bool) constant( $flag ) ? 'Enabled' : 'Disabled' ) : 'Default';
-		}
-		$rows['Proxy configured']      = defined( 'WP_PROXY_HOST' ) || defined( 'WP_PROXY_PORT' ) ? 'Yes' : 'No';
-		$rows['External object cache'] = function_exists( 'wp_using_ext_object_cache' ) ? ( wp_using_ext_object_cache() ? 'Enabled' : 'Disabled' ) : 'Unknown';
-		$rows['ZipArchive']            = class_exists( 'ZipArchive' ) ? 'Available' : 'Unavailable';
-		$rows['Sodium XChaCha20']      = function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) && function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' ) ? 'Available' : 'Unavailable';
+		$rows['WP_HTTP_BLOCK_EXTERNAL'] = defined( 'WP_HTTP_BLOCK_EXTERNAL' ) ? ( (bool) constant( 'WP_HTTP_BLOCK_EXTERNAL' ) ? 'Enabled' : 'Disabled' ) : 'Default';
+		$rows['WP_ACCESSIBLE_HOSTS']    = defined( 'WP_ACCESSIBLE_HOSTS' ) ? 'Configured; value withheld' : 'Undefined';
+		$rows['WP_CACHE']               = defined( 'WP_CACHE' ) ? ( (bool) constant( 'WP_CACHE' ) ? 'Enabled' : 'Disabled' ) : 'Default';
+		$rows['Proxy configured']       = defined( 'WP_PROXY_HOST' ) || defined( 'WP_PROXY_PORT' ) ? 'Yes' : 'No';
+		$rows['External object cache']  = function_exists( 'wp_using_ext_object_cache' ) ? ( wp_using_ext_object_cache() ? 'Enabled' : 'Disabled' ) : 'Unknown';
+		$rows['ZipArchive']             = class_exists( 'ZipArchive' ) ? 'Available' : 'Unavailable';
+		$rows['Sodium XChaCha20']       = function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) && function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' ) ? 'Available' : 'Unavailable';
 		foreach ( array( 'flock', 'rename', 'chmod', 'random_bytes', 'fsync' ) as $function ) {
 			$rows[ 'PHP function ' . $function ] = function_exists( $function ) ? 'Available' : 'Unavailable';
 		}
-		$rows['cURL library']      = self::library_version( function_exists( 'curl_version' ) ? ( curl_version()['version'] ?? null ) : null );
-		$rows['OpenSSL library']   = self::library_version( defined( 'OPENSSL_VERSION_TEXT' ) ? OPENSSL_VERSION_TEXT : null );
-		$rows['libzip library']    = self::library_version( class_exists( 'ZipArchive' ) && defined( 'ZipArchive::LIBZIP_VERSION' ) ? \ZipArchive::LIBZIP_VERSION : null );
-		$rows['Sodium library']    = self::library_version( defined( 'SODIUM_LIBRARY_VERSION' ) ? SODIUM_LIBRARY_VERSION : null );
-		$method                    = defined( 'FS_METHOD' ) ? constant( 'FS_METHOD' ) : null;
-		$rows['Filesystem method'] = in_array( $method, array( 'direct', 'ssh2', 'ftpext', 'ftpsockets' ), true ) ? $method : 'Automatic; not tested';
-		$environment               = function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : null;
-		$rows['Environment type']  = in_array( $environment, array( 'local', 'development', 'staging', 'production' ), true ) ? $environment : 'Unknown';
+		$rows['cURL library']           = self::library_version( function_exists( 'curl_version' ) ? ( curl_version()['version'] ?? null ) : null );
+		$rows['OpenSSL library']        = self::library_version( defined( 'OPENSSL_VERSION_TEXT' ) ? OPENSSL_VERSION_TEXT : null );
+		$rows['libzip library']         = self::library_version( class_exists( 'ZipArchive' ) && defined( 'ZipArchive::LIBZIP_VERSION' ) ? \ZipArchive::LIBZIP_VERSION : null );
+		$rows['Sodium library']         = self::library_version( defined( 'SODIUM_LIBRARY_VERSION' ) ? SODIUM_LIBRARY_VERSION : null );
+		$method                         = defined( 'FS_METHOD' ) ? constant( 'FS_METHOD' ) : null;
+		$rows['Filesystem method']      = in_array( $method, array( 'direct', 'ssh2', 'ftpext', 'ftpsockets' ), true ) ? $method : 'Automatic; not tested';
+		$rows['Content free space']     = self::free_space_megabytes( defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? constant( 'WP_CONTENT_DIR' ) : null );
+		$temp_dir                       = function_exists( __NAMESPACE__ . '\\get_temp_dir' ) || function_exists( 'get_temp_dir' ) ? get_temp_dir() : null;
+		$rows['Temp free space']        = self::free_space_megabytes( $temp_dir );
+		$rows['Hosting platform']       = self::hosting_platform();
+		$rows['Containerized']          = self::is_containerized() ? 'Yes' : 'No';
+		$rows['Reverse proxy / CDN']    = self::reverse_proxy();
+		$environment                    = function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : null;
+		$rows['Environment type']       = in_array( $environment, array( 'local', 'development', 'staging', 'production' ), true ) ? $environment : 'Unknown';
+		$rows['Installed plugins']      = self::installed_plugins_count();
+		$rows['Must-use plugins']       = self::must_use_plugins_count();
+		$rows['Installed themes']       = self::installed_themes_count();
+		$rows['Active theme type']      = function_exists( __NAMESPACE__ . '\\wp_is_block_theme' ) || function_exists( 'wp_is_block_theme' )
+			? ( wp_is_block_theme() ? 'Block' : 'Classic' )
+			: 'Unknown';
+		$rows['Active theme hierarchy'] = function_exists( __NAMESPACE__ . '\\is_child_theme' ) || function_exists( 'is_child_theme' )
+			? ( is_child_theme() ? 'Child' : 'Standalone' )
+			: 'Unknown';
 		return $rows;
 	}
 
@@ -230,6 +248,105 @@ final class InstallationFacts {
 	private static function ini_presence( string $key ): string {
 		$value = ini_get( $key );
 		return is_string( $value ) && '' !== trim( $value ) ? 'Configured; value withheld' : 'Default';
+	}
+
+	private static function format_megabytes( int|float $bytes ): string {
+		return (string) (int) round( max( 0.0, (float) $bytes ) / 1048576 ) . ' MB';
+	}
+
+	private static function free_space_megabytes( ?string $path ): string {
+		if ( null === $path || '' === trim( $path ) || ! function_exists( 'disk_free_space' ) ) {
+			return 'Unknown';
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort free-space probe under open_basedir or disabled-function policies.
+		$bytes = @disk_free_space( $path );
+
+		return is_float( $bytes ) && is_finite( $bytes ) && $bytes >= 0.0 ? self::format_megabytes( $bytes ) : 'Unknown';
+	}
+
+	private static function hosting_platform(): string {
+		foreach ( array(
+			'IS_PRESSABLE'         => 'Managed (Pressable)',
+			'WPENGINE_ACCOUNT'     => 'Managed (WP Engine)',
+			'WPE_APIKEY'           => 'Managed (WP Engine)',
+			'PANTHEON_ENVIRONMENT' => 'Managed (Pantheon)',
+			'KINSTA_CACHE_ZONE'    => 'Managed (Kinsta)',
+			'VIP_GO_ENV'           => 'Managed (WordPress VIP)',
+			'FLYWHEEL_CONFIG_DIR'  => 'Managed (Flywheel)',
+			'LOCAL_BY_FLYWHEEL'    => 'Local',
+		) as $marker => $label ) {
+			if ( self::has_runtime_marker( $marker ) ) {
+				return $label;
+			}
+		}
+
+		return 'Self-hosted / unrecognized';
+	}
+
+	private static function is_containerized(): bool {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort container probe under open_basedir policies.
+		return self::has_runtime_marker( 'KUBERNETES_SERVICE_HOST' ) || @file_exists( '/.dockerenv' );
+	}
+
+	private static function reverse_proxy(): string {
+		$present = static fn ( string $key ): bool => is_string( $_SERVER[ $key ] ?? null ) && '' !== trim( $_SERVER[ $key ] );
+
+		return match ( true ) {
+			$present( 'HTTP_CF_RAY' )                                                 => 'Cloudflare',
+			$present( 'HTTP_X_FORWARDED_PROTO' ) || $present( 'HTTP_X_VARNISH' )      => 'Proxy headers detected',
+			default                                                                   => 'Direct / none',
+		};
+	}
+
+	private static function has_runtime_marker( string $name ): bool {
+		$raw = defined( $name ) ? constant( $name ) : ( $_SERVER[ $name ] ?? $_ENV[ $name ] ?? getenv( $name ) );
+		if ( is_bool( $raw ) ) {
+			return $raw;
+		}
+		if ( ! is_string( $raw ) && ! is_int( $raw ) ) {
+			return false;
+		}
+		$normalized = strtolower( trim( (string) $raw ) );
+
+		return '' !== $normalized && ! in_array( $normalized, array( '0', 'false', 'no', 'off' ), true );
+	}
+
+	private static function ensure_plugin_admin_api(): void {
+		if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+	}
+
+	private static function installed_plugins_count(): string {
+		self::ensure_plugin_admin_api();
+		if ( ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && ! function_exists( 'get_plugins' ) ) {
+			return 'Unknown';
+		}
+		$files = array_map( 'strval', array_keys( get_plugins() ) );
+		if ( function_exists( __NAMESPACE__ . '\\is_plugin_active' ) || function_exists( 'is_plugin_active' ) ) {
+			$active = count( array_filter( $files, static fn ( string $file ): bool => is_plugin_active( $file ) ) );
+		} elseif ( function_exists( __NAMESPACE__ . '\\get_option' ) || function_exists( 'get_option' ) ) {
+			$raw    = get_option( 'active_plugins', array() );
+			$active = is_array( $raw ) ? count( array_intersect( $files, array_filter( $raw, 'is_string' ) ) ) : 0;
+		} else {
+			return 'Unknown';
+		}
+
+		return sprintf( '%d active / %d total', $active, count( $files ) );
+	}
+
+	private static function must_use_plugins_count(): string {
+		self::ensure_plugin_admin_api();
+
+		return function_exists( __NAMESPACE__ . '\\get_mu_plugins' ) || function_exists( 'get_mu_plugins' )
+			? (string) count( get_mu_plugins() )
+			: 'Unknown';
+	}
+
+	private static function installed_themes_count(): string {
+		return function_exists( __NAMESPACE__ . '\\wp_get_themes' ) || function_exists( 'wp_get_themes' )
+			? (string) count( wp_get_themes() )
+			: 'Unknown';
 	}
 
 	private static function library_version( mixed $value ): string {

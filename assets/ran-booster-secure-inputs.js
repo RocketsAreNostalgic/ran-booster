@@ -1,6 +1,7 @@
 /**
  * Masked secret inputs, copy/generate controls, and Provider credential/webhook modals.
  * Owns `[data-access-secret-tools]`, `[data-webhook-secret-tools]`, `[data-copy-value-tools]`,
+ * `[data-support-report-summary-copy]`, `[data-support-report-download]`,
  * provider credential/delete/swap/webhook modal dialogs, and `ran-booster:provider-tasks-ready` re-init.
  */
 (function () {
@@ -11,6 +12,7 @@
 	const webhookSecretToolResets = new WeakMap();
 	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
+	const summaryCopyStates = new WeakMap();
 	const deleteCredentialModalStates = new WeakMap();
 	const activeSwapDialogs = new WeakMap();
 	const webhookSecretModalStates = new WeakMap();
@@ -55,6 +57,12 @@
 		const copy = event.target.closest?.('[data-copy-value-button]');
 		if (copy) {
 			return copyToClipboard(copy);
+		}
+		const summaryCopy = event.target.closest?.(
+			'[data-support-report-summary-copy]'
+		);
+		if (summaryCopy) {
+			return copySupportReportSummary(summaryCopy);
 		}
 		if (event.target.closest?.('[data-support-report-download]')) {
 			downloadSupportReport(event);
@@ -296,6 +304,81 @@
 		}
 	}
 
+	function resetSummaryCopy(button) {
+		const state = button ? summaryCopyStates.get(button) : null;
+		if (!state) {
+			return;
+		}
+		state.generation += 1;
+		state.pending = false;
+		window.clearTimeout(state.timer);
+		state.timer = null;
+	}
+
+	async function copySupportReportSummary(button) {
+		const root = button.closest('[data-copy-value-tools]');
+		const status = root?.querySelector('[data-copy-value-status]');
+		const summary = button.dataset?.supportReportSummary || '';
+		if (button.disabled || !status || !summary) {
+			return;
+		}
+		const copy = root.querySelector?.('[data-copy-value-button]');
+		if (copy) {
+			resetClipboard(copy);
+		}
+		let state = summaryCopyStates.get(button);
+		if (state?.pending) {
+			return;
+		}
+		window.clearTimeout(state?.timer);
+		state ??= { generation: 0, pending: false, timer: null };
+		summaryCopyStates.set(button, state);
+		state.pending = true;
+		const generation = ++state.generation;
+		status.classList.remove('screen-reader-text');
+		status.textContent = '';
+		const isCurrent = () =>
+			state.generation === generation &&
+			button.isConnected !== false &&
+			status.isConnected !== false &&
+			(button.dataset?.supportReportSummary || '') === summary;
+		try {
+			if (typeof window.navigator?.clipboard?.writeText !== 'function') {
+				throw new Error();
+			}
+			await window.navigator.clipboard.writeText(summary);
+			if (!isCurrent()) {
+				return;
+			}
+			state.pending = false;
+			const copiedText =
+				button.dataset.copiedMessage ||
+				status.dataset?.copiedMessage ||
+				'';
+			status.textContent = copiedText;
+			state.timer = window.setTimeout(() => {
+				if (
+					state.generation === generation &&
+					status.isConnected !== false &&
+					status.textContent === copiedText
+				) {
+					status.textContent = '';
+				}
+			}, 2000);
+		} catch {
+			if (!isCurrent()) {
+				return;
+			}
+			state.pending = false;
+			status.textContent =
+				button.dataset.copyFailedMessage ||
+				__(
+					'Clipboard access failed. Select the value and use your browser copy command.',
+					'ran-booster'
+				);
+		}
+	}
+
 	function downloadSupportReport(event) {
 		const button = event.target.closest?.('[data-support-report-download]');
 		if (!button || button.disabled) {
@@ -311,6 +394,9 @@
 		if (copy) {
 			resetClipboard(copy);
 		}
+		resetSummaryCopy(
+			root.querySelector?.('[data-support-report-summary-copy]')
+		);
 		status.classList.remove('screen-reader-text');
 		let url;
 		let link;

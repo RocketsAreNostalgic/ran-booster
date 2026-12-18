@@ -169,6 +169,16 @@ final readonly class PortabilityApplicationService {
 		return $this->verifier->repository_url_base( $provider );
 	}
 
+	/** Resolve a repository's canonical HTTPS web URL respecting RepositoryWebUrlResolver with no fallback. */
+	public function resolve_provider_repository_web_url(
+		string $provider,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		return $this->verifier->resolve_repository_web_url( $provider, $locator, $provider_repository_id, $credential_id );
+	}
+
 	/** @return array{requirements:RequirementsReport,repository_conflicts:array<int,true>} */
 	public function local_report( PackageBlueprint $blueprint ): array {
 		return array(
@@ -299,7 +309,8 @@ final readonly class PortabilityApplicationService {
 				'package_root' => $configuration->package_root(),
 				'main_file'    => $configuration->metadata_file(),
 			),
-			$item->verified_repository
+			$item->verified_repository,
+			$item->verified_web_url
 		);
 	}
 

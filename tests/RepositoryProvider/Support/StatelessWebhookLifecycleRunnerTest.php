@@ -413,6 +413,86 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
 	}
 
+	public function test_pre_mutation_remediation_non_success_bypass_guard_and_404_410_readback_absence(): void {
+		// Pre-mutation failures and definite pre-mutation transport refusals never say "Inspect the provider state before retrying."
+		foreach ( array( 'dns_failed', 'blocked_by_site' ) as $reason ) {
+			$pre_mutation = $this->runner(
+				confirm_repository: static function () use ( $reason ): never {
+					throw new ProviderRequestFailed( new ProviderFailure( $reason ) );
+				}
+			)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+			self::assertSame( 'failed', $pre_mutation->state(), $reason );
+			self::assertStringContainsString( 'No webhook changes were made', $pre_mutation->to_array()['remediation'], $reason );
+			self::assertStringNotContainsString( 'Inspect the provider state before retrying.', $pre_mutation->to_array()['remediation'], $reason );
+		}
+
+		// Mutation-stage http_timeout keeps ambiguous inspection guidance.
+		$mutation_timeout = $this->runner(
+			create_hook: static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'http_timeout' ) );
+			}
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+		self::assertSame( 'ambiguous', $mutation_timeout->state() );
+		self::assertStringContainsString( 'Inspect the provider state before retrying.', $mutation_timeout->to_array()['remediation'] );
+
+		// Mutation closure returning succeeded() cannot bypass runner-owned readback.
+		$bypass_create = $this->runner(
+			create_hook: static fn (): RepositoryWebhookOperationResult => RepositoryWebhookOperationResult::created( '42' )
+		)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+		self::assertSame( 'ambiguous', $bypass_create->state() );
+		self::assertSame( 'setup_failed_ambiguous', $bypass_create->code() );
+
+		// Read-only preamble closure returning succeeded() fails closed.
+		$bypass_confirm = $this->runner(
+			confirm_repository: static fn (): RepositoryWebhookOperationResult => RepositoryWebhookOperationResult::confirmed( '42' )
+		)->check( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
+		self::assertSame( 'failed', $bypass_confirm->state() );
+		self::assertSame( 'operation_failed', $bypass_confirm->code() );
+
+		// Post-compensating-delete read_hook 404 or default BoundedHttpClient 410 (ref_not_found) confirms absence -> setup_compensated.
+		foreach ( array(
+			array( 404, 'repository_not_found' ),
+			array( 410, 'ref_not_found' ),
+		) as [ $status, $reason ] ) {
+			$read_calls  = 0;
+			$compensated = $this->runner(
+				create_hook: static fn (): string => 'hook-comp',
+				read_hook: static function () use ( &$read_calls, $status, $reason ): ?array {
+					++$read_calls;
+					if ( 1 === $read_calls ) {
+						return null;
+					}
+					throw new ProviderRequestFailed( new ProviderFailure( $reason, $status ) );
+				},
+				delete_hook: static fn (): bool => true
+			)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+			self::assertSame( 'failed', $compensated->state(), $status . '/' . $reason );
+			self::assertSame( 'setup_compensated', $compensated->code(), $status . '/' . $reason );
+		}
+
+		// Auth/server errors on post-compensating-delete readback never confirm absence -> setup_compensation_incomplete.
+		foreach ( array(
+			array( 401, 'credential_rejected' ),
+			array( 403, 'permission_denied' ),
+			array( 500, 'http_5xx' ),
+		) as [ $status, $reason ] ) {
+			$read_calls = 0;
+			$incomplete = $this->runner(
+				create_hook: static fn (): string => 'hook-inc',
+				read_hook: static function () use ( &$read_calls, $status, $reason ): ?array {
+					++$read_calls;
+					if ( 1 === $read_calls ) {
+						return null;
+					}
+					throw new ProviderRequestFailed( new ProviderFailure( $reason, $status ) );
+				},
+				delete_hook: static fn (): bool => true
+			)->upsert( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1', self::SECRET );
+			self::assertSame( 'partial', $incomplete->state(), $status . '/' . $reason );
+			self::assertSame( 'setup_compensation_incomplete', $incomplete->code(), $status . '/' . $reason );
+		}
+	}
+
 	/**
 	 * @param 'matched'|'mismatched'|'unknown'|null $extra_state
 	 * @return array{

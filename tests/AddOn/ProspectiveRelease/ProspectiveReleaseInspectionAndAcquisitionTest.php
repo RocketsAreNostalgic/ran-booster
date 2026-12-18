@@ -524,7 +524,6 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 
 	public function test_inspect_maps_only_closed_provider_rejections(): void {
 		$cases = array(
-			array( 'no_releases', RepositoryReleaseRejected::for_reason( 'no_releases' ), array() ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_invalid' ), array() ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_incompatible' ), array() ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
@@ -536,11 +535,10 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_version_invalid' ), array( 'rejection_reason' => 'release_version_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
-			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_update_uri_missing' ), array( 'rejection_reason' => 'package_update_uri_missing' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_update_uri_invalid' ) ),
-			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_compatibility_invalid' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'archive_php_requirement_incompatible' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'archive_wordpress_requirement_incompatible' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_too_large' ), array( 'rejection_reason' => 'package_archive_too_large' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_size_invalid' ), array( 'rejection_reason' => 'package_archive_size_invalid' ) ),
 			array( 'release_invalid', RepositoryReleaseRejected::for_reason( 'package_archive_unreadable' ), array( 'rejection_reason' => 'package_archive_unreadable' ) ),

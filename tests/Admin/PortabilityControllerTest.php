@@ -292,19 +292,70 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$release_provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/rel', 'install-rel', 'repository-id', false, 'main', null ) );
+		$release_provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/rel' );
 		$release_provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/rel/releases/tag/v2.0.0-rc.1' );
-		$release_provider->method( 'list_release_candidates' )->willReturn(
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate( '366', 'v2.0.0-rc.1', '2.0.0-rc.1', true, '2026-08-17T12:00:00Z', array( 'install-rel.zip' ) ),
-				)
+		$release_provider->method( 'list_releases' )->willReturn(
+			array(
+				'candidates' => array(
+					array(
+						'release_identity'      => '366',
+						'tag'                   => 'v2.0.0-rc.1',
+						'version'               => '2.0.0-rc.1',
+						'prerelease'            => true,
+						'publication_immutable' => true,
+						'published_at'          => '2026-08-17T12:00:00Z',
+						'details_url'           => 'https://github.com/owner/rel/releases/tag/v2.0.0-rc.1',
+						'expected_asset_names'  => array( 'install-rel.zip' ),
+					),
+				),
 			)
 		);
-		$release_provider->method( 'inspect_release' )->willReturn(
-			new RepositoryReleaseInspection( '366', 'v2.0.0-rc.1', '2.0.0-rc.1', str_repeat( 'c', 40 ), 'install-rel', 'plugin.php', 'v2:' . str_repeat( 'a', 64 ) )
+		$release_provider->method( 'resolve_release' )->willReturn(
+			array(
+				'repository_identity' => 'repository-id',
+				'release_identity'    => '366',
+				'tag'                 => 'v2.0.0-rc.1',
+				'draft'               => false,
+				'prerelease'          => true,
+				'details_url'         => 'https://github.com/owner/rel/releases/tag/v2.0.0-rc.1',
+				'commit_identity'     => str_repeat( 'c', 40 ),
+				'artifact_filename'   => 'install-rel.zip',
+				'artifact_identity'   => '366',
+				'artifact_size'       => 24,
+				'artifact_sha256'     => str_repeat( 'a', 64 ),
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => true,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => true,
+					'publication_immutable'         => true,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => true,
+				),
+				'download'            => array(
+					'url'             => 'https://github.com/owner/rel/releases/download/v2.0.0-rc.1/install-rel.zip',
+					'allowed_origins' => array( 'https://github.com' ),
+				),
+			)
 		);
 		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
-		$prospective = $this->native_prospective_facade( $release_provider );
+		$bridge      = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+			inspect_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, array $context ): array {
+				unset( $p, $t, $l, $id, $tag, $ch );
+				return array(
+					'ok'             => true,
+					'code'           => 'release_inspected',
+					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
+						$context,
+						new RepositoryReleaseInspection( '366', 'v2.0.0-rc.1', '2.0.0-rc.1', str_repeat( 'c', 40 ), 'install-rel', 'plugin.php', 'v2:' . str_repeat( 'a', 64 ) )
+					),
+					'retry_after'    => null,
+					'cleanup_status' => 'complete',
+				);
+			}
+		) )->bridge();
+		$prospective = $this->native_prospective_facade( $release_provider, $bridge );
 
 		$controller = new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
@@ -628,34 +679,83 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$release_provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'release', 'repository-id', false, 'main', null ) );
+		$release_provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repository' );
 		$release_provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repository/releases/tag/v1.2.3' );
-		$release_provider->method( 'list_release_candidates' )->willReturn(
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate( '366', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'release.zip' ) ),
-				)
+		$release_provider->method( 'list_releases' )->willReturn(
+			array(
+				'candidates' => array(
+					array(
+						'release_identity'      => '366',
+						'tag'                   => 'v1.2.3',
+						'version'               => '1.2.3',
+						'prerelease'            => false,
+						'publication_immutable' => true,
+						'published_at'          => '2026-08-17T12:00:00Z',
+						'details_url'           => 'https://github.com/owner/repository/releases/tag/v1.2.3',
+						'expected_asset_names'  => array( 'release.zip' ),
+					),
+				),
 			)
 		);
-		$release_provider->method( 'inspect_release' )->willReturnCallback(
-			static fn ( string $type ): RepositoryReleaseInspection => new RepositoryReleaseInspection(
-				'366',
-				'v1.2.3',
-				'1.2.3',
-				str_repeat( 'c', 40 ),
-				'plugin' === $type ? 'release' : 'release-theme',
-				'plugin' === $type ? 'release.php' : 'style.css',
-				'v2:' . str_repeat( 'a', 64 )
+		$release_provider->method( 'resolve_release' )->willReturn(
+			array(
+				'repository_identity' => 'repository-id',
+				'release_identity'    => '366',
+				'tag'                 => 'v1.2.3',
+				'draft'               => false,
+				'prerelease'          => false,
+				'details_url'         => 'https://github.com/owner/repository/releases/tag/v1.2.3',
+				'commit_identity'     => str_repeat( 'c', 40 ),
+				'artifact_filename'   => 'release.zip',
+				'artifact_identity'   => '366',
+				'artifact_size'       => 24,
+				'artifact_sha256'     => str_repeat( 'a', 64 ),
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => true,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => true,
+					'publication_immutable'         => true,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => true,
+				),
+				'download'            => array(
+					'url'             => 'https://github.com/owner/repository/releases/download/v1.2.3/release.zip',
+					'allowed_origins' => array( 'https://github.com' ),
+				),
 			)
 		);
 		$install_calls = 0;
-		$release_provider->method( 'acquire_release' )->willReturnCallback(
-			static function () use ( &$install_calls ): never {
+		$bridge        = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+			inspect_override: static function ( string $p, string $type, string $l, string $id, string $tag, string $ch, array $context ): array {
+				unset( $p, $l, $id, $tag, $ch );
+				return array(
+					'ok'             => true,
+					'code'           => 'release_inspected',
+					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
+						$context,
+						new RepositoryReleaseInspection(
+							'366',
+							'v1.2.3',
+							'1.2.3',
+							str_repeat( 'c', 40 ),
+							'plugin' === $type ? 'release' : 'release-theme',
+							'plugin' === $type ? 'release.php' : 'style.css',
+							'v2:' . str_repeat( 'a', 64 )
+						)
+					),
+					'retry_after'    => null,
+					'cleanup_status' => 'complete',
+				);
+			},
+			acquire_override: static function () use ( &$install_calls ): array {
 				++$install_calls;
-				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
+				return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'invalid_release' ), 'complete' );
 			}
-		);
+		) )->bridge();
 		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
-		$facade     = $this->native_prospective_facade( $release_provider );
+		$facade     = $this->native_prospective_facade( $release_provider, $bridge );
 		$secrets    = new PortabilityReadinessSpySecretsFile( true );
 		$controller = $this->preview_controller( $secrets, provider: $provider, prospective: $facade );
 		$review     = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' );
@@ -6621,7 +6721,7 @@ PHP;
 		);
 	}
 
-	private function native_prospective_facade( RepositoryProvider $provider ): NativeProspectiveReleaseFacade {
+	private function native_prospective_facade( RepositoryProvider $provider, ?\RAN\WordPress\ManagedReleaseSourceBridge $release_bridge = null ): NativeProspectiveReleaseFacade {
 		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 		return new NativeProspectiveReleaseFacade(
 			new PackageRepositoryRequestResolver( $registry ),
@@ -6635,7 +6735,8 @@ PHP;
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => false
+			destination_exists: static fn (): bool => false,
+			release_bridge: $release_bridge ?? ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge()
 		);
 	}
 

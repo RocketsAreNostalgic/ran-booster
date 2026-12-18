@@ -48,6 +48,7 @@ use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -146,9 +147,10 @@ class NativeProspectiveReleaseFacade {
 		?callable $update_record = null,
 		private ?string $maintenance_path = null,
 		private ?ActivityStore $activity = null,
-		?ProspectiveReleaseCandidateReader $candidate_reader = null
+		?ProspectiveReleaseCandidateReader $candidate_reader = null,
+		private readonly ?ManagedReleaseSourceBridge $release_bridge = null
 	) {
-		$this->candidate_reader = $candidate_reader ?? new ProspectiveReleaseCandidateReader( $repositories, $providers );
+		$this->candidate_reader = $candidate_reader ?? new ProspectiveReleaseCandidateReader( $repositories, $providers, $release_bridge );
 
 		$this->source_guard = $source_guard ?? new RepositorySourceGuard();
 
@@ -425,7 +427,12 @@ class NativeProspectiveReleaseFacade {
 				}
 				$connect_facts = $precheck;
 			}
-			$inspection = $releases->inspect_release(
+			if ( null === $this->release_bridge ) {
+				throw new \RuntimeException( 'Managed release source bridge is unavailable.' );
+			}
+			$inspection = $this->release_bridge->inspect_release(
+				$target['provider'],
+				$releases,
 				$type,
 				$reference,
 				$release_id,
@@ -483,7 +490,7 @@ class NativeProspectiveReleaseFacade {
 			$reasons = self::extract_prospective_rejection_reasons( $rejection );
 			$detail  = $reasons[0] ?? null;
 			if ( $name_other_type && 'package_header_missing' === $detail
-				&& $this->holds_other_type( $releases, $type, $reference, $release_id, $tag, $channel ) ) {
+				&& $this->holds_other_type( $target['provider'], $releases, $type, $reference, $release_id, $tag, $channel ) ) {
 				$detail     = 'package_type_mismatch';
 				$reasons[0] = 'package_type_mismatch';
 				BoosterLogger::log(
@@ -519,9 +526,12 @@ class NativeProspectiveReleaseFacade {
 	 * Runs only after a missing-header rejection, so the provider's own validator stays the one definition of each type.
 	 * A rejection that names a later header check (Update URI, version, compatibility) still means the header was found.
 	 */
-	private function holds_other_type( RepositoryReleaseSupport $releases, string $type, RepositoryReference $reference, string $release_id, string $tag, string $channel ): bool {
+	private function holds_other_type( string $provider_code, RepositoryReleaseSupport $releases, string $type, RepositoryReference $reference, string $release_id, string $tag, string $channel ): bool {
+		if ( null === $this->release_bridge ) {
+			return false;
+		}
 		try {
-			$inspection = $releases->inspect_release( 'theme' === $type ? 'plugin' : 'theme', $reference, $release_id, $tag, $channel );
+			$inspection = $this->release_bridge->inspect_release( $provider_code, $releases, 'theme' === $type ? 'plugin' : 'theme', $reference, $release_id, $tag, $channel );
 		} catch ( RepositoryReleaseRejected $rejection ) {
 			return array() !== array_intersect(
 				$rejection->reasons(),
@@ -689,7 +699,12 @@ class NativeProspectiveReleaseFacade {
 		}
 
 		try {
-			$release = $acquirer->acquire_release(
+			if ( null === $this->release_bridge ) {
+				throw new \RuntimeException( 'Managed release source bridge is unavailable.' );
+			}
+			$release = $this->release_bridge->acquire_release(
+				$descriptor->provider->value,
+				$acquirer,
 				$type,
 				RepositoryReference::from_descriptor( $descriptor ),
 				$release_id,
@@ -755,7 +770,12 @@ class NativeProspectiveReleaseFacade {
 		$repository_reference = RepositoryReference::from_descriptor( $descriptor );
 
 		try {
-			$acquired = $acquirer->acquire_release_one_shot(
+			if ( null === $this->release_bridge ) {
+				throw new \RuntimeException( 'Managed release source bridge is unavailable.' );
+			}
+			$acquired = $this->release_bridge->acquire_release_one_shot(
+				$descriptor->provider->value,
+				$acquirer,
 				$type,
 				$repository_reference,
 				$release_id,
@@ -763,7 +783,7 @@ class NativeProspectiveReleaseFacade {
 				$channel
 			);
 		} catch ( RepositoryReleaseRejected $rejection ) {
-			$refusal = $this->one_shot_acquisition_rejected( $type, $acquirer, $repository_reference, $release_id, $tag, $channel, $rejection );
+			$refusal = $this->one_shot_acquisition_rejected( $descriptor->provider->value, $type, $acquirer, $repository_reference, $release_id, $tag, $channel, $rejection );
 			if ( null !== $expected_identifier ) {
 				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
 			}
@@ -897,6 +917,7 @@ class NativeProspectiveReleaseFacade {
 	}
 
 	private function one_shot_acquisition_rejected(
+		string $provider_code,
 		string $type,
 		RepositoryReleaseSupport $releases,
 		RepositoryReference $reference,
@@ -920,7 +941,7 @@ class NativeProspectiveReleaseFacade {
 		$detail  = $reasons[0] ?? null;
 
 		if ( 'package_header_missing' === $detail
-			&& $this->holds_other_type( $releases, $type, $reference, $release_id, $tag, $channel ) ) {
+			&& $this->holds_other_type( $provider_code, $releases, $type, $reference, $release_id, $tag, $channel ) ) {
 			$detail     = 'package_type_mismatch';
 			$reasons[0] = 'package_type_mismatch';
 		}

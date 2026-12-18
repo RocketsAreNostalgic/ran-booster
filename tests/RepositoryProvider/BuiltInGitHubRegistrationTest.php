@@ -44,6 +44,7 @@ use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderCredentialStore;
+use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
@@ -72,8 +73,10 @@ use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
+use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
@@ -276,7 +279,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$metadata->admin->setup?->releases_documentation_url
 		);
 		self::assertInstanceOf( ExtensionMetadata::class, $metadata->extension );
-		self::assertSame( 'v1.0.0-beta.38', $metadata->extension->version );
+		self::assertSame(
+			\Composer\InstalledVersions::getPrettyVersion( 'ran/booster-github-provider' ),
+			$metadata->extension->version
+		);
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider', $metadata->extension->homepage_url );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues', $metadata->extension->support_url );
 		self::assertSame( 'GitHub', $metadata->extension->short_label );
@@ -288,7 +294,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertSame( 1, $secrets->credential_stores_issued );
 		self::assertSame( 0, $secrets->credential_store->reads );
 
-		$artifact_limit_supplier = ( new \ReflectionProperty( GitHubProvider::class, 'maximum_artifact_bytes' ) )->getValue( $provider );
+		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
+		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
 		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
 		self::assertSame( PackageArtifactLimit::resolve(), $artifact_limit_supplier() );
 
@@ -312,8 +319,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 
 		$container->make( ProviderRegistry::class )->seal();
-		$provider                = $container->make( ProviderRegistry::class )->get( 'gh' );
-		$artifact_limit_supplier = ( new \ReflectionProperty( GitHubProvider::class, 'maximum_artifact_bytes' ) )->getValue( $provider );
+		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
+		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
 
 		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
 		self::assertSame( $configured_limit, $artifact_limit_supplier() );
@@ -334,7 +341,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$container->make( ProviderRegistry::class )->seal();
 		$provider                = $container->make( ProviderRegistry::class )->get( 'gh' );
-		$artifact_limit_supplier = ( new \ReflectionProperty( GitHubProvider::class, 'maximum_artifact_bytes' ) )->getValue( $provider );
+		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
+		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
@@ -346,8 +354,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_lists_branches_via_live_branch_lister_capability(): void {
 		$provider   = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		$repository = new RepositoryReference( 'owner/example', '123456', false, null );
 		self::assertInstanceOf( RepositoryBranchLister::class, $provider );
@@ -388,8 +395,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_complies_with_fixed_api_host_contract(): void {
 		$github   = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
@@ -460,11 +466,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$updater,
-			static fn (): int => 52_428_800
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
+		$bridge = new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => 52_428_800,
+			static fn (): bool => true
+		);
 
 		$listed_zip  = $this->zip_bytes(
 			'example/example.php',
@@ -486,7 +495,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$registry     = new ProviderRegistry( array( $provider ) );
 		$resolver     = new PackageRepositoryRequestResolver( $registry );
-		$reader       = new ProspectiveReleaseCandidateReader( $resolver, $registry );
+		$reader       = new ProspectiveReleaseCandidateReader( $resolver, $registry, $bridge );
 		$install_call = 0;
 		$executor     = $this->createStub( WordPressCorePackageExecutor::class );
 		$executor->method( 'install_plugin' )->willReturnCallback(
@@ -526,7 +535,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => false
+			destination_exists: static fn (): bool => false,
+			release_bridge: $bridge
 		);
 
 		$repo_request = array(
@@ -727,14 +737,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		};
 		$queue_theme();
 		try {
-			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			$bridge->inspect_release( 'gh', $provider, 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'inspect_release must preserve package_type_mismatch.' );
 		} catch ( RepositoryReleaseRejected $rejected ) {
 			self::assertSame( 'package_type_mismatch', $rejected->primary_reason() );
 		}
 		$queue_theme();
 		try {
-			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			$bridge->acquire_release_one_shot( 'gh', $provider, 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'acquire_release_one_shot must preserve package_type_mismatch.' );
 		} catch ( RepositoryReleaseRejected $rejected ) {
 			self::assertSame( 'package_type_mismatch', $rejected->primary_reason() );
@@ -750,7 +760,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		);
 		$GLOBALS['ran_booster_test_safe_http_responses'] = $changed_repo;
 		try {
-			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			$bridge->inspect_release( 'gh', $provider, 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'inspect_release must report 409 repository_identity_changed.' );
 		} catch ( ProviderRequestFailed $unavailable ) {
 			self::assertSame( 409, $unavailable->getCode() );
@@ -758,7 +768,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		}
 		$GLOBALS['ran_booster_test_safe_http_responses'] = $changed_repo;
 		try {
-			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			$bridge->acquire_release_one_shot( 'gh', $provider, 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'acquire_release_one_shot must report 409 repository_identity_changed.' );
 		} catch ( \RuntimeException $unavailable ) {
 			self::assertInstanceOf( ProviderRequestFailed::class, $unavailable );
@@ -770,7 +780,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_multi_rejection_flows_end_to_end_through_switch_check_and_display(): void {
-		[ $provider, $facade ] = $this->real_github_switch_world();
+		[ $provider, $facade, $bridge ] = $this->real_github_switch_world();
 
 		$bad_zip = $this->zip_bytes(
 			'example/example.php',
@@ -818,7 +828,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			),
 		);
 		try {
-			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			$bridge->inspect_release( 'gh', $provider, 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'inspect_release must report all four header/compatibility rejections together.' );
 		} catch ( RepositoryReleaseRejected $rejected ) {
 			self::assertSame( $expected, $rejected->reasons() );
@@ -1013,7 +1023,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		[ , $facade ] = $this->real_github_switch_world();
 
 		$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
-		$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":0,"digest":null,"url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
+		$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":0,"digest":"sha256:malformed","url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
 
 		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
 			array(
@@ -1112,7 +1122,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			);
 
 			$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
-			$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":60000000,"digest":null,"url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
+			$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":60000000,"digest":"sha256:malformed","url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
 
 			$GLOBALS['ran_booster_test_safe_http_responses'] = array(
 				array(
@@ -1435,7 +1445,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		}
 	}
 
-	/** @return array{0: GitHubProvider, 1: NativeReleaseTrackingFacade} */
+	/** @return array{0: GitHubProvider, 1: NativeReleaseTrackingFacade, 2: ManagedReleaseSourceBridge} */
 	private function real_github_switch_world(): array {
 		if ( ! defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) ) {
 			define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
@@ -1466,11 +1476,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$updater,
-			static fn (): int => 52_428_800
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
+		$bridge = new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => 52_428_800,
+			static fn (): bool => true
+		);
 
 		$package = new class() extends AbstractPackage {
 			public function __construct() {
@@ -1515,7 +1528,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			}
 		};
 		$guard           = new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) );
-		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard );
+		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
 		$branch_evidence = new class() extends RepositoryBranchCheckEvidenceStore {
 			/** @var array<string, mixed> */
 			public array $records = array();
@@ -1561,10 +1574,11 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			metadata_eligible: static fn (): bool => true,
 			source_guard: $guard,
 			check_without_offer: static fn (): null => null,
-			switch_check_store: $check_store
+			switch_check_store: $check_store,
+			release_bridge: $bridge
 		);
 
-		return array( $provider, $facade );
+		return array( $provider, $facade, $bridge );
 	}
 
 	/**
@@ -1623,10 +1637,18 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$updater,
+			null,
 			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
+		$bridge = new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => 52_428_800,
+			static fn (): bool => true,
+			native_mutation_begin: static fn (): string => '1700000001',
+			native_mutation_complete: static function (): void {
+			}
+		);
 
 		$package = new class() extends Plugin {
 			public function __construct() {
@@ -1676,7 +1698,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$guard           = new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) );
 		$connection      = new InMemoryActivityConnection();
 		$activity        = new ActivityStore( $connection );
-		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, activity: $activity );
+		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, activity: $activity, release_bridge: $bridge );
 		$registrar->register();
 		self::assertTrue( true === $registrar->status( 'plugin', 'example/example.php' )?->active );
 
@@ -1689,7 +1711,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$registry,
 			can_manage: static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true,
-			source_guard: $guard
+			source_guard: $guard,
+			release_bridge: $bridge
 		);
 
 		return array( $provider, $registrar, $facade, $connection );

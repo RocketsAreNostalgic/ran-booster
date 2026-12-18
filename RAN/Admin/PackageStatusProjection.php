@@ -23,6 +23,7 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentState;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
@@ -1212,7 +1213,8 @@ final class PackageStatusProjection {
 		?string $repository_branch_check_outcome = null,
 		bool $repository_identity_conflict = false,
 		?DeploymentAttempt $latest_attempt = null,
-		bool $package_working_copy = false
+		bool $package_working_copy = false,
+		?ProviderRegistry $providers = null
 	): array {
 		$provider_options = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
 		$has_submission   = is_array( $submitted_package );
@@ -1333,12 +1335,25 @@ final class PackageStatusProjection {
 		$stored_repository_url_base = is_string( $selected_provider_option['repository_url_base'] ?? null )
 			? $selected_provider_option['repository_url_base']
 			: '';
-		$repository_url             = '' !== trim( $stored_repository_url_base )
-			? $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' )
-			: '';
-		$admin_url                  = $package_view->get_admin_url();
-		$encoded_return_args        = array_map( 'rawurlencode', $package_return_args );
-		$install_another_url        = add_query_arg(
+		if ( null !== $providers && ! $provider_unavailable && '' !== $provider_code ) {
+			$saved_credential_id = trim( $package->get_credential_id() );
+			if ( '' === $saved_credential_id && $package->is_private() ) {
+				$saved_credential_id = trim( (string) ( $selected_provider_option['default_credential_id'] ?? '' ) );
+			}
+			$repository_url = $providers->resolve_repository_web_url(
+				$provider_code,
+				(string) $package->get_repository(),
+				(string) ( $package->get_provider_repository_id() ?? '' ),
+				'' !== $saved_credential_id ? $saved_credential_id : null
+			) ?? '';
+		} else {
+			$repository_url = ! $provider_unavailable && '' !== trim( $stored_repository_url_base )
+				? $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' )
+				: '';
+		}
+		$admin_url                 = $package_view->get_admin_url();
+		$encoded_return_args       = array_map( 'rawurlencode', $package_return_args );
+		$install_another_url       = add_query_arg(
 			array(
 				'page'        => $package_view->get_create_page_slug(),
 				'provider'    => $stored_provider_code,
@@ -1346,24 +1361,24 @@ final class PackageStatusProjection {
 			) + $encoded_return_args,
 			$admin_url
 		);
-		$settings_url               = add_query_arg(
+		$settings_url              = add_query_arg(
 			array(
 				'page'    => $package_view->get_page_slug(),
 				'package' => rawurlencode( $identifier_value ),
 			) + $encoded_return_args,
 			$admin_url
 		);
-		$settings_save_url          = $package_source_view !== $package_current_source
+		$settings_save_url         = $package_source_view !== $package_current_source
 			? add_query_arg( 'source_view', $package_source_view, $settings_url )
 			: $settings_url;
-		$show_branch_settings       = 'branch' === $package_source_view;
-		$show_branch_operations     = $show_branch_settings && ! $release_managed;
-		$branch_read_only           = $release_managed || $provider_unavailable;
-		$mutation_available         = $mutation_available && ! $package_source_unavailable;
-		$can_disable_updates_only   = $provider_unavailable
+		$show_branch_settings      = 'branch' === $package_source_view;
+		$show_branch_operations    = $show_branch_settings && ! $release_managed;
+		$branch_read_only          = $release_managed || $provider_unavailable;
+		$mutation_available        = $mutation_available && ! $package_source_unavailable;
+		$can_disable_updates_only  = $provider_unavailable
 			&& ! $package_source_unavailable
 			&& DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
-		$can_save_package_settings  = $mutation_available || $can_disable_updates_only;
+		$can_save_package_settings = $mutation_available || $can_disable_updates_only;
 
 		$is_multisite            = is_multisite();
 		$word_press_status       = PackagePagePresenter::wordpress_state( $package_view->get_type(), $identifier_value );

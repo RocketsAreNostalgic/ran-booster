@@ -176,7 +176,11 @@ final readonly class BlueprintPackage {
 		$selection = $this->selection;
 		if ( null !== $selection ) {
 			self::keys( $selection, null === $this->release_configuration ? array( 'commit' ) : array( 'release_id', 'tag', 'version', 'commit', 'artifact_id', 'artifact_sha256', 'artifact_size' ) );
-			if ( ! self::commit( $selection['commit'] ) ) {
+			if ( null === $this->release_configuration ) {
+				if ( ! self::commit( $selection['commit'] ) ) {
+					throw new InvalidArgumentException( 'The portability package record is invalid.' );
+				}
+			} elseif ( null !== $selection['commit'] && ! self::commit( $selection['commit'] ) ) {
 				throw new InvalidArgumentException( 'The portability package record is invalid.' );
 			}
 			if ( null !== $this->release_configuration ) {

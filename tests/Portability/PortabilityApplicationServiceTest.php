@@ -36,6 +36,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
@@ -51,11 +52,13 @@ use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -303,28 +306,33 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->expects( self::once() )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
 		$provider = $this->release_provider();
 		$provider->expects( self::exactly( 3 ) )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $channel ): RepositoryReleaseCandidateList {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::once() )->method( 'list_releases' )->willReturnCallback(
+			function ( RepositoryReference $reference ): array {
 				self::assertSame( 'owner/repository', $reference->locator );
 				self::assertSame( 'repository-id', $reference->provider_repository_id );
 				self::assertNull( $reference->credential_id );
 				self::assertFalse( $reference->private );
-				self::assertSame( 'stable', $channel );
-				return $this->candidate_list();
+				return $this->raw_candidate_list();
 			}
 		);
-		$provider->expects( self::once() )->method( 'inspect_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::once() )->method( 'resolve_release' )->willReturnCallback(
+			function ( RepositoryReference $reference, string $release_id, ?string $tag ): array {
 				self::assertSame( 'repository-id', $reference->provider_repository_id );
+				self::assertSame( '42', $release_id );
+				self::assertSame( 'v1.2.3', $tag );
+				return $this->raw_resolved_release( $release_id, (string) $tag );
+			}
+		);
+		$bridge  = $this->release_bridge(
+			on_inspect: function ( string $type, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection {
+				self::assertSame( 'plugin', $type );
 				self::assertSame( '42', $release_id );
 				self::assertSame( 'v1.2.3', $tag );
 				self::assertSame( 'stable', $channel );
 				return $this->release_inspection_object();
 			}
 		);
-		$facade  = $this->prospective_facade( $provider, $plugins );
+		$facade  = $this->prospective_facade( $provider, $plugins, release_bridge: $bridge );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->review( new PackageBlueprint( array( $package ) ) )[0];
@@ -351,22 +359,40 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->method( 'has_management_record' )->willReturn( false );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturn(
-			new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate( 'first', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
-					new RepositoryReleaseCandidate( 'second', 'v1.2.2', '1.2.2', false, '2026-08-16T12:00:00Z', array( 'example.zip' ) ),
-				)
+		$provider->expects( self::once() )->method( 'list_releases' )->willReturn(
+			array(
+				'candidates' => array(
+					array(
+						'release_identity'      => 'first',
+						'tag'                   => 'v1.2.3',
+						'version'               => '1.2.3',
+						'prerelease'            => false,
+						'publication_immutable' => true,
+						'published_at'          => '2026-08-17T12:00:00Z',
+						'details_url'           => 'https://provider.example.test/owner/repository/releases/tag/v1.2.3',
+						'expected_asset_names'  => array( 'example.zip' ),
+					),
+					array(
+						'release_identity'      => 'second',
+						'tag'                   => 'v1.2.2',
+						'version'               => '1.2.2',
+						'prerelease'            => false,
+						'publication_immutable' => true,
+						'published_at'          => '2026-08-16T12:00:00Z',
+						'details_url'           => 'https://provider.example.test/owner/repository/releases/tag/v1.2.2',
+						'expected_asset_names'  => array( 'example.zip' ),
+					),
+				),
 			)
 		);
-		$provider->expects( self::once() )->method( 'inspect_release' )->willReturnCallback(
-			static function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id ): never {
-				unset( $type, $reference );
+		$provider->expects( self::once() )->method( 'resolve_release' )->willReturnCallback(
+			static function ( RepositoryReference $reference, string $release_id ): never {
+				unset( $reference );
 				self::assertSame( 'first', $release_id );
 				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 		);
-		$facade  = $this->prospective_facade( $provider, $plugins );
+		$facade  = $this->prospective_facade( $provider, $plugins, release_bridge: $this->release_bridge() );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->review( new PackageBlueprint( array( $package ) ) )[0];
@@ -411,12 +437,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->expects( self::once() )->method( 'has_management_record' )->willReturn( false );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list( 'fresh' ) );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object( 'fresh' ) );
-		$provider->expects( self::never() )->method( 'acquire_release' );
-		$facade  = $this->prospective_facade( $provider, $plugins );
-		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
-		$review  = array(
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list( 'fresh' ) );
+		$provider->expects( self::once() )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( 'fresh', 'v1.2.3' ) );
+		$acquire_calls = 0;
+		$bridge        = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object( 'fresh' ),
+			on_acquire: static function () use ( &$acquire_calls ): never {
+				++$acquire_calls;
+				throw new RuntimeException( 'Acquire must not run for a changed review.' );
+			}
+		);
+		$facade        = $this->prospective_facade( $provider, $plugins, release_bridge: $bridge );
+		$package       = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
+		$review        = array(
 			'release_id'   => 'reviewed',
 			'tag'          => 'v1.2.3',
 			'version'      => '1.2.3',
@@ -452,27 +485,29 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $plugin );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id, string $tag, string $fingerprint, string $channel ): RepositoryReleaseArtifact {
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$provider->expects( self::exactly( 2 ) )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+		$acquire_calls = 0;
+		$bridge        = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: function ( string $type, string $release_id, string $tag, ?string $fingerprint, string $channel ) use ( &$acquire_calls ): array {
+				++$acquire_calls;
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'repository-id', $reference->provider_repository_id );
 				self::assertSame( '42', $release_id );
 				self::assertSame( 'v1.2.3', $tag );
 				self::assertSame( 'v2:' . str_repeat( 'a', 64 ), $fingerprint );
 				self::assertSame( 'stable', $channel );
-				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
+				return array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
 			}
 		);
-		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor      = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
 			static function () use ( $state ): CorePackageExecutionResult {
 				$state->installed = true;
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
-		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor, release_bridge: $bridge );
 		$config = new ManagedReleaseConfiguration( 'example', 'example.php' );
 		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $config );
@@ -482,6 +517,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $review );
 
 		self::assertSame( 'installed', $result['status'] );
+		self::assertSame( 1, $acquire_calls );
 	}
 
 	public function test_release_install_refuses_when_the_target_appears_during_fresh_inspection(): void {
@@ -490,10 +526,15 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->expects( self::exactly( 2 ) )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false, false );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->expects( self::once() )->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-		$provider->expects( self::never() )->method( 'acquire_release' );
-		$facade  = $this->prospective_facade( $provider, $plugins );
+		$provider->expects( self::once() )->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$provider->expects( self::once() )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+		$bridge  = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: static function (): never {
+				throw new RuntimeException( 'Acquire must not run when target appears.' );
+			}
+		);
+		$facade  = $this->prospective_facade( $provider, $plugins, release_bridge: $bridge );
 		$package = $this->release_package();
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
@@ -548,27 +589,30 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', 'temporary-id' );
 			}
 		);
-		$provider->expects( self::exactly( 2 ) )->method( 'list_release_candidates' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseCandidateList {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::exactly( 2 ) )->method( 'list_releases' )->willReturnCallback(
+			function ( RepositoryReference $reference ): array {
 				self::assertSame( 'temporary-id', $reference->credential_id );
-				return $this->candidate_list();
+				return $this->raw_candidate_list();
 			}
 		);
 		$inspections = 0;
-		$provider->expects( self::exactly( 2 ) )->method( 'inspect_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ) use ( &$inspections ): RepositoryReleaseInspection {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::exactly( 2 ) )->method( 'resolve_release' )->willReturnCallback(
+			function ( RepositoryReference $reference ) use ( &$inspections ): array {
 				self::assertSame( 'temporary-id', $reference->credential_id );
 				++$inspections;
 				if ( 1 === $inspections ) {
-					return $this->release_inspection_object();
+					return $this->raw_resolved_release( '42', 'v1.2.3' );
 				}
 				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 		);
-		$provider->expects( self::never() )->method( 'acquire_release' );
-		$facade  = $this->prospective_facade( $provider, $plugins );
+		$bridge  = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: static function (): never {
+				throw new RuntimeException( 'Acquire must not run on inspection rejection.' );
+			}
+		);
+		$facade  = $this->prospective_facade( $provider, $plugins, release_bridge: $bridge );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, secrets: $secrets );
 
 		$preview = $service->review(
@@ -665,13 +709,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturnCallback( static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id ) );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseArtifact {
-				self::assertSame( 'plugin', $type );
-				self::assertSame( 'persisted-id', $reference->credential_id );
-				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$resolve_credentials = array();
+		$provider->method( 'resolve_release' )->willReturnCallback(
+			function ( RepositoryReference $reference ) use ( &$resolve_credentials ): array {
+				$resolve_credentials[] = $reference->credential_id;
+				return $this->raw_resolved_release( '42', 'v1.2.3' );
+			}
+		);
+		$bridge   = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: function () use ( &$resolve_credentials ): array {
+				self::assertSame( 'persisted-id', end( $resolve_credentials ) );
+				return array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
 			}
 		);
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
@@ -681,7 +731,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
-		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor, release_bridge: $bridge );
 		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store, secrets: $secrets );
@@ -763,26 +813,21 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturnCallback( static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id ) );
-		$provider->expects( self::exactly( 2 ) )->method( 'list_release_candidates' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseCandidateList {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::exactly( 2 ) )->method( 'list_releases' )->willReturnCallback(
+			function ( RepositoryReference $reference ): array {
 				self::assertSame( 'saved-target-id', $reference->credential_id );
-				return $this->candidate_list();
+				return $this->raw_candidate_list();
 			}
 		);
-		$provider->expects( self::exactly( 2 ) )->method( 'inspect_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseInspection {
-				self::assertSame( 'plugin', $type );
+		$provider->expects( self::exactly( 3 ) )->method( 'resolve_release' )->willReturnCallback(
+			function ( RepositoryReference $reference ): array {
 				self::assertSame( 'saved-target-id', $reference->credential_id );
-				return $this->release_inspection_object();
+				return $this->raw_resolved_release( '42', 'v1.2.3' );
 			}
 		);
-		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
-			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseArtifact {
-				self::assertSame( 'plugin', $type );
-				self::assertSame( 'saved-target-id', $reference->credential_id );
-				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
-			}
+		$bridge   = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: fn (): array => array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) )
 		);
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
@@ -791,7 +836,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
-		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor, release_bridge: $bridge );
 		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store, secrets: $secrets );
@@ -848,9 +893,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $mismatched );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-		$provider->expects( self::once() )->method( 'acquire_release' )->willReturn( $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$provider->expects( self::exactly( 2 ) )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+		$bridge   = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: fn (): array => array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) )
+		);
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
 			static function () use ( $state ): CorePackageExecutionResult {
@@ -858,7 +906,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
-		$facade        = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$facade        = $this->prospective_facade( $provider, $plugins, executor: $executor, release_bridge: $bridge );
 		$configuration = new ManagedReleaseConfiguration( 'example', 'example.php' );
 		$store         = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $configuration );
@@ -899,9 +947,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$themes->expects( self::once() )->method( 'booster_theme_from_stylesheet' )->with( 'example-theme' )->willReturn( $installed );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object( '42', 'example-theme', 'style.css' ) );
-		$provider->expects( self::once() )->method( 'acquire_release' )->willReturn( $this->release_artifact( 'example-theme', 'style.css', '1.2.3' ) );
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$provider->expects( self::exactly( 2 ) )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+		$bridge   = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object( '42', 'example-theme', 'style.css' ),
+			on_acquire: fn (): array => array( $this->release_inspection_object( '42', 'example-theme', 'style.css' ), $this->release_artifact( 'example-theme', 'style.css', '1.2.3' ) )
+		);
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'install_theme' )->willReturnCallback(
 			static function () use ( $state ): CorePackageExecutionResult {
@@ -909,7 +960,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
-		$facade        = $this->prospective_facade( $provider, themes: $themes, executor: $executor );
+		$facade        = $this->prospective_facade( $provider, themes: $themes, executor: $executor, release_bridge: $bridge );
 		$configuration = new ManagedReleaseConfiguration( 'example-theme', 'style.css' );
 		$store         = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $configuration );
@@ -940,9 +991,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-		$provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+		$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+		$provider->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+		$bridge   = $this->release_bridge(
+			on_inspect: fn (): RepositoryReleaseInspection => $this->release_inspection_object(),
+			on_acquire: fn (): array => array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) )
+		);
 		$executor = $this->createStub( WordPressCorePackageExecutor::class );
 		$executor->method( 'install_plugin' )->willReturnCallback(
 			static function () use ( $state ): CorePackageExecutionResult {
@@ -959,7 +1013,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$plugins,
 			executor: $executor,
 			lock: $lock,
-			unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code
+			unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code,
+			release_bridge: $bridge
 		);
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
 		$review  = $this->release_review();
@@ -1019,14 +1074,29 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', 'profile' ) );
 		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repository' );
 		$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repository/releases/tag/v2.0.0' );
-		$provider->method( 'list_release_candidates' )->willReturn( new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '1', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ) ) ) );
-		$provider->method( 'inspect_release' )->willReturnCallback(
-			static function () use ( &$revoked, $mode ): RepositoryReleaseInspection {
+		$provider->method( 'list_releases' )->willReturn(
+			array(
+				'candidates' => array(
+					array(
+						'release_identity'      => '1',
+						'tag'                   => 'v2.0.0',
+						'version'               => '2.0.0',
+						'prerelease'            => false,
+						'publication_immutable' => true,
+						'published_at'          => '2026-01-01T00:00:00Z',
+						'details_url'           => 'https://github.com/owner/repository/releases/tag/v2.0.0',
+						'expected_asset_names'  => array( 'example.zip' ),
+					),
+				),
+			)
+		);
+		$provider->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '1', 'v2.0.0' ) );
+		$bridge = $this->release_bridge(
+			on_inspect: static function () use ( &$revoked, $mode ): RepositoryReleaseInspection {
 				$revoked = 'revoked' === $mode;
 				return new RepositoryReleaseInspection( '1', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
-		$provider->method( 'has_registered_native_target' )->willReturn( false );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
@@ -1035,8 +1105,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$lock->method( 'release' )->willReturn( 'uncertain' !== $mode );
 		$lock->method( 'current_token' )->willReturn( 'lock' );
 		$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
-		$registrar  = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard );
-		$facade     = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard );
+		$registrar  = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
+		$facade     = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard, release_bridge: $bridge );
 		$operations = new PackageOperationService( $plugins, $themes, $this->createStub( DeploymentCoordinator::class ), ( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $lock, $guard );
 		$secrets    = $this->createMock( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturnCallback(
@@ -1537,9 +1607,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins->method( 'has_management_record' )->willReturn( false );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$provider->expects( self::never() )->method( 'list_release_candidates' );
-		$provider->expects( self::never() )->method( 'inspect_release' );
-		$provider->expects( self::never() )->method( 'acquire_release' );
+		$provider->expects( self::never() )->method( 'list_releases' );
+		$provider->expects( self::never() )->method( 'resolve_release' );
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::never() )->method( 'install_plugin' );
 		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
@@ -1628,9 +1697,138 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			)
 		);
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+		$provider->method( 'expected_update_uri' )->willReturn( 'https://provider.example.test/owner/repository' );
 		$provider->method( 'release_details_url' )->willReturn( 'https://provider.example.test/owner/repository/releases/tag/v1.2.3' );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		return $provider;
+	}
+
+	/**
+	 * @param (callable(string, string, string, string): RepositoryReleaseInspection)|null                           $on_inspect
+	 * @param (callable(string, string, string, ?string, string): array{0: RepositoryReleaseInspection, 1: RepositoryReleaseArtifact})|null $on_acquire
+	 */
+	private function release_bridge( ?callable $on_inspect = null, ?callable $on_acquire = null ): ManagedReleaseSourceBridge {
+		$default_inspect = $on_inspect ?? fn (): RepositoryReleaseInspection => $this->release_inspection_object();
+		$default_acquire = $on_acquire ?? fn (): array => array( $this->release_inspection_object(), $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+
+		return ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				array $context,
+				mixed $raw
+			) use ( $default_inspect ): array {
+				unset( $provider_code, $locator );
+				if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' );
+				}
+				try {
+					$inspection = $default_inspect( $target_type, $release_id, $tag, $channel );
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_inspected',
+						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+						'retry_after'    => null,
+						'cleanup_status' => 'complete',
+					);
+				} catch ( \Throwable $failure ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						'complete'
+					);
+				}
+			},
+			acquire_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				?string $expected_fingerprint,
+				array $context,
+				mixed $raw
+			) use ( $default_acquire ): array {
+				unset( $provider_code, $locator );
+				if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' );
+				}
+				try {
+					[ $inspection, $artifact ] = $default_acquire( $target_type, $release_id, $tag, $expected_fingerprint, $channel );
+					$path                      = method_exists( $artifact, 'path' ) ? $artifact->path() : null;
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_acquired',
+						'value'          => array(
+							'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection, $artifact, is_string( $path ) ? $path : null ),
+							'artifact'   => FakeProtocol13ReleaseBridge::wrap_artifact( $artifact ),
+						),
+						'retry_after'    => null,
+						'cleanup_status' => 'retained',
+					);
+				} catch ( \Throwable $failure ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						'complete'
+					);
+				}
+			}
+		) )->bridge();
+	}
+
+	/** @return array{candidates: list<array<string, mixed>>} */
+	private function raw_candidate_list( string $release_id = '42' ): array {
+		return array(
+			'candidates' => array(
+				array(
+					'release_identity'      => $release_id,
+					'tag'                   => 'v1.2.3',
+					'version'               => '1.2.3',
+					'prerelease'            => false,
+					'publication_immutable' => true,
+					'published_at'          => '2026-08-17T12:00:00Z',
+					'details_url'           => 'https://provider.example.test/owner/repository/releases/tag/v1.2.3',
+					'expected_asset_names'  => array( 'example.zip' ),
+				),
+			),
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function raw_resolved_release( string $release_id, string $tag ): array {
+		return array(
+			'repository_identity' => 'repository-id',
+			'release_identity'    => $release_id,
+			'tag'                 => $tag,
+			'draft'               => false,
+			'prerelease'          => false,
+			'details_url'         => 'https://provider.example.test/owner/repository/releases/tag/' . rawurlencode( $tag ),
+			'commit_identity'     => str_repeat( 'c', 40 ),
+			'artifact_filename'   => 'example.zip',
+			'artifact_identity'   => 'asset-42',
+			'artifact_size'       => 25,
+			'artifact_sha256'     => str_repeat( 'a', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => 'https://provider.example.test/owner/repository/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+				'allowed_origins' => array( 'https://provider.example.test' ),
+			),
+		);
 	}
 
 	/**
@@ -1643,7 +1841,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		?WordPressCorePackageExecutor $executor = null,
 		?WordPressUpdaterLock $lock = null,
 		?callable $unresolved_attempt = null,
-		?ActivityStore $activity = null
+		?ActivityStore $activity = null,
+		?ManagedReleaseSourceBridge $release_bridge = null
 	): NativeProspectiveReleaseFacade {
 		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 		if ( null === $lock ) {
@@ -1665,15 +1864,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
 			unresolved_attempt: $unresolved_attempt ?? static fn (): bool => false,
 			destination_exists: static fn (): bool => false,
-			activity: $activity
-		);
-	}
-
-	private function candidate_list( string $release_id = '42' ): RepositoryReleaseCandidateList {
-		return new RepositoryReleaseCandidateList(
-			array(
-				new RepositoryReleaseCandidate( $release_id, 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
-			)
+			activity: $activity,
+			release_bridge: $release_bridge ?? $this->release_bridge()
 		);
 	}
 
@@ -1696,13 +1888,18 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		file_put_contents( $path, 'synthetic-release-archive' );
 		$custody = \RAN\Tests\Support\TestReleaseArtifactCustody::from_path( $path, str_repeat( 'c', 40 ), $version );
 
-		return new class( $custody, $package_root, $main_file, $version ) implements RepositoryReleaseArtifact {
+		return new class( $path, $custody, $package_root, $main_file, $version ) implements RepositoryReleaseArtifact {
 			public function __construct(
+				private readonly string $path,
 				private readonly RepositoryReleaseArtifactCustody $custody,
 				private readonly string $package_root,
 				private readonly string $main_file,
 				private readonly string $version
 			) {
+			}
+
+			public function path(): string {
+				return $this->path;
 			}
 
 			public function package_root(): string {
@@ -1882,9 +2079,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			);
 			$release_provider = $this->release_provider();
 			$release_provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-			$release_provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-			$release_provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-			$release_provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+			$release_provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+			$release_provider->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
 			$executor = $this->createStub( WordPressCorePackageExecutor::class );
 			$executor->method( 'install_plugin' )->willReturnCallback(
 				static function () use ( $state ): CorePackageExecutionResult {
@@ -2002,9 +2198,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			);
 			$release_provider = $this->release_provider();
 			$release_provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-			$release_provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-			$release_provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-			$release_provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+			$release_provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+			$release_provider->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
 			$executor = $this->createStub( WordPressCorePackageExecutor::class );
 			$executor->method( 'install_plugin' )->willReturnCallback(
 				static function () use ( $state ): CorePackageExecutionResult {
@@ -2172,11 +2367,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$store->method( 'configuration' )->willReturn( null );
 			$provider = $this->release_provider();
 			$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-			$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repository' );
-			$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repository/releases/tag/v1.2.3' );
-			$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
-			$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
-			$provider->method( 'has_registered_native_target' )->willReturn( false );
+			$provider->method( 'list_releases' )->willReturn( $this->raw_candidate_list() );
+			$provider->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( '42', 'v1.2.3' ) );
+			$bridge   = $this->release_bridge();
 			$catalog  = new ProviderSecretPolicyCatalog();
 			$registry = new ProviderRegistry( array( $provider ), $catalog );
 			$lock     = $this->createStub( WordPressUpdaterLock::class );
@@ -2184,8 +2377,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$lock->method( 'release' )->willReturn( false );
 			$lock->method( 'current_token' )->willReturn( 'lock' );
 			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
-			$registrar  = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard );
-			$tracking   = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard );
+			$registrar  = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
+			$tracking   = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard, release_bridge: $bridge );
 			$operations = new PackageOperationService(
 				$plugins,
 				$themes,

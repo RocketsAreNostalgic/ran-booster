@@ -182,7 +182,8 @@ final class ReleaseTrackingFacadeDouble extends NativeReleaseTrackingFacade {
 		$this->release_status = $status;
 	}
 
-	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel ): ?ReleaseTrackingPreflight {
+	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel, bool $on_branch = false ): ?ReleaseTrackingPreflight {
+		unset( $on_branch );
 		$this->calls[] = array( 'inspect_candidate', $type, $identifier, $expected_source_revision, $release_id, $tag, $channel );
 		if ( is_callable( $this->after_candidate_inspection ) ) {
 			( $this->after_candidate_inspection )();

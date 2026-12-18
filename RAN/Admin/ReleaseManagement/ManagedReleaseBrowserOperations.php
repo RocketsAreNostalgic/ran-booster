@@ -411,8 +411,10 @@ final class ManagedReleaseBrowserOperations {
 		}
 		$id     = $candidate['artifact_identity'] ?? null;
 		$digest = $candidate['artifact_sha256'] ?? null;
-		return is_string( $id ) && 1 === preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $id ) && sanitize_text_field( $id ) === $id
-			&& is_string( $digest ) && 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) ? '' : 'invalid_release_assets';
+		$has_id = is_string( $id ) && 1 === preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $id ) && sanitize_text_field( $id ) === $id;
+		$ok_sha = null === $digest || '' === $digest || ( is_string( $digest ) && 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) );
+
+		return $has_id && $ok_sha ? '' : 'invalid_release_assets';
 	}
 
 	/**

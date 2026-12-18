@@ -937,14 +937,24 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				return $descriptor;
 			}
 		);
-		$provider->method( 'list_release_candidates' )->willReturnCallback(
-			static function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $channel ) use ( &$seen_references ): \RAN\RepositoryProvider\RepositoryReleaseCandidateList {
-				unset( $type, $channel );
+		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repo' );
+		$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repo/releases/tag/v1.0.0' );
+		$provider->method( 'list_releases' )->willReturnCallback(
+			static function ( \RAN\RepositoryProvider\RepositoryReference $reference ) use ( &$seen_references ): array {
 				$seen_references[] = $reference;
-				return new \RAN\RepositoryProvider\RepositoryReleaseCandidateList(
-					array(
-						new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '42', 'v1.0.0', '1.0.0', false, '2026-08-17T12:00:00Z', array( 'repo-name.zip' ) ),
-					)
+				return array(
+					'candidates' => array(
+						array(
+							'release_identity'      => '42',
+							'tag'                   => 'v1.0.0',
+							'version'               => '1.0.0',
+							'prerelease'            => false,
+							'publication_immutable' => true,
+							'published_at'          => '2026-08-17T12:00:00Z',
+							'details_url'           => 'https://github.com/owner/repo/releases/tag/v1.0.0',
+							'expected_asset_names'  => array( 'repo-name.zip' ),
+						),
+					),
 				);
 			}
 		);
@@ -952,7 +962,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$registry = new ProviderRegistry( array( $provider ) );
 		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader(
 			new PackageRepositoryRequestResolver( $registry ),
-			$registry
+			$registry,
+			( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge()
 		);
 
 		$browser      = $reader->read(

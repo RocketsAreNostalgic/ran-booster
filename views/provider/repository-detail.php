@@ -136,9 +136,28 @@ $active_repository_secret_view = is_array( $active_repository_secret ) && $has_b
 		)
 	)
 	: null;
-$manual_webhooks_url           = null;
+$selected_repo_credential_id   = null;
+if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+	$selected_repo_key_for_cred = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
+	foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
+		if ( ! is_array( $readiness_repo ) ) {
+			continue;
+		}
+		$candidate_repo_id = is_string( $readiness_repo['repository_id'] ?? null ) ? $readiness_repo['repository_id'] : '';
+		$matches_readiness = ( '' !== $selected_repo_id && '' !== $candidate_repo_id && hash_equals( $selected_repo_id, $candidate_repo_id ) )
+			|| ( '' !== $selected_repo_key_for_cred && \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( (string) ( $readiness_repo['repository'] ?? '' ) ) === $selected_repo_key_for_cred );
+		if ( ! $matches_readiness ) {
+			continue;
+		}
+		if ( is_string( $readiness_repo['preselected_credential_id'] ?? null ) && '' !== $readiness_repo['preselected_credential_id'] ) {
+			$selected_repo_credential_id = $readiness_repo['preselected_credential_id'];
+		}
+		break;
+	}
+}
+$manual_webhooks_url = null;
 if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
-	$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
+	$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator, $selected_repo_id, $selected_repo_credential_id );
 }
 if ( null === $manual_webhooks_url ) {
 	$provider_webhook_action = is_array( $selected_repository_row['actions']['core:provider-webhooks'] ?? null )

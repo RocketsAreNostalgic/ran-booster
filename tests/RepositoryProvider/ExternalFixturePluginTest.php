@@ -45,7 +45,7 @@ final class ExternalFixturePluginTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_presenter_suppresses_management_presentation_for_apartial_capability_provider(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 		$this->load_fixture_plugin();
 		list( $registry, , $path ) = $this->registry();
 
@@ -110,7 +110,7 @@ final class ExternalFixturePluginTest extends TestCase {
 	public function test_plugin_loaded_before_the_api_marker_registers_on_the_later_hook(): void {
 		$this->load_fixture_plugin();
 		self::assertFalse( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) );
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 
 		list( $registry, , $path ) = $this->registry();
 		$this->run_registration_hook( $registry );
@@ -122,7 +122,7 @@ final class ExternalFixturePluginTest extends TestCase {
 		#[RunInSeparateProcess]
 		#[PreserveGlobalState( false )]
 	public function test_plugin_loaded_after_the_api_marker_exercises_the_complete_provider_contract(): void {
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 		$this->load_fixture_plugin();
 		list( $registry, $secrets, $path ) = $this->registry();
 
@@ -350,7 +350,7 @@ final class ExternalFixturePluginTest extends TestCase {
 			'api_12'   => array( 12 ),
 			'api_13'   => array( 13 ),
 			'previous' => array( 15 ),
-			'future'   => array( 17 ),
+			'future'   => array( 18 ),
 		);
 	}
 

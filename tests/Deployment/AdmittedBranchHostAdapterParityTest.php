@@ -2957,16 +2957,9 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	/** @param array<string, string> $tokens */
 	private function guarded_github_provider( array $tokens = array() ): RepositoryProvider {
-		$registrar = new class() {
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The real provider requires the registrar hook; the isolated registrar only returns itself.
-			public function with_operation_guard( callable $guard ): object {
-				return $this;
-			}
-		};
-		$provider  = GitHubProvider::create(
+		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub( $tokens ),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$registrar,
 			operation_guard: static fn (): bool => true
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );

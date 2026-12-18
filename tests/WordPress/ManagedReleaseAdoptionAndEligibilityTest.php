@@ -768,4 +768,80 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( array(), $this->shutdown_rechecks() );
 		self::assertSame( array(), $invalidated );
 	}
+
+	public function test_expected_update_uri_provider_request_failure_surfaces_provider_access_unavailable(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = new RuntimeReleaseStore();
+		$lock      = new RuntimeUpdaterLock();
+		$provider  = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryReleaseSupport {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+					'GitHub',
+					'https://github.com/',
+					'Owner'
+				);
+			}
+
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				return new \RAN\RepositoryProvider\RepositoryDescriptor(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+					$request->locator,
+					'example',
+					'123456789',
+					false,
+					'main',
+					$request->credential_id
+				);
+			}
+
+			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+				unset( $request );
+				throw new \RuntimeException( 'Unused.' );
+			}
+
+			public function expected_update_uri( RepositoryReference $repository ): string {
+				unset( $repository );
+				throw new \RAN\RepositoryProvider\ProviderRequestFailed(
+					new \RAN\RepositoryProvider\ProviderFailure( 'credential_missing' )
+				);
+			}
+
+			public function release_details_url( RepositoryReference $repository, string $tag ): string {
+				unset( $repository, $tag );
+				return 'https://github.com/owner/repo/releases';
+			}
+
+			public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+				unset( $repository, $conditional, $asset_binding );
+				return array( 'candidates' => array() );
+			}
+
+			public function resolve_release( RepositoryReference $repository, string $release_identity, ?string $expected_tag = null ): array {
+				unset( $repository, $release_identity, $expected_tag );
+				throw new \RuntimeException( 'Unused.' );
+			}
+		};
+		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$providers->seal();
+		$facade = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			metadata_eligible: static fn (): bool => true
+		);
+
+		$status = $facade->status( 'plugin', 'example/example.php' );
+		self::assertSame( ReleaseTrackingEligibility::PROVIDER_ACCESS_UNAVAILABLE, $status->eligibility()->code() );
+		self::assertSame( 'credential_missing', $status->eligibility()->provider_failure_reason() );
+	}
 }

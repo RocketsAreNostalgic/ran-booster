@@ -7,6 +7,11 @@ namespace RAN\RepositoryProvider;
 use InvalidArgumentException;
 use Throwable;
 
+/**
+ * Bounded passive native update target status projection.
+ *
+ * @internal Core-internal release custody value object; providers implement RepositoryReleaseSupport instead.
+ */
 final readonly class RepositoryReleaseNativeTargetStatus {
 	private const RELATIONSHIPS      = array( '', 'newer', 'same', 'older', 'invalid' );
 	private const OUTER_STATUS_KEYS  = array( 'state', 'declaration_accepted', 'hooks_registered', 'code', 'native' );

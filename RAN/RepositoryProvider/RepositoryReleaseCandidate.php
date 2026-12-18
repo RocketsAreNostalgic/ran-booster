@@ -11,7 +11,11 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 
-/** Immutable, validated release candidate metadata for release listing and preflight selection. */
+/**
+ * Immutable, validated release candidate metadata for release listing and preflight selection.
+ *
+ * @internal Core-internal release candidate value object; providers implement RepositoryReleaseSupport instead.
+ */
 final readonly class RepositoryReleaseCandidate {
 	private const UTC_PATTERN = '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z\z/D';
 

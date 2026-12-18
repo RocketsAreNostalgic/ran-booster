@@ -868,7 +868,7 @@ final readonly class ReleaseTrackingMutationService {
 		}
 		// The v1 report keeps its original failure code; newer runtimes qualify its matching observation.
 		$limited   = 'failed' === $status && ( 'rate_limited' === $reason || ( in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'rate_limited' === ( $observed['reason'] ?? null ) ) );
-		$qualified = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'repository_identity_changed' === ( $observed['reason'] ?? null ) ? 'repository_identity_changed' : $reason;
+		$qualified = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && in_array( $observed['reason'] ?? null, array( 'repository_identity_changed', 'plan_feature_unavailable' ), true ) ? (string) $observed['reason'] : $reason;
 		$version   = is_string( $report['candidate_version'] ?? null ) ? ReleaseTrackingPreflight::detail( explode( '+', $report['candidate_version'], 2 )[0] ) : '';
 		$code      = match ( true ) {
 			'cooldown_active' === $reason => 'refresh_recent',

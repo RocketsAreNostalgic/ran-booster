@@ -21,6 +21,7 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Runtime\UnsupportedRuntimeException;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use Throwable;
 
 /**
@@ -31,7 +32,8 @@ use Throwable;
 final class ProspectiveReleaseCandidateReader {
 	public function __construct(
 		private readonly PackageRepositoryRequestResolver $repositories,
-		private readonly ProviderRegistry $providers
+		private readonly ProviderRegistry $providers,
+		private readonly ?ManagedReleaseSourceBridge $release_bridge = null
 	) {
 	}
 
@@ -122,7 +124,10 @@ final class ProspectiveReleaseCandidateReader {
 			if ( null !== $cooling ) {
 				return $cooling;
 			}
-			$result   = $listing->list_release_candidates( $type, $reference, $channel );
+			if ( null === $this->release_bridge ) {
+				throw new \RuntimeException( 'Managed release source bridge is unavailable.' );
+			}
+			$result   = $this->release_bridge->list_release_candidates( $target['provider'], $listing, $type, $reference, $channel );
 			$metadata = array(
 				'channel'          => $channel,
 				'search_exhausted' => $result->search_exhausted,

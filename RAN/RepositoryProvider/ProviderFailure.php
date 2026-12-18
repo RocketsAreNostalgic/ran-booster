@@ -302,7 +302,8 @@ final readonly class ProviderFailure {
 			in_array( $this->reason, array( 'ref_not_found', 'repository_no_default_branch' ), true ) => 'provider_reference_unavailable',
 			in_array( $this->reason, self::RATE, true ) => 'provider_rate_limited',
 			in_array( $this->reason, self::TRANSPORT, true ), in_array( $this->reason, array( 'http_5xx', 'response_invalid', 'response_too_large' ), true ) => 'provider_unavailable',
-			in_array( $this->reason, array( 'plan_feature_unavailable', 'http_4xx_other' ), true ) => 'provider_request_invalid',
+			'plan_feature_unavailable' === $this->reason => 'provider_plan_feature_unavailable',
+			'http_4xx_other' === $this->reason => 'provider_request_invalid',
 			default => 'provider_failed',
 		};
 	}

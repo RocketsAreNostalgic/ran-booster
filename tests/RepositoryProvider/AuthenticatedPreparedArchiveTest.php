@@ -458,7 +458,6 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 			self::REF,
 			static function ( array $arguments ): array {
 				$arguments['headers']['Authorization'] = 'Bearer primary-canary';
-				$arguments['headers']['PRIVATE-TOKEN'] = 'glpat-custom-canary';
 				$arguments['headers']['X-Api-Key']     = 'api-key-canary';
 				$arguments['headers']['X-Custom-Auth'] = 'modified-canary';
 				return $arguments;
@@ -478,7 +477,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		foreach ( $filters as $filter ) {
 			$authenticated = $filter['callback']( $authenticated, $url );
 		}
-		self::assertSame( 'glpat-custom-canary', $authenticated['headers']['PRIVATE-TOKEN'] );
+		self::assertSame( 'Bearer primary-canary', $authenticated['headers']['Authorization'] );
 
 		$hooks    = new \stdClass();
 		$location = 'https://cdn.example.test/archive.zip';
@@ -729,6 +728,74 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$scrub_guarded( $target_two, $headers_two, null, array( 'hooks' => $attempt_two ), (object) array( 'url' => $retry_url ) );
 		self::assertSame( array(), $headers_two );
 		$guarded->cleanup();
+		$this->assert_no_hooks();
+	}
+
+	public function test_private_token_is_accepted_on_hop_one_stripped_on_redirect_and_mutually_exclusive_with_authorization(): void {
+		$url           = 'https://gitlab.example.test/api/v4/projects/42/repository/archive.zip';
+		$archive       = new AuthenticatedPreparedArchive(
+			$url,
+			self::REF,
+			static function ( array $args ): array {
+				$args['headers']                  = is_array( $args['headers'] ?? null ) ? $args['headers'] : array();
+				$args['headers']['Private-Token'] = 'glpat-hop1-canary';
+				return $args;
+			}
+		);
+		$auth_callback = $this->filters()[0]['callback'];
+		$scrub         = $this->actions()[0]['callback'];
+
+		$authenticated = $auth_callback( array( 'headers' => array() ), $url );
+		self::assertSame( array( 'Private-Token' => 'glpat-hop1-canary' ), $authenticated['headers'] );
+
+		$redirect_headers = array(
+			'Private-Token' => 'glpat-hop1-canary',
+			'Accept'        => 'application/zip',
+		);
+		$target           = 'https://cdn.example.test/archive.zip';
+		$scrub( $target, $redirect_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => $url ) );
+		self::assertSame( array( 'Accept' => 'application/zip' ), $redirect_headers );
+		$archive->cleanup();
+		$this->assert_no_hooks();
+
+		// Pre-existing Private-Token fails closed.
+		$preexisting = new AuthenticatedPreparedArchive(
+			$url,
+			self::REF,
+			static fn ( array $args ): array => array_merge( $args, array( 'headers' => array( 'Private-Token' => 'glpat-second-canary' ) ) )
+		);
+		try {
+			( $this->filters()[0]['callback'] )( array( 'headers' => array( 'pRiVaTe-ToKeN' => 'foreign-canary' ) ), $url );
+			self::fail( 'Pre-existing Private-Token header must fail closed.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertStringNotContainsString( 'foreign-canary', $exception->getMessage() );
+			self::assertStringNotContainsString( 'glpat-second-canary', $exception->getMessage() );
+		}
+		$preexisting->cleanup();
+		$this->assert_no_hooks();
+
+		// Supplying both Authorization and Private-Token is refused.
+		$both = new AuthenticatedPreparedArchive(
+			$url,
+			self::REF,
+			static fn ( array $args ): array => array_merge(
+				$args,
+				array(
+					'headers' => array(
+						'Authorization' => 'Bearer auth-canary',
+						'Private-Token' => 'glpat-both-canary',
+					),
+				)
+			)
+		);
+		try {
+			( $this->filters()[0]['callback'] )( array( 'headers' => array() ), $url );
+			self::fail( 'Supplying both Authorization and Private-Token must fail closed.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Provider archive authentication could not be applied safely.', $exception->getMessage() );
+			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
+		}
+		$both->cleanup();
 		$this->assert_no_hooks();
 	}
 

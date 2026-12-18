@@ -1003,6 +1003,8 @@ final class WebhookDisplayModel {
 
 		return match ( $code ) {
 			'ping_requested' => __( 'Ping sent. Reload to check that it arrived.', 'ran-booster' ),
+			/* translators: %s: repository provider name. */
+			'ping_unsupported' => sprintf( __( '%s does not support test pings. Verification will update on the next push.', 'ran-booster' ), $provider_label ),
 			'configured_pending_delivery', 'repaired_pending_delivery' => __( 'Webhook set up. Reload to check that its delivery arrived.', 'ran-booster' ),
 			'configuration_confirmed' => __( 'Settings match', 'ran-booster' ),
 			/* translators: %s: repository provider name. */
@@ -1122,6 +1124,17 @@ final class WebhookDisplayModel {
 			);
 		}
 
+		if ( in_array( $code, self::AWAITING_DELIVERY, true ) && 'ping_unsupported' === $ping_code ) {
+			return array(
+				'class'   => 'notice-success',
+				'message' => sprintf(
+					/* translators: %s: repository provider name. */
+					__( 'Webhook set up. %s does not support test pings, so verification will update on the next push.', 'ran-booster' ),
+					$provider_label
+				),
+			);
+		}
+
 		if ( in_array( $code, self::AWAITING_DELIVERY, true ) && null !== $ping_code && 'ping_requested' !== $ping_code ) {
 			$verb         = __( 'Webhook set up', 'ran-booster' );
 			$ping_message = $ping_remediation ?? $remediation;
@@ -1175,7 +1188,9 @@ final class WebhookDisplayModel {
 		?string $ping_remediation = null
 	): array {
 		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered );
-		$class = 'configuration_confirmed' === $check_code ? 'notice-success' : $this->result_notice_class( $check_code );
+		$class = 'configuration_confirmed' === $check_code
+			? ( 'ping_unsupported' === $ping_code ? 'notice-info' : 'notice-success' )
+			: $this->result_notice_class( $check_code );
 		if ( 'skipped' !== $ping_code && ! ( $delivered && 'configuration_confirmed' === $check_code && 'ping_requested' === $ping_code ) ) {
 			$ping_class = $this->result_notice_class( $ping_code );
 			if ( $this->notice_rank( $ping_class ) > $this->notice_rank( $class ) ) {
@@ -1238,6 +1253,9 @@ final class WebhookDisplayModel {
 	}
 
 	private function result_notice_class( string $code ): string {
+		if ( 'ping_unsupported' === $code ) {
+			return 'notice-info';
+		}
 		if ( 'ping_requested' === $code || in_array( $code, self::AWAITING_DELIVERY, true ) ) {
 			return 'notice-warning';
 		}
@@ -1247,7 +1265,7 @@ final class WebhookDisplayModel {
 
 	private function notice_rank( string $notice_class ): int {
 		return match ( $notice_class ) {
-			'notice-success' => 0,
+			'notice-success', 'notice-info' => 0,
 			'notice-warning' => 1,
 			default          => 2,
 		};

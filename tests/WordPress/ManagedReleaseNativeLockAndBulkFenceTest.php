@@ -144,7 +144,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 			self::fail( 'A second begin replaced the native owner.' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'GitHub native mutation already has an owner.', $exception->getMessage() );
+			self::assertSame( 'Managed release native mutation already has an owner.', $exception->getMessage() );
 		}
 		self::assertSame( array(), $lock->releases );
 		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
@@ -160,7 +160,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'succeeded' );
 			self::fail( 'An unknown outcome completed the native mutation.' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'GitHub native completion outcome is invalid.', $exception->getMessage() );
+			self::assertSame( 'Managed release native completion outcome is invalid.', $exception->getMessage() );
 		}
 		self::assertSame( array(), $lock->releases );
 		// State is kept, so the owner can still finish with a known outcome.
@@ -177,7 +177,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$registrar->complete_provider_native_mutation( 'wrong', 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
 			self::fail( 'Wrong owner released the lock.' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'GitHub native completion owner changed.', $exception->getMessage() );
+			self::assertSame( 'Managed release native completion owner changed.', $exception->getMessage() );
 			self::assertSame( array(), $lock->releases );
 		}
 		$lock->release_succeeds = false;
@@ -185,7 +185,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
 			self::fail( 'Failed exact release was not reported.' );
 		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'GitHub native lock release failed.', $failure->getMessage() );
+			self::assertSame( 'Managed release native lock release failed.', $failure->getMessage() );
 		}
 	}
 
@@ -323,8 +323,18 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			// Another update lands before this one takes the updater lock; the replaced version is the one under the lock.
 			$installed['version'] = '1.1.0';
 			self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), $case );
+			$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 			$installed['version'] = '2.0.0';
-			$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
+			if ( 'release_failed' === $case ) {
+				try {
+					$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+					self::fail( 'Failed lock release must throw.' );
+				} catch ( \RuntimeException $exception ) {
+					self::assertNotSame( '', $exception->getMessage() );
+				}
+			} else {
+				$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'failed' === $case ? 'uncertain' : 'verified_success' );
+			}
 
 			self::assertSame( array( '1700000002' ), $lock->releases, $case );
 			if ( 'succeeded' !== $case ) {
@@ -480,7 +490,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 			self::fail( 'Foreign authority read replaced the lock.' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'GitHub native lock ownership changed before mutation.', $exception->getMessage() );
+			self::assertSame( 'Managed release native lock ownership changed before mutation.', $exception->getMessage() );
 			self::assertSame( array(), $lock->releases );
 		}
 	}

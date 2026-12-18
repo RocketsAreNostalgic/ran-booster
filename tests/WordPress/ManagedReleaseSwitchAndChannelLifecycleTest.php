@@ -621,51 +621,14 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 				return '' === $tag ? '' : $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
 			}
 
-			public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-				unset( $package_type, $repository, $channel );
-				return new RepositoryReleaseCandidateList( array() );
+			public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+				unset( $repository, $conditional, $asset_binding );
+				return array( 'candidates' => array() );
 			}
 
-			public function inspect_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
-				unset( $package_type, $repository, $provider_release_id, $tag, $channel );
-				throw RepositoryReleaseRejected::for_reason( 'no_releases' );
-			}
-
-			public function acquire_release( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
-				unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
+			public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+				unset( $repository, $provider_release_id, $expected_tag );
 				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
-			}
-
-			public function acquire_release_one_shot( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition {
-				unset( $package_type, $repository, $provider_release_id, $tag, $channel );
-				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
-			}
-
-			public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-				unset( $package_type, $installed_identifier );
-				return false;
-			}
-
-			public function create_native_target(
-				string $package_type,
-				RepositoryReference $repository,
-				string $metadata_file,
-				string $package_root,
-				string $installed_identifier,
-				string $channel,
-				string $deployment_policy
-			): RepositoryReleaseNativeTarget {
-				return new RuntimeUpdaterFacade(
-					array(
-						'targetType'        => $package_type,
-						'repository'        => $repository,
-						'plugin_file'       => $metadata_file,
-						'pluginSlug'        => $package_root,
-						'installedIdentity' => $installed_identifier,
-						'channel'           => $channel,
-						'autoUpdatePolicy'  => $deployment_policy,
-					)
-				);
 			}
 		};
 		$providers = new ProviderRegistry( array( $provider ) );
@@ -679,7 +642,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		);
 		$registrar->register();
 		$target = $registrar->target( 'plugin', 'example/example.php' );
-		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
+		self::assertInstanceOf( \RAN\WordPress\ManagedReleaseNativeTarget::class, $target );
 		$invalidated = array();
 		$lock        = new RuntimeUpdaterLock();
 		$facade      = $this->facade(
@@ -717,7 +680,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$store     = new RuntimeReleaseStore(
+		$store          = new RuntimeReleaseStore(
 			array(
 				"plugin\0example/example.php" => new ManagedReleaseConfiguration(
 					'example',
@@ -726,13 +689,17 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 				),
 			)
 		);
-		$registrar = $this->registrar(
+		$created_facade = null;
+		$registrar      = $this->registrar(
 			$plugins,
 			$themes,
 			$store,
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(
-				target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
+				target_factory: static function ( mixed ...$options ) use ( &$created_facade ): object {
+					$created_facade = new RuntimeUpdaterFacade( $options );
+					return $created_facade;
+				}
 			)
 		);
 		$registrar->register();
@@ -780,8 +747,9 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		);
 		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
 		$target = $registrar->target( 'plugin', 'example/example.php' );
-		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
-		self::assertSame( 0, $target->refreshes() );
+		self::assertInstanceOf( \RAN\WordPress\ManagedReleaseNativeTarget::class, $target );
+		self::assertInstanceOf( RuntimeUpdaterFacade::class, $created_facade );
+		self::assertSame( 0, $created_facade->refreshes() );
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( 1, $lock->acquires );
 		self::assertSame( array( '1700000002' ), $lock->releases );

@@ -20,11 +20,13 @@ final readonly class ReleaseTrackingEligibility {
 	public const INVALID_PACKAGE_IDENTITY        = 'invalid_package_identity';
 	public const SUBDIRECTORY_NOT_SUPPORTED      = 'subdirectory_not_supported';
 	public const TARGET_ALREADY_USES_RAN_UPDATER = 'target_already_uses_ran_updater';
+	public const PROVIDER_ACCESS_UNAVAILABLE     = 'provider_access_unavailable';
 
 	public function __construct(
 		private string $code,
 		private string $expected_update_uri = '',
-		private string $package_root = ''
+		private string $package_root = '',
+		private string $provider_failure_reason = ''
 	) {
 		if ( ! in_array(
 			$this->code,
@@ -37,6 +39,7 @@ final readonly class ReleaseTrackingEligibility {
 				self::INVALID_PACKAGE_IDENTITY,
 				self::SUBDIRECTORY_NOT_SUPPORTED,
 				self::TARGET_ALREADY_USES_RAN_UPDATER,
+				self::PROVIDER_ACCESS_UNAVAILABLE,
 			),
 			true
 		) || strlen( $this->expected_update_uri ) > 255
@@ -59,5 +62,9 @@ final readonly class ReleaseTrackingEligibility {
 
 	public function package_root(): string {
 		return $this->package_root;
+	}
+
+	public function provider_failure_reason(): string {
+		return $this->provider_failure_reason;
 	}
 }

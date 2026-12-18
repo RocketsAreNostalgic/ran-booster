@@ -33,7 +33,7 @@ use RuntimeException;
  * @phpstan-import-type SecretsDocument from SecretsDocumentCodec
  * @phpstan-import-type ConstantCredential from SecretsDocumentCodec
  * @phpstan-import-type FileCredential from SecretsDocumentCodec
- * @phpstan-type CredentialProfile array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,source:'constant'|'file',immutable:bool,configured:true,self_destruct:bool,destroy_on:string|null}
+ * @phpstan-type CredentialProfile array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,source:'constant'|'file'|'temporary',immutable:bool,configured:true,self_destruct:bool,destroy_on:string|null}
  */
 class SecretsFile {
 
@@ -160,11 +160,26 @@ class SecretsFile {
 	}
 
 	/**
-	 * Return display-safe credential profiles for one provider.
+	 * Return display-safe persisted credential profiles for one provider.
 	 *
 	 * @return array<string, CredentialProfile>
 	 */
 	public function credential_profiles( ProviderCode|string $provider ): array {
+		return $this->project_credential_profiles( $provider, false );
+	}
+
+	/**
+	 * Return display-safe credential profiles for one provider including active in-memory temporary credentials.
+	 *
+	 * @internal Used by BoundProviderCredentialStore so providers can resolve temporary-credential host metadata.
+	 * @return array<string, CredentialProfile>
+	 */
+	public function credential_profiles_including_temporary( ProviderCode|string $provider ): array {
+		return $this->project_credential_profiles( $provider, true );
+	}
+
+	/** @return array<string, CredentialProfile> */
+	private function project_credential_profiles( ProviderCode|string $provider, bool $include_temporary ): array {
 		if ( ! $this->availability->is_available() ) {
 			return array();
 		}
@@ -181,20 +196,26 @@ class SecretsFile {
 				$records[ $id ] = $runtime;
 			}
 		}
+		if ( $include_temporary ) {
+			foreach ( $this->temporary_credentials[ $provider_code ] ?? array() as $id => $record ) {
+				$records[ $id ] = $record;
+			}
+		}
 
 		$profiles = array();
 		foreach ( $records as $id => $record ) {
+			$source          = in_array( $record['source'], array( 'constant', 'file', 'temporary' ), true ) ? $record['source'] : 'file';
 			$profiles[ $id ] = array(
 				'id'            => $id,
-				'provider'      => $record['provider'],
-				'label'         => $record['label'],
-				'kind'          => $record['kind'],
-				'configuration' => $record['configuration'],
-				'source'        => $record['source'],
-				'immutable'     => $record['immutable'],
+				'provider'      => (string) $record['provider'],
+				'label'         => (string) $record['label'],
+				'kind'          => (string) $record['kind'],
+				'configuration' => is_array( $record['configuration'] ) ? $record['configuration'] : array(),
+				'source'        => $source,
+				'immutable'     => (bool) $record['immutable'],
 				'configured'    => true,
-				'self_destruct' => $record['self_destruct'] ?? false,
-				'destroy_on'    => $record['destroy_on'] ?? null,
+				'self_destruct' => (bool) ( $record['self_destruct'] ?? false ),
+				'destroy_on'    => is_string( $record['destroy_on'] ?? null ) ? $record['destroy_on'] : null,
 			);
 		}
 

@@ -308,7 +308,7 @@ final readonly class BranchArchiveTransfer {
 			if ( ! is_string( $name ) || 1 !== preg_match( "/\A[!#$%&'*+.^_`|~a-zA-Z0-9-]+\z/", $name ) || ! is_scalar( $value ) || false !== strpbrk( (string) $value, "\r\n" ) ) {
 				return null;
 			}
-			if ( 0 === strcasecmp( $name, 'Authorization' ) ) {
+			if ( 0 === strcasecmp( $name, 'Authorization' ) || 0 === strcasecmp( $name, 'Private-Token' ) ) {
 				if ( $authenticated || ! is_string( $value ) || '' === trim( $value ) ) {
 					return null;
 				}

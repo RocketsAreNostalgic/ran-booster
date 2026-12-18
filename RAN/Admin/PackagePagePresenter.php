@@ -19,6 +19,7 @@ use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRegistry;
 use Throwable;
 
 /**
@@ -512,7 +513,8 @@ final class PackagePagePresenter {
 		?string $repository_branch_check_outcome = null,
 		array $package_return_args = array(),
 		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
-		bool $repository_identity_conflict = false
+		bool $repository_identity_conflict = false,
+		?ProviderRegistry $providers = null
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$deployed_evidence                 = $this->deployed_evidence( $package, $attempts );
@@ -544,7 +546,8 @@ final class PackagePagePresenter {
 				$repository_branch_check_outcome,
 				$repository_identity_conflict,
 				$deployed_evidence['latest'],
-				$package_working_copy
+				$package_working_copy,
+				$providers
 			),
 		);
 	}

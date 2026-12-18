@@ -7,6 +7,8 @@ namespace RAN\RepositoryProvider;
 /**
  * Path-free inspection evidence paired with its single-use release artifact
  * from one-shot acquisition.
+ *
+ * @internal Core-internal release custody value object; providers implement RepositoryReleaseSupport instead.
  */
 final readonly class RepositoryReleaseOneShotAcquisition {
 	public function __construct(

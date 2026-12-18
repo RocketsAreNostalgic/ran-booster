@@ -391,6 +391,7 @@ final class WebhookOperationCoordinator {
 		$listen_since      = $this->next_listen_since( $previous_verified );
 		$ping              = $this->run_ping( $provider, $target, $credential_id );
 		$ping_requested    = 'succeeded' === $ping['state'] && 'ping_requested' === $ping['code'];
+		$ping_unsupported  = 'ping_unsupported' === $ping['code'];
 
 		return $this->outcome(
 			'validate',
@@ -400,8 +401,8 @@ final class WebhookOperationCoordinator {
 			ping_state: $ping['state'],
 			remediation: $remediation,
 			ping_remediation: $ping['remediation'],
-			successful: $ping_requested,
-			inline_safe: ! $ping_requested && 'failed' === $ping['state'],
+			successful: $ping_requested || $ping_unsupported,
+			inline_safe: ! $ping_requested && ! $ping_unsupported && 'failed' === $ping['state'],
 			listen_since: $ping_requested ? $listen_since : null
 		);
 	}
@@ -498,7 +499,14 @@ final class WebhookOperationCoordinator {
 		$remediation = '' === $projection['remediation'] ? null : $projection['remediation'];
 		// A ping response never proves an authenticated delivery reached Core.
 		$ping_ok = $result->succeeded() && 'ping_requested' === $code;
-		$this->complete_activity( $activity_id, 'ping', $code, $ping_ok, $result );
+		$this->complete_activity(
+			$activity_id,
+			'ping',
+			$code,
+			$ping_ok,
+			$result,
+			status_override: 'ping_unsupported' === $code ? 'skipped' : null
+		);
 
 		return array(
 			'code'        => $code,
@@ -884,7 +892,15 @@ final class WebhookOperationCoordinator {
 		);
 	}
 
-	private function complete_activity( ?int $id, string $operation, string $code, bool $successful, ?RepositoryWebhookOperationResult $remote, ?string $local_state = null ): void {
+	private function complete_activity(
+		?int $id,
+		string $operation,
+		string $code,
+		bool $successful,
+		?RepositoryWebhookOperationResult $remote,
+		?string $local_state = null,
+		?string $status_override = null
+	): void {
 		if ( null === $this->activity || null === $id ) {
 			return;
 		}
@@ -892,21 +908,24 @@ final class WebhookOperationCoordinator {
 		$state      = $projection['state'] ?? $local_state ?? 'ambiguous';
 		$delivery   = $projection['delivery'] ?? 'unknown';
 		$uncertain  = in_array( $code, array( 'record_conflict', 'record_update_failed', 'local_profile_release_failed', 'profile_cleanup_failed', 'secret_rollback_failed', 'operation_failed' ), true );
-		$status     = $successful ? 'succeeded' : 'failed';
-		if ( in_array( $state, array( 'partial', 'ambiguous' ), true ) || ( 'succeeded' === $state && $uncertain ) ) {
+		$status     = $status_override ?? ( $successful ? 'succeeded' : 'failed' );
+		if ( 'skipped' !== $status && ( in_array( $state, array( 'partial', 'ambiguous' ), true ) || ( 'succeeded' === $state && $uncertain ) ) ) {
 			$status = 'failed';
 		}
 		if ( 'ping' === $operation && 'verified' === $delivery ) {
 			$delivery = 'unverified';
 		}
-		$persistence = 'succeeded' === $state && $uncertain
-			? 'partial'
-			: ( in_array( $state, array( 'partial', 'ambiguous' ), true ) ? 'unconfirmed' : ( 'succeeded' === $status ? 'confirmed' : 'not_confirmed' ) );
+		$persistence = 'skipped' === $status
+			? 'not_confirmed'
+			: ( 'succeeded' === $state && $uncertain
+				? 'partial'
+				: ( in_array( $state, array( 'partial', 'ambiguous' ), true ) ? 'unconfirmed' : ( 'succeeded' === $status ? 'confirmed' : 'not_confirmed' ) ) );
 
 		$this->activity->complete(
 			$id,
 			$status,
 			match ( true ) {
+				'skipped' === $status          => 'webhook.operation_skipped',
 				'unconfirmed' === $persistence => 'webhook.remote_unconfirmed',
 				'record_conflict' === $code    => 'webhook.local_persistence_conflict',
 				'partial' === $persistence     => 'webhook.local_persistence_unconfirmed',

@@ -55,6 +55,7 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
@@ -461,6 +462,57 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			self::FINGERPRINT
 		);
 		$registry = new ProviderRegistry( array( $provider ) );
+		$bridge   = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag_name,
+				string $channel,
+				array $context
+			) use ( $provider ): array {
+				unset( $provider_code );
+				$inspection = $provider->inspect_fixture( $target_type, new RepositoryReference( $locator, (string) $context['repository_id'], false, null ), $release_id, $tag_name, $channel );
+
+				return array(
+					'ok'             => true,
+					'code'           => 'release_inspected',
+					'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+					'retry_after'    => null,
+					'cleanup_status' => 'complete',
+				);
+			},
+			acquire_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag_name,
+				string $channel,
+				?string $expected_fingerprint,
+				array $context
+			) use (
+				$provider,
+				$artifact_path
+			): array {
+				unset( $provider_code, $expected_fingerprint );
+				$reference  = new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+				$inspection = $provider->inspect_fixture( $target_type, $reference, $release_id, $tag_name, $channel );
+				$artifact   = $provider->acquire_fixture();
+
+				return array(
+					'ok'             => true,
+					'code'           => 'release_acquired',
+					'value'          => array(
+						'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection, $artifact, $artifact_path ),
+						'artifact'   => FakeProtocol13ReleaseBridge::wrap_artifact( $artifact ),
+					),
+					'retry_after'    => null,
+					'cleanup_status' => 'retained',
+				);
+			}
+		) )->bridge();
 
 		return new NativeProspectiveReleaseFacade(
 			new PackageRepositoryRequestResolver( $registry ),
@@ -475,7 +527,8 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			static fn (): bool => false,
 			static fn (): bool => false,
 			$connect_facts,
-			static fn (): bool => false
+			static fn (): bool => false,
+			release_bridge: $bridge
 		);
 	}
 
@@ -555,7 +608,8 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 			$store,
 			new TwoPartUpdaterLock(),
 			$registry,
-			source_guard: $this->source_guard()
+			source_guard: $this->source_guard(),
+			release_bridge: RuntimeReleaseProvider::bridge( $registry )
 		);
 		$registrar->register();
 
@@ -650,17 +704,60 @@ final class TwoPartReleaseProvider implements RepositoryProvider, RepositoryRele
 		return $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
 	}
 
-	public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-		unset( $package_type, $repository, $channel );
+	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+		unset( $conditional, $asset_binding );
 
-		return new RepositoryReleaseCandidateList(
-			array(
-				new RepositoryReleaseCandidate( '42', $this->tag, $this->release_version, false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
-			)
+		return array(
+			'candidates' => array(
+				array(
+					'release_identity'      => '42',
+					'tag'                   => $this->tag,
+					'version'               => $this->release_version,
+					'draft'                 => false,
+					'prerelease'            => false,
+					'publication_immutable' => true,
+					'provenance_verified'   => true,
+					'published_at'          => '2026-08-17T12:00:00Z',
+					'details_url'           => $this->release_details_url( $repository, $this->tag ),
+					'expected_asset_names'  => array( 'example.zip' ),
+				),
+			),
 		);
 	}
 
-	public function inspect_release(
+	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+		$tag = $expected_tag ?? $this->tag;
+
+		return array(
+			'repository_identity' => (string) ( $repository->provider_repository_id ?? '123456789' ),
+			'release_identity'    => $provider_release_id,
+			'tag'                 => $tag,
+			'draft'               => false,
+			'prerelease'          => false,
+			'details_url'         => $this->release_details_url( $repository, $tag ),
+			'commit_identity'     => str_repeat( 'a', 40 ),
+			'artifact_filename'   => 'example.zip',
+			'artifact_identity'   => '101',
+			'artifact_size'       => 1024,
+			'artifact_sha256'     => str_repeat( 'b', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => 'https://github.com/owner/example/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+				'allowed_origins' => array( 'https://github.com' ),
+			),
+		);
+	}
+
+	public function inspect_fixture(
 		string $package_type,
 		RepositoryReference $repository,
 		string $provider_release_id,
@@ -680,50 +777,8 @@ final class TwoPartReleaseProvider implements RepositoryProvider, RepositoryRele
 		);
 	}
 
-	public function acquire_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $expected_fingerprint,
-		string $channel
-	): RepositoryReleaseArtifact {
-		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
-
+	public function acquire_fixture(): RepositoryReleaseArtifact {
 		return new TwoPartReleaseArtifact( $this->artifact_path, $this->release_version );
-	}
-
-	public function acquire_release_one_shot(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseOneShotAcquisition {
-		return new RepositoryReleaseOneShotAcquisition(
-			$this->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel ),
-			new TwoPartReleaseArtifact( $this->artifact_path, $this->release_version )
-		);
-	}
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		unset( $package_type, $installed_identifier );
-
-		return false;
-	}
-
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget {
-		unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-
-		return new RuntimeUpdaterFacade();
 	}
 }
 

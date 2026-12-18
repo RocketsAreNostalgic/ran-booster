@@ -284,7 +284,12 @@ final class RepositoryWebhookManagementControls {
 				( '' !== trim( $repository ) ) ? $repository : $repository_id,
 				$return_url,
 				$reason,
-				$this->repository_webhook_settings_url( $provider_code, ( '' !== trim( $repository ) ) ? $repository : null )
+				$this->repository_webhook_settings_url(
+					$provider_code,
+					( '' !== trim( $repository ) ) ? $repository : null,
+					$repository_id,
+					$readiness_state['preselected_credential_id']
+				)
 			);
 			if ( ! $site_blocked && $has_branch_consumer ) {
 				$notices[] = array(
@@ -306,7 +311,15 @@ final class RepositoryWebhookManagementControls {
 		$webhook_profile_error         = '';
 		$provider_has_webhook_settings = $this->provider_has_webhook_settings( $metadata, $has_webhook_settings );
 		if ( is_array( $model ) ) {
-			$model['webhooks_url']         = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			$resolved_credential_id        = is_string( $model['management_credential_id'] ?? null ) && '' !== $model['management_credential_id']
+				? $model['management_credential_id']
+				: $readiness_state['preselected_credential_id'];
+			$model['webhooks_url']         = $this->repository_webhook_settings_url(
+				$provider_code,
+				$model['repository'],
+				$repository_id,
+				$resolved_credential_id
+			);
 			$model['has_webhook_settings'] = $provider_has_webhook_settings;
 			$model['active_secret']        = $credential_authority
 				? $this->active_repository_webhook_secret(
@@ -379,7 +392,10 @@ final class RepositoryWebhookManagementControls {
 		$cleanup_needed = $has_verified || in_array( $coverage, array( WebhookReadiness::SECRET_REPOSITORY, WebhookReadiness::SECRET_SHARED ), true );
 		$badge_html     = StatusBadge::for_intent( __( 'Not in use', 'ran-booster' ), 'none' );
 		$metadata       = $this->supports_provider( $provider_code ) ? $this->controller->provider_metadata( $provider_code ) : null;
-		$webhooks_url   = $this->repository_webhook_settings_url( $provider_code, $has_locator ? $locator : null );
+		$row_credential = is_string( $row['preselected_credential_id'] ?? null ) && '' !== $row['preselected_credential_id']
+			? $row['preselected_credential_id']
+			: null;
+		$webhooks_url   = $this->repository_webhook_settings_url( $provider_code, $has_locator ? $locator : null, $repository_id, $row_credential );
 
 		if ( ! $cleanup_needed ) {
 			$result_html = '';
@@ -470,8 +486,13 @@ final class RepositoryWebhookManagementControls {
 	/**
 	 * Public helper for resolving the repository's external webhook settings URL.
 	 */
-	public function repository_webhooks_url( string $provider_code, ?string $repository ): ?string {
-		return $this->repository_webhook_settings_url( $provider_code, $repository );
+	public function repository_webhooks_url(
+		string $provider_code,
+		?string $repository,
+		string $repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		return $this->repository_webhook_settings_url( $provider_code, $repository, $repository_id, $credential_id );
 	}
 
 	/**
@@ -573,32 +594,27 @@ final class RepositoryWebhookManagementControls {
 		);
 	}
 
-	private function repository_webhook_settings_url( string $provider_code, ?string $fallback_repository ): ?string {
-		try {
-			if ( null === $fallback_repository ) {
-				return null;
-			}
-			$provider = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
-			$raw      = $provider->get_webhook_policy()->repository_webhook_settings_url( $fallback_repository );
-			if ( null === $raw ) {
-				return null;
-			}
-			$url = trim( $raw );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Provider returns an external display URL which is checked before rendering.
-			$parts = parse_url( $url );
-			if ( '' === $url || strlen( $url ) > 2048 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $url ) || false === filter_var( $url, FILTER_VALIDATE_URL ) || false === $parts || 'https' !== strtolower( $parts['scheme'] ?? '' ) || '' === ( $parts['host'] ?? '' ) || array_intersect_key( $parts, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) ) ) {
-				return null;
-			}
-
-			return $url;
-		} catch ( \Throwable ) {
+	private function repository_webhook_settings_url(
+		string $provider_code,
+		?string $fallback_repository,
+		string $repository_id = '',
+		?string $credential_id = null
+	): ?string {
+		if ( null === $fallback_repository ) {
 			return null;
 		}
+
+		return $this->providers->resolve_repository_webhook_settings_url(
+			$provider_code,
+			$fallback_repository,
+			$repository_id,
+			$credential_id
+		);
 	}
 
 	/**
 	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
-	 * @return array{site_blocked:bool,site_reason_text:string,site_notice_html:?string,storage_state:string,badge:array{label:string,intent:string}}
+	 * @return array{site_blocked:bool,site_reason_text:string,site_notice_html:?string,storage_state:string,preselected_credential_id:?string,badge:array{label:string,intent:string}}
 	 */
 	private function repository_readiness_state( string $provider_code, string $repository_id, bool $in_use, ?array $record ): array {
 		$site       = null;
@@ -636,11 +652,14 @@ final class RepositoryWebhookManagementControls {
 		$pending_created = is_array( $record ) && null !== $record['created_secret_id'];
 
 		return array(
-			'site_blocked'     => $site_blocked,
-			'site_reason_text' => $site_reason_text,
-			'site_notice_html' => $site_notice_html,
-			'storage_state'    => $storage_state,
-			'badge'            => WebhookDisplayModel::push_to_deploy_state(
+			'site_blocked'              => $site_blocked,
+			'site_reason_text'          => $site_reason_text,
+			'site_notice_html'          => $site_notice_html,
+			'storage_state'             => $storage_state,
+			'preselected_credential_id' => is_string( $repository['preselected_credential_id'] ?? null ) && '' !== $repository['preselected_credential_id']
+				? $repository['preselected_credential_id']
+				: null,
+			'badge'                     => WebhookDisplayModel::push_to_deploy_state(
 				$in_use,
 				! $site_blocked,
 				$secret_coverage,

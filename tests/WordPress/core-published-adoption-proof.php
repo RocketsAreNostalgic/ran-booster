@@ -13,6 +13,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 
 // Exercise the installed picker callbacks with the adopted fixture's real provider.
 return static function ( CoreContainer $container, string $type, string $identifier, int $revision, array $repository, string $archive_root, callable $assert ): void {
@@ -21,6 +22,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 	$managed     = $container->make( NativeReleaseTrackingFacade::class );
 	$registry    = $container->make( ProviderRegistry::class );
 	$listing     = $registry->require_capability( 'gh', RepositoryReleaseSupport::class );
+	$bridge      = $container->make( ManagedReleaseSourceBridge::class );
 	$reference   = new RepositoryReference( $repository['repository'], 'plugin' === $type ? '951001' : '951002', false, null );
 	$repo_url    = 'https://api.github.com/repos/' . $repository['repository'];
 	$release_url = $repo_url . '/releases';
@@ -141,7 +143,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 		);
 		$wire->start( 'rate' );
 		try {
-			$listing->list_release_candidates( $type, $reference, 'stable' );
+			$bridge->list_release_candidates( 'gh', $listing, $type, $reference, 'stable' );
 			throw new RuntimeException( 'The installed provider lost the listing failure.' );
 		} catch ( ProviderRequestFailed $failure ) {
 			$fact = $failure->failure;

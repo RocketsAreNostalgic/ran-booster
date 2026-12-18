@@ -1,10 +1,16 @@
 <?php
+/**
+ * WordPress HTTP test stubs for bundled GitHub provider integration tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\BoosterGitHubProvider\V1;
 
 require_once __DIR__ . '/RepositoryResolverWpError.php';
+require_once __DIR__ . '/SupportHttpWordPressFunctions.php';
 
 /**
  * @param array<string, mixed> $response
@@ -32,6 +38,11 @@ function repository_resolver_http_requests(): array {
  * @return array<string, mixed>
  */
 function wp_remote_get( string $url, array $arguments ): mixed {
+	if ( empty( $GLOBALS['ran_booster_repository_resolver_responses'] )
+		&& \defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' )
+		&& \function_exists( 'wp_safe_remote_get' ) ) {
+		return \wp_safe_remote_get( $url, $arguments );
+	}
 	$GLOBALS['ran_booster_repository_resolver_requests'][] = array(
 		'url'       => $url,
 		'arguments' => $arguments,
@@ -52,6 +63,11 @@ function wp_remote_get( string $url, array $arguments ): mixed {
 
 /** @param array<string,mixed> $arguments */
 function wp_remote_request( string $url, array $arguments ): mixed {
+	if ( empty( $GLOBALS['ran_booster_repository_resolver_responses'] )
+		&& \defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' )
+		&& \function_exists( 'wp_safe_remote_get' ) ) {
+		return \wp_safe_remote_get( $url, $arguments );
+	}
 	$GLOBALS['ran_booster_repository_resolver_requests'][] = array(
 		'url'       => $url,
 		'arguments' => $arguments,

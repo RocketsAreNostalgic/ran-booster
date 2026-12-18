@@ -302,9 +302,7 @@ final class BoosterServiceProvider {
 			static fn (): int => PackageArtifactLimit::resolve(),
 			operation_allowed: static function () use ( &$self_update_executed ): bool {
 				return ! $self_update_executed;
-			},
-			native_mutation_begin: static fn ( string $type, string $identity ): string => $container->make( ManagedReleaseTargetRegistrar::class )->begin_provider_native_mutation( $type, $identity ),
-			native_mutation_complete: static fn ( string $owner, string $type, string $identity, string $outcome ) => $container->make( ManagedReleaseTargetRegistrar::class )->complete_provider_native_mutation( $owner, $type, $identity, $outcome )
+			}
 		);
 		$container->bind( \RAN\RepositoryProvider\ProviderRegistrationContext::class, $provider_registration_context );
 		$providers = new ProviderRegistry(
@@ -331,16 +329,22 @@ final class BoosterServiceProvider {
 			): RepositoryProvider => GitHubProvider::create(
 				$credentials,
 				$delivery_evidence,
-				$release_registrar,
-				static fn (): int => $registration_context->maximum_artifact_bytes(),
 				$registration_context->operation_allowed( ... ),
-				$registration_context->begin_native_mutation( ... ),
-				$registration_context->complete_native_mutation( ... )
+				$registration_context->maximum_artifact_bytes( ... )
 			)
 		);
 		$container->bind( ProviderRegistry::class, $providers );
 		$preferences = new \RAN\Settings\GeneralPreferenceStore();
 		$container->bind( \RAN\Settings\GeneralPreferenceStore::class, $preferences );
+		$release_bridge = new \RAN\WordPress\ManagedReleaseSourceBridge(
+			$release_registrar,
+			static fn (): int => PackageArtifactLimit::resolve(),
+			operation_allowed: $provider_registration_context->operation_allowed( ... ),
+			allow_mutable_auto_updates: static fn (): bool => $preferences->allows_mutable_release_auto_updates(),
+			native_mutation_begin: static fn ( string $type, string $identity ): string => $container->make( ManagedReleaseTargetRegistrar::class )->begin_provider_native_mutation( $type, $identity ),
+			native_mutation_complete: static fn ( string $owner, string $type, string $identity, string $outcome ) => $container->make( ManagedReleaseTargetRegistrar::class )->complete_provider_native_mutation( $owner, $type, $identity, $outcome )
+		);
+		$container->bind( \RAN\WordPress\ManagedReleaseSourceBridge::class, $release_bridge );
 		$container->bind( \RAN\Admin\GitHubVisibility::class, new \RAN\Admin\GitHubVisibility( $preferences, $providers, $wpdb ) );
 		$container->bind(
 			RepositoryWebhookManagementControls::class,
@@ -548,7 +552,8 @@ final class BoosterServiceProvider {
 				self_plugin_identifier: $self_plugin_identifier,
 				activity: $activity,
 				attempts: $container->make( DeploymentAttemptRepository::class ),
-				on_self_update: $mark_self_update
+				on_self_update: $mark_self_update,
+				release_bridge: $release_bridge
 			),
 			shared: true
 		);
@@ -563,7 +568,8 @@ final class BoosterServiceProvider {
 				$container->make( ProviderRegistry::class ),
 				public_lookup_profile: static fn ( string $provider ): ?string => $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ),
 				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-				switch_check_store: $container->make( SwitchToReleasesCheckStore::class )
+				switch_check_store: $container->make( SwitchToReleasesCheckStore::class ),
+				release_bridge: $release_bridge
 			),
 			shared: true
 		);
@@ -571,7 +577,8 @@ final class BoosterServiceProvider {
 			ProspectiveReleaseCandidateReader::class,
 			static fn ( CoreContainer $container ): ProspectiveReleaseCandidateReader => new ProspectiveReleaseCandidateReader(
 				$container->make( PackageRepositoryRequestResolver::class ),
-				$container->make( ProviderRegistry::class )
+				$container->make( ProviderRegistry::class ),
+				$release_bridge
 			),
 			shared: true
 		);
@@ -586,7 +593,8 @@ final class BoosterServiceProvider {
 				$container->make( ProviderRegistry::class ),
 				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
 				unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true ),
-				candidate_reader: $container->make( ProspectiveReleaseCandidateReader::class )
+				candidate_reader: $container->make( ProspectiveReleaseCandidateReader::class ),
+				release_bridge: $release_bridge
 			),
 			shared: true
 		);

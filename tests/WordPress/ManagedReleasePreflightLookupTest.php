@@ -496,7 +496,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$plugins,
 			$themes,
 			$store,
-			new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers ),
+			new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, release_bridge: RuntimeReleaseProvider::bridge( $providers ) ),
 			$lock,
 			$providers,
 			static fn (): bool => true,

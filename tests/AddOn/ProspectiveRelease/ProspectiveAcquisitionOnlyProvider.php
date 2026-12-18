@@ -42,14 +42,12 @@ final class ProspectiveAcquisitionOnlyProvider implements RepositoryProvider {
 		return $this->provider->prepare_archive( $request );
 	}
 
-	public function acquire_release(
-		string $package_type,
+	/** @return array<string, mixed> */
+	public function resolve_release(
 		RepositoryReference $repository,
 		string $provider_release_id,
-		string $tag,
-		string $expected_fingerprint,
-		string $channel
-	): RepositoryReleaseArtifact {
-		return $this->provider->acquire_release( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
+		?string $expected_tag = null
+	): array {
+		return $this->provider->resolve_release( $repository, $provider_release_id, $expected_tag );
 	}
 }

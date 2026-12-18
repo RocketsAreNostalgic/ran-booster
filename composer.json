@@ -50,12 +50,12 @@
         "ext-sodium": "*",
         "ext-zip": "*",
         "ran/booster-github-provider": "1.0.0-beta.38",
-        "ran/updater-support": "1.0.0-beta.14",
+        "ran/updater-support": "1.0.0-beta.16",
         "ran/wp-branch-updater": "1.0.0-beta.22",
-        "ran/wp-release-updater": "1.0.0-beta.32"
+        "ran/wp-release-updater": "1.0.0-beta.33"
     },
     "extra": {
-        "ran-updater-runtime-protocol": 12
+        "ran-updater-runtime-protocol": 13
     },
     "scripts": {
         "test:characterization": "@php tests/characterization.php",

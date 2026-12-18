@@ -82,12 +82,13 @@ $value               = static function ( string $key ) use ( $general_attempted,
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
 };
 $group_titles        = array(
-	'hide_github'               => __( 'Appearance', 'ran-booster' ),
-	'self_update_discovery'     => __( 'Core updates', 'ran-booster' ),
-	'branch_sources'            => __( 'Branch sources', 'ran-booster' ),
-	'deployment_failure_emails' => __( 'Notifications', 'ran-booster' ),
-	'history'                   => __( 'History', 'ran-booster' ),
-	'download'                  => __( 'Download limits', 'ran-booster' ),
+	'hide_github'                  => __( 'Appearance', 'ran-booster' ),
+	'self_update_discovery'        => __( 'Core updates', 'ran-booster' ),
+	'branch_sources'               => __( 'Branch sources', 'ran-booster' ),
+	'mutable_release_auto_updates' => __( 'Mutable release auto-updates', 'ran-booster' ),
+	'deployment_failure_emails'    => __( 'Notifications', 'ran-booster' ),
+	'history'                      => __( 'History', 'ran-booster' ),
+	'download'                     => __( 'Download limits', 'ran-booster' ),
 );
 $source_labels       = array(
 	'default' => __( 'Booster default', 'ran-booster' ),
@@ -203,6 +204,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
 		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
+		'mutable_release_auto_updates' => array( 'mutable_release_auto_updates' => array( 'ran-booster-mutable-release-auto-updates-error', __( 'Allow automatic updates from mutable releases', 'ran-booster' ) ) ),
 		'deployment_failure_emails' => array( 'deployment_failure_emails' => array( 'ran-booster-deployment-failure-emails-error', __( 'Deployment failure email notifications', 'ran-booster' ) ) ),
 		default => array(),
 	};
@@ -477,31 +479,45 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 <?php
 $source_scopes = array_filter(
 	array(
-		'branch_sources' => array( __( 'Allow branch sources', 'ran-booster' ), __( 'Branch sources are always enabled in development.', 'ran-booster' ) ),
+		'branch_sources'               => array(
+			__( 'Allow branch sources', 'ran-booster' ),
+			__( 'Branch sources are always enabled in development.', 'ran-booster' ),
+			null,
+		),
+		'mutable_release_auto_updates' => array(
+			__( 'Allow automatic updates from mutable releases', 'ran-booster' ),
+			null,
+			__( 'Off by default. Turn on only if you accept unattended WordPress auto-updates from providers whose published release assets can be replaced in place.', 'ran-booster' ),
+		),
 	),
 	static fn ( string $scope ): bool => 'all' === $general_scope || $scope === $general_scope,
 	ARRAY_FILTER_USE_KEY
 );
-foreach ( $source_scopes as $source_scope => list( $source_label, $source_development ) ) {
+foreach ( $source_scopes as $source_scope => list( $source_label, $source_development, $source_static_help ) ) {
 	$source             = $field( $source_scope );
 	$source_id          = 'ran-booster-' . str_replace( '_', '-', $source_scope );
 	$source_lock_reason = is_string( $branch_sources_lock_reason ?? null ) ? $branch_sources_lock_reason : '';
 	$source_editable    = isset( $branch_sources_editable ) ? true === $branch_sources_editable : '' === $source_lock_reason;
 	$source_locked      = true === $source['locked'] || ! $source_editable;
+	$forced_in_dev      = $development_site && null !== $source_development;
 	$source_help        = match ( true ) {
-		$development_site => $source_development,
+		$forced_in_dev => $source_development,
 		'code' === $source['source'] => $source_labels['code'] . '.',
 		'address_changed' === $source['error'] => __( 'Turned off: the site address changed.', 'ran-booster' ),
 		true === $source['value'] => sprintf( /* translators: %s: site address. */ __( 'On for %s', 'ran-booster' ), $site_address ),
 		default => null,
 	};
 	$source_unavailable = ! $source['locked'] && ! $source_editable
-		? ( 'file_mods_disabled' === $source_lock_reason
-			? __( 'This site does not allow file changes, so branch sources cannot be changed here.', 'ran-booster' )
-			: __( 'Changing branch sources requires permission to update plugins and themes.', 'ran-booster' ) )
+		? ( 'mutable_release_auto_updates' === $source_scope
+			? ( 'file_mods_disabled' === $source_lock_reason
+				? __( 'This site does not allow file changes, so automatic updates for mutable releases cannot be changed here.', 'ran-booster' )
+				: __( 'Changing automatic updates for mutable releases requires permission to update plugins and themes.', 'ran-booster' ) )
+			: ( 'file_mods_disabled' === $source_lock_reason
+				? __( 'This site does not allow file changes, so branch sources cannot be changed here.', 'ran-booster' )
+				: __( 'Changing branch sources requires permission to update plugins and themes.', 'ran-booster' ) ) )
 		: null;
-	$source_help_intent = ! $development_site && 'code' !== $source['source'] && 'address_changed' === $source['error'] ? 'warning' : 'info';
-	$source_described   = implode( ' ', array_filter( array( null === $source_help ? '' : $source_id . '-help', null === $source_unavailable ? '' : $source_id . '-unavailable', null === $field_error( $source_scope ) ? '' : $source_id . '-error' ) ) );
+	$source_help_intent = ! $forced_in_dev && 'code' !== $source['source'] && 'address_changed' === $source['error'] ? 'warning' : 'info';
+	$source_described   = implode( ' ', array_filter( array( null === $source_static_help ? '' : $source_id . '-description', null === $source_help ? '' : $source_id . '-help', null === $source_unavailable ? '' : $source_id . '-unavailable', null === $field_error( $source_scope ) ? '' : $source_id . '-error' ) ) );
 	$open_scope( $source_scope );
 	?>
 	<fieldset class="ran-booster-settings__group">
@@ -523,6 +539,9 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		);
 		?>
 		</div>
+		<?php if ( null !== $source_static_help ) { ?>
+			<p id="<?php echo esc_attr( $source_id . '-description' ); ?>" class="description"><?php echo esc_html( $source_static_help ); ?></p>
+		<?php } ?>
 		<?php if ( null !== $source_help ) { ?>
 			<?php $render_reason( $source_id . '-help', $source_help_intent, $source_help ); ?>
 		<?php } ?>
@@ -588,7 +607,7 @@ if ( 'all' === $general_scope ) {
 	$card_id          = 'ran-booster-general-heading';
 	$card_modifier    = 'ran-booster-settings__preferences';
 	$card_title       = esc_html__( 'General preferences', 'ran-booster' );
-	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['deployment_failure_emails'] ) ) );
+	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) );
 	$card_badge       = '';
 	$card_open        = true;
 	$card_body_class  = '';

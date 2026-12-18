@@ -80,6 +80,7 @@ final class SupportReport {
 		'diagnostics.warning',
 		'diagnostics.not_configured',
 		'webhook.operation_succeeded',
+		'webhook.operation_skipped',
 		'webhook.operation_failed',
 		'webhook.remote_unconfirmed',
 		'webhook.local_persistence_conflict',
@@ -103,6 +104,7 @@ final class SupportReport {
 		'permission_denied',
 		'repository_not_found_or_no_access',
 		'repository_identity_changed',
+		'plan_feature_unavailable',
 		'rate_limited',
 		'provider_unreachable',
 		'update_available',
@@ -178,6 +180,7 @@ final class SupportReport {
 	private const UPDATER_CODES = array(
 		'native_discovery_disabled',
 		'diagnostics_unavailable',
+		'plan_feature_unavailable',
 		'github_updater_declaration_invalid',
 		'github_updater_provider_code_invalid',
 		'github_updater_repository_locator_invalid',
@@ -878,7 +881,7 @@ final class SupportReport {
 			$lines[ $key ] = ( is_int( $value ) && $value > 0 && $value <= 253402300799 ? gmdate( 'c', $value ) : 'Unknown' );
 		}
 		$lines['last_check_outcome'] = self::choice( $core['last_check_outcome'] ?? null, array( 'success', 'failed', 'unknown', 'rejected', 'skipped' ) );
-		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'rate_limited' ) );
+		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'plan_feature_unavailable', 'rate_limited' ) );
 		return $lines;
 	}
 

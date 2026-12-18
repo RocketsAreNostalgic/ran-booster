@@ -1376,6 +1376,37 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 		);
 	}
 
+	public function test_ping_unsupported_succeeds_validate_and_records_skipped_ping_activity(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$activity_conn = new InMemoryActivityConnection();
+			$activity      = new ActivityStore( $activity_conn );
+			$provider      = new ControllerTestLifecycleProvider(
+				ping_result: RepositoryWebhookOperationResult::failed( 'ping_unsupported', 'Test pings are not supported.' )
+			);
+			$coordinator   = $this->coordinator_with_custom_locks( $provider, activity: $activity );
+
+			$validate = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertTrue( $validate['successful'] );
+			self::assertSame( 'configuration_confirmed', $validate['code'] );
+			self::assertSame( 'ping_unsupported', $validate['ping_code'] );
+			self::assertNull( $validate['listen_since'] );
+			self::assertFalse( $validate['inline_safe'] );
+
+			$ping_rows = array_values(
+				array_filter(
+					$activity_conn->rows,
+					static fn ( array $row ): bool => 'ping_unsupported' === ( json_decode( (string) ( $row['facts'] ?? '' ), true )['webhook_local_code'] ?? null )
+				)
+			);
+			self::assertCount( 1, $ping_rows );
+			self::assertSame( 'skipped', $ping_rows[0]['status'] );
+			self::assertSame( 'webhook.operation_skipped', $ping_rows[0]['reason'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	/**
 	 * @param (callable(string): bool)|null $acquire_lock
 	 * @param (callable(string): bool)|null $release_lock

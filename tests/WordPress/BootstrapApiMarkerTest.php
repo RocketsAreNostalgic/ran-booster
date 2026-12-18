@@ -17,7 +17,7 @@ final class BootstrapApiMarkerTest extends TestCase {
 	public static function conflicting_marker_provider(): iterable {
 		foreach (
 			array(
-				'RAN_BOOSTER_PROVIDER_API_VERSION'    => array( 'Provider', 16 ),
+				'RAN_BOOSTER_PROVIDER_API_VERSION'    => array( 'Provider', 17 ),
 				'RAN_BOOSTER_ADDON_API_VERSION'       => array( 'Add-on', 18 ),
 				'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => array( 'Admin Interaction', AdminInteractionFacade::API_VERSION ),
 				'RAN_BOOSTER_PORTABILITY_API_VERSION' => array( 'Portability', PortabilityFacade::API_VERSION ),
@@ -70,7 +70,7 @@ final class BootstrapApiMarkerTest extends TestCase {
 		define( 'WPINC', 'wp-includes' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 		define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', AdminInteractionFacade::API_VERSION );
 
@@ -87,7 +87,7 @@ final class BootstrapApiMarkerTest extends TestCase {
 		define( 'WPINC', 'wp-includes' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 		define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
-		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', AdminInteractionFacade::API_VERSION );
 		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION );

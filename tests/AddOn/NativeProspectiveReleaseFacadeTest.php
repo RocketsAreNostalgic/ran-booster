@@ -418,8 +418,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	}
 
 	public function test_opaque_provider_release_identity_survives_the_prospective_facade(): void {
-		$opaque_id  = 'release:opaque/42';
-		$provider   = new ProspectiveRepositoryProvider(
+		$opaque_id = 'release:opaque/42';
+		$provider  = new ProspectiveRepositoryProvider(
 			'gh',
 			new RepositoryReleaseCandidateList(
 				array(
@@ -434,15 +434,13 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				)
 			)
 		);
-		$reference  = new RepositoryReference( 'owner/example', '123456789', false, null );
-		$candidate  = $provider->list_release_candidates( 'plugin', $reference, 'stable' )->candidates[0];
-		$inspection = $provider->inspect_release( 'plugin', $reference, $candidate->provider_release_id, $candidate->tag, 'stable' );
-		$plugins    = new ProspectivePluginRepository();
-		$executor   = new ProspectiveExecutor();
-		$facade     = $this->facade( $plugins, $executor, provider: $provider );
+		$reference = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$listed    = $provider->list_releases( $reference );
+		$plugins   = new ProspectivePluginRepository();
+		$executor  = new ProspectiveExecutor();
+		$facade    = $this->facade( $plugins, $executor, provider: $provider );
 
-		self::assertSame( $opaque_id, $candidate->provider_release_id );
-		self::assertSame( $opaque_id, $inspection->provider_release_id );
+		self::assertSame( $opaque_id, $listed['candidates'][0]['release_identity'] ?? null );
 
 		$result = $facade->list_candidates(
 			'plugin',
@@ -454,7 +452,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		self::assertSame( 'release_candidates_available', $result->code() );
 		self::assertSame( $opaque_id, $result->data()['candidates'][0]['release_id'] ?? null );
 		self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 1, ProspectiveRepositoryProvider::$inspection_calls );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$inspection_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );

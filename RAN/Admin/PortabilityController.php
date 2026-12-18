@@ -1677,9 +1677,17 @@ final readonly class PortabilityController {
 				if ( '' !== $installed['name'] ) {
 					$row['installed_name'] = $installed['name'];
 				}
-				$update_uri_warning = self::update_uri_mismatch_warning(
+				$expected_repository_url = null !== $item->verified_repository
+					? $item->verified_web_url
+					: $this->provider_repository_web_url(
+						$item->package->provider,
+						$item->package->repository,
+						$item->package->provider_repository_id,
+						$selected_credential_id
+					);
+				$update_uri_warning      = self::update_uri_mismatch_warning(
 					$installed['update_uri'],
-					$this->provider_repository_url_base( $item->package->provider ),
+					$expected_repository_url,
 					$item->verified_repository ?? $item->package->repository
 				);
 				if ( null !== $update_uri_warning ) {
@@ -1783,9 +1791,19 @@ final readonly class PortabilityController {
 		}
 	}
 
-	private function provider_repository_url_base( string $provider_code ): ?string {
+	private function provider_repository_web_url(
+		string $provider_code,
+		string $locator,
+		string $provider_repository_id = '',
+		?string $credential_id = null
+	): ?string {
 		try {
-			return $this->application->provider_repository_url_base( $provider_code );
+			return $this->application->resolve_provider_repository_web_url(
+				$provider_code,
+				$locator,
+				$provider_repository_id,
+				$credential_id
+			);
 		} catch ( Throwable ) {
 			return null;
 		}
@@ -1794,20 +1812,27 @@ final readonly class PortabilityController {
 	/**
 	 * Warns when an installed package's Update URI header points to a different host or repository than the Blueprint target.
 	 */
-	private static function update_uri_mismatch_warning( string $update_uri, ?string $repository_url_base, string $target_repository ): ?string {
+	private static function update_uri_mismatch_warning( string $update_uri, ?string $expected_repository_url, string $target_repository ): ?string {
 		$trimmed = trim( $update_uri );
-		if ( '' === $trimmed || 'false' === strtolower( $trimmed ) || null === $repository_url_base ) {
+		if ( '' === $trimmed || 'false' === strtolower( $trimmed ) || null === $expected_repository_url ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata normalization without WordPress URL wrappers.
-		$expected = parse_url( rtrim( $repository_url_base, '/' ) . '/' . ltrim( $target_repository, '/' ) );
+		$expected = parse_url( $expected_repository_url );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches ProviderMetadata normalization without WordPress URL wrappers.
 		$actual = parse_url( $trimmed );
 		if ( is_array( $expected ) && is_array( $actual )
 			&& in_array( strtolower( $actual['scheme'] ?? '' ), array( 'https', 'http' ), true )
 			&& ! array_intersect_key( $actual, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) ) ) {
-			$expected_host = strtolower( $expected['host'] ?? '' ) . ( isset( $expected['port'] ) ? ':' . $expected['port'] : '' );
-			$actual_host   = strtolower( $actual['host'] ?? '' ) . ( isset( $actual['port'] ) ? ':' . $actual['port'] : '' );
+			$expected_port = isset( $expected['port'] ) && 443 !== (int) $expected['port'] ? ':' . $expected['port'] : '';
+			$actual_scheme = strtolower( $actual['scheme'] ?? '' );
+			$actual_port   = isset( $actual['port'] )
+				&& ! ( 'https' === $actual_scheme && 443 === (int) $actual['port'] )
+				&& ! ( 'http' === $actual_scheme && 80 === (int) $actual['port'] )
+				? ':' . $actual['port']
+				: '';
+			$expected_host = strtolower( $expected['host'] ?? '' ) . $expected_port;
+			$actual_host   = strtolower( $actual['host'] ?? '' ) . $actual_port;
 			$expected_path = '/' . trim( $expected['path'] ?? '', '/' );
 			$actual_path   = '/' . trim( (string) preg_replace( '#\.git/?\z#iD', '', $actual['path'] ?? '' ), '/' );
 			if ( '' !== $expected_host && $expected_host === $actual_host && 0 === strcasecmp( $expected_path, $actual_path ) ) {

@@ -26,6 +26,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -85,7 +86,8 @@ class NativeReleaseTrackingFacade {
 		?callable $switch_install = null,
 		?WordPressCorePackageExecutor $branch_executor = null,
 		?string $maintenance_path = null,
-		?SwitchToReleasesCheckStore $switch_check_store = null
+		?SwitchToReleasesCheckStore $switch_check_store = null,
+		?ManagedReleaseSourceBridge $release_bridge = null
 	) {
 		$this->registrar          = $registrar;
 		$this->switch_check_store = $switch_check_store;
@@ -128,7 +130,8 @@ class NativeReleaseTrackingFacade {
 
 					throw $failure;
 				}
-			}
+			},
+			$release_bridge
 		);
 
 		$this->mutations = new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $updater_lock, $providers, $branch_executor ?? new WordPressCorePackageExecutor(), $this->reader, $refresh_target, $invalidate_native, $check_without_offer, $check_cooldown, $switch_install, $resolved_maintenance );
@@ -225,14 +228,14 @@ class NativeReleaseTrackingFacade {
 	}
 
 	/** Inspect one chosen published release candidate for an authorized managed package. */
-	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel ): ?ReleaseTrackingPreflight {
+	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel, bool $on_branch = false ): ?ReleaseTrackingPreflight {
 		$this->reset_lookup_failure();
 		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! RuntimeSupport::current()->allows_managed_operations() || '' === $release_id || '' === $tag || ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return null;
 		}
 
-		[ $preflight, $failure ] = $this->reader->inspect_candidate( $type, $identifier, $package, $expected_source_revision, $release_id, $tag, $channel );
+		[ $preflight, $failure ] = $this->reader->inspect_candidate( $type, $identifier, $package, $expected_source_revision, $release_id, $tag, $channel, $on_branch );
 		$this->apply_lookup_failure( $failure );
 
 		return $preflight;

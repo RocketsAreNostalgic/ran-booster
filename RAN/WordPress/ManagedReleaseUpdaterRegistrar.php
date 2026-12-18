@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fail-closed host boundary over the selected `ran/wp-release-updater` registrar.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\WordPress;
 
 use Closure;
 use LogicException;
+use RuntimeException;
 
 /** Fail-closed host boundary over the selected release-updater registrar. */
 final readonly class ManagedReleaseUpdaterRegistrar {
@@ -18,6 +24,34 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 
 	public function with_native_mutation_callbacks( callable $begin, callable $complete ): self {
 		return new self( $this->invoke( 'with_native_mutation_callbacks', array( $begin, $complete ) ) );
+	}
+
+	public function with_allow_mutable_automatic_updates( bool $allow = true ): self {
+		return new self( $this->invoke( 'with_allow_mutable_automatic_updates', array( $allow ) ) );
+	}
+
+	public function with_release_source(
+		string $source_identity,
+		string $web_origin,
+		callable $list_releases,
+		callable $resolve_release,
+		?string $canonical_update_uri = null
+	): self {
+		return new self(
+			$this->invoke(
+				'with_release_source',
+				array( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri )
+			)
+		);
+	}
+
+	public function has_registered_target( string $target_type, string $installed_package_identity ): bool {
+		$callable = array( $this->registrar, 'has_registered_target' );
+		if ( ! is_callable( $callable ) ) {
+			throw new RuntimeException( 'The managed release updater runtime cannot query registered targets.' );
+		}
+
+		return true === Closure::fromCallable( $callable )( $target_type, $installed_package_identity );
 	}
 
 	/** Return null when the selected runtime cannot install the live admission fence. */

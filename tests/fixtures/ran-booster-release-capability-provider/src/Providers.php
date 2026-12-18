@@ -90,8 +90,6 @@ final class PartialProvider extends BaseProvider {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.
 final class ReleaseProvider extends BaseProvider implements RepositoryReleaseSupport, FixturePrivateCapability {
-	private const FINGERPRINT = 'v2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-
 	public function __construct() {
 		parent::__construct( 'p2-release' );
 	}
@@ -108,116 +106,66 @@ final class ReleaseProvider extends BaseProvider implements RepositoryReleaseSup
 		return $this->expected_update_uri( $repository ) . '/releases/' . rawurlencode( $tag );
 	}
 
-	public function list_release_candidates( string $package_type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList {
-		unset( $package_type, $repository, $channel );
+	public function list_releases(
+		RepositoryReference $repository,
+		array $conditional = array(),
+		bool $asset_binding = false
+	): array {
+		unset( $conditional, $asset_binding );
 
-		return new RepositoryReleaseCandidateList(
-			array( new RepositoryReleaseCandidate( '42', 'v2.0.0', '2.0.0', false, '2026-08-18T00:00:00Z', array( 'fixture.zip' ) ) )
+		return array(
+			'candidates' => array(
+				array(
+					'release_identity'      => '42',
+					'tag'                   => 'v2.0.0',
+					'version'               => '2.0.0',
+					'draft'                 => false,
+					'prerelease'            => false,
+					'publication_immutable' => true,
+					'published_at'          => '2026-08-18T00:00:00Z',
+					'details_url'           => $this->release_details_url( $repository, 'v2.0.0' ),
+					'expected_asset_names'  => array( 'fixture.zip' ),
+				),
+			),
 		);
 	}
 
-	public function inspect_release(
-		string $package_type,
+	public function resolve_release(
 		RepositoryReference $repository,
 		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseInspection {
-		unset( $repository, $channel );
-
-		if ( '42' !== $provider_release_id || 'v2.0.0' !== $tag ) {
-			throw new RuntimeException( 'The requested fixture release is invalid.' );
-		}
-
-		return new RepositoryReleaseInspection(
-			$provider_release_id,
-			$tag,
-			'2.0.0',
-			str_repeat( 'a', 40 ),
-			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin' : 'ran-booster-p2-fixture-theme',
-			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin.php' : 'style.css',
-			self::FINGERPRINT
-		);
-	}
-
-	public function acquire_release(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $expected_fingerprint,
-		string $channel
-	): RepositoryReleaseArtifact {
-		unset( $repository, $channel );
-
-		if ( '42' !== $provider_release_id || 'v2.0.0' !== $tag || self::FINGERPRINT !== $expected_fingerprint ) {
+		?string $expected_tag = null
+	): array {
+		if ( '42' !== $provider_release_id || ( null !== $expected_tag && 'v2.0.0' !== $expected_tag ) ) {
 			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
-		$source = get_option( 'ran_booster_p2_' . $package_type . '_archive', '' );
-		if ( ! is_string( $source ) || ! is_file( $source ) || is_link( $source ) ) {
-			throw new RuntimeException( 'The fixture release archive is unavailable.' );
-		}
-		$copy = wp_tempnam( 'ran-booster-p2-release.zip' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Test-only private artifact custody.
-		if ( ! is_string( $copy ) || ! copy( $source, $copy ) || ! chmod( $copy, 0600 ) ) {
-			throw new RuntimeException( 'The fixture release archive could not be claimed.' );
-		}
-		update_option( 'ran_booster_p2_last_artifact', $copy, false );
 
-		return new FixtureReleaseArtifact(
-			$copy,
-			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin' : 'ran-booster-p2-fixture-theme',
-			'plugin' === $package_type ? 'ran-booster-p2-fixture-plugin.php' : 'style.css'
+		return array(
+			'repository_identity' => (string) $repository->provider_repository_id,
+			'release_identity'    => '42',
+			'tag'                 => 'v2.0.0',
+			'draft'               => false,
+			'prerelease'          => false,
+			'details_url'         => $this->release_details_url( $repository, 'v2.0.0' ),
+			'commit_identity'     => str_repeat( 'a', 40 ),
+			'artifact_filename'   => 'fixture.zip',
+			'artifact_identity'   => 'asset-42',
+			'artifact_size'       => 1024,
+			'artifact_sha256'     => str_repeat( 'b', 64 ),
+			'assurance_facts'     => array(
+				'exact_artifact_identity'       => true,
+				'exact_commit_identity'         => true,
+				'exact_reacquisition_supported' => true,
+				'exact_release_identity'        => true,
+				'provenance_verified'           => true,
+				'publication_immutable'         => true,
+				'repository_identity_stable'    => true,
+				'trusted_digest_source'         => true,
+			),
+			'download'            => array(
+				'url'             => 'https://p2.invalid/' . $repository->locator . '/downloads/fixture.zip',
+				'allowed_origins' => array( 'https://p2.invalid' ),
+			),
 		);
-	}
-
-	public function acquire_release_one_shot(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseOneShotAcquisition {
-		$inspection = $this->inspect_release( $package_type, $repository, $provider_release_id, $tag, $channel );
-		$artifact   = $this->acquire_release( $package_type, $repository, $provider_release_id, $tag, $inspection->fingerprint, $channel );
-
-		return new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
-	}
-
-	public function has_registered_native_target( string $package_type, string $installed_identifier ): bool {
-		unset( $package_type, $installed_identifier );
-
-		return false;
-	}
-
-	public function create_native_target(
-		string $package_type,
-		RepositoryReference $repository,
-		string $metadata_file,
-		string $package_root,
-		string $installed_identifier,
-		string $channel,
-		string $deployment_policy
-	): RepositoryReleaseNativeTarget {
-		unset( $package_type, $repository, $metadata_file, $package_root, $installed_identifier, $channel, $deployment_policy );
-
-		return new class() implements RepositoryReleaseNativeTarget {
-			public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
-				return false;
-			}
-
-			public function register(): bool {
-				return true;
-			}
-
-			public function status(): RepositoryReleaseNativeTargetStatus {
-				return new RepositoryReleaseNativeTargetStatus( true );
-			}
-
-			public function refresh(): bool {
-				return true;
-			}
-		};
 	}
 }
 

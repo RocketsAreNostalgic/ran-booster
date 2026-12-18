@@ -418,7 +418,8 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			new RuntimeUpdaterLock(),
 			$providers,
 			attempts: $attempts,
-			source_guard: $this->repository_guard()
+			source_guard: $this->repository_guard(),
+			release_bridge: RuntimeReleaseProvider::bridge( $providers )
 		);
 		$facade       = $this->facade(
 			$plugins,

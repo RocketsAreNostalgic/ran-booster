@@ -176,7 +176,7 @@ add_filter(
 );
 
 $ran_booster_origin = WP_PLUGIN_DIR . '/ran-booster/';
-foreach ( array( GitHubProvider::class, RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class, RAN\WordPress\ManagedReleaseTargetRegistrar::class ) as $ran_booster_class ) {
+foreach ( array( GitHubProvider::class, RAN\WordPress\ManagedReleaseNativeTarget::class, RAN\WordPress\ManagedReleaseTargetRegistrar::class ) as $ran_booster_class ) {
 	$ran_booster_file = ( new ReflectionClass( $ran_booster_class ) )->getFileName();
 	if ( ! is_string( $ran_booster_file ) || ! str_starts_with( $ran_booster_file, $ran_booster_origin ) ) {
 		throw new RuntimeException( 'The native lifecycle class is not from the installed Core archive.' );

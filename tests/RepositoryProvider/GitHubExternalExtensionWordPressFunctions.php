@@ -178,6 +178,19 @@ if ( defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) && RAN_BOOSTER_GITHUB_REAL
 		}
 	}
 
+	if ( ! function_exists( 'wp_http_validate_url' ) ) {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated release-updater HTTP tests require the WordPress URL validator.
+		function wp_http_validate_url( string $url ): string|false {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated test stub validating HTTPS fixture URLs.
+			$parts = parse_url( $url );
+			if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || ! is_string( $parts['host'] ?? null ) || '' === $parts['host'] ) {
+				return false;
+			}
+
+			return $url;
+		}
+	}
+
 	if ( ! function_exists( 'wp_safe_remote_get' ) ) {
 		/**
 		 * @param array<string, mixed> $args

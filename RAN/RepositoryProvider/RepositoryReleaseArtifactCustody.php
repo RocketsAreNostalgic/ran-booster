@@ -10,6 +10,8 @@ namespace RAN\RepositoryProvider;
  * The provider retains its source path and lifetime behind inspect(); Core may
  * read it only while the custody object grants that inspection. Facts exposed
  * here are immutable transfer evidence, not host policy.
+ *
+ * @internal Core-internal release custody contract; providers implement RepositoryReleaseSupport instead.
  */
 interface RepositoryReleaseArtifactCustody {
 	/** @param callable(string): mixed $inspection */

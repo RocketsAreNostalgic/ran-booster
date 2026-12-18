@@ -1092,6 +1092,74 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		);
 	}
 
+	public function test_mutable_release_auto_updates_defaults_off_even_on_development_and_is_address_bound(): void {
+		$previous_env                                 = $GLOBALS['ran_booster_test_environment_type'] ?? null;
+		$previous_home                                = $GLOBALS['ran_booster_test_home_url'] ?? null;
+		$GLOBALS['ran_booster_test_environment_type'] = 'development';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://dev.example.test';
+		try {
+			$store = new GeneralPreferenceStore();
+			$field = $store->projection()['mutable_release_auto_updates'];
+			self::assertSame(
+				array(
+					'value'  => false,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				$field
+			);
+			self::assertFalse( $store->allows_mutable_release_auto_updates() );
+
+			$lock = static fn ( callable $operation ): string => $operation();
+			self::assertSame(
+				'saved',
+				$store->save(
+					$store->view_snapshot()['tokens']['mutable_release_auto_updates'],
+					array( 'mutable_release_auto_updates' => '1' ),
+					$lock,
+					static fn (): bool => true,
+					'mutable_release_auto_updates'
+				)
+			);
+			self::assertTrue( $store->allows_mutable_release_auto_updates( true ) );
+
+			$GLOBALS['ran_booster_test_home_url'] = 'https://prod.example.test';
+			$moved                                = $store->projection( true )['mutable_release_auto_updates'];
+			self::assertFalse( $moved['value'] );
+			self::assertSame( 'address_changed', $moved['error'] );
+			self::assertFalse( $store->allows_mutable_release_auto_updates( true ) );
+		} finally {
+			if ( null === $previous_env ) {
+				unset( $GLOBALS['ran_booster_test_environment_type'] );
+			} else {
+				$GLOBALS['ran_booster_test_environment_type'] = $previous_env;
+			}
+			if ( null === $previous_home ) {
+				unset( $GLOBALS['ran_booster_test_home_url'] );
+			} else {
+				$GLOBALS['ran_booster_test_home_url'] = $previous_home;
+			}
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_mutable_release_auto_updates_constant_locks_preference(): void {
+		define( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES', true );
+		$store = new GeneralPreferenceStore();
+		self::assertSame(
+			array(
+				'value'  => true,
+				'source' => 'code',
+				'locked' => true,
+				'error'  => null,
+			),
+			$store->projection()['mutable_release_auto_updates']
+		);
+		self::assertTrue( $store->allows_mutable_release_auto_updates() );
+	}
+
 	/** @param array<string,mixed> $value */
 	private function seed( array $value ): void {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $value );

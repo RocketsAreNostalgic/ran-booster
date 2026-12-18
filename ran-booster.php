@@ -53,9 +53,9 @@ if ( version_compare( PHP_VERSION, '8.3.0', '<' ) ) {
 }
 
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
-	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 );
-} elseif ( 16 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
-	throw new LogicException( 'RAN Booster Provider API 16 conflicts with an existing API version marker.' );
+	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
+} elseif ( 17 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
+	throw new LogicException( 'RAN Booster Provider API 17 conflicts with an existing API version marker.' );
 }
 
 if ( ! defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) ) {

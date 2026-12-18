@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
@@ -44,13 +45,18 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Admin\ReleaseManagement\Support\UnreadSecretCanary;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class ProspectiveOneShotInstallWiringTest extends TestCase {
 	private const FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+	/** @var array<string, array{on_inspect: ?\Closure, on_one_shot: ?\Closure, artifact_path: ?string}> */
+	private array $provider_hooks = array();
 
 	/** @var list<string> */
 	private array $temp_files = array();
@@ -72,7 +78,8 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				unlink( $path );
 			}
 		}
-		$this->temp_files = array();
+		$this->temp_files     = array();
+		$this->provider_hooks = array();
 		unset(
 			$GLOBALS['ran_booster_prospective_options'],
 			$GLOBALS['ran_booster_package_mutation_guard_multisite'],
@@ -635,7 +642,82 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		$source_guard    = new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) );
 		$registry        = new ProviderRegistry( $providers );
 		$resolver        = new PackageRepositoryRequestResolver( $registry );
-		$reader          = new ProspectiveReleaseCandidateReader( $resolver, $registry );
+		$hooks           = $this->provider_hooks;
+		$release_bridge  = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				array $context
+			) use ( $hooks ): array {
+				unset( $locator, $release_id, $tag, $channel );
+				$on_inspect = $hooks[ $provider_code ]['on_inspect'] ?? null;
+				if ( null === $on_inspect ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
+				}
+				try {
+					$inspection = $on_inspect( $target_type );
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_inspected',
+						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+						'retry_after'    => null,
+						'cleanup_status' => 'complete',
+					);
+				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+					throw $failure;
+				} catch ( \Throwable $failure ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						'complete'
+					);
+				}
+			},
+			acquire_override: static function (
+				string $provider_code,
+				string $target_type,
+				string $locator,
+				string $release_id,
+				string $tag,
+				string $channel,
+				?string $expected_fingerprint,
+				array $context
+			) use ( $hooks ): array {
+				unset( $target_type, $locator, $release_id, $tag, $channel, $expected_fingerprint );
+				$on_one_shot = $hooks[ $provider_code ]['on_one_shot'] ?? null;
+				if ( null === $on_one_shot ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
+				}
+				try {
+					/** @var RepositoryReleaseOneShotAcquisition $acquired */
+					$acquired = $on_one_shot();
+					$path     = method_exists( $acquired->artifact, 'path' ) ? $acquired->artifact->path() : null;
+
+					return array(
+						'ok'             => true,
+						'code'           => 'release_acquired',
+						'value'          => array(
+							'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $acquired->inspection, $acquired->artifact, is_string( $path ) ? $path : null ),
+							'artifact'   => FakeProtocol13ReleaseBridge::wrap_artifact( $acquired->artifact ),
+						),
+						'retry_after'    => null,
+						'cleanup_status' => 'retained',
+					);
+				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+					throw $failure;
+				} catch ( \Throwable $failure ) {
+					return FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+						'complete'
+					);
+				}
+			}
+		) )->bridge();
+		$reader          = new ProspectiveReleaseCandidateReader( $resolver, $registry, $release_bridge );
 		$facade          = new NativeProspectiveReleaseFacade(
 			$resolver,
 			$executor,
@@ -647,7 +729,8 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			current_user_id: static fn (): int => 7,
 			source_guard: $source_guard,
 			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => $already_installed
+			destination_exists: static fn (): bool => $already_installed,
+			release_bridge: $release_bridge
 		);
 		$tracking        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 		$controls        = new ReleaseManagementControls(
@@ -688,27 +771,60 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			)
 		);
 		$this->configure_provider_basics( $provider, $code, $label );
-		$provider->method( 'list_release_candidates' )->willReturn(
-			$candidates ?? new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate(
-						'42',
-						'v1.2.3',
-						'1.2.3',
-						false,
-						'2026-12-10T00:00:00Z',
-						array( 'example.zip' )
-					),
+		$list_candidates = $candidates ?? new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-12-10T00:00:00Z',
+					array( 'example.zip' )
 				),
-				'stable'
+			),
+			'stable'
+		);
+		$raw_candidates  = array();
+		foreach ( $list_candidates->candidates as $candidate ) {
+			$raw_candidates[] = array(
+				'release_identity'      => $candidate->provider_release_id,
+				'tag'                   => $candidate->tag,
+				'version'               => $candidate->version,
+				'prerelease'            => $candidate->prerelease,
+				'published_at'          => $candidate->published_at,
+				'expected_asset_names'  => $candidate->expected_asset_names,
+				'artifact_identity'     => $candidate->artifact_identity,
+				'artifact_sha256'       => $candidate->artifact_sha256,
+				'publication_immutable' => $candidate->publication_immutable,
+				'provenance_verified'   => $candidate->provenance_verified,
+			);
+		}
+		$provider->method( 'expected_update_uri' )->willReturnCallback(
+			static fn ( RepositoryReference $repository ): string => 'https://' . $code . '.example.test/' . $repository->locator
+		);
+		$provider->method( 'list_releases' )->willReturn(
+			array(
+				'ok'         => true,
+				'candidates' => $raw_candidates,
 			)
 		);
-		if ( null !== $on_inspect ) {
-			$provider->method( 'inspect_release' )->willReturnCallback( $on_inspect );
-		}
-		if ( null !== $on_one_shot ) {
-			$provider->method( 'acquire_release_one_shot' )->willReturnCallback( $on_one_shot );
-		}
+		$provider->method( 'resolve_release' )->willReturnCallback(
+			static fn ( RepositoryReference $repository, string $release_id, string $tag ): array => array(
+				'ok'               => true,
+				'release_identity' => $release_id,
+				'tag'              => $tag,
+				'version'          => ltrim( $tag, 'vV' ),
+				'download'         => array(
+					'url'             => 'https://' . $code . '.example.test/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+					'allowed_origins' => array( 'https://' . $code . '.example.test' ),
+				),
+			)
+		);
+		$this->provider_hooks[ $code ] = array(
+			'on_inspect'    => null === $on_inspect ? null : \Closure::fromCallable( $on_inspect ),
+			'on_one_shot'   => null === $on_one_shot ? null : \Closure::fromCallable( $on_one_shot ),
+			'artifact_path' => null,
+		);
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
 		return $provider;
@@ -778,6 +894,10 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				private string $main_file,
 				private string $version
 			) {
+			}
+
+			public function path(): string {
+				return $this->path;
 			}
 
 			public function identifier( string $type ): string {

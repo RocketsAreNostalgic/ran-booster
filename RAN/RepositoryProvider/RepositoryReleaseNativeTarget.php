@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace RAN\RepositoryProvider;
 
+/**
+ * Core-owned WordPress native update target contract for managed published releases.
+ *
+ * @internal Core-internal release custody contract; providers implement RepositoryReleaseSupport instead.
+ */
 interface RepositoryReleaseNativeTarget {
 	public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool;
 

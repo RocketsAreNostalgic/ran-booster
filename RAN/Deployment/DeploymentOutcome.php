@@ -31,6 +31,7 @@ final readonly class DeploymentOutcome {
 	public const CODE_PROVIDER_REPOSITORY_CHANGED       = 'provider_repository_changed';
 	public const CODE_PROVIDER_REDIRECTED               = 'provider_redirected';
 	public const CODE_PROVIDER_RATE_LIMITED             = 'provider_rate_limited';
+	public const CODE_PROVIDER_PLAN_FEATURE_UNAVAILABLE = 'provider_plan_feature_unavailable';
 	public const CODE_PROVIDER_SELECTION_CHANGED        = 'provider_selection_changed';
 	public const CODE_PROVIDER_UNAVAILABLE              = 'provider_unavailable';
 	public const CODE_PROVIDER_UNREGISTERED             = 'provider_unregistered';
@@ -109,6 +110,7 @@ final readonly class DeploymentOutcome {
 		self::CODE_PROVIDER_REPOSITORY_CHANGED       => DeploymentState::FAILED,
 		self::CODE_PROVIDER_REDIRECTED               => DeploymentState::FAILED,
 		self::CODE_PROVIDER_RATE_LIMITED             => DeploymentState::FAILED,
+		self::CODE_PROVIDER_PLAN_FEATURE_UNAVAILABLE => DeploymentState::FAILED,
 		self::CODE_PROVIDER_SELECTION_CHANGED        => DeploymentState::FAILED,
 		self::CODE_PROVIDER_UNAVAILABLE              => DeploymentState::FAILED,
 		self::CODE_PROVIDER_UNREGISTERED             => DeploymentState::FAILED,
@@ -291,6 +293,7 @@ final readonly class DeploymentOutcome {
 			'provider_repository_changed'       => __( 'The repository changed identity. Review the package source.', 'ran-booster' ),
 			'provider_redirected'               => __( 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.', 'ran-booster' ),
 			'provider_rate_limited'             => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
+			'provider_plan_feature_unavailable' => __( 'The Git provider plan does not include this feature.', 'ran-booster' ),
 			'provider_selection_changed'        => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),
 			'provider_unavailable'              => __( 'The Git provider could not be reached or returned an invalid response. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, confirm the provider is reachable, then retry.', 'ran-booster' ),
 			'provider_unregistered'             => __( 'The saved Git provider is not active on this site. Activate the provider add-on and try again.', 'ran-booster' ),

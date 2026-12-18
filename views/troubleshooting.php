@@ -153,10 +153,6 @@ $repository_placeholder = array() === $locator_examples
 		if ( 'detail' === $activity_mode ) {
 			require __DIR__ . '/attempts/detail.php';
 		} else {
-			// Prepare passive WP-Cron status here so Activity never triggers loopback HTTP calls on page load.
-			if ( ! is_array( $deployment_activity['wp_cron_status'] ?? null ) ) {
-				$deployment_activity['wp_cron_status'] = \RAN\Troubleshooting\LocalTroubleshootingService::wp_cron_status();
-			}
 			require __DIR__ . '/attempts/index.php';
 		}
 		?>

@@ -862,7 +862,9 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringContainsString( '2026-09-03T09:45:00Z', $worker->message );
 		self::assertStringContainsString( 'ran_booster_run_deployment overdue by 12m 30s', $worker->message );
 
-		// 2. Stuck doing_cron lock age takes precedence over overdue wake-up and reports exact age.
+		// 2. Legitimate <5m doing_cron lock does not false-alarm; stuck >=5m doing_cron lock takes precedence.
+		$service->doing_cron_lock = sprintf( '%.22F', (float) ( $now - 180 ) );
+		self::assertSame( 'local.deployment_worker.wakeup_overdue', $service->diagnose()['results'][4]->code );
 		$service->doing_cron_lock = sprintf( '%.22F', (float) ( $now - 600 ) );
 		$worker                   = $service->diagnose()['results'][4];
 		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
@@ -893,11 +895,11 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringContainsString( 'DISABLE_WP_CRON is enabled with no recent worker tick', $worker->message );
 		self::assertSame( 0, $disabled->loopback_probe_calls );
 
-		// 4. Overdue non-Booster WP-Cron task count excludes ran_booster_* and future hooks, and flags wp_maybe_auto_update.
+		// 4. Overdue non-Booster WP-Cron task count excludes ran_booster_* and future hooks, and flags both wp_maybe_auto_update and wp_version_check.
 		$backlog             = $this->service();
 		$backlog->now        = $now;
 		$backlog->cron_array = array(
-			$now - 300 => array(
+			$now - 360 => array(
 				'wp_maybe_auto_update'  => array( 'h1' => array( 'schedule' => 'twicedaily' ) ),
 				'wp_scheduled_delete'   => array( 'h2' => array( 'schedule' => 'daily' ) ),
 				'ran_booster_housekeep' => array( 'h3' => array( 'schedule' => 'hourly' ) ),
@@ -910,11 +912,21 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
 		self::assertSame( 'local.deployment_worker.cron_backlog', $worker->code );
 		self::assertStringContainsString( '2 overdue non-Booster WP-Cron tasks (including wp_maybe_auto_update)', $worker->message );
-		self::assertStringContainsString( 'wp_maybe_auto_update', $worker->remediation );
+		self::assertStringContainsString( 'WordPress automatic updates', $worker->remediation );
 
-		// 5. Real DeploymentAttemptRepository seam derives last worker activity from finished_at while ignoring newer queued rows.
-		$attempt_db                               = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
-		$base_attempt                             = array(
+		$backlog->cron_array = array(
+			$now - 360 => array(
+				'wp_version_check' => array( 'h4' => array( 'schedule' => 'twicedaily' ) ),
+			),
+		);
+		$version_check_row   = $backlog->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $version_check_row->status );
+		self::assertSame( 'local.deployment_worker.cron_backlog', $version_check_row->code );
+		self::assertStringContainsString( '1 overdue non-Booster WP-Cron task (including wp_version_check, which triggers wp_maybe_auto_update)', $version_check_row->message );
+
+		// 5. >25 queued backlog does not hide a recent worker finish (both repository pagination and direct $wpdb aggregate).
+		$attempt_db   = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$base_attempt = array(
 			'source'                  => 'manual',
 			'operation'               => 'update',
 			'package_type'            => 'plugin',
@@ -930,30 +942,35 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			'resolved_at'             => null,
 			'resolved_by'             => null,
 		);
-		$attempt_db->rows                         = array(
+		$rows         = array(
 			8 => $base_attempt + array(
 				'id'                  => 8,
 				'correlation_id'      => str_repeat( 'b', 32 ),
 				'resolved_ref'        => str_repeat( 'c', 40 ),
 				'state'               => 'succeeded',
-				'mutation_started_at' => '2026-09-03 09:20:00',
+				'mutation_started_at' => '2026-09-03 09:54:00',
 				'outcome_code'        => 'deployed',
-				'created_at'          => '2026-09-03 09:19:50',
-				'finished_at'         => '2026-09-03 09:20:15',
+				'created_at'          => '2026-09-03 09:53:50',
+				'finished_at'         => '2026-09-03 09:55:15',
 			),
-			9 => $base_attempt + array(
-				'id'                  => 9,
-				'correlation_id'      => str_repeat( 'a', 32 ),
+		);
+		for ( $i = 1; $i <= 30; ++$i ) {
+			$id          = 8 + $i;
+			$rows[ $id ] = $base_attempt + array(
+				'id'                  => $id,
+				'correlation_id'      => str_pad( dechex( $id ), 32, 'a', STR_PAD_LEFT ),
 				'resolved_ref'        => null,
 				'state'               => 'queued',
 				'mutation_started_at' => null,
 				'outcome_code'        => null,
 				'created_at'          => '2026-09-03 09:59:30',
 				'finished_at'         => null,
-			),
-		);
+			);
+		}
+		$attempt_db->rows                         = $rows;
 		$real_attempts                            = new LocalTroubleshootingServiceFixture( new SecretsFile( $this->secrets_directory . '/secrets.json', array() ), $this->temporary_directory, $this->plugin_directory, $this->theme_directory, new DeploymentAttemptRepository( $attempt_db, 'wp_ran_booster_deployment_attempts' ) );
 		$real_attempts->use_deployment_dependency = true;
+		$real_attempts->disable_wp_cron           = true;
 		$real_attempts->now                       = $now;
 		$real_attempts->worker_inspection         = array(
 			'status'       => 'scheduled',
@@ -961,8 +978,48 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 		$worker                                   = $real_attempts->diagnose()['results'][4];
 		self::assertSame( 'local.deployment_worker.ready', $worker->code );
-		self::assertStringContainsString( '1 queued, 0 running; last worker activity 2026-09-03T09:20:15Z', $worker->message );
+		self::assertStringContainsString( '30 queued, 0 running; last worker activity 2026-09-03T09:55:15Z', $worker->message );
 		self::assertStringNotContainsString( '09:59:30', $worker->message );
+
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		try {
+			$wpdb_stub = new class() {
+				public string $prefix     = 'wp_';
+				public string $last_error = '';
+				public string $last_query = '';
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Isolated wpdb double retains prepare signature.
+				public function prepare( string $query, mixed ...$args ): string {
+					return str_replace( '%i', (string) ( $args[0] ?? '' ), $query );
+				}
+
+				/** @return list<object> */
+				public function get_results( string $query ): array {
+					$this->last_query = $query;
+
+					return array(
+						(object) array(
+							'max_finished_at'         => '2026-09-03 09:58:00',
+							'max_mutation_started_at' => '2026-09-03 09:57:00',
+							'max_running_created_at'  => null,
+						),
+					);
+				}
+			};
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace wpdb with an isolated read-only double for this aggregate query assertion.
+			$GLOBALS['wpdb'] = $wpdb_stub;
+			$direct_worker   = $real_attempts->diagnose()['results'][4];
+			self::assertSame( 'local.deployment_worker.ready', $direct_worker->code );
+			self::assertStringContainsString( 'last worker activity 2026-09-03T09:58:00Z', $direct_worker->message );
+			self::assertStringContainsString( 'wp_ran_booster_deployment_attempts', $wpdb_stub->last_query );
+		} finally {
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the test runner's previous database global.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
+		}
 	}
 
 	public function test_loopback_probe_runs_only_on_explicit_diagnose_and_never_leaks_secrets_or_bodies(): void {
@@ -994,7 +1051,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 						'timeout'     => 3,
 						'blocking'    => true,
 						'redirection' => 0,
-						'sslverify'   => true,
+						'sslverify'   => false,
 						'cookies'     => array(),
 						'headers'     => array(),
 					),

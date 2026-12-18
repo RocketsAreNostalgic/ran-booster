@@ -670,7 +670,7 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertStringNotContainsString( '>Disabled</p>', $active_html );
 		self::assertStringNotContainsString( '>Activate theme</a>', $active_html );
 		self::assertStringNotContainsString( '>Deactivate', $active_html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/themes.php?search=Child%20Theme">Open WordPress Themes</a>', $active_html );
+		self::assertMatchesRegularExpression( '/href="https:\/\/example\.test\/wp-admin\/themes\.php\?search=Child%20Theme"[^>]*>.*?<span>Open WordPress Themes<\/span><\/a>/s', $active_html );
 
 		$parent_html = $render_edit( PackagePagePresenter::theme(), $parent_theme );
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Parent of active<\/p>/', $parent_html );
@@ -717,7 +717,7 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $enabled_plugin_html );
 		self::assertStringContainsString( '>Deactivate in WordPress</a>', $enabled_plugin_html );
 		self::assertStringNotContainsString( '>Activate in WordPress</a>', $enabled_plugin_html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/plugins.php?s=Example%20Plugin">Open WordPress Plugins</a>', $enabled_plugin_html );
+		self::assertMatchesRegularExpression( '/href="https:\/\/example\.test\/wp-admin\/plugins\.php\?s=Example%20Plugin"[^>]*>.*?<span>Open WordPress Plugins<\/span><\/a>/s', $enabled_plugin_html );
 
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array();
 		$disabled_plugin_html                       = $render_edit( PackagePagePresenter::plugin(), $plugin );

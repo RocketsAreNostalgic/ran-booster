@@ -289,5 +289,6 @@ $repository_detail_renderer->render(
 		'active_webhook_secret' => $active_repository_secret_view,
 		'manual_setup_html'     => $manual_setup_html,
 		'webhooks_url'          => $manual_webhooks_url,
+		'provider_extension'    => $provider_extension ?? null,
 	)
 );

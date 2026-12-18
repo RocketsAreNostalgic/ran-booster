@@ -148,12 +148,12 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$html = $this->render_package_index( $projected );
 
 		self::assertSame( 2, substr_count( $html, 'No push received yet' ) );
-		self::assertStringContainsString(
-			'<a class="ran-booster-package-row__push-state" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-no-push#ran-booster-repository-webhook-heading">No push received yet</a>',
+		self::assertMatchesRegularExpression(
+			'#<a class="ran-booster-package-row__push-state[^"]*" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-no-push\#ran-booster-repository-webhook-heading">.*?No push received yet.*?</a>#s',
 			$html
 		);
-		self::assertStringContainsString(
-			'<span class="ran-booster-package-row__push-state">No push received yet</span>',
+		self::assertMatchesRegularExpression(
+			'#<span class="ran-booster-package-row__push-state[^"]*">.*?No push received yet.*?</span>#s',
 			$html
 		);
 		self::assertStringNotContainsString( 'ExternalLinkMarker', $html );
@@ -170,7 +170,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		// Without manage_options capability, the hint renders neutrally without a link.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		$unlinked_html                            = $this->render_package_index( $projected );
-		self::assertSame( 2, substr_count( $unlinked_html, '<span class="ran-booster-package-row__push-state">No push received yet</span>' ) );
+		self::assertSame( 2, preg_match_all( '#<span class="ran-booster-package-row__push-state[^"]*">.*?No push received yet.*?</span>#s', $unlinked_html ) );
 		self::assertStringNotContainsString( 'panel=repositories', $unlinked_html );
 	}
 
@@ -363,7 +363,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		self::assertSame( 1, substr_count( $html, 'No push received yet' ) );
 		self::assertMatchesRegularExpression(
-			'#<td data-label="Updates">\s*<div class="ran-booster-repository-detail__updates">.*?Automatic.*?<span class="description">\s*<a href="\#ran-booster-repository-webhook-heading">No push received yet</a>\s*</span>\s*</div>\s*</td>#s',
+			'#<td data-label="Updates">\s*<div class="ran-booster-repository-detail__updates">.*?Automatic.*?<span class="description">.*?<a href="\#ran-booster-repository-webhook-heading">No push received yet</a>.*?</span>\s*</div>\s*</td>#s',
 			$html
 		);
 		self::assertStringNotContainsString( 'No push received yet</a></span></div></td><td>', $html );
@@ -381,7 +381,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		// Without manage_options capability, the hint stays plain neutral text.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		$unlinked                                 = $this->render_repository_detail( $row, true );
-		self::assertMatchesRegularExpression( '#<span class="description">\s*No push received yet\s*</span>#', $unlinked );
+		self::assertMatchesRegularExpression( '#<span class="description">.*?<span>No push received yet</span>.*?</span>#s', $unlinked );
 		self::assertStringNotContainsString( '>No push received yet</a>', $unlinked );
 	}
 

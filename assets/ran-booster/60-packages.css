@@ -195,19 +195,19 @@
 	line-height: var(--ran-booster-line-height-heading);
 }
 
-.ran-booster-admin .ran-booster-package-row__name,
-.ran-booster-admin .ran-booster-package-row__repo {
+.ran-booster-admin .ran-booster-package-row__name {
 	display: block;
 	overflow-wrap: anywhere;
-}
-
-.ran-booster-admin .ran-booster-package-row__name {
 	color: var(--ran-booster-text);
 	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-admin .ran-booster-package-row__repo {
+	display: flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
 	margin-block-start: var(--ran-booster-space-2);
+	overflow-wrap: anywhere;
 	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;

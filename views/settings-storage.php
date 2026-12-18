@@ -468,7 +468,7 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 		$card_body        = (string) ob_get_clean();
 		$card_id          = 'ran-booster-storage';
 		$card_modifier    = 'ran-booster-settings__card--storage';
-		$card_title       = esc_html__( 'Secure credential storage', 'ran-booster' );
+		$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
 		$card_description = $has_storage_action_error
 			? esc_html__( 'Review the message below to finish setting up secure credential storage.', 'ran-booster' )
 			: esc_html( $secrets_storage['message'] );

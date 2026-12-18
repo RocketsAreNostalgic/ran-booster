@@ -56,6 +56,9 @@
 
 .ran-booster-admin .ran-booster-documentation__index-chapter h4,
 .ran-booster-admin .ran-booster-documentation__chapter > h3 {
+	display: flex;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
 	margin: 0 0 var(--ran-booster-space-8);
 	padding-block-end: var(--ran-booster-space-8);
 	border-block-end: 1px solid var(--ran-booster-divider);
@@ -65,7 +68,14 @@
 }
 
 .ran-booster-admin .ran-booster-documentation__index-chapter h4 {
+	gap: var(--ran-booster-space-6);
 	font-size: var(--ran-booster-font-size-md);
+}
+
+.ran-booster-admin .ran-booster-documentation__provider-webhook > h4 {
+	display: flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
 }
 
 .ran-booster-admin .ran-booster-documentation__index-list {

@@ -299,7 +299,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading"', $html );
-		self::assertStringContainsString( '>Credentials</h2>', $html );
+		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading"[^>]*>.*?<span>Credentials<\/span>.*?<\/h2>/s', $html );
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-provider-heading"', $html );
 		self::assertStringContainsString( '<th scope="col">', $html );
 		self::assertStringContainsString( 'Page 1 of 2', $html );

@@ -1862,6 +1862,17 @@ class Dashboard {
 			$data['package_return_list'] = 'packages/index' === $view ? self::package_list_query_arguments() : $this->package_return_context( $type );
 			$data['package_return_args'] = PackageEditCheckCoordinator::prefix_return_args( $type, $data['package_return_list'] );
 		}
+		if ( ! isset( $data['provider_extensions'] ) ) {
+			$provider_extensions = array();
+			if ( null !== $this->providers ) {
+				foreach ( $this->providers->metadata() as $provider_metadata ) {
+					if ( null !== $provider_metadata->extension ) {
+						$provider_extensions[ (string) $provider_metadata->code ] = $provider_metadata->extension;
+					}
+				}
+			}
+			$data['provider_extensions'] = $provider_extensions;
+		}
 		$data['messages']                            = $this->messages;
 		$data['name']                                = $this->booster->get_name();
 		$data['core_self_update_development_notice'] = $this->core_self_update_development_notice;

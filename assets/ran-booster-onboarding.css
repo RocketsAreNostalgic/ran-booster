@@ -2443,3 +2443,72 @@ label + .ran-booster-secret-field {
 	flex: 0 0 auto;
 	margin: 0;
 }
+
+/*
+ * Launchpad Cream callout on Onboarding's local-development notice only.
+ * Preserves the shared AdminNotice grid, dismissal persistence, and copy while
+ * pairing the welcome band's navy/cream palette with a 40x40 rocket mark.
+ */
+
+.ran-booster-admin
+	.ran-booster-onboarding
+	> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice {
+	border: 1px solid
+		color-mix(
+			in srgb,
+			var(--ran-booster-welcome-cream) 45%,
+			var(--ran-booster-border)
+		);
+	border-radius: var(--ran-booster-radius-card);
+	background: color-mix(
+		in srgb,
+		var(--ran-booster-welcome-cream) 55%,
+		var(--ran-booster-surface)
+	);
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__launchpad-callout
+	> .ran-booster-onboarding__launchpad-mark.ran-wp-ui-notice__icon {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 40px;
+	block-size: 40px;
+	border: 1px solid var(--ran-booster-shell-gradient-start);
+	border-radius: var(--ran-booster-radius-card);
+	background:
+		radial-gradient(
+			circle at 82% 18%,
+			transparent 55%,
+			color-mix(
+					in srgb,
+					var(--ran-booster-welcome-cream) 22%,
+					transparent
+				)
+				56%,
+			color-mix(
+					in srgb,
+					var(--ran-booster-welcome-cream) 22%,
+					transparent
+				)
+				59%,
+			transparent 60%
+		),
+		var(--ran-booster-shell-gradient-start);
+	color: var(--ran-booster-welcome-cream);
+}
+
+@media (forced-colors: active) {
+	.ran-booster-admin
+		.ran-booster-onboarding
+		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice,
+	.ran-booster-admin
+		.ran-booster-onboarding__launchpad-callout
+		> .ran-booster-onboarding__launchpad-mark.ran-wp-ui-notice__icon {
+		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+	}
+}

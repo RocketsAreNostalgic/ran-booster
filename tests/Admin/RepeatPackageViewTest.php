@@ -544,7 +544,11 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-page-shell', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-settings__back', $html );
 		self::assertStringContainsString(
-			'<h2 id="ran-booster-package-create-heading" class="ran-booster-package-settings__heading ran-booster-page-heading__title">Install New ' . $package_view->get_singular_label() . '</h2>',
+			'<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">',
+			$html
+		);
+		self::assertStringContainsString(
+			'<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title">Install New ' . $package_view->get_singular_label() . '</h2>',
 			$html
 		);
 		self::assertStringNotContainsString( 'ran-booster-package-settings__intro', $html );
@@ -962,8 +966,8 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( '>Cancel</a>', $html );
 		self::assertStringNotContainsString( 'class="ran-booster-package-settings__intro ran-booster-page-heading__description"', $html );
 		self::assertStringNotContainsString( 'WordPress disabled', $html );
-		self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Branch · main</p>', $html );
-		if ( 1 !== preg_match( '/Current source<\/p>(.*?)<\/div>/s', $html, $current_source ) ) {
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>Branch · main<\/span>.*?<\/p>/s', $html );
+		if ( 1 !== preg_match( '/Current source<\/p>(.*?)<\/div>\s*<\/div>/s', $html, $current_source ) ) {
 			self::fail( 'The Current source summary did not render.' );
 		}
 		// Heading value plus the repository line; no third source-state line.
@@ -974,7 +978,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$expected_wp_screen_query = ( ! $is_plugin && ! $multisite ? 'search=' : 's=' ) . 'Example%20package';
 		$expected_wp_screen_url   = $expected_wp_screen_base . ( $is_plugin ? 'plugins.php' : 'themes.php' ) . '?' . $expected_wp_screen_query;
 		self::assertMatchesRegularExpression(
-			'/WordPress state<\/p>.*?<a href="' . preg_quote( $expected_wp_screen_url, '/' ) . '">Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/a>/s',
+			'/WordPress state<\/p>.*?<a[^>]*href="' . preg_quote( $expected_wp_screen_url, '/' ) . '"[^>]*>.*?<span>Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/span><\/a>/s',
 			$html,
 			$package_view->get_type()
 		);
@@ -999,7 +1003,7 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>', $html );
 			self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
 			self::assertMatchesRegularExpression(
-				'/<p class="ran-booster-package-summary__meta">\s*<code>owner\/example<\/code>/',
+				'/<p class="ran-booster-package-summary__meta">\s*<span[^>]*>.*?<code>owner\/example<\/code>/s',
 				$html,
 				$package_view->get_type()
 			);
@@ -1009,7 +1013,7 @@ final class RepeatPackageViewTest extends TestCase {
 				$html
 			);
 			self::assertMatchesRegularExpression(
-				'~<a href="https://github.com/owner/example" class="ran-booster-repository-link"[^>]*>Open repository<span class="screen-reader-text"> owner/example</span> <span aria-hidden="true">↗</span><span class="screen-reader-text"> \(opens in a new tab\)</span></a>~',
+				'~<a href="https://github.com/owner/example" class="ran-booster-repository-link"[^>]*>.*?<span>Open repository<span class="screen-reader-text"> owner/example</span> <span aria-hidden="true">↗</span><span class="screen-reader-text"> \(opens in a new tab\)</span></span></a>~s',
 				$html,
 				'The visible link text is Open repository; the repository name stays in the accessible name.'
 			);
@@ -1368,8 +1372,8 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertMatchesRegularExpression( '/name="ran_booster\[branch\]"[^>]*value="attempted-branch"/', $html );
 			self::assertMatchesRegularExpression( '/name="ran_booster\[subdirectory\]"[^>]*value="attempted\/path"/', $html );
 			self::assertMatchesRegularExpression( '/<option value="automatic"[^>]*selected="selected"/', $html );
-			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Branch · main</p>', $html );
-			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Manual</p>', $html );
+			self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>Branch · main<\/span>.*?<\/p>/s', $html );
+			self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>Manual<\/span>.*?<\/p>/s', $html );
 		}
 	}
 
@@ -1575,7 +1579,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
 		self::assertMatchesRegularExpression(
-			'/<button\b[^>]*id="ran-booster-source-tab-release_asset"[^>]*>\s*<strong id="ran-booster-source-tab-release_asset-heading" data-ran-booster-source-heading>Published releases<\/strong>\s*<\/button>/',
+			'/<button\b[^>]*id="ran-booster-source-tab-release_asset"[^>]*>\s*<span class="ran-booster-inline-label">.*?<strong id="ran-booster-source-tab-release_asset-heading" data-ran-booster-source-heading>Published releases<\/strong><\/span>\s*<\/button>/s',
 			$html
 		);
 		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
@@ -1971,8 +1975,8 @@ final class RepeatPackageViewTest extends TestCase {
 			$network_html = $render( $plugin_view, $plugin, $full_caps, true, $active_plugins );
 			self::assertStringNotContainsString( '>Activate in WordPress</a>', $network_html );
 			self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $network_html );
-			self::assertStringContainsString(
-				'href="https://example.test/wp-admin/network/plugins.php?s=Example%20package">Open WordPress Plugins</a>',
+			self::assertMatchesRegularExpression(
+				'/href="https:\/\/example\.test\/wp-admin\/network\/plugins\.php\?s=Example%20package"[^>]*>.*?<span>Open WordPress Plugins<\/span><\/a>/s',
 				$network_html
 			);
 		}
@@ -1982,8 +1986,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$plugin->name = $special_name;
 		$encoded      = rawurlencode( $special_name );
 		$special_plug = $render( $plugin_view, $plugin, $full_caps, false, array() );
-		self::assertStringContainsString(
-			'href="https://example.test/wp-admin/plugins.php?s=' . $encoded . '">Open WordPress Plugins</a>',
+		self::assertMatchesRegularExpression(
+			'/href="https:\/\/example\.test\/wp-admin\/plugins\.php\?s=' . preg_quote( $encoded, '/' ) . '"[^>]*>.*?<span>Open WordPress Plugins<\/span><\/a>/s',
 			$special_plug
 		);
 		self::assertStringContainsString(
@@ -2000,8 +2004,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$theme       = $this->package( $theme_view );
 		$theme->name = $special_name;
 		$special_thm = $render( $theme_view, $theme, $full_caps, false, array() );
-		self::assertStringContainsString(
-			'href="https://example.test/wp-admin/themes.php?search=' . $encoded . '">Open WordPress Themes</a>',
+		self::assertMatchesRegularExpression(
+			'/href="https:\/\/example\.test\/wp-admin\/themes\.php\?search=' . preg_quote( $encoded, '/' ) . '"[^>]*>.*?<span>Open WordPress Themes<\/span><\/a>/s',
 			$special_thm
 		);
 		self::assertStringContainsString(
@@ -2045,8 +2049,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$blank_plugin->name = '   ';
 		$blank_plugin->set_repository( $plugin->get_repository() );
 		$blank_plugin_html = $render( $plugin_view, $blank_plugin, $full_caps, false, array() );
-		self::assertStringContainsString(
-			'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>',
+		self::assertMatchesRegularExpression(
+			'/href="https:\/\/example\.test\/wp-admin\/plugins\.php"[^>]*>.*?<span>Open WordPress Plugins<\/span><\/a>/s',
 			$blank_plugin_html
 		);
 		self::assertStringNotContainsString( '>Activate in WordPress</a>', $blank_plugin_html );
@@ -2055,8 +2059,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$blank_theme->name = '';
 		$blank_theme->set_repository( $theme->get_repository() );
 		$blank_theme_html = $render( $theme_view, $blank_theme, $full_caps, false, array() );
-		self::assertStringContainsString(
-			'href="https://example.test/wp-admin/themes.php">Open WordPress Themes</a>',
+		self::assertMatchesRegularExpression(
+			'/href="https:\/\/example\.test\/wp-admin\/themes\.php"[^>]*>.*?<span>Open WordPress Themes<\/span><\/a>/s',
 			$blank_theme_html
 		);
 	}
@@ -2987,7 +2991,7 @@ final class RepeatPackageViewTest extends TestCase {
 			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $branch_html, $branch_aside ) ) {
 				self::fail( 'The Branch summary aside did not render.' );
 			}
-			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Branch · main</p>', $branch_aside[1], $package_view->get_type() );
+			self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>Branch · main<\/span>.*?<\/p>/s', $branch_aside[1], $package_view->get_type() );
 			self::assertStringContainsString( '<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version>v1.4.2 installed</p>', $branch_aside[1], $package_view->get_type() );
 			self::assertStringNotContainsString( 'a1b2c3d', $branch_aside[1], $package_view->get_type() );
 			self::assertStringContainsString( 'main @ a1b2c3d', $branch_html, $package_view->get_type() );
@@ -3021,7 +3025,7 @@ final class RepeatPackageViewTest extends TestCase {
 			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $release_html, $release_aside ) ) {
 				self::fail( 'The Releases summary aside did not render.' );
 			}
-			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Releases</p>', $release_aside[1], $package_view->get_type() );
+			self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>Releases<\/span>.*?<\/p>/s', $release_aside[1], $package_view->get_type() );
 			self::assertStringContainsString( '<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version>v0.3.0 installed</p>', $release_aside[1], $package_view->get_type() );
 			self::assertStringNotContainsString( 'vv0.3.0', $release_aside[1], $package_view->get_type() );
 

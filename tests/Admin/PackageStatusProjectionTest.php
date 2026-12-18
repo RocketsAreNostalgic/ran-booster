@@ -439,17 +439,17 @@ final class PackageStatusProjectionTest extends TestCase {
 
 		// 1. Branch row with subdirectory renders Branch · main + neutral subfolder pill; root row has no extra pill.
 		self::assertMatchesRegularExpression(
-			'/<p class="ran-booster-package-row__management">\s*Branch · main <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">packages\/' . preg_quote( $type, '/' ) . '<\/span>\s*<\/p>/',
+			'/<p class="ran-booster-package-row__management">.*?<span>Branch · main<\/span><\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">packages\/' . preg_quote( $type, '/' ) . '<\/span>\s*<\/p>/s',
 			$html
 		);
 		self::assertMatchesRegularExpression(
-			'/<p class="ran-booster-package-row__management">\s*Branch · develop\s*<\/p>/',
+			'/<p class="ran-booster-package-row__management">.*?<span>Branch · develop<\/span><\/span>\s*<\/p>/s',
 			$html
 		);
 
 		// 2. Releases rows render Stable track and Preview track.
-		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">\s*Releases · Stable track\s*<\/p>/', $html );
-		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">\s*Releases · Preview track\s*<\/p>/', $html );
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">.*?<span>Releases · Stable track<\/span><\/span>\s*<\/p>/s', $html );
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">.*?<span>Releases · Preview track<\/span><\/span>\s*<\/p>/s', $html );
 
 		// 3. List rows show installed version only in visible text, never the commit hash, while preserving PR #1546 confirm context.
 		self::assertStringContainsString( '<dd>2.4.1</dd>', $html );

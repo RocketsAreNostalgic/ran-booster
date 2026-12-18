@@ -1182,7 +1182,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$empty = $this->render_provider( 'overview', array(), array(), array(), array(), task: 'push-to-deploy' );
 		self::assertStringNotContainsString( 'ran-booster-webhook-secrets-heading', $empty, 'With nothing saved, a provider listing no scopes shows no signing-secret management.' );
-		self::assertStringNotContainsString( 'secrets</span>', $this->render_provider( 'signing-secrets', array(), array(), array(), array() ) );
+		self::assertStringNotContainsString( 'of 16 secrets</span>', $this->render_provider( 'signing-secrets', array(), array(), array(), array() ) );
 	}
 
 	public function test_overview_and_status_filters_report_refused_deliveries_only_above_the_limit(): void {

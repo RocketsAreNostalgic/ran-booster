@@ -603,6 +603,30 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		await page.setViewportSize(VIEWPORTS.mobile);
 		await assertNoHorizontalOverflow(page, 'J04 no-JS Settings mobile');
 
+		// Verify JS-only icon buttons stay hidden under .no-js (Download JSON report & Copy JSON report).
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await navigateToBoosterSection(page, 'Troubleshooting');
+		await page
+			.getByRole('navigation', { name: 'Troubleshooting views' })
+			.getByRole('link', { name: 'Diagnostic report', exact: true })
+			.click();
+		await expect(
+			page.getByRole('heading', { name: 'Diagnostic report', level: 3 })
+		).toBeVisible();
+		for (const selector of [
+			'button[data-support-report-download].hide-if-no-js',
+			'button[data-copy-value-button].hide-if-no-js',
+		]) {
+			const button = page.locator(selector);
+			await expect(button).toHaveCount(1);
+			await expect(button).toBeHidden();
+			await expect
+				.poll(() =>
+					button.evaluate((el) => window.getComputedStyle(el).display)
+				)
+				.toBe('none');
+		}
+
 		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		errors.assertClean();

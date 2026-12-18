@@ -29,7 +29,7 @@ if ( ! defined( 'WPINC' ) ) {
 		if ( null === $secrets_storage ) {
 			$card_id          = 'ran-booster-storage';
 			$card_modifier    = 'ran-booster-settings__card--storage';
-			$card_title       = esc_html__( 'Secure credential storage', 'ran-booster' );
+			$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
 			$card_description = esc_html__( 'Storage status is unavailable. No setup or recovery action has been performed.', 'ran-booster' );
 			$card_badge       = '';
 			$card_open        = true;

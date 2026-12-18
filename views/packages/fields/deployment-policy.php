@@ -105,18 +105,46 @@ $render_release_immutability_warning = static function () use ( $resolved_releas
 	}
 };
 
-$render_create_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $release_immutability_warning_id, $policy_source_toggle ): void {
+$create_provider_options                    = isset( $provider_options ) && is_array( $provider_options ) ? $provider_options : array();
+$create_allow_mutable_auto_updates          = isset( $allow_mutable_release_auto_updates ) && is_bool( $allow_mutable_release_auto_updates )
+	? $allow_mutable_release_auto_updates
+	: null;
+$render_create_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $release_immutability_warning_id, $policy_source_toggle, $provider_code, $create_provider_options, $create_allow_mutable_auto_updates ): void {
 	if ( null === $resolved_release_immutability_warning && $policy_source_toggle ) {
+		$allow_mutable                 = null !== $create_allow_mutable_auto_updates
+			? $create_allow_mutable_auto_updates
+			: ( new \RAN\Settings\GeneralPreferenceStore() )->allows_mutable_release_auto_updates();
+		$mutable_release_settings_path = 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates';
+		$mutable_release_settings_url  = is_multisite() ? network_admin_url( $mutable_release_settings_path ) : admin_url( $mutable_release_settings_path );
+		$is_github_provider            = '' === $provider_code || 'gh' === $provider_code;
+		$has_github_provider           = $is_github_provider;
+		if ( ! $has_github_provider ) {
+			foreach ( $create_provider_options as $provider_option ) {
+				if ( is_array( $provider_option ) && 'gh' === ( $provider_option['code'] ?? null ) ) {
+					$has_github_provider = true;
+					break;
+				}
+			}
+		}
+		$action_link = $is_github_provider
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" data-ran-booster-create-release-not-immutable-action href="' . esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Immutable releases documentation', 'ran-booster' ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>'
+			: '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" data-ran-booster-create-release-not-immutable-action href="' . esc_url( $mutable_release_settings_url ) . '">' . esc_html__( 'Mutable release auto-update setting', 'ran-booster' ) . '</a>';
+		$attributes  = array(
+			'data-ran-booster-create-release-not-immutable-warning' => true,
+			'data-ran-booster-allow-mutable-release-auto-updates' => $allow_mutable ? '1' : '0',
+			'data-ran-booster-mutable-settings-url' => esc_url_raw( $mutable_release_settings_url ),
+			'hidden'                                => true,
+		);
+		if ( $has_github_provider ) {
+			$attributes['data-ran-booster-github-docs-url'] = esc_url_raw( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL );
+		}
 		\RAN\Admin\Component\AdminNotice::print(
 			'warning',
 			'<p data-ran-booster-create-release-not-immutable-message></p>',
 			array(
 				'id'         => $release_immutability_warning_id,
-				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Immutable releases documentation', 'ran-booster' ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>',
-				'attributes' => array(
-					'data-ran-booster-create-release-not-immutable-warning' => true,
-					'hidden' => true,
-				),
+				'actions'    => $action_link,
+				'attributes' => $attributes,
 			)
 		);
 	}

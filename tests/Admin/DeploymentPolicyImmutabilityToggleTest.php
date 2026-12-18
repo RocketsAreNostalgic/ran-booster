@@ -293,6 +293,74 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 		self::assertStringContainsString( 'aria-describedby="ran-booster-release-not-immutable-warning"', $automatic_html );
 	}
 
+	public function test_create_form_immutability_warning_reflects_mutable_auto_update_setting_and_provider_link(): void {
+		$github_off = $this->render(
+			array(
+				'deployment_policy'            => 'automatic',
+				'provider_code'                => 'gh',
+				'provider_webhook_available'   => true,
+				'package_operation_layout'     => true,
+				'package_policy_source_toggle' => true,
+			)
+		);
+		self::assertStringContainsString( 'data-ran-booster-create-release-not-immutable-warning', $github_off );
+		self::assertStringContainsString( 'data-ran-booster-allow-mutable-release-auto-updates="0"', $github_off );
+		self::assertStringContainsString( 'data-ran-booster-github-docs-url="' . PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL . '"', $github_off );
+		self::assertStringContainsString( 'data-ran-booster-mutable-settings-url="', $github_off );
+		self::assertStringContainsString( 'href="' . PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL . '" target="_blank" rel="noopener noreferrer">Immutable releases documentation', $github_off );
+		self::assertStringContainsString( '(opens in a new tab)', $github_off );
+
+		$github_on = $this->render(
+			array(
+				'deployment_policy'                  => 'automatic',
+				'provider_code'                      => 'gh',
+				'provider_webhook_available'         => true,
+				'package_operation_layout'           => true,
+				'package_policy_source_toggle'       => true,
+				'allow_mutable_release_auto_updates' => true,
+			)
+		);
+		self::assertStringContainsString( 'data-ran-booster-allow-mutable-release-auto-updates="1"', $github_on );
+
+		$bitbucket_only = $this->render(
+			array(
+				'deployment_policy'                  => 'automatic',
+				'provider_code'                      => 'bb',
+				'provider_webhook_available'         => true,
+				'package_operation_layout'           => true,
+				'package_policy_source_toggle'       => true,
+				'allow_mutable_release_auto_updates' => false,
+				'provider_options'                   => array(
+					array( 'code' => 'bb' ),
+				),
+			)
+		);
+		self::assertStringContainsString( 'data-ran-booster-create-release-not-immutable-action', $bitbucket_only );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates">Mutable release auto-update setting</a>', $bitbucket_only );
+		self::assertStringNotContainsString( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $bitbucket_only );
+		self::assertStringNotContainsString( 'data-ran-booster-github-docs-url', $bitbucket_only );
+		self::assertStringNotContainsString( 'target="_blank"', $bitbucket_only );
+		self::assertStringNotContainsString( '(opens in a new tab)', $bitbucket_only );
+
+		$bitbucket_with_github_available = $this->render(
+			array(
+				'deployment_policy'                  => 'automatic',
+				'provider_code'                      => 'bb',
+				'provider_webhook_available'         => true,
+				'package_operation_layout'           => true,
+				'package_policy_source_toggle'       => true,
+				'allow_mutable_release_auto_updates' => false,
+				'provider_options'                   => array(
+					array( 'code' => 'bb' ),
+					array( 'code' => 'gh' ),
+				),
+			)
+		);
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates">Mutable release auto-update setting</a>', $bitbucket_with_github_available );
+		self::assertStringContainsString( 'data-ran-booster-github-docs-url="' . PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL . '"', $bitbucket_with_github_available );
+		self::assertStringNotContainsString( 'target="_blank"', $bitbucket_with_github_available );
+	}
+
 	/** @param array<string, mixed> $variables */
 	private function render( array $variables ): string {
 		return ( static function () use ( $variables ): string {

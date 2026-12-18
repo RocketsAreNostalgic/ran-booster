@@ -6102,6 +6102,76 @@ function initializeCreateReleaseWorkflow() {
 			: '';
 	};
 
+	const setExternalActionLinkContent = (link, label) => {
+		if (
+			typeof document.createElement !== 'function' ||
+			typeof link.replaceChildren !== 'function'
+		) {
+			link.textContent = label;
+			return;
+		}
+		const arrow = document.createElement('span');
+		arrow.setAttribute('aria-hidden', 'true');
+		arrow.textContent = '↗';
+		const srHint = document.createElement('span');
+		srHint.className = 'screen-reader-text';
+		srHint.textContent = ` ${wp.i18n.__('(opens in a new tab)', 'ran-booster')}`;
+		link.replaceChildren(`${label} `, arrow, srHint);
+	};
+
+	const syncReleaseImmutabilityAction = (createNotImmutableWarning) => {
+		const createNotImmutableAction =
+			createNotImmutableWarning.querySelector?.(
+				'[data-ran-booster-create-release-not-immutable-action]'
+			);
+		if (!createNotImmutableAction) {
+			return;
+		}
+		const createNotImmutableActionsWrap =
+			createNotImmutableWarning.querySelector?.(
+				'[data-ran-booster-ui-notice-actions]'
+			);
+		const provider = selectedProvider();
+		const isGitHubProvider = provider === '' || provider === 'gh';
+		const githubDocsUrl = (
+			createNotImmutableWarning.getAttribute?.(
+				'data-ran-booster-github-docs-url'
+			) || ''
+		).trim();
+		const mutableSettingsUrl = (
+			createNotImmutableWarning.getAttribute?.(
+				'data-ran-booster-mutable-settings-url'
+			) || ''
+		).trim();
+		let actionHidden = false;
+		if (isGitHubProvider && githubDocsUrl !== '') {
+			createNotImmutableAction.setAttribute?.('href', githubDocsUrl);
+			createNotImmutableAction.setAttribute?.('target', '_blank');
+			createNotImmutableAction.setAttribute?.(
+				'rel',
+				'noopener noreferrer'
+			);
+			setExternalActionLinkContent(
+				createNotImmutableAction,
+				wp.i18n.__('Immutable releases documentation', 'ran-booster')
+			);
+		} else if (mutableSettingsUrl !== '') {
+			createNotImmutableAction.setAttribute?.('href', mutableSettingsUrl);
+			createNotImmutableAction.removeAttribute?.('target');
+			createNotImmutableAction.removeAttribute?.('rel');
+			createNotImmutableAction.textContent = wp.i18n.__(
+				'Mutable release auto-update setting',
+				'ran-booster'
+			);
+		} else {
+			actionHidden = true;
+		}
+		createNotImmutableAction.hidden = actionHidden;
+		if (createNotImmutableActionsWrap) {
+			createNotImmutableActionsWrap.hidden = actionHidden;
+		}
+	};
+
 	const syncReleaseImmutabilityWarning = () => {
 		const createNotImmutableWarning = form.querySelector?.(
 			'[data-ran-booster-create-release-not-immutable-warning]'
@@ -6113,8 +6183,13 @@ function initializeCreateReleaseWorkflow() {
 			createNotImmutableWarning.querySelector?.(
 				'[data-ran-booster-create-release-not-immutable-message]'
 			);
+		const allowMutableReleaseAutoUpdates =
+			createNotImmutableWarning.getAttribute?.(
+				'data-ran-booster-allow-mutable-release-auto-updates'
+			) === '1';
 		const policyField = policySelectField();
 		const isNotImmutable = Boolean(
+			!allowMutableReleaseAutoUpdates &&
 			releaseSelected &&
 			selectedRelease &&
 			selectedDeploymentPolicy() === 'automatic' &&
@@ -6160,6 +6235,9 @@ function initializeCreateReleaseWorkflow() {
 							'ran-booster'
 						);
 			}
+		}
+		if (isNotImmutable) {
+			syncReleaseImmutabilityAction(createNotImmutableWarning);
 		}
 		if (policyField && createNotImmutableWarning.id) {
 			const describedBy = (

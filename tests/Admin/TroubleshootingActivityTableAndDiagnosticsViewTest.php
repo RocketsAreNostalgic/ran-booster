@@ -223,6 +223,62 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail_html );
 	}
 
+	public function test_activity_renders_passive_wp_cron_warning_beside_deployment_runner(): void {
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+		$deployment_activity  = array(
+			'items'          => array( array( 'state' => 'queued' ) ),
+			'unavailable'    => false,
+			'wp_cron_status' => array(
+				'disable_wp_cron'      => true,
+				'cron_array_available' => true,
+				'overdue_other_count'  => 3,
+				'auto_update_due'      => true,
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$warning_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'aria-describedby="ran-booster-activity-cron-status"', $warning_html );
+		self::assertStringContainsString( 'id="ran-booster-activity-cron-status"', $warning_html );
+		self::assertStringContainsString( 'data-ran-booster-activity-cron-status', $warning_html );
+		self::assertStringContainsString( 'is-warning', $warning_html );
+		self::assertStringContainsString( '<code>DISABLE_WP_CRON</code> is enabled.', $warning_html );
+		self::assertStringContainsString( '3 overdue non-Booster WP-Cron tasks are also due', $warning_html );
+		self::assertStringContainsString( '<code>wp_maybe_auto_update</code> is currently due', $warning_html );
+
+		// Healthy WP-Cron state renders an informational summary without the auto-update warning.
+		$deployment_activity['wp_cron_status'] = array(
+			'disable_wp_cron'      => false,
+			'cron_array_available' => true,
+			'overdue_other_count'  => 0,
+			'auto_update_due'      => false,
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$info_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'is-info', $info_html );
+		self::assertStringContainsString( '<code>DISABLE_WP_CRON</code> is disabled', $info_html );
+		self::assertStringContainsString( 'No overdue non-Booster WP-Cron tasks are currently due.', $info_html );
+		self::assertStringNotContainsString( 'wp_maybe_auto_update', $info_html );
+
+		// views/troubleshooting.php prepares passive WP-Cron status for Activity and omits it when no rows are queued.
+		$troubleshooting_panel = 'activity';
+		$troubleshooting       = array();
+		$deployment_activity   = array(
+			'mode'        => 'list',
+			'unavailable' => false,
+			'items'       => array( array( 'state' => 'succeeded' ) ),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$idle_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'data-ran-booster-activity-cron-status', $idle_html );
+	}
+
 	/**
 	 * @return iterable<string, array{string, array<string, array<string, string>>, bool, ?array<string, bool>, bool, list<string>, list<string>}>
 	 */

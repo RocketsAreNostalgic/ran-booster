@@ -104,8 +104,12 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$source = file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Troubleshooting/LocalTroubleshootingService.php' );
 
 		self::assertIsString( $source );
-		foreach ( array( 'get_option(', 'update_option(', 'add_option(', 'get_transient(', 'set_transient(', 'wp_schedule_', 'as_schedule_', 'Logger' ) as $forbidden ) {
+		foreach ( array( 'get_option(', 'update_option(', 'add_option(', 'set_transient(', 'delete_transient(', 'wp_schedule_', 'as_schedule_', 'Logger' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $source );
+		}
+		preg_match_all( '/get_transient\(\s*([^)]+)\s*\)/', $source, $transient_reads );
+		foreach ( $transient_reads[1] as $transient_key ) {
+			self::assertSame( "'doing_cron'", trim( $transient_key ), 'Only read-only inspection of WordPress doing_cron is permitted.' );
 		}
 	}
 
@@ -825,6 +829,231 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 		self::assertNull( $service->webhook_intake_rejection_result( 'gh' ) );
 		self::assertNull( $service->webhook_intake_rejection_result() );
+	}
+
+	public function test_deployment_worker_reports_queue_depth_last_activity_and_wp_cron_health(): void {
+		$now = 1788429600;
+
+		// 1. Overdue ran_booster_run_deployment event age + active queue depth + last worker activity.
+		$service                          = $this->service();
+		$service->now                     = $now;
+		$service->deployment_snapshot     = array(
+			'queued'             => 3,
+			'running'            => 0,
+			'needs_attention'    => 0,
+			'earliest_queued_at' => null,
+			'latest_terminal_at' => null,
+		);
+		$service->worker_inspection       = array(
+			'status'       => 'scheduled',
+			'scheduled_at' => $now - 750,
+		);
+		$service->last_worker_activity_at = $now - 900;
+		$service->cron_array              = array(
+			$now - 750 => array(
+				'ran_booster_run_deployment' => array( 'abc' => array( 'schedule' => false ) ),
+			),
+			'version'  => 2,
+		);
+		$worker                           = $service->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
+		self::assertSame( 'local.deployment_worker.wakeup_overdue', $worker->code );
+		self::assertStringContainsString( '3 queued, 0 running', $worker->message );
+		self::assertStringContainsString( '2026-09-03T09:45:00Z', $worker->message );
+		self::assertStringContainsString( 'ran_booster_run_deployment overdue by 12m 30s', $worker->message );
+
+		// 2. Stuck doing_cron lock age takes precedence over overdue wake-up and reports exact age.
+		$service->doing_cron_lock = sprintf( '%.22F', (float) ( $now - 600 ) );
+		$worker                   = $service->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
+		self::assertSame( 'local.deployment_worker.cron_lock_stuck', $worker->code );
+		self::assertStringContainsString( 'doing_cron lock held for 10m', $worker->message );
+		self::assertStringContainsString( 'ran_booster_run_deployment overdue by 12m 30s', $worker->message );
+
+		// 3. DISABLE_WP_CRON enabled with queued work and no recent worker tick skips HTTP loopback probe.
+		$disabled                          = $this->service();
+		$disabled->now                     = $now;
+		$disabled->disable_wp_cron         = true;
+		$disabled->deployment_snapshot     = array(
+			'queued'             => 2,
+			'running'            => 0,
+			'needs_attention'    => 0,
+			'earliest_queued_at' => null,
+			'latest_terminal_at' => null,
+		);
+		$disabled->worker_inspection       = array(
+			'status'       => 'scheduled',
+			'scheduled_at' => $now - 30,
+		);
+		$disabled->last_worker_activity_at = null;
+		$worker                            = $disabled->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
+		self::assertSame( 'local.deployment_worker.cron_disabled', $worker->code );
+		self::assertStringContainsString( '2 queued, 0 running; no recent worker activity recorded', $worker->message );
+		self::assertStringContainsString( 'DISABLE_WP_CRON is enabled with no recent worker tick', $worker->message );
+		self::assertSame( 0, $disabled->loopback_probe_calls );
+
+		// 4. Overdue non-Booster WP-Cron task count excludes ran_booster_* and future hooks, and flags wp_maybe_auto_update.
+		$backlog             = $this->service();
+		$backlog->now        = $now;
+		$backlog->cron_array = array(
+			$now - 300 => array(
+				'wp_maybe_auto_update'  => array( 'h1' => array( 'schedule' => 'twicedaily' ) ),
+				'wp_scheduled_delete'   => array( 'h2' => array( 'schedule' => 'daily' ) ),
+				'ran_booster_housekeep' => array( 'h3' => array( 'schedule' => 'hourly' ) ),
+			),
+			$now + 300 => array(
+				'wp_version_check' => array( 'h4' => array( 'schedule' => 'twicedaily' ) ),
+			),
+		);
+		$worker              = $backlog->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
+		self::assertSame( 'local.deployment_worker.cron_backlog', $worker->code );
+		self::assertStringContainsString( '2 overdue non-Booster WP-Cron tasks (including wp_maybe_auto_update)', $worker->message );
+		self::assertStringContainsString( 'wp_maybe_auto_update', $worker->remediation );
+
+		// 5. Real DeploymentAttemptRepository seam derives last worker activity from finished_at while ignoring newer queued rows.
+		$attempt_db                               = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$base_attempt                             = array(
+			'source'                  => 'manual',
+			'operation'               => 'update',
+			'package_type'            => 'plugin',
+			'package_slug'            => 'demo-plugin',
+			'package_source'          => 'branch',
+			'package_source_revision' => 1,
+			'provider'                => 'gh',
+			'provider_repository_id'  => 'repo-1',
+			'requested_ref'           => 'main',
+			'delivery_id'             => null,
+			'delivery_digest'         => null,
+			'request_json'            => '{"repository":"owner/repo","credential_id":null,"private":false,"configured_branch":"main","package_slug":"demo-plugin","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+			'resolved_at'             => null,
+			'resolved_by'             => null,
+		);
+		$attempt_db->rows                         = array(
+			8 => $base_attempt + array(
+				'id'                  => 8,
+				'correlation_id'      => str_repeat( 'b', 32 ),
+				'resolved_ref'        => str_repeat( 'c', 40 ),
+				'state'               => 'succeeded',
+				'mutation_started_at' => '2026-09-03 09:20:00',
+				'outcome_code'        => 'deployed',
+				'created_at'          => '2026-09-03 09:19:50',
+				'finished_at'         => '2026-09-03 09:20:15',
+			),
+			9 => $base_attempt + array(
+				'id'                  => 9,
+				'correlation_id'      => str_repeat( 'a', 32 ),
+				'resolved_ref'        => null,
+				'state'               => 'queued',
+				'mutation_started_at' => null,
+				'outcome_code'        => null,
+				'created_at'          => '2026-09-03 09:59:30',
+				'finished_at'         => null,
+			),
+		);
+		$real_attempts                            = new LocalTroubleshootingServiceFixture( new SecretsFile( $this->secrets_directory . '/secrets.json', array() ), $this->temporary_directory, $this->plugin_directory, $this->theme_directory, new DeploymentAttemptRepository( $attempt_db, 'wp_ran_booster_deployment_attempts' ) );
+		$real_attempts->use_deployment_dependency = true;
+		$real_attempts->now                       = $now;
+		$real_attempts->worker_inspection         = array(
+			'status'       => 'scheduled',
+			'scheduled_at' => $now - 10,
+		);
+		$worker                                   = $real_attempts->diagnose()['results'][4];
+		self::assertSame( 'local.deployment_worker.ready', $worker->code );
+		self::assertStringContainsString( '1 queued, 0 running; last worker activity 2026-09-03T09:20:15Z', $worker->message );
+		self::assertStringNotContainsString( '09:59:30', $worker->message );
+	}
+
+	public function test_loopback_probe_runs_only_on_explicit_diagnose_and_never_leaks_secrets_or_bodies(): void {
+		$service                     = $this->service();
+		$service->use_loopback_probe = true;
+		$service->loopback_url       = 'https://example.test/wp-cron.php?doing_wp_cron=ran_booster_probe';
+		$service->loopback_response  = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => 'secret_body_canary ghp_secret_body_canary',
+		);
+
+		// Passive paths must never trigger loopback HTTP calls.
+		$service->diagnose_for_support_report();
+		LocalTroubleshootingService::wp_cron_status();
+		self::assertSame( 0, $service->loopback_probe_calls );
+		self::assertSame( array(), $service->loopback_requests );
+
+		// Explicit diagnose() runs one bounded, credential-free, non-redirecting loopback request.
+		$ready = $service->diagnose()['results'][4];
+		self::assertSame( ProviderDiagnosticResult::PASSED, $ready->status );
+		self::assertSame( 'local.deployment_worker.ready', $ready->code );
+		self::assertStringContainsString( 'wp-cron.php loopback HTTP 200', $ready->message );
+		self::assertSame( 1, $service->loopback_probe_calls );
+		self::assertSame(
+			array(
+				array(
+					'url'  => 'https://example.test/wp-cron.php?doing_wp_cron=ran_booster_probe',
+					'args' => array(
+						'timeout'     => 3,
+						'blocking'    => true,
+						'redirection' => 0,
+						'sslverify'   => true,
+						'cookies'     => array(),
+						'headers'     => array(),
+					),
+				),
+			),
+			$service->loopback_requests
+		);
+
+		// HTTP 401/403/500 report only the exact status code and never echo response bodies or auth headers.
+		foreach ( array( 401, 403, 500 ) as $status_code ) {
+			$service->loopback_response = array(
+				'response' => array( 'code' => $status_code ),
+				'headers'  => array(
+					'www-authenticate' => 'Basic realm="secret_realm"',
+					'set-cookie'       => 'wordpress_logged_in_abc=secret_cookie',
+				),
+				'body'     => '<html>/var/www/private/wp-config.php Authorization: Bearer ghp_hostile_body_canary</html>',
+			);
+			$result                     = $service->diagnose()['results'][4];
+			self::assertSame( ProviderDiagnosticResult::WARNING, $result->status );
+			self::assertSame( 'local.deployment_worker.loopback_failed', $result->code );
+			self::assertStringContainsString( 'wp-cron.php loopback returned HTTP ' . $status_code, $result->message );
+			foreach ( array( 'secret_realm', 'secret_cookie', '/var/www', 'ghp_hostile_body_canary', '<html>' ) as $canary ) {
+				self::assertStringNotContainsString( $canary, $result->message );
+				self::assertStringNotContainsString( $canary, $result->remediation );
+			}
+		}
+
+		// Transport errors map strictly to closed ASCII categories without leaking raw error strings.
+		$transport_cases = array(
+			'cURL error 28: Operation timed out after 3001ms on /var/www/site' => 'wp-cron.php loopback timed out',
+			'cURL error 60: SSL certificate problem for internal.host ghp_tls_canary' => 'wp-cron.php loopback failed with a TLS transport error',
+			'cURL error 6: Could not resolve host: internal.secret.local' => 'wp-cron.php loopback failed with a DNS transport error',
+			'cURL error 7: Failed to connect to 127.0.0.1 port 443' => 'wp-cron.php loopback failed with a connection error',
+		);
+		foreach ( $transport_cases as $raw_error => $expected_phrase ) {
+			$service->loopback_response = new class( $raw_error ) {
+				public function __construct( private readonly string $message ) {}
+				public function get_error_message(): string {
+					return $this->message;
+				}
+			};
+			$result                     = $service->diagnose()['results'][4];
+			self::assertSame( ProviderDiagnosticResult::WARNING, $result->status );
+			self::assertSame( 'local.deployment_worker.loopback_failed', $result->code );
+			self::assertStringContainsString( $expected_phrase, $result->message );
+			foreach ( array( '/var/www', 'ghp_tls_canary', 'internal.secret.local', '127.0.0.1', 'cURL' ) as $canary ) {
+				self::assertStringNotContainsString( $canary, $result->message );
+			}
+		}
+
+		// Credential-bearing URLs are refused before dispatching any HTTP call.
+		$service->loopback_requests = array();
+		$service->loopback_response = array( 'response' => array( 'code' => 200 ) );
+		$service->loopback_url      = 'https://admin:secretpass@example.test/wp-cron.php';
+		$refused                    = $service->diagnose()['results'][4];
+		self::assertSame( 'local.deployment_worker.loopback_failed', $refused->code );
+		self::assertSame( array(), $service->loopback_requests );
+		self::assertStringNotContainsString( 'secretpass', $refused->message );
 	}
 
 	/** @return list<string> */

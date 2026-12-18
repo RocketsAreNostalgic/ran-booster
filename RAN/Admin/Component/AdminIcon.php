@@ -20,7 +20,7 @@ use RAN\Extension\ExtensionMetadata;
  * - 28 crisp 16x16 filled marks (monochrome Git diamond + Primer Octicons),
  * - validated path-list SVG construction from RAN\Extension\ExtensionMetadata
  *   (never accepting raw SVG XML), with automatic category fallbacks,
- * - the 40x40 entity identity mark with optional Overlay B corner badge, and
+ * - the 40x40 single-icon entity identity mark, and
  * - one per-page <template> for JS-toggled eye/eye-off and close chrome icons.
  */
 final class AdminIcon {
@@ -266,15 +266,13 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Returns the framed 40x40 entity identity mark, optionally with an Overlay B corner badge.
+	 * Returns the framed 40x40 entity identity mark.
 	 *
-	 * Pass a Core glyph key for fixed entities (blocks, site-frame, transporter) or
+	 * Pass a Core glyph key for fixed entities (repo, blocks, site-frame, transporter) or
 	 * ExtensionMetadata|null for provider-backed entities (falling back to git-host).
-	 * Pass $badge_icon = 'repo' for the composite Repository mark.
 	 */
 	public static function identity_mark(
 		string|ExtensionMetadata|null $subject,
-		?string $badge_icon = null,
 		string $class_name = '',
 		bool $use_brand_color = false
 	): string {
@@ -288,21 +286,12 @@ final class AdminIcon {
 		}
 
 		$classes = 'ran-booster-identity-mark';
-		$badge   = '';
-		if ( null !== $badge_icon && '' !== $badge_icon ) {
-			$badge_svg = self::markup( $badge_icon, 'ran-booster-identity-mark__badge-icon', 12 );
-			if ( '' !== $badge_svg ) {
-				$classes .= ' ran-booster-identity-mark--composite';
-				$badge    = '<span class="ran-booster-identity-mark__badge">' . $badge_svg . '</span>';
-			}
-		}
-
-		$extra = trim( $class_name );
+		$extra   = trim( $class_name );
 		if ( '' !== $extra ) {
 			$classes .= ' ' . $extra;
 		}
 
-		return '<span class="' . esc_attr( $classes ) . '" aria-hidden="true">' . $primary . $badge . '</span>';
+		return '<span class="' . esc_attr( $classes ) . '" aria-hidden="true">' . $primary . '</span>';
 	}
 
 	/**
@@ -310,11 +299,10 @@ final class AdminIcon {
 	 */
 	public static function print_identity_mark(
 		string|ExtensionMetadata|null $subject,
-		?string $badge_icon = null,
 		string $class_name = '',
 		bool $use_brand_color = false
 	): void {
-		echo self::identity_mark( $subject, $badge_icon, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
+		echo self::identity_mark( $subject, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
 	}
 
 	/**

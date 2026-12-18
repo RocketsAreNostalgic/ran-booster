@@ -159,30 +159,34 @@ final class AdminIconTest extends TestCase {
 		self::assertStringNotContainsString( 'style=', $suppressed );
 	}
 
-	public function test_identity_mark_renders_entity_and_composite_overlay_b_repository_marks(): void {
+	public function test_identity_mark_renders_single_icon_entity_and_provider_marks(): void {
 		$plugin_mark = AdminIcon::identity_mark( 'blocks' );
 		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $plugin_mark );
 		self::assertStringContainsString( AdminIcon::markup( 'blocks', 'ran-booster-identity-mark__glyph', 22 ), $plugin_mark );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark--composite', $plugin_mark );
 		self::assertStringNotContainsString( 'ran-booster-identity-mark__badge', $plugin_mark );
 		self::assertSame( '', AdminIcon::identity_mark( 'folder-git' ) );
 
-		$provider  = new ExtensionMetadata(
+		$repo_mark = AdminIcon::identity_mark( 'repo' );
+		self::assertStringContainsString( AdminIcon::markup( 'repo', 'ran-booster-identity-mark__glyph', 22 ), $repo_mark );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark__badge', $repo_mark );
+
+		$provider      = new ExtensionMetadata(
 			icon_paths: array( 'M1 1h14v14H1z' ),
 			icon_view_box: '0 0 16 16',
 			primary_color: '#24292f',
 		);
-		$repo_mark = AdminIcon::identity_mark( $provider, 'repo', 'header-mark' );
-		self::assertStringStartsWith( '<span class="ran-booster-identity-mark ran-booster-identity-mark--composite header-mark" aria-hidden="true">', $repo_mark );
-		self::assertStringContainsString( AdminIcon::provider_markup( $provider, 'ran-booster-identity-mark__glyph', 22 ), $repo_mark );
-		self::assertStringContainsString( '<span class="ran-booster-identity-mark__badge">' . AdminIcon::markup( 'repo', 'ran-booster-identity-mark__badge-icon', 12 ) . '</span>', $repo_mark );
+		$provider_mark = AdminIcon::identity_mark( $provider, 'header-mark', true );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark header-mark" aria-hidden="true">', $provider_mark );
+		self::assertStringContainsString( AdminIcon::provider_markup( $provider, 'ran-booster-identity-mark__glyph', 22, true ), $provider_mark );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark__badge', $provider_mark );
 
-		$fallback_repo_mark = AdminIcon::identity_mark( null, 'repo' );
-		self::assertStringContainsString( AdminIcon::markup( 'git-host', 'ran-booster-identity-mark__glyph', 22 ), $fallback_repo_mark );
-		self::assertStringContainsString( AdminIcon::markup( 'repo', 'ran-booster-identity-mark__badge-icon', 12 ), $fallback_repo_mark );
+		$fallback_provider_mark = AdminIcon::identity_mark( null );
+		self::assertStringContainsString( AdminIcon::markup( 'git-host', 'ran-booster-identity-mark__glyph', 22 ), $fallback_provider_mark );
 
 		ob_start();
-		AdminIcon::print_identity_mark( $provider, 'repo', 'header-mark' );
-		self::assertSame( $repo_mark, ob_get_clean() );
+		AdminIcon::print_identity_mark( $provider, 'header-mark', true );
+		self::assertSame( $provider_mark, ob_get_clean() );
 	}
 
 	public function test_print_toggle_template_prints_one_keyed_icon_per_toggle_glyph(): void {

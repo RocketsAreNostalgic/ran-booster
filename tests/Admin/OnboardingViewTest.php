@@ -198,7 +198,7 @@ final class OnboardingViewTest extends TestCase {
 	public function test_provides_aprovider_fallback_and_uses_the_plugin_text_domain(): void {
 		$html = $this->render_view( array() );
 
-		self::assertSame( 2, substr_count( $html, '>Browse extensions</a>' ) );
+		self::assertSame( 2, substr_count( $html, '<span>Browse extensions</span></a>' ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture source is inspected without a WordPress runtime.
 		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/onboarding.php' );

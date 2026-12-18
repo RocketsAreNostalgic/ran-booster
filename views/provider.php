@@ -151,6 +151,12 @@ $render_push_repositories  = static function ( array $repositories, ?string $lis
 	</ul>
 	<?php
 };
+$provider_extension        = isset( $provider_extensions )
+	&& is_array( $provider_extensions )
+	&& is_string( $provider['code'] ?? null )
+	&& ( $provider_extensions[ $provider['code'] ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
+	? $provider_extensions[ $provider['code'] ]
+	: null;
 $is_repository_detail      = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
 $provider_is_card          = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
 $shows_file_mods_notice    = $credential_authority_held && $credentials_read_only && ! $is_repository_detail && (
@@ -200,7 +206,7 @@ if ( 'overview' !== $provider_view ) {
 	?>
 	<header class="ran-booster-action-row ran-booster-provider-management__header">
 		<div>
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></h2>
+			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'credentials' === $provider_view ? 'key' : 'broadcast', 'ran-booster-icon--muted', 17 ); ?><span><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></span></span></h2>
 			<p class="ran-booster-page-heading__description">
 				<?php
 				echo esc_html(
@@ -228,9 +234,12 @@ if ( 'overview' !== $provider_view ) {
 	<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 <?php } ?>
 	<?php if ( 'overview' === $provider_view && ! $is_repository_detail ) { ?>
-		<header class="ran-booster-page-shell__header ran-booster-provider__header">
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $provider['label'] ); ?></h2>
-			<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Repository access, integrations and connected packages.', 'ran-booster' ); ?></p>
+		<header class="ran-booster-page-shell__header ran-booster-provider__header ran-booster-identity-header">
+			<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $provider_extension, '', true ); ?>
+			<div class="ran-booster-identity-header__title-row">
+				<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( $provider['label'] ); ?></h2>
+			</div>
+			<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Repository access, integrations and connected packages.', 'ran-booster' ); ?></p>
 		</header>
 	<?php } ?>
 

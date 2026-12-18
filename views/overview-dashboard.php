@@ -54,7 +54,7 @@ if ( 'activity' === $dashboard_section ) {
 	?>
 	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-activity"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-activity"><?php esc_html_e( 'Recent Activity', 'ran-booster' ); ?></h3>
+			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-activity"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--subtle', 15 ); ?><span><?php esc_html_e( 'Recent Activity', 'ran-booster' ); ?></span></span></h3>
 		</div>
 		<div class="ran-booster-settings-section__body">
 			<?php if ( empty( $activity['available'] ) ) { ?>
@@ -65,15 +65,46 @@ if ( 'activity' === $dashboard_section ) {
 				<ul class="ran-booster-overview-activity__list">
 					<?php
 					foreach ( array_slice( $activity['records'], 0, 5 ) as $record ) {
-						$state              = is_string( $record['status'] ?? null ) ? $record['status'] : '';
-						$activity_time      = is_string( $record['time'] ?? null ) && '' !== $record['time'] ? $record['time'] : '';
-						$activity_datetime  = is_string( $record['time_datetime'] ?? null ) && '' !== $record['time_datetime'] ? $record['time_datetime'] : '';
-						$activity_raw_sort  = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
-						$activity_pkg_name  = is_string( $record['package_name'] ?? null ) && '' !== $record['package_name'] ? $record['package_name'] : '';
-						$activity_pkg_url   = is_string( $record['package_url'] ?? null ) && '' !== $record['package_url'] ? $record['package_url'] : '';
-						$activity_operation = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
+						$state                   = is_string( $record['status'] ?? null ) ? $record['status'] : '';
+						$activity_time           = is_string( $record['time'] ?? null ) && '' !== $record['time'] ? $record['time'] : '';
+						$activity_datetime       = is_string( $record['time_datetime'] ?? null ) && '' !== $record['time_datetime'] ? $record['time_datetime'] : '';
+						$activity_raw_sort       = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
+						$activity_pkg_name       = is_string( $record['package_name'] ?? null ) && '' !== $record['package_name'] ? $record['package_name'] : '';
+						$activity_pkg_url        = is_string( $record['package_url'] ?? null ) && '' !== $record['package_url'] ? $record['package_url'] : '';
+						$activity_operation_code = is_string( $record['operation'] ?? null ) ? trim( $record['operation'] ) : '';
+						$activity_operation      = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
 							? $record['operation_label']
-							: \RAN\Admin\OnboardingPresenter::operation_label( is_string( $record['operation'] ?? null ) ? $record['operation'] : '' );
+							: \RAN\Admin\OnboardingPresenter::operation_label( $activity_operation_code );
+						$activity_operation_icon = match ( $activity_operation_code ) {
+							'webhook.push',
+							'webhook.delivery',
+							'webhook.upsert',
+							'webhook.check',
+							'webhook.ping',
+							'webhook.remove',
+							'webhook.deploy'      => 'broadcast',
+							'branch.check',
+							'branch.deploy'       => 'git-branch',
+							'release.check',
+							'package.install',
+							'package.switch'      => 'tag',
+							'install',
+							'update',
+							'package.update',
+							'deploy'              => 'sync',
+							'package.adopt'       => 'layers',
+							'blueprint.export'    => 'blueprint-export',
+							'blueprint.apply'     => 'blueprint-import',
+							'credential.validate',
+							'credential.delete'   => 'key',
+							'storage.provision',
+							'storage.adopt',
+							'storage.reset'       => 'lock',
+							'diagnostics.run'     => 'pulse',
+							'workflow.assessment' => 'checklist',
+							'addon.report'        => 'extensions',
+							default               => '',
+						};
 						?>
 						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
 							<div class="ran-booster-overview-activity__header">
@@ -97,7 +128,14 @@ if ( 'activity' === $dashboard_section ) {
 									<?php } ?>
 								<?php } ?>
 								<?php if ( '' !== $activity_operation ) { ?>
-									<span class="ran-booster-overview-activity__operation"><?php echo esc_html( $activity_operation ); ?></span>
+									<span class="ran-booster-overview-activity__operation ran-booster-inline-label ran-booster-inline-label--tight">
+										<?php
+										if ( '' !== $activity_operation_icon ) {
+											\RAN\Admin\Component\AdminIcon::print( $activity_operation_icon, 'ran-booster-icon--muted', 13 );
+										}
+										?>
+										<span><?php echo esc_html( $activity_operation ); ?></span>
+									</span>
 								<?php } ?>
 							</div>
 						</li>
@@ -130,19 +168,19 @@ if ( 'packages' === $dashboard_section ) {
 	?>
 	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-packages"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-packages"><?php esc_html_e( 'Managed packages', 'ran-booster' ); ?></h3>
+			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-packages"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'layers', 'ran-booster-icon--subtle', 16 ); ?><span><?php esc_html_e( 'Managed packages', 'ran-booster' ); ?></span></span></h3>
 		</div>
 		<div class="ran-booster-settings-section__body">
 			<div class="ran-booster-overview-package-actions">
 				<div class="ran-booster-overview-package-actions__group" role="group" aria-label="<?php esc_attr_e( 'Plugins', 'ran-booster' ); ?>">
-					<p><strong><?php esc_html_e( 'Plugins', 'ran-booster' ); ?></strong> <span class="ran-booster-overview-package-count"><?php echo esc_html( null === $inventory['plugins'] ? __( 'Unknown', 'ran-booster' ) : (string) $inventory['plugins'] ); ?></span></p>
+					<p><strong class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'blocks', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Plugins', 'ran-booster' ); ?></span></strong> <span class="ran-booster-overview-package-count"><?php echo esc_html( null === $inventory['plugins'] ? __( 'Unknown', 'ran-booster' ) : (string) $inventory['plugins'] ); ?></span></p>
 					<div class="ran-booster-overview-package-links">
 						<a href="<?php echo esc_url( $onboarding['plugins_url'] ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a>
 						<a href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
 					</div>
 				</div>
 				<div class="ran-booster-overview-package-actions__group" role="group" aria-label="<?php esc_attr_e( 'Themes', 'ran-booster' ); ?>">
-					<p><strong><?php esc_html_e( 'Themes', 'ran-booster' ); ?></strong> <span class="ran-booster-overview-package-count"><?php echo esc_html( null === $inventory['themes'] ? __( 'Unknown', 'ran-booster' ) : (string) $inventory['themes'] ); ?></span></p>
+					<p><strong class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Themes', 'ran-booster' ); ?></span></strong> <span class="ran-booster-overview-package-count"><?php echo esc_html( null === $inventory['themes'] ? __( 'Unknown', 'ran-booster' ) : (string) $inventory['themes'] ); ?></span></p>
 					<div class="ran-booster-overview-package-links">
 						<a href="<?php echo esc_url( $onboarding['themes_url'] ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a>
 						<a href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
@@ -199,7 +237,7 @@ if ( 'packages' === $dashboard_section ) {
 ?>
 <section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-providers"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 	<div class="ran-booster-settings-section__header">
-		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></h3>
+		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-host', 'ran-booster-icon--subtle', 16 ); ?><span><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></span></span></h3>
 	</div>
 	<div class="ran-booster-settings-section__body">
 		<?php
@@ -237,9 +275,15 @@ if ( 'packages' === $dashboard_section ) {
 			<ul class="ran-booster-overview-provider-list">
 			<?php
 			foreach ( $provider_summaries as $provider ) {
-				$provider_uses_cloud_name = 'extension' === ( $provider['source_kind'] ?? null ) && 'bb' === $provider['code'] && 'Bitbucket Cloud' === ( $provider['source_name'] ?? null ) && in_array( $provider['label'], array( 'Bitbucket', 'Bitbucket Cloud' ), true );
+				$provider_uses_cloud_name    = 'extension' === ( $provider['source_kind'] ?? null ) && 'bb' === $provider['code'] && 'Bitbucket Cloud' === ( $provider['source_name'] ?? null ) && in_array( $provider['label'], array( 'Bitbucket', 'Bitbucket Cloud' ), true );
+				$overview_provider_extension = isset( $provider_extensions )
+					&& is_array( $provider_extensions )
+					&& '' !== $provider['code']
+					&& ( $provider_extensions[ $provider['code'] ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
+					? $provider_extensions[ $provider['code'] ]
+					: null;
 				?>
-				<li><a class="ran-booster-overview-provider-link" href="<?php echo esc_url( $provider['url'] ); ?>"><strong><?php echo esc_html( $provider_uses_cloud_name ? $provider['source_name'] : $provider['label'] ); ?></strong><span><?php esc_html_e( 'Manage provider', 'ran-booster' ); ?> <span aria-hidden="true">→</span></span></a>
+				<li><a class="ran-booster-overview-provider-link" href="<?php echo esc_url( $provider['url'] ); ?>"><strong class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print_provider( $overview_provider_extension, '', 17, true ); ?><span><?php echo esc_html( $provider_uses_cloud_name ? $provider['source_name'] : $provider['label'] ); ?></span></strong><span><?php esc_html_e( 'Manage provider', 'ran-booster' ); ?> <span aria-hidden="true">→</span></span></a>
 					<span class="ran-booster-overview-provider-origin">
 					<?php if ( 'bundled' === ( $provider['source_kind'] ?? null ) ) { ?>
 						<?php esc_html_e( 'Included with Booster', 'ran-booster' ); ?>

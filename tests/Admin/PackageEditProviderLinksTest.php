@@ -95,34 +95,37 @@ final class PackageEditProviderLinksTest extends TestCase {
 			$working_copy
 		);
 
-		$xpath   = $this->xpath( $html );
-		$heading = '//div[contains(@class, "ran-booster-package-settings__heading")]';
+		$xpath     = $this->xpath( $html );
+		$heading   = '//div[contains(@class, "ran-booster-package-settings__heading") and contains(@class, "ran-booster-identity-header")]';
+		$title_row = $heading . '/div[contains(@class, "ran-booster-identity-header__title-row")]';
+		$meta_row  = $heading . '/div[contains(@class, "ran-booster-identity-header__meta")]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $heading . '/span[contains(@class, "ran-booster-identity-mark")])' ) );
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(' . $heading . '/h2[contains(@class, "ran-booster-page-heading__title")][normalize-space()="Edit Example Package"])' )
+			$xpath->evaluate( 'count(' . $title_row . '/h2[contains(@class, "ran-booster-page-heading__title")][normalize-space()="Edit Example Package"])' )
 		);
 		self::assertSame(
-			$working_copy ? 2.0 : 1.0,
-			$xpath->evaluate( 'count(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")])' )
+			$working_copy ? 1.0 : 0.0,
+			$xpath->evaluate( 'count(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")])' )
 		);
 		self::assertSame(
 			$provider_label,
-			trim( (string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][1])' ) )
+			trim( (string) $xpath->evaluate( 'string(' . $meta_row . '//span[contains(@class, "screen-reader-text")][1])' ) )
 		);
 		self::assertSame(
-			'none',
-			(string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][1]/@data-ran-booster-badge-intent)' )
+			'owner/example',
+			trim( (string) $xpath->evaluate( 'string(' . $meta_row . '//code[1])' ) )
 		);
 		self::assertStringNotContainsString( '<Git>', $html );
 
 		if ( $working_copy ) {
 			self::assertSame(
 				'Working copy',
-				trim( (string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][2])' ) )
+				trim( (string) $xpath->evaluate( 'string(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1])' ) )
 			);
 			self::assertSame(
 				'medium',
-				(string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][2]/@data-ran-booster-badge-intent)' )
+				(string) $xpath->evaluate( 'string(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1]/@data-ran-booster-badge-intent)' )
 			);
 		}
 	}
@@ -137,20 +140,20 @@ final class PackageEditProviderLinksTest extends TestCase {
 			true
 		);
 
-		$xpath   = $this->xpath( $html );
-		$heading = '//div[contains(@class, "ran-booster-package-settings__heading")]';
-		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")])' ) );
+		$xpath     = $this->xpath( $html );
+		$title_row = '//div[contains(@class, "ran-booster-package-settings__heading")]/div[contains(@class, "ran-booster-identity-header__title-row")]';
+		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")])' ) );
 		self::assertSame(
 			'temporarily-offline',
-			trim( (string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][1])' ) )
+			trim( (string) $xpath->evaluate( 'string(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1])' ) )
 		);
 		self::assertSame(
 			'medium',
-			(string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][1]/@data-ran-booster-badge-intent)' )
+			(string) $xpath->evaluate( 'string(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1]/@data-ran-booster-badge-intent)' )
 		);
 		self::assertSame(
 			'Working copy',
-			trim( (string) $xpath->evaluate( 'string(' . $heading . '/*[contains(@class, "ran-wp-ui-badge")][2])' ) )
+			trim( (string) $xpath->evaluate( 'string(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")][2])' ) )
 		);
 	}
 

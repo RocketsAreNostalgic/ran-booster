@@ -81,6 +81,15 @@ $value               = static function ( string $key ) use ( $general_attempted,
 	$attempted = $general_attempted[ $key ] ?? null;
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
 };
+$group_icons         = array(
+	'hide_github'                  => 'sliders',
+	'self_update_discovery'        => 'sync',
+	'branch_sources'               => 'git-branch',
+	'mutable_release_auto_updates' => 'tag',
+	'deployment_failure_emails'    => 'broadcast',
+	'history'                      => 'history',
+	'download'                     => 'download',
+);
 $group_titles        = array(
 	'hide_github'                  => __( 'Appearance', 'ran-booster' ),
 	'self_update_discovery'        => __( 'Core updates', 'ran-booster' ),
@@ -357,7 +366,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 <?php if ( 'all' === $general_scope || 'hide_github' === $general_scope ) { ?>
 	<?php $open_scope( 'hide_github' ); ?>
 			<fieldset class="ran-booster-settings__group">
-				<legend><?php echo esc_html( $group_titles['hide_github'] ); ?></legend>
+				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['hide_github'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['hide_github'] ); ?></span></span></legend>
 				<?php
 				if ( ! $hide_locked ) {
 					?>
@@ -406,7 +415,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 
 	<?php $open_scope( 'self_update_discovery' ); ?>
 			<fieldset class="ran-booster-settings__group">
-				<legend><?php echo esc_html( $group_titles['self_update_discovery'] ); ?></legend>
+				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['self_update_discovery'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['self_update_discovery'] ); ?></span></span></legend>
 				<?php
 				if ( ! $discovery['locked'] ) {
 					?>
@@ -521,7 +530,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 	$open_scope( $source_scope );
 	?>
 	<fieldset class="ran-booster-settings__group">
-		<legend><?php echo esc_html( $group_titles[ $source_scope ] ); ?></legend>
+		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons[ $source_scope ], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles[ $source_scope ] ); ?></span></span></legend>
 	<?php
 	if ( ! $source_locked ) {
 		?>
@@ -575,7 +584,7 @@ if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope 
 	$open_scope( 'deployment_failure_emails' );
 	?>
 	<fieldset class="ran-booster-settings__group">
-		<legend><?php echo esc_html( $group_titles['deployment_failure_emails'] ); ?></legend>
+		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['deployment_failure_emails'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['deployment_failure_emails'] ); ?></span></span></legend>
 	<?php
 	if ( ! $failure_emails['locked'] ) {
 		?>
@@ -606,7 +615,7 @@ if ( 'all' === $general_scope ) {
 	$card_body        = (string) ob_get_clean();
 	$card_id          = 'ran-booster-general-heading';
 	$card_modifier    = 'ran-booster-settings__preferences';
-	$card_title       = esc_html__( 'General preferences', 'ran-booster' );
+	$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'sliders', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'General preferences', 'ran-booster' ) . '</span></span>';
 	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) );
 	$card_badge       = '';
 	$card_open        = true;
@@ -619,7 +628,7 @@ if ( 'all' === $general_scope ) {
 <?php if ( 'all' === $general_scope || 'numeric' === $general_scope ) { ?>
 	<?php $open_scope( 'numeric' ); ?>
 			<fieldset class="ran-booster-settings__group">
-				<legend><?php echo esc_html( $group_titles['history'] ); ?></legend>
+				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['history'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['history'] ); ?></span></span></legend>
 				<div class="ran-booster-settings__history-fields">
 					<div class="ran-booster-settings-field">
 				<p><label for="ran-booster-history-rows"><?php esc_html_e( 'Maximum records', 'ran-booster' ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>" data-error-target="ran-booster-history-rows-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_rows'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_rows'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_rows' ) ? 'ran-booster-history-help' : 'ran-booster-history-rows-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_rows' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
@@ -641,7 +650,7 @@ if ( 'all' === $general_scope ) {
 				?>
 			</fieldset>
 			<fieldset class="ran-booster-settings__group ran-booster-settings-field">
-				<legend><?php echo esc_html( $group_titles['download'] ); ?></legend>
+				<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['download'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['download'] ); ?></span></span></legend>
 					<p><label for="ran-booster-max-download-mib"><?php esc_html_e( 'Maximum repository ZIP download (MiB)', 'ran-booster' ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>" data-error-target="ran-booster-max-download-mib-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['max_download_bytes'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['max_download_bytes'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'max_download_bytes' ) ? 'ran-booster-max-download-mib-help' : 'ran-booster-max-download-mib-error ran-booster-max-download-mib-help' ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'max_download_bytes' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
 					<?php $render_numeric_indicator( 'max_download_bytes' ); ?>
 					<div class="ran-booster-popover-anchor">
@@ -666,7 +675,7 @@ if ( 'all' === $general_scope ) {
 	$card_body        = (string) ob_get_clean();
 	$card_id          = 'ran-booster-limits-heading';
 	$card_modifier    = 'ran-booster-settings__limits';
-	$card_title       = esc_html__( 'History and download limits', 'ran-booster' );
+	$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'history', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'History and download limits', 'ran-booster' ) . '</span></span>';
 	$card_description = esc_html( implode( ' · ', array( $group_titles['history'], $group_titles['download'] ) ) );
 	$card_badge       = '';
 	$card_open        = true;

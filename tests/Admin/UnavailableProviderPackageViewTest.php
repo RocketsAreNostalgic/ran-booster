@@ -754,7 +754,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-update-can-run="1"', $reinstall_tag );
 		self::assertStringNotContainsString( 'title="Updates are paused by a site setting."', $reinstall_tag );
 		self::assertStringNotContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
-		self::assertMatchesRegularExpression( '/summary-grid__label">\s*Updates\s*<span [^>]*data-ran-booster-badge-intent="medium">Paused<\/span>\s*<\/p>\s*<p class="ran-booster-package-summary__value">Automatic<\/p>/', $html );
+		self::assertMatchesRegularExpression( '/summary-grid__label">\s*Updates\s*<span [^>]*data-ran-booster-badge-intent="medium">Paused<\/span>\s*<\/p>\s*<p class="ran-booster-package-summary__value">.*?<span>Automatic<\/span>.*?<\/p>/s', $html );
 
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$package_source = array(

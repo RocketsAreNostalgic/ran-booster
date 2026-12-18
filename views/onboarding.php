@@ -156,12 +156,13 @@ $has_overview_attention        = $overview_inventory_incomplete
 				$core_self_update_development_notice->render_local_fact();
 				$local_development_body .= (string) ob_get_clean();
 			}
-			\RAN\Admin\Component\AdminNotice::print(
+			$launchpad_notice_markup = \RAN\Admin\Component\AdminNotice::markup(
 				'info',
 				$local_development_body,
 				array(
 					'title'          => __( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ),
 					'actions'        => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $local_development_docs_url ) . '">' . esc_html__( 'Learn about local development', 'ran-booster' ) . '</a>',
+					'classes'        => array( 'ran-booster-onboarding__launchpad-callout' ),
 					'dismissible'    => true,
 					'dismiss_button' => true,
 					'attributes'     => array(
@@ -170,6 +171,11 @@ $has_overview_attention        = $overview_inventory_incomplete
 					),
 				)
 			);
+			$launchpad_rocket_mark   = '<span class="ran-wp-ui-notice__icon ran-booster-onboarding__launchpad-mark" aria-hidden="true">'
+				. \RAN\Admin\Component\AdminIcon::markup( 'rocket', 'ran-booster-onboarding__launchpad-rocket', 20 )
+				. '</span>';
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- AdminNotice::markup() and AdminIcon::markup() escape all dynamic attributes and content.
+			echo str_replace( \RAN\Admin\Component\NoticeIcon::markup( 'info' ), $launchpad_rocket_mark, $launchpad_notice_markup );
 			?>
 		<?php } ?>
 
@@ -209,10 +215,19 @@ $has_overview_attention        = $overview_inventory_incomplete
 							</div>
 							<p class="ran-booster-onboarding__actions">
 								<?php foreach ( $provider_summaries as $provider ) { ?>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>
+									<?php
+									$onboarding_provider_extension = isset( $provider_extensions )
+										&& is_array( $provider_extensions )
+										&& is_string( $provider['code'] ?? null )
+										&& '' !== $provider['code']
+										&& ( $provider_extensions[ $provider['code'] ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
+										? $provider_extensions[ $provider['code'] ]
+										: null;
+									?>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $onboarding_provider_extension, '', 15, true ); ?><span><?php echo esc_html( $provider['label'] ); ?></span></a>
 								<?php } ?>
 								<?php if ( ! $onboarding_has_extension_provider ) { ?>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></a>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
 								<?php } ?>
 							</p>
 						</li>
@@ -233,8 +248,8 @@ $has_overview_attention        = $overview_inventory_incomplete
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Install from a Git repository, or connect one already on this site.', 'ran-booster' ); ?></p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'blocks', '', 15 ); ?><span><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="storage" data-ran-booster-onboarding-state="<?php echo $onboarding_storage_ready ? 'done' : ( $overview_storage_problem ? 'attention' : 'optional' ); ?>">
@@ -279,7 +294,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 								</p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="migration" data-ran-booster-onboarding-state="optional">
@@ -295,7 +310,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Export or import a Booster Blueprint with Transporter.', 'ran-booster' ); ?></p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'transporter', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 					</ul>
@@ -309,7 +324,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 						<p class="ran-booster-onboarding__extensions-description"><?php esc_html_e( 'Add more Git providers, migration tools, and site integrations as you need them.', 'ran-booster' ); ?></p>
 					</div>
 					<p class="ran-booster-onboarding__actions ran-booster-onboarding__extensions-actions">
-						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></a>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span></a>
 					</p>
 				</div>
 			</div></div></section>
@@ -332,7 +347,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 			?>
 			<div class="ran-booster-overview-attention<?php echo $attention_has_critical ? '' : ' ran-booster-overview-attention--warning'; ?>" data-ran-booster-ui-disclosure="overview-attention" data-ran-booster-ui-disclosure-density="prominent"<?php echo $attention_has_critical ? ' data-ran-booster-ui-disclosure-tone="danger"' : ''; ?>>
 			<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>
-			<summary><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
+			<summary><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_has_critical ? 'error' : 'warning' ); ?><span><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span></span></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
 			<div class="ran-booster-disclosure__body ran-booster-overview-attention__body" data-ran-booster-ui-disclosure-content>
 				<?php if ( array() !== $overview_attention['items'] ) { ?>
 					<ul class="ran-booster-overview-attention__list<?php echo $attention_scrollable ? ' ran-booster-overview-attention__list--scrollable' : ''; ?>">
@@ -419,7 +434,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 				?>
 				<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-storage-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 					<div class="ran-booster-settings-section__header ran-booster-onboarding__storage-heading">
-						<h3 id="ran-booster-onboarding-storage-heading"><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></h3>
+						<h3 id="ran-booster-onboarding-storage-heading"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--subtle', 15 ); ?><span><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></span></span></h3>
 						<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
 						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 					</div>

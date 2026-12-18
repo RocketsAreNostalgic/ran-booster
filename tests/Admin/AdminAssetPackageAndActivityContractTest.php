@@ -314,8 +314,8 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 		$css  = $this->asset( 'ran-booster.css' );
 		$pkg  = $this->asset( 'ran-booster/60-packages.css' );
 
-		// Markup: one header row holding the h2 first and the action link second.
-		self::assertSame( 1, preg_match( '/<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row">\s*<h2 class="wp-heading-inline ran-booster-package-heading[^"]*">.*?<\/h2>\s*<\?php if \( \$package_list_total > 0 \) \{ \?>\s*<a class="page-title-action" href="<\?php echo esc_url\( \$install_another_url \); \?>">.*?<\/a>\s*<\?php \} \?>\s*<\/header>/s', $view ) );
+		// Markup: identity header with 40x40 mark, title row holding h2 first and action link second, and description row.
+		self::assertSame( 1, preg_match( '/<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row ran-booster-identity-header">.*?<div class="ran-booster-identity-header__title-row">\s*<h2 class="wp-heading-inline ran-booster-package-heading[^"]*">.*?<\/h2>\s*<\?php if \( \$package_list_total > 0 \) \{ \?>\s*<a class="page-title-action" href="<\?php echo esc_url\( \$install_another_url \); \?>">.*?<\/a>\s*<\?php \} \?>\s*<\/div>.*?<\/header>/s', $view ) );
 
 		// The shared provider row owns the end alignment and the narrow stacking.
 		self::assertMatchesRegularExpression( '/\.ran-booster-provider-management__header \{[^}]*justify-content: space-between;/', $css );

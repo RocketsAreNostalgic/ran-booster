@@ -1851,8 +1851,37 @@ div:has(> .ran-booster-popover__popup) {
 	color: var(--ran-booster-icon-brand-color, currentColor);
 }
 
+.ran-booster-icon--muted {
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-icon--subtle {
+	color: var(--ran-booster-text-subtle);
+}
+
+.ran-booster-inline-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+}
+
+.ran-booster-inline-label--tight {
+	gap: var(--ran-booster-space-4);
+}
+
+.ran-booster-admin :is(.button, .ran-wp-ui-button):has(> .ran-booster-icon) {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+}
+
+.ran-booster-admin
+	.ran-booster-troubleshooting__tabs
+	.ran-section-navigation__link:has(> .ran-booster-icon) {
+	gap: var(--ran-booster-space-6);
+}
+
 .ran-booster-identity-mark {
-	position: relative;
 	box-sizing: border-box;
 	display: inline-flex;
 	flex: 0 0 auto;
@@ -1867,41 +1896,155 @@ div:has(> .ran-booster-popover__popup) {
 	box-shadow: var(--ran-booster-shadow-surface);
 }
 
-.ran-booster-identity-mark__badge {
-	position: absolute;
-	inset-block-end: -5px;
-	inset-inline-end: -5px;
-	box-sizing: border-box;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	inline-size: 21px;
-	block-size: 21px;
-	border: 1px solid transparent;
-	border-radius: var(--ran-booster-radius-circle);
-	background: var(--ran-booster-shell-gradient-start);
-	color: var(--ran-booster-color-neutral-0);
-	box-shadow: 0 0 0 2px
-		var(--ran-booster-identity-mark-halo, var(--ran-booster-surface-subtle));
+/*
+ * Onion-layer entity page headers (Provider, Repository, Package, Transporter).
+ * Sits directly on the WordPress admin canvas with a 2-row grid: 40x40 identity
+ * mark in column 1, heading/actions in Row 1, and description/orientation in
+ * Row 2. On narrow viewports (<= 600px) Row 2 spans full width under the mark.
+ * Specificity outranks 65-package-settings.css flex rules without !important.
+ */
+
+.ran-booster-admin
+	.ran-booster-identity-header:is(
+		header,
+		div,
+		.ran-booster-package-settings__heading,
+		.ran-booster-package-heading-row
+	) {
+	display: grid;
+	grid-template-columns: 40px minmax(0, 1fr);
+	column-gap: var(--ran-booster-space-12);
+	row-gap: var(--ran-booster-space-3);
+	align-items: start;
 }
 
-:is(.ran-booster-card, .ran-booster-panel) .ran-booster-identity-mark__badge {
-	--ran-booster-identity-mark-halo: var(--ran-booster-surface);
+.ran-booster-admin
+	.ran-booster-identity-header--single-row:is(
+		header,
+		div,
+		.ran-booster-package-settings__heading
+	) {
+	align-items: center;
+}
+
+.ran-booster-admin .ran-booster-identity-header > .ran-booster-identity-mark {
+	grid-column: 1;
+	grid-row: 1 / span 2;
+	align-self: center;
+}
+
+.ran-booster-admin
+	.ran-booster-identity-header--single-row
+	> .ran-booster-identity-mark {
+	grid-row: 1;
+}
+
+.ran-booster-admin .ran-booster-identity-header__title-row {
+	grid-column: 2;
+	grid-row: 1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	min-inline-size: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-package-heading-row
+	> .ran-booster-identity-header__title-row {
+	justify-content: space-between;
+}
+
+.ran-booster-admin
+	.ran-booster-identity-header__title-row
+	> .ran-booster-page-heading__title {
+	margin: 0;
+}
+
+.ran-booster-admin .ran-booster-identity-header__meta {
+	grid-column: 2;
+	grid-row: 2;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-8);
+	min-inline-size: 0;
+	margin: 0;
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-admin .ran-booster-identity-header__meta code {
+	font-size: inherit;
+}
+
+.ran-booster-admin .ran-booster-identity-header__sep {
+	color: var(--ran-booster-text-subtle);
+}
+
+.ran-booster-admin
+	.ran-booster-package-heading-row
+	+ .ran-booster-package-intro:has(> *) {
+	margin-block-start: var(--ran-booster-space-16);
+}
+
+@media screen and (max-width: 600px) {
+	.ran-booster-admin
+		.ran-booster-identity-header:is(
+			header,
+			div,
+			.ran-booster-package-settings__heading,
+			.ran-booster-package-heading-row
+		) {
+		row-gap: var(--ran-booster-space-6);
+	}
+
+	.ran-booster-admin
+		.ran-booster-identity-header
+		> .ran-booster-identity-mark {
+		grid-row: 1;
+	}
+
+	.ran-booster-admin .ran-booster-identity-header__title-row {
+		align-self: center;
+	}
+
+	.ran-booster-admin .ran-booster-identity-header__meta {
+		grid-column: 1 / -1;
+	}
+}
+
+/* Hairline-separated navigation links inside the package summary sidebar; preserves 24px target height. */
+.ran-booster-admin .ran-booster-package-summary__links {
+	display: grid;
+	gap: var(--ran-booster-space-4);
+	margin-block-start: var(--ran-booster-space-8);
+	padding-block-start: var(--ran-booster-space-8);
+	border-block-start: 1px solid var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-admin
+	.ran-booster-package-summary__links
+	> .ran-booster-package-summary__meta {
+	margin: 0;
+}
+
+.ran-booster-admin .ran-booster-package-summary__links a {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+	min-block-size: var(--ran-booster-space-24);
 }
 
 @media (forced-colors: active) {
-	.ran-booster-icon--branded {
+	.ran-booster-icon--branded,
+	.ran-booster-icon--muted,
+	.ran-booster-icon--subtle {
 		color: CanvasText;
 	}
 
 	.ran-booster-identity-mark {
-		border-color: CanvasText;
-		background: Canvas;
-		color: CanvasText;
-		box-shadow: none;
-	}
-
-	.ran-booster-identity-mark__badge {
 		border-color: CanvasText;
 		background: Canvas;
 		color: CanvasText;

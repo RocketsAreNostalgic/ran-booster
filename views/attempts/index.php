@@ -266,7 +266,38 @@ $origin_labels = array(
 				$package_settings_label = 'theme' === $package_type
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );
-				$activity_label         = match ( $item['operation'] ?? '' ) {
+				$activity_operation     = is_string( $item['operation'] ?? null ) ? trim( $item['operation'] ) : '';
+				$activity_icon          = match ( $activity_operation ) {
+					'webhook.push',
+					'webhook.delivery',
+					'webhook.upsert',
+					'webhook.check',
+					'webhook.ping',
+					'webhook.remove',
+					'webhook.deploy'      => 'broadcast',
+					'branch.check',
+					'branch.deploy'       => 'git-branch',
+					'release.check',
+					'package.install',
+					'package.switch'      => 'tag',
+					'install',
+					'update',
+					'package.update',
+					'deploy'              => 'sync',
+					'package.adopt'       => 'layers',
+					'blueprint.export'    => 'blueprint-export',
+					'blueprint.apply'     => 'blueprint-import',
+					'credential.validate',
+					'credential.delete'   => 'key',
+					'storage.provision',
+					'storage.adopt',
+					'storage.reset'       => 'lock',
+					'diagnostics.run'     => 'pulse',
+					'workflow.assessment' => 'checklist',
+					'addon.report'        => 'extensions',
+					default               => ! $recorded_check ? ( 'webhook' === ( $item['source'] ?? null ) ? 'broadcast' : 'sync' ) : '',
+				};
+				$activity_label = match ( $activity_operation ) {
 					'addon.report' => __( 'Add-on report', 'ran-booster' ),
 					'blueprint.apply' => __( 'Blueprint apply', 'ran-booster' ),
 					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),
@@ -306,7 +337,7 @@ $origin_labels = array(
 							?>
 							<?php echo esc_html( $subject_label ); ?><?php } ?></td>
 						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster Core', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
-						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><?php echo esc_html( $activity_label ); ?></td>
+						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $activity_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $activity_label ); ?></span></span></td>
 						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses_post( $summary ); ?></span>
 						<?php } ?></span></td>

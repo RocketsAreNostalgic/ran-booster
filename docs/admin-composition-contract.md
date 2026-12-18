@@ -1085,6 +1085,37 @@ the duplicate step-marker copy in
   for rows that cannot apply to the current source or setup, and `is-warning`
   or `is-error` for warnings and blockers.
 
+### Domain icons and onion-layer entity headers
+
+Domain glyphs, contrast-guarded extension brand marks, and entity headers are
+rendered server-side by `RAN\Admin\Component\AdminIcon`
+(`RAN/Admin/Component/AdminIcon.php`) with styling in
+`assets/ran-booster/25-admin-primitives.css`, adding zero client bundle bytes:
+
+- **Entity headers (`.ran-booster-identity-header`, `.ran-booster-identity-mark`):**
+  Sit directly on the WordPress admin canvas (`#f0f0f1`) as a 2-row CSS grid
+  (`40px minmax(0, 1fr)` on desktop; Row 2 spans `grid-column: 1 / -1` at
+  `<= 600px`) with a clean 1-icon-per-layer progression: Layer 1 Git Provider
+  (`provider.php`, `40x40` unaltered provider brand mark or `git-host`),
+  Layer 2 Repository (`RepositoryDetailRenderer`, `40x40` monochrome Git
+  `repo` diamond with the unaltered `14px` provider mark in Row 2), Layer 3
+  Installed Package (`packages/edit.php`, `packages/index.php`,
+  `packages/create.php`, `40x40` `blocks` or `site-frame` with the unaltered
+  `14px` provider mark in Row 2), and Transporter (`portability.php`, `40x40`
+  `transporter`). Utility and hub screens (`Overview`, `Documentation`,
+  `Settings`, `Troubleshooting`, `Extensions`) keep plain WordPress
+  typographic headings with no `40x40` mark.
+- **Referential brand marks & forced-colors contract:** Every `AdminIcon` glyph
+  and identity mark emits `aria-hidden="true" focusable="false"`. Provider
+  marks from `RAN\Extension\ExtensionMetadata::$icon_paths` are used strictly
+  for small (`14px`–`22px`) unobstructed referential service wayfinding — never
+  as `128x128` extension directory listing icons or banners, and never overlaid
+  with corner badges. Brand colours apply only when `>= 3:1` WCAG non-text
+  contrast holds against `#ffffff`, and `@media (forced-colors: active)` resets
+  marks and icons to `Canvas` / `CanvasText`.
+- **DOM focus order:** `.ran-booster-package-summary` remains in its natural
+  DOM order after the main column (never reordered visually with CSS `order`).
+
 ### Readiness panels and rows
 
 Release readiness and Branch readiness on Edit plugin and theme are static

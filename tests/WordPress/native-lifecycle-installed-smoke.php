@@ -243,8 +243,7 @@ foreach ( $ran_booster_items as $ran_booster_item_index => $ran_booster_item ) {
 	if ( 'theme' === $ran_booster_item['type'] && get_stylesheet() === $ran_booster_item['identifier'] ) {
 		throw new RuntimeException( 'The C4 inactive theme fixture is active.' );
 	}
-	$ran_booster_key    = $ran_booster_item['type'] . ':' . $ran_booster_item['identifier'];
-	$ran_booster_target = $targets[ $ran_booster_key ] ?? null;
+	$ran_booster_target = $ran_booster_target_registrar->target( $ran_booster_item['type'], $ran_booster_item['identifier'] );
 	if ( ! is_object( $ran_booster_target ) || ! method_exists( $ran_booster_target, 'status' ) ) {
 		throw new RuntimeException( 'The installed Core target key is absent.' );
 	}

@@ -489,4 +489,97 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			}
 		}
 	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_file_mods_disabled_cause_attributes_disallow_file_mods_constant_and_renders_inline(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
+		define( 'DISALLOW_FILE_MODS', true );
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$payload = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+			'/admin'
+		);
+
+		self::assertTrue( $payload['file_mods_disabled'] );
+		self::assertSame( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', $payload['file_mods_disabled_cause'] );
+
+		$secrets_storage                      = $payload;
+		$secrets_storage_error                = null;
+		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'This site does not allow file changes, so Booster cannot change its secure storage.', $html );
+		self::assertStringContainsString( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-storage-file-mods-reason"', $html );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_file_mods_disabled_cause_attributes_filter_basename_only_and_redacts_when_unprivileged(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$root       = sys_get_temp_dir() . '/booster-storage-file-mod-' . bin2hex( random_bytes( 8 ) );
+		$plugin_dir = $root . '/private-server-path/plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin fixture directory.
+		mkdir( $plugin_dir . '/site-lockdown', 0700, true );
+		$plugin_file = $plugin_dir . '/site-lockdown/site-lockdown.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable plugin closure fixture.
+		file_put_contents( $plugin_file, "<?php\nreturn static fn (): bool => false;\n" );
+
+		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
+			define( 'WP_PLUGIN_DIR', $plugin_dir );
+			$closure = require $plugin_file;
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'site_lockdown' => array( 'function' => $closure ),
+						),
+					),
+				),
+			);
+
+			$privileged = ( new SecretsStorageSetupPresenter() )->build(
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+				'/admin'
+			);
+			self::assertSame( 'Cause: a file_mod_allowed filter (plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
+			self::assertStringNotContainsString( 'private-server-path', (string) $privileged['file_mods_disabled_cause'] );
+			self::assertStringNotContainsString( $root, (string) $privileged['file_mods_disabled_cause'] );
+
+			$secrets_storage                      = $privileged;
+			$secrets_storage_error                = null;
+			$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
+			$html = (string) ob_get_clean();
+			self::assertStringContainsString( 'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (plugin site-lockdown).', $html );
+
+			$unprivileged = ( new SecretsStorageSetupPresenter() )->build(
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+				'/admin',
+				'',
+				false
+			);
+			self::assertSame( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', $unprivileged['file_mods_disabled_cause'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
+			unlink( $plugin_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin directory.
+			rmdir( dirname( $plugin_file ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugins root.
+			rmdir( $plugin_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable parent directory.
+			rmdir( dirname( $plugin_dir ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture root.
+			rmdir( $root );
+		}
+	}
 }

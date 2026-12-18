@@ -464,6 +464,80 @@ final class InstallationFactsTest extends TestCase {
 		self::assertSame( 'Invalid', $rows['RAN_BOOSTER_PORTABILITY_API_VERSION'] );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_environment_reports_disallow_file_mods_constant_attribution(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
+		define( 'DISALLOW_FILE_MODS', true );
+		$GLOBALS['ran_booster_diagnostic_policy_allowed'] = false;
+
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+
+		self::assertSame( 'Enabled', $rows['DISALLOW_FILE_MODS'] );
+		self::assertSame( 'Disabled (DISALLOW_FILE_MODS constant in wp-config.php)', $rows['File modifications'] );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_environment_reports_file_mod_allowed_filter_attribution_with_basename_only(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$root   = sys_get_temp_dir() . '/booster-file-mod-env-' . bin2hex( random_bytes( 8 ) );
+		$mu_dir = $root . '/private-host-path/mu-plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable mu-plugin fixture directory.
+		mkdir( $mu_dir, 0700, true );
+		$mu_file = $mu_dir . '/managed-host-lock.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable mu-plugin closure fixture.
+		file_put_contents( $mu_file, "<?php\nreturn static fn (): bool => false;\n" );
+
+		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress mu-plugin directory constant.
+			define( 'WPMU_PLUGIN_DIR', $mu_dir );
+			$closure = require $mu_file;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed'] = false;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'host_lock' => array( 'function' => $closure ),
+						),
+					),
+				),
+			);
+
+			$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+
+			self::assertSame( 'Default', $rows['DISALLOW_FILE_MODS'] );
+			self::assertSame( 'Disabled (file_mod_allowed filter: mu-plugin managed-host-lock.php)', $rows['File modifications'] );
+			self::assertStringNotContainsString( 'private-host-path', implode( ' ', $rows ) );
+			self::assertStringNotContainsString( $root, implode( ' ', $rows ) );
+
+			// Uninspectable callbacks degrade cleanly to generic filter attribution.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace isolated hook table with uninspectable callback fixture.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'closure' => array( 'function' => static fn (): bool => false ),
+						),
+					),
+				),
+			);
+			$generic_rows         = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+			self::assertSame( 'Disabled (file_mod_allowed filter)', $generic_rows['File modifications'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
+			unlink( $mu_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture directory.
+			rmdir( $mu_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture parent directory.
+			rmdir( dirname( $mu_dir ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture root.
+			rmdir( $root );
+		}
+	}
+
 	private function provider_with_extension( string $code, string $label, ?ExtensionMetadata $extension ): RepositoryProvider {
 		return new class( $code, $label, $extension ) implements RepositoryProvider {
 			use SuppliesProviderManualCapabilities;

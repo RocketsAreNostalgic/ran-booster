@@ -17,9 +17,16 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\SecretsFile;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\UpdaterSupport\V1\FailureText;
+use ReflectionFunction;
+use ReflectionFunctionAbstract;
+use ReflectionMethod;
+use Throwable;
 
 /** Fixed local observations, shared by Installation and the support capture. */
 final class InstallationFacts {
+	private const MAX_FILE_MOD_CALLBACKS = 50;
+
 	/** @var list<array<string,string>>|null */
 	private ?array $component_observed = null;
 
@@ -76,6 +83,7 @@ final class InstallationFacts {
 		foreach ( array( 'WP_DEBUG', 'WP_DEBUG_LOG', 'WP_DEBUG_DISPLAY', 'DISABLE_WP_CRON', 'ALTERNATE_WP_CRON', 'DISALLOW_FILE_MODS', 'AUTOMATIC_UPDATER_DISABLED' ) as $flag ) {
 			$rows[ $flag ] = defined( $flag ) ? ( (bool) constant( $flag ) ? 'Enabled' : 'Disabled' ) : 'Default';
 		}
+		$rows['File modifications'] = self::file_modifications_summary();
 		foreach ( array( 'WP_HTTP_BLOCK_EXTERNAL', 'WP_CACHE' ) as $flag ) {
 			$rows[ $flag ] = defined( $flag ) ? ( (bool) constant( $flag ) ? 'Enabled' : 'Disabled' ) : 'Default';
 		}
@@ -95,6 +103,164 @@ final class InstallationFacts {
 		$environment               = function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : null;
 		$rows['Environment type']  = in_array( $environment, array( 'local', 'development', 'staging', 'production' ), true ) ? $environment : 'Unknown';
 		return $rows;
+	}
+
+	/** Summarize effective WordPress file-modification policy and constant-vs-filter attribution without exposing paths. */
+	private static function file_modifications_summary(): string {
+		$status = LocalTroubleshootingService::file_mod_restriction_status();
+		if ( ! $status['disabled'] ) {
+			return $status['constant_enabled']
+				? 'Allowed (overridden by file_mod_allowed filter)'
+				: 'Allowed';
+		}
+		if ( 'constant' === $status['source'] ) {
+			return 'Disabled (DISALLOW_FILE_MODS constant in wp-config.php)';
+		}
+		$attributed = LocalTroubleshootingService::format_file_mod_attributions( $status['attributions'] );
+
+		return null !== $attributed
+			? 'Disabled (file_mod_allowed filter: ' . $attributed . ')'
+			: 'Disabled (file_mod_allowed filter)';
+	}
+
+	/**
+	 * Inspect a WordPress file_mod_allowed hook container via reflection and return safe basename-only attributions.
+	 *
+	 * Confined to InstallationFacts so production Reflection* stays within the frozen allowlist.
+	 *
+	 * @internal
+	 * @return list<array{kind: 'plugin'|'mu_plugin', name: string}>
+	 */
+	public static function inspect_file_mod_filter_attributions( mixed $hook, string $plugin_dir, string $mu_plugin_dir ): array {
+		$priorities = is_object( $hook ) && isset( $hook->callbacks ) && is_array( $hook->callbacks )
+			? $hook->callbacks
+			: ( is_array( $hook ) ? $hook : null );
+		if ( null === $priorities ) {
+			return array();
+		}
+
+		$attributions = array();
+		$seen         = array();
+		$inspected    = 0;
+
+		foreach ( $priorities as $callbacks ) {
+			if ( ! is_array( $callbacks ) ) {
+				continue;
+			}
+			foreach ( $callbacks as $entry ) {
+				if ( $inspected >= self::MAX_FILE_MOD_CALLBACKS ) {
+					return $attributions;
+				}
+				++$inspected;
+				if ( ! is_array( $entry ) || ! array_key_exists( 'function', $entry ) ) {
+					continue;
+				}
+				$file   = self::reflect_callback_file( $entry['function'] );
+				$source = null !== $file ? self::attribute_plugin_or_mu_plugin_file( $file, $plugin_dir, $mu_plugin_dir ) : null;
+				if ( null === $source ) {
+					continue;
+				}
+				$dedupe_key = $source['kind'] . ':' . $source['name'];
+				if ( isset( $seen[ $dedupe_key ] ) ) {
+					continue;
+				}
+				$seen[ $dedupe_key ] = true;
+				$attributions[]      = $source;
+				if ( count( $attributions ) >= 3 ) {
+					return $attributions;
+				}
+			}
+		}
+
+		return $attributions;
+	}
+
+	private static function reflect_callback_file( mixed $callback ): ?string {
+		try {
+			$reflection = match ( true ) {
+				$callback instanceof \Closure => new ReflectionFunction( $callback ),
+				is_string( $callback ) && str_contains( $callback, '::' ) => self::reflect_static_method( $callback ),
+				is_string( $callback ) && function_exists( $callback ) => new ReflectionFunction( $callback ),
+				is_array( $callback ) && 2 === count( $callback ) && isset( $callback[0], $callback[1] ) && ( is_object( $callback[0] ) || is_string( $callback[0] ) ) && is_string( $callback[1] ) => new ReflectionMethod( $callback[0], $callback[1] ),
+				is_object( $callback ) && method_exists( $callback, '__invoke' ) => new ReflectionMethod( $callback, '__invoke' ),
+				default => null,
+			};
+			if ( null === $reflection || $reflection->isInternal() ) {
+				return null;
+			}
+			$file = $reflection->getFileName();
+
+			return is_string( $file ) && '' !== $file && ! str_contains( $file, 'eval()' ) ? $file : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private static function reflect_static_method( string $callback ): ?ReflectionFunctionAbstract {
+		$parts = explode( '::', $callback, 2 );
+
+		return '' !== $parts[0] && '' !== $parts[1] ? new ReflectionMethod( $parts[0], $parts[1] ) : null;
+	}
+
+	/** @return array{kind: 'plugin'|'mu_plugin', name: string}|null */
+	private static function attribute_plugin_or_mu_plugin_file( string $file, string $plugin_dir, string $mu_plugin_dir ): ?array {
+		$checks = array(
+			array( 'mu_plugin', $mu_plugin_dir, true ),
+			array( 'plugin', $plugin_dir, false ),
+		);
+		foreach ( $checks as list( $kind, $root, $use_basename ) ) {
+			$relative = self::relative_path_within( $file, $root );
+			if ( null === $relative ) {
+				continue;
+			}
+			$name = $use_basename ? basename( $relative ) : explode( '/', $relative, 2 )[0];
+			if ( 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,119}\z/', $name ) && FailureText::display( $name, 120 ) === $name ) {
+				return array(
+					'kind' => $kind,
+					'name' => $name,
+				);
+			}
+		}
+
+		return null;
+	}
+
+	private static function relative_path_within( string $file, string $root ): ?string {
+		if ( '' === trim( $root ) || '' === trim( $file ) ) {
+			return null;
+		}
+
+		$candidates = static function ( string $path, bool $trim_slash ): array {
+			$normalize = static fn ( string $value ): string => $trim_slash
+				? rtrim( str_replace( '\\', '/', $value ), '/' )
+				: str_replace( '\\', '/', $value );
+			$values    = array( $normalize( $path ) );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink canonicalization is best-effort for attribution only.
+			$real = @realpath( $path );
+			if ( is_string( $real ) ) {
+				$values[] = $normalize( $real );
+			}
+
+			return array_unique( $values );
+		};
+
+		$file_candidates = $candidates( $file, false );
+		foreach ( $candidates( $root, true ) as $normalized_root ) {
+			if ( '' === $normalized_root ) {
+				continue;
+			}
+			$prefix = $normalized_root . '/';
+			foreach ( $file_candidates as $normalized_file ) {
+				if ( str_starts_with( $normalized_file, $prefix ) ) {
+					$relative = ltrim( substr( $normalized_file, strlen( $prefix ) ), '/' );
+					if ( '' !== $relative && ! str_starts_with( $relative, '../' ) && '..' !== $relative ) {
+						return $relative;
+					}
+				}
+			}
+		}
+
+		return null;
 	}
 
 	private static function ini_number( string $key ): string {

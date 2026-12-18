@@ -23,6 +23,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageModel;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\UpdaterSupport\V1\FailureText;
 use RAN\Webhook\WebhookStateStore;
 use SensitiveParameter;
 use Throwable;
@@ -42,6 +43,7 @@ class LocalTroubleshootingService {
 	private const LOOPBACK_TIMEOUT_SECONDS      = 3;
 	private const AUTO_UPDATE_CRON_HOOKS        = array( 'wp_maybe_auto_update', 'wp_version_check' );
 	private const LOOPBACK_PROBE_TOKEN          = 'ran_booster_probe';
+	private const KNOWN_FILESYSTEM_METHODS      = array( 'direct', 'ssh2', 'ftpext', 'ftpsockets' );
 	/** Plain-ASCII `[summary, remediation]` pairs safe for `FailureText::display()` covering reachable `WebhookRejected` intake codes. */
 	private const REJECTION_DIAGNOSTICS        = array(
 		'signature_missing'               => array( 'missing webhook signature header', 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.' ),
@@ -425,21 +427,12 @@ class LocalTroubleshootingService {
 	private function filesystem_result(): ProviderDiagnosticResult {
 		try {
 			if ( ! $this->filesystem_modification_allowed() ) {
-				return new ProviderDiagnosticResult(
-					ProviderDiagnosticResult::FAILED,
-					'local.filesystem.modifications_disabled',
-					'WordPress file modifications are disabled for this site.',
-					'Allow file modifications for Booster deployments, then run diagnostics again.'
-				);
+				return $this->file_modifications_disabled_result();
 			}
 
-			if ( 'direct' !== $this->filesystem_method() ) {
-				return new ProviderDiagnosticResult(
-					ProviderDiagnosticResult::FAILED,
-					'local.filesystem.direct_unavailable',
-					'WordPress cannot use the direct filesystem method required for unattended deployments.',
-					'Configure direct WordPress filesystem access, then run diagnostics again.'
-				);
+			$detected_method = $this->filesystem_method();
+			if ( 'direct' !== $detected_method ) {
+				return $this->direct_filesystem_unavailable_result( $detected_method );
 			}
 
 			$secrets_path = $this->secrets->path();
@@ -549,6 +542,236 @@ class LocalTroubleshootingService {
 			'The durable deployment journal is available and no attempts require operator attention.',
 			'No action is required.'
 		);
+	}
+
+	/**
+	 * Read-only direct filesystem method attribution for diagnostics and readiness warnings.
+	 *
+	 * @internal
+	 * @return array{direct: bool, method: ?string, configured_method: ?string, cause: 'direct'|'constant'|'ownership_mismatch'|'fallback'|'unavailable', ownership_mismatch: ?bool}
+	 */
+	public static function direct_filesystem_status(): array {
+		$configured = self::read_configured_filesystem_method();
+		$detected   = self::read_detected_filesystem_method() ?? $configured;
+		$plugin_dir = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : '';
+		$ownership  = null !== $detected && 'direct' !== $detected && ( null === $configured || 'direct' === $configured )
+			? self::detect_plugin_directory_ownership_mismatch( $plugin_dir )
+			: null;
+
+		return self::analyze_direct_filesystem( $detected, $configured, $ownership );
+	}
+
+	/**
+	 * Pure analyzer distinguishing explicit FS_METHOD configuration from ownership-mismatch fallback.
+	 *
+	 * @internal
+	 * @return array{direct: bool, method: ?string, configured_method: ?string, cause: 'direct'|'constant'|'ownership_mismatch'|'fallback'|'unavailable', ownership_mismatch: ?bool}
+	 */
+	public static function analyze_direct_filesystem(
+		?string $detected_method,
+		?string $configured_method,
+		?bool $ownership_mismatch
+	): array {
+		$method     = self::sanitize_filesystem_method( $detected_method );
+		$configured = self::sanitize_filesystem_method( $configured_method );
+		$direct     = 'direct' === $method;
+		$constant   = ! $direct && null !== $configured && 'direct' !== $configured;
+		$cause      = match ( true ) {
+			$direct                     => 'direct',
+			$constant                   => 'constant',
+			null === $method            => 'unavailable',
+			true === $ownership_mismatch => 'ownership_mismatch',
+			default                     => 'fallback',
+		};
+
+		return array(
+			'direct'             => $direct,
+			'method'             => $constant ? ( $method ?? $configured ) : $method,
+			'configured_method'  => $configured,
+			'cause'              => $cause,
+			'ownership_mismatch' => $direct ? false : ( $constant ? null : $ownership_mismatch ),
+		);
+	}
+
+	/**
+	 * Read-only file-modification restriction attribution distinguishing DISALLOW_FILE_MODS from file_mod_allowed filters.
+	 *
+	 * @internal
+	 * @return array{disabled: bool, source: 'none'|'constant'|'filter', constant_enabled: bool, attributions: list<array{kind: 'plugin'|'mu_plugin', name: string}>}
+	 */
+	public static function file_mod_restriction_status( ?bool $known_disabled = null ): array {
+		$constant_enabled = defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' );
+		$disabled         = $known_disabled ?? (
+			function_exists( 'wp_is_file_mod_allowed' )
+				? ! wp_is_file_mod_allowed( 'ran_booster_diagnostics' )
+				: $constant_enabled
+		);
+		if ( ! $disabled || $constant_enabled ) {
+			return array(
+				'disabled'         => $disabled,
+				'source'           => $disabled ? 'constant' : 'none',
+				'constant_enabled' => $constant_enabled,
+				'attributions'     => array(),
+			);
+		}
+
+		$plugin_dir    = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : '';
+		$mu_plugin_dir = defined( 'WPMU_PLUGIN_DIR' ) && is_string( constant( 'WPMU_PLUGIN_DIR' ) ) ? constant( 'WPMU_PLUGIN_DIR' ) : '';
+
+		return array(
+			'disabled'         => true,
+			'source'           => 'filter',
+			'constant_enabled' => false,
+			'attributions'     => InstallationFacts::inspect_file_mod_filter_attributions(
+				$GLOBALS['wp_filter']['file_mod_allowed'] ?? null,
+				$plugin_dir,
+				$mu_plugin_dir
+			),
+		);
+	}
+
+	/**
+	 * Format basename-only plugin or mu-plugin attributions into a single FailureText-safe label.
+	 *
+	 * @internal
+	 * @param list<array{kind: 'plugin'|'mu_plugin', name: string}> $attributions
+	 */
+	public static function format_file_mod_attributions( array $attributions ): ?string {
+		$labels = array();
+		foreach ( array_slice( $attributions, 0, 2 ) as $entry ) {
+			$label = ( 'mu_plugin' === $entry['kind'] ? 'mu-plugin ' : 'plugin ' ) . $entry['name'];
+			if ( FailureText::display( $label, 140 ) === $label ) {
+				$labels[] = $label;
+			}
+		}
+		if ( array() === $labels ) {
+			return null;
+		}
+		$joined = implode( ', ', $labels );
+
+		return FailureText::display( $joined, 200 ) === $joined ? $joined : $labels[0];
+	}
+
+	private function file_modifications_disabled_result(): ProviderDiagnosticResult {
+		$status = $this->file_mod_restriction();
+		if ( 'constant' === $status['source'] ) {
+			return new ProviderDiagnosticResult(
+				ProviderDiagnosticResult::FAILED,
+				'local.filesystem.modifications_disabled',
+				'WordPress file modifications are disabled by the DISALLOW_FILE_MODS constant in wp-config.php.',
+				'Set DISALLOW_FILE_MODS to false or remove it in wp-config.php to allow Booster deployments, then run diagnostics again.'
+			);
+		}
+
+		$attributed = self::format_file_mod_attributions( $status['attributions'] );
+		$candidate  = null !== $attributed
+			? sprintf( 'WordPress file modifications are disabled by a file_mod_allowed filter (%s).', $attributed )
+			: null;
+		if ( null !== $candidate && FailureText::display( $candidate, 512 ) === $candidate ) {
+			return new ProviderDiagnosticResult(
+				ProviderDiagnosticResult::FAILED,
+				'local.filesystem.modifications_disabled',
+				$candidate,
+				'Review the file_mod_allowed filter in that plugin or must-use plugin to allow Booster deployments, then run diagnostics again.'
+			);
+		}
+
+		return new ProviderDiagnosticResult(
+			ProviderDiagnosticResult::FAILED,
+			'local.filesystem.modifications_disabled',
+			'WordPress file modifications are disabled by a file_mod_allowed filter.',
+			'Check active plugins, must-use plugins, and themes for a file_mod_allowed filter callback, then run diagnostics again.'
+		);
+	}
+
+	private function direct_filesystem_unavailable_result( ?string $detected_method ): ProviderDiagnosticResult {
+		$configured = $this->configured_filesystem_method();
+		$ownership  = null !== $detected_method && ( null === $configured || 'direct' === $configured )
+			? $this->plugin_directory_ownership_mismatch()
+			: null;
+		$status     = self::analyze_direct_filesystem( $detected_method, $configured, $ownership );
+		$method     = $status['method'];
+
+		list( $message, $remediation ) = match ( true ) {
+			'constant' === $status['cause'] && null !== $method => array(
+				sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s via explicit FS_METHOD constant).', $method ),
+				'Remove or change the FS_METHOD constant in wp-config.php to direct if PHP can write to WordPress directories safely, then run diagnostics again.',
+			),
+			'ownership_mismatch' === $status['cause'] && null !== $method => array(
+				sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s because the PHP process user does not own WP_PLUGIN_DIR).', $method ),
+				'Align WP_PLUGIN_DIR ownership with the PHP process user or configure direct filesystem access in wp-config.php, then run diagnostics again.',
+			),
+			null !== $method => array(
+				sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (WordPress fell back to %s instead of direct).', $method ),
+				'Verify WordPress directory ownership and permissions or configure direct filesystem access, then run diagnostics again.',
+			),
+			default => array(
+				'WordPress cannot use the direct filesystem method required for unattended deployments.',
+				'Configure direct WordPress filesystem access, then run diagnostics again.',
+			),
+		};
+		if ( FailureText::display( $message, 512 ) !== $message ) {
+			$message = 'WordPress cannot use the direct filesystem method required for unattended deployments.';
+		}
+
+		return new ProviderDiagnosticResult(
+			ProviderDiagnosticResult::FAILED,
+			'local.filesystem.direct_unavailable',
+			$message,
+			$remediation
+		);
+	}
+
+	private static function read_configured_filesystem_method(): ?string {
+		return defined( 'FS_METHOD' ) && is_string( constant( 'FS_METHOD' ) )
+			? self::sanitize_filesystem_method( constant( 'FS_METHOD' ) )
+			: null;
+	}
+
+	private static function read_detected_filesystem_method(): ?string {
+		if ( ! function_exists( 'get_filesystem_method' )
+			&& defined( 'ABSPATH' )
+			&& is_string( constant( 'ABSPATH' ) )
+			&& is_file( ABSPATH . 'wp-admin/includes/file.php' )
+		) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+
+		$method = function_exists( 'get_filesystem_method' ) ? get_filesystem_method() : null;
+
+		return is_string( $method ) ? self::sanitize_filesystem_method( $method ) : null;
+	}
+
+	private static function sanitize_filesystem_method( ?string $method ): ?string {
+		$normalized = null !== $method ? strtolower( trim( $method ) ) : '';
+		if ( '' === $normalized ) {
+			return null;
+		}
+		if ( in_array( $normalized, self::KNOWN_FILESYSTEM_METHODS, true ) ) {
+			return $normalized;
+		}
+
+		return 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,23}\z/', $normalized )
+			&& FailureText::display( $normalized, 24 ) === $normalized
+			? $normalized
+			: null;
+	}
+
+	private static function detect_plugin_directory_ownership_mismatch( string $plugin_directory ): ?bool {
+		if ( '' === trim( $plugin_directory )
+			|| 'Windows' === PHP_OS_FAMILY
+			|| ! function_exists( 'posix_geteuid' )
+			|| ! is_dir( $plugin_directory )
+		) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unreadable directories degrade to unknown ownership rather than emitting warnings.
+		$stat = @stat( $plugin_directory );
+
+		return is_array( $stat ) && isset( $stat['uid'] ) && is_int( $stat['uid'] )
+			? posix_geteuid() !== $stat['uid']
+			: null;
 	}
 
 	/**
@@ -1440,16 +1663,28 @@ class LocalTroubleshootingService {
 		return wp_is_file_mod_allowed( 'ran_booster_diagnostics' );
 	}
 
-	protected function filesystem_method(): ?string {
-		if ( ! function_exists( 'get_filesystem_method' )
-			&& defined( 'ABSPATH' )
-			&& is_string( constant( 'ABSPATH' ) )
-			&& is_file( ABSPATH . 'wp-admin/includes/file.php' )
-		) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-		}
+	/**
+	 * @return array{
+	 *   disabled: bool,
+	 *   source: 'none'|'constant'|'filter',
+	 *   constant_enabled: bool,
+	 *   attributions: list<array{kind: 'plugin'|'mu_plugin', name: string}>
+	 * }
+	 */
+	protected function file_mod_restriction(): array {
+		return self::file_mod_restriction_status( true );
+	}
 
-		return function_exists( 'get_filesystem_method' ) ? get_filesystem_method() : null;
+	protected function configured_filesystem_method(): ?string {
+		return self::read_configured_filesystem_method();
+	}
+
+	protected function plugin_directory_ownership_mismatch(): ?bool {
+		return self::detect_plugin_directory_ownership_mismatch( $this->plugin_directory() );
+	}
+
+	protected function filesystem_method(): ?string {
+		return self::read_detected_filesystem_method();
 	}
 
 	protected function temporary_directory(): string {

@@ -13,6 +13,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Webhook\WebhookStateStore;
 use RecursiveDirectoryIterator;
@@ -339,7 +340,172 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$payload = $service->diagnose();
 
 		self::assertSame( 'local.filesystem.direct_unavailable', $payload['results'][1]->code );
+		self::assertStringContainsString( 'WordPress fell back to ftpext instead of direct', $payload['results'][1]->message );
 		self::assertSame( 2, $service->marker_opens, 'Only the plugin and theme destination probes should run.' );
+	}
+
+	public function test_direct_filesystem_diagnostic_distinguishes_fs_method_constant_ownership_mismatch_and_fallback(): void {
+		$constant_service                       = $this->service();
+		$constant_service->filesystem_method    = 'ssh2';
+		$constant_service->configured_fs_method = 'ssh2';
+		$constant_result                        = $constant_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $constant_result->code );
+		self::assertStringContainsString( 'detected ssh2 via explicit FS_METHOD constant', $constant_result->message );
+		self::assertStringContainsString( 'FS_METHOD constant in wp-config.php', $constant_result->remediation );
+
+		$ownership_service                            = $this->service();
+		$ownership_service->filesystem_method         = 'ftpext';
+		$ownership_service->configured_fs_method      = null;
+		$ownership_service->plugin_ownership_mismatch = true;
+		$ownership_result                             = $ownership_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $ownership_result->code );
+		self::assertStringContainsString( 'detected ftpext because the PHP process user does not own WP_PLUGIN_DIR', $ownership_result->message );
+		self::assertStringContainsString( 'Align WP_PLUGIN_DIR ownership with the PHP process user', $ownership_result->remediation );
+
+		// Windows / no-posix safe fallback (ownership_mismatch = null) never claims an ownership mismatch.
+		$fallback_service                            = $this->service();
+		$fallback_service->filesystem_method         = 'ftpsockets';
+		$fallback_service->configured_fs_method      = null;
+		$fallback_service->plugin_ownership_mismatch = null;
+		$fallback_result                             = $fallback_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $fallback_result->code );
+		self::assertStringContainsString( 'WordPress fell back to ftpsockets instead of direct', $fallback_result->message );
+		self::assertStringNotContainsString( 'does not own WP_PLUGIN_DIR', $fallback_result->message );
+
+		// Unsafe/secret-like method values are never echoed into diagnostic prose.
+		$unsafe_service                       = $this->service();
+		$unsafe_service->filesystem_method    = 'ghp_secret_method_canary';
+		$unsafe_service->configured_fs_method = 'ghp_secret_method_canary';
+		$unsafe_result                        = $unsafe_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $unsafe_result->code );
+		self::assertStringNotContainsString( 'ghp_secret_method_canary', $unsafe_result->message );
+	}
+
+	public function test_file_mod_disabled_diagnostic_distinguishes_constant_and_filter_with_basename_only_attribution(): void {
+		$constant_service                                = $this->service();
+		$constant_service->file_modifications_allowed    = false;
+		$constant_service->file_mod_restriction_override = array(
+			'disabled'         => true,
+			'source'           => 'constant',
+			'constant_enabled' => true,
+			'attributions'     => array(),
+		);
+		$constant_result                                 = $constant_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $constant_result->code );
+		self::assertStringContainsString( 'DISALLOW_FILE_MODS constant in wp-config.php', $constant_result->message );
+		self::assertStringContainsString( 'wp-config.php', $constant_result->remediation );
+
+		// Real temporary plugin and mu-plugin files exercise reflection without leaking full server paths.
+		$mu_dir     = $this->directory . '/secret-host-root/mu-plugins';
+		$plugin_dir = $this->directory . '/secret-host-root/plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable reflection fixture directories.
+		mkdir( $mu_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable reflection fixture directories.
+		mkdir( $plugin_dir . '/hardening-guard/includes', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable reflection fixture directories.
+		mkdir( $plugin_dir . '/ghp_secret_canary_plugin', 0700, true );
+
+		$mu_file     = $mu_dir . '/host-lockdown.php';
+		$plugin_file = $plugin_dir . '/hardening-guard/includes/policy.php';
+		$canary_file = $plugin_dir . '/ghp_secret_canary_plugin/lock.php';
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures for reflection attribution tests.
+		file_put_contents( $mu_file, "<?php\nreturn static fn (): bool => false;\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures for reflection attribution tests.
+		file_put_contents( $plugin_file, "<?php\nreturn new class() { public function disallow(): bool { return false; } };\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures for reflection attribution tests.
+		file_put_contents( $canary_file, "<?php\nreturn static fn (): bool => false;\n" );
+
+		$mu_closure     = require $mu_file;
+		$plugin_guard   = require $plugin_file;
+		$canary_closure = require $canary_file;
+
+		$mu_hook = (object) array(
+			'callbacks' => array(
+				10 => array(
+					'mu' => array( 'function' => $mu_closure ),
+				),
+			),
+		);
+		$mu_attr = InstallationFacts::inspect_file_mod_filter_attributions( $mu_hook, $plugin_dir, $mu_dir );
+		self::assertSame(
+			array(
+				array(
+					'kind' => 'mu_plugin',
+					'name' => 'host-lockdown.php',
+				),
+			),
+			$mu_attr
+		);
+
+		$plugin_hook = (object) array(
+			'callbacks' => array(
+				10 => array(
+					'broken' => array( 'function' => array( 'RAN_Missing_Class_For_Test', 'nope' ) ),
+					'core'   => array( 'function' => 'strlen' ),
+					'plugin' => array( 'function' => array( $plugin_guard, 'disallow' ) ),
+				),
+			),
+		);
+		$plugin_attr = InstallationFacts::inspect_file_mod_filter_attributions( $plugin_hook, $plugin_dir, $mu_dir );
+		self::assertSame(
+			array(
+				array(
+					'kind' => 'plugin',
+					'name' => 'hardening-guard',
+				),
+			),
+			$plugin_attr
+		);
+
+		// Secret-like plugin directory names are rejected by FailureText screening and never leak.
+		$canary_hook = array(
+			10 => array(
+				'canary' => array( 'function' => $canary_closure ),
+			),
+		);
+		self::assertSame( array(), InstallationFacts::inspect_file_mod_filter_attributions( $canary_hook, $plugin_dir, $mu_dir ) );
+
+		// Closures outside WP_PLUGIN_DIR / WPMU_PLUGIN_DIR degrade cleanly to generic attribution.
+		$outside_hook = array(
+			10 => array(
+				'outside' => array( 'function' => static fn (): bool => false ),
+			),
+		);
+		self::assertSame( array(), InstallationFacts::inspect_file_mod_filter_attributions( $outside_hook, $plugin_dir, $mu_dir ) );
+
+		$filter_service                                = $this->service();
+		$filter_service->file_modifications_allowed    = false;
+		$filter_service->file_mod_restriction_override = array(
+			'disabled'         => true,
+			'source'           => 'filter',
+			'constant_enabled' => false,
+			'attributions'     => $mu_attr,
+		);
+		$filter_result                                 = $filter_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $filter_result->code );
+		self::assertStringContainsString( 'file_mod_allowed filter (mu-plugin host-lockdown.php)', $filter_result->message );
+		self::assertStringNotContainsString( 'secret-host-root', $filter_result->message );
+		self::assertStringNotContainsString( $this->directory, $filter_result->message );
+
+		$generic_service                                = $this->service();
+		$generic_service->file_modifications_allowed    = false;
+		$generic_service->file_mod_restriction_override = array(
+			'disabled'         => true,
+			'source'           => 'filter',
+			'constant_enabled' => false,
+			'attributions'     => array(),
+		);
+		$generic_result                                 = $generic_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $generic_result->code );
+		self::assertSame( 'WordPress file modifications are disabled by a file_mod_allowed filter.', $generic_result->message );
 	}
 
 	public function test_rejects_a_symbolic_link_at_the_credential_sidecar_path(): void {

@@ -8,11 +8,13 @@ require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionRenderer.p
 
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
+use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRegistry;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
@@ -215,6 +217,42 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 
 		self::assertStringContainsString( 'No Git provider is available. Restore one before installing a package.', $html );
 		self::assertStringNotContainsString( '<a ', $html );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_install_form_without_a_provider_shows_bundled_github_recovery_guidance(): void {
+		$registry = new ProviderRegistry();
+		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
+		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
+		$notice                    = new GitHubSupplierNotice( $registry );
+		$package_view              = PackagePagePresenter::plugin();
+		$package_provider_settings = array(
+			'default_provider' => '',
+			'providers'        => array(),
+			'restore_args'     => array( 'page' => 'ran-booster-extensions' ),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+
+		self::assertNotNull( $notice->sentence() );
+		self::assertTrue( GitHubSupplierNotice::bundled_failure_active() );
+		self::assertStringContainsString( 'No Git provider is available because Booster&#039;s GitHub module could not load.', $html );
+		self::assertStringContainsString( 'published release ZIP', $html );
+		self::assertStringContainsString( '<code>composer install</code>', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $html );
+		self::assertStringNotContainsString( 'ran-booster-extensions', $html );
+		self::assertStringNotContainsString( '<form', $html );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$restricted_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<code>composer install</code>', $restricted_html );
+		self::assertStringNotContainsString( '<a ', $restricted_html );
 	}
 
 	public function test_edit_view_explains_why_github_is_unavailable(): void {

@@ -15,7 +15,9 @@
  *     credential_example?: string, credential_permission_hint?: string, trust_notice?: ?string,
  *     public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null,
  *     credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
- *   }>
+ *   }>,
+ *   restore_args?: array<string, string>,
+ *   bundled_github_failed?: bool
  * } $package_provider_settings
  * @var \RAN\Admin\PackagePagePresenter $package_view
  */
@@ -35,22 +37,37 @@ $connect_data          = $can_connect && isset( $connect_choices ) && is_array( 
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
-	// Nothing can be installed without a Git provider; the link goes to where one is restored.
-	$extensions_link = current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '';
+	$bundled_github_failed = array_key_exists( 'bundled_github_failed', $package_provider_settings )
+		? (bool) $package_provider_settings['bundled_github_failed']
+		: \RAN\Admin\GitHubSupplierNotice::bundled_failure_active();
 	?>
 <h2 id="ran-booster-package-create-heading" class="ran-booster-package-settings__heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
 	<?php
-	\RAN\Admin\Component\AdminNotice::print(
-		'warning',
-		'<p>' . wp_kses_post(
-			sprintf(
-			/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
-				esc_html__( 'No Git provider is available. %1$sRestore one%2$s before installing a package.', 'ran-booster' ),
-				$extensions_link,
-				'' === $extensions_link ? '' : '</a>'
+	if ( $bundled_github_failed ) {
+		$troubleshooting_url   = current_user_can( 'manage_options' )
+			? add_query_arg(
+				array(
+					'page' => 'ran-booster',
+					'tab'  => 'troubleshooting',
+				),
+				$package_view->get_admin_url()
 			)
-		) . '</p>'
-	);
+			: null;
+		$empty_provider_notice = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
+			$troubleshooting_url,
+			__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
+		);
+	} else {
+		// Nothing can be installed without a Git provider; the link goes to where one is restored.
+		$extensions_link       = current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '';
+		$empty_provider_notice = sprintf(
+			/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
+			esc_html__( 'No Git provider is available. %1$sRestore one%2$s before installing a package.', 'ran-booster' ),
+			$extensions_link,
+			'' === $extensions_link ? '' : '</a>'
+		);
+	}
+	\RAN\Admin\Component\AdminNotice::print( 'warning', '<p>' . wp_kses_post( $empty_provider_notice ) . '</p>' );
 	?>
 	<?php
 	return;

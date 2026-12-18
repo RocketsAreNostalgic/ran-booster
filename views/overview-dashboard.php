@@ -202,8 +202,37 @@ if ( 'packages' === $dashboard_section ) {
 		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></h3>
 	</div>
 	<div class="ran-booster-settings-section__body">
+		<?php
+		$bundled_github_failed = array_key_exists( 'bundled_github_failed', $onboarding )
+			? (bool) $onboarding['bundled_github_failed']
+			: \RAN\Admin\GitHubSupplierNotice::bundled_failure_active();
+		$has_admitted_provider = array() !== array_filter(
+			$provider_summaries,
+			static fn ( array $provider ): bool => true === ( $provider['admitted'] ?? null )
+		);
+		$bundled_failure_note  = null;
+		if ( $bundled_github_failed && ! $has_admitted_provider ) {
+			$overview_troubleshooting_url = null;
+			if ( current_user_can( 'manage_options' ) ) {
+				$overview_admin_base          = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
+					? network_admin_url( 'admin.php' )
+					: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );
+				$overview_troubleshooting_url = is_string( $onboarding['troubleshooting_url'] ?? null ) && '' !== trim( $onboarding['troubleshooting_url'] )
+					? $onboarding['troubleshooting_url']
+					: ( '' !== trim( $overview_admin_base ) ? $overview_admin_base . '?page=ran-booster&tab=troubleshooting' : null );
+			}
+			$bundled_failure_note = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
+				$overview_troubleshooting_url,
+				__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
+			);
+		}
+		?>
 		<?php if ( array() === $provider_summaries ) { ?>
-			<p class="ran-booster-overview-card-note"><?php esc_html_e( 'No provider settings are currently available.', 'ran-booster' ); ?></p>
+			<?php if ( null !== $bundled_failure_note ) { ?>
+				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $bundled_failure_note ); ?></p>
+			<?php } else { ?>
+				<p class="ran-booster-overview-card-note"><?php esc_html_e( 'No provider settings are currently available.', 'ran-booster' ); ?></p>
+			<?php } ?>
 		<?php } else { ?>
 			<ul class="ran-booster-overview-provider-list">
 			<?php
@@ -219,6 +248,8 @@ if ( 'packages' === $dashboard_section ) {
 					<?php } elseif ( is_string( $provider['source_name'] ?? null ) && '' !== $provider['source_name'] ) { ?>
 						<?php /* translators: %s: selected provider plugin name. */ ?>
 						<?php echo esc_html( sprintf( __( 'Provider extension: %s', 'ran-booster' ), $provider['source_name'] ) ); ?>
+					<?php } elseif ( false === ( $provider['admitted'] ?? null ) ) { ?>
+						<?php esc_html_e( 'Unavailable', 'ran-booster' ); ?>
 					<?php } else { ?>
 						<?php esc_html_e( 'Provider source unknown', 'ran-booster' ); ?>
 					<?php } ?>
@@ -230,6 +261,9 @@ if ( 'packages' === $dashboard_section ) {
 					</span>
 				</li>
 			<?php } ?></ul>
+			<?php if ( null !== $bundled_failure_note ) { ?>
+				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $bundled_failure_note ); ?></p>
+			<?php } ?>
 		<?php } ?>
 	</div>
 </div></div></section>

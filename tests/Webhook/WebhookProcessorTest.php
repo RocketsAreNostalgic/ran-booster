@@ -2853,7 +2853,18 @@ final class WebhookProcessorTest extends TestCase {
 		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $throttled['store']->record_verified( 'gh', '4001', '2026-09-03T10:02:00Z', 'owner_hook' ) );
 		self::assertSame( 'signature_missing', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
 
-		// 3b. MAX_REJECTION_RECORDS (32) cap, single-attempt CAS conflict loser, and >1000 repo-row fail-closed refusal.
+		// 3b. Shared within_window() helper enforces exact microsecond/second boundaries and fails closed on invalid inputs.
+		self::assertSame( 60, WebhookStateStore::PUSH_COOLDOWN_SECONDS );
+		self::assertTrue( WebhookStateStore::within_window( '2026-09-03T10:00:00Z', '2026-09-03T10:00:00Z', 60 ) );
+		self::assertTrue( WebhookStateStore::within_window( '2026-09-03T10:00:00Z', '2026-09-03T10:00:59Z', 60 ) );
+		self::assertFalse( WebhookStateStore::within_window( '2026-09-03T10:00:00Z', '2026-09-03T10:01:00Z', 60 ) );
+		self::assertTrue( WebhookStateStore::within_window( '2026-09-03T10:00:00.000001Z', '2026-09-03T10:01:00.000000Z', 60 ) );
+		self::assertFalse( WebhookStateStore::within_window( '2026-09-03T10:00:00.000001Z', '2026-09-03T10:01:00.000001Z', 60 ) );
+		self::assertTrue( WebhookStateStore::within_window( '2026-09-03T10:00:00Z', '2026-09-03T09:59:00Z', 60 ) );
+		self::assertFalse( WebhookStateStore::within_window( '2026-09-03T10:00:00Z', '2026-09-03T10:00:00Z', 0 ) );
+		self::assertFalse( WebhookStateStore::within_window( 'not-a-timestamp', '2026-09-03T10:00:10Z', 60 ) );
+
+		// 3c. MAX_REJECTION_RECORDS (32) cap, single-attempt CAS conflict loser, and >1000 repo-row fail-closed refusal.
 		$capped = $this->state_store();
 		for ( $i = 1; $i <= 32; ++$i ) {
 			self::assertSame( WebhookStateStore::WRITE_APPLIED, $capped['store']->record_rejected( 'p' . $i, 'signature_missing', '2026-09-03T10:00:00Z' ) );

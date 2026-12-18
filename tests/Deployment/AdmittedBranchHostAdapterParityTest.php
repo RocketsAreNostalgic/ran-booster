@@ -3051,6 +3051,227 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 	}
 
+	public function test_webhook_deployment_with_unchanged_head_and_intact_package_skips_download_and_disk_writes(): void {
+		$commit      = str_repeat( 'a', 40 );
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds the installed plugin file fixture.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" ) );
+
+		// Seed a prior succeeded deployment at $commit.
+		$prior = $this->running_webhook_update( $commit, 'delivery-prior-noop' );
+		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
+		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$archive  = new ParityProviderArchive( $commit );
+		$provider = new ParityRepositoryProvider( $archive );
+		$executor = new ParityCoreExecutor();
+		$attempt  = $this->running_webhook_update( $commit, 'delivery-unchanged-head' );
+		Recorder::reset();
+
+		$outcome = $this->coordinator( $provider, executor: $executor )->execute_claimed( $attempt );
+
+		self::assertSame( DeploymentOutcome::CODE_NO_CHANGE, $outcome->get_code() );
+		self::assertSame( DeploymentState::SUCCEEDED, $outcome->get_state() );
+		self::assertSame( 1, $provider->prepare_calls );
+		self::assertSame( 1, $archive->cleanup_calls );
+		self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] ?? array(), 'Unchanged HEAD must skip archive download.' );
+		self::assertSame( 0, $executor->calls, 'Unchanged HEAD must not rewrite files on disk.' );
+		self::assertSame( array(), Recorder::fired(), 'No-op skip must not fire ran_booster_package_installed.' );
+		$stored = $this->attempts->find_exact( $attempt->get_id() );
+		self::assertNotNull( $stored );
+		self::assertSame( $commit, $stored->safe_data()['resolved_ref'] );
+		self::assertNull( $stored->safe_data()['mutation_started_at'] );
+
+		// When pull-from-authority reports that remote HEAD moved, settle as stale_event with zero downloads.
+		$stale_provider                  = new ParityRepositoryProvider( null );
+		$stale_provider->prepare_failure = new \RAN\RepositoryProvider\StaleDeployment( 'Branch head moved.', 409 );
+		$stale_attempt                   = $this->running_webhook_update( $commit, 'delivery-stale-head' );
+		$stale_outcome                   = $this->coordinator( $stale_provider, executor: $executor )->execute_claimed( $stale_attempt );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $stale_outcome->get_code() );
+		self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] ?? array() );
+		self::assertSame( 0, $executor->calls );
+	}
+
+	public function test_webhook_deployment_reinstalls_when_package_missing_or_broken_on_disk_or_commit_is_new(): void {
+		$commit_a    = str_repeat( 'a', 40 );
+		$commit_b    = str_repeat( 'b', 40 );
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->download_fixture( 'example' );
+
+		$prior = $this->running_webhook_update( $commit_a, 'delivery-prior-base' );
+		$this->attempts->record_resolved_ref( $prior->get_id(), $commit_a );
+		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		// 1. Missing main plugin file on disk: unchanged SHA MUST download and reinstall.
+		$this->remove_tree( $plugin_dir );
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+		$missing_provider          = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$missing_outcome           = $this->coordinator( $missing_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-missing-disk' ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $missing_outcome->get_code() );
+		self::assertSame( 1, $missing_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 1, $executor->calls );
+
+		// 2. Empty/corrupted main file on disk: unchanged SHA MUST download and reinstall.
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O simulates a zero-byte broken plugin file.
+		self::assertNotFalse( file_put_contents( $plugin_file, '' ) );
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$broken_provider                            = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$broken_outcome                             = $this->coordinator( $broken_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-broken-disk' ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $broken_outcome->get_code() );
+		self::assertSame( 1, $broken_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 2, $executor->calls );
+
+		// 3. Intact package on disk + NEW commit SHA: proceeds normally with exactly one prepare_archive call.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O restores intact plugin file.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" ) );
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$new_provider                               = new ParityRepositoryProvider( new ParityProviderArchive( $commit_b ) );
+		$new_outcome                                = $this->coordinator( $new_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_b, 'delivery-new-sha' ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $new_outcome->get_code() );
+		self::assertSame( 1, $new_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 3, $executor->calls );
+	}
+
+	public function test_manual_reinstall_with_unchanged_commit_bypasses_noop_head_skip(): void {
+		$commit      = str_repeat( 'a', 40 );
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds intact plugin file.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" ) );
+		$this->download_fixture( 'example' );
+
+		$prior = $this->running_webhook_update( $commit, 'delivery-prior-manual-bypass' );
+		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
+		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+		$provider                  = new ParityRepositoryProvider( new ParityProviderArchive( $commit ) );
+
+		// 1. Synchronous manual Reinstall (execute_manual) bypasses no-op SHA skip.
+		$sync_command = \RAN\PackageOperation::from_input(
+			'update-plugin',
+			array(
+				'file'                            => 'example/example.php',
+				'repository'                      => 'owner/example',
+				'expected_provider'               => 'gh',
+				'expected_repository'             => 'owner/example',
+				'expected_provider_repository_id' => 'R_example',
+				'expected_branch'                 => 'main',
+				'expected_credential_id'          => '',
+				'expected_subdirectory'           => '',
+				'expected_private'                => '0',
+				'expected_package_slug'           => 'example',
+				'expected_deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'expected_source'                 => PackageSource::BRANCH->value,
+				'expected_adoption_token'         => 'gh:R_example:11111111-1111-4111-8111-111111111111',
+				'expected_source_revision'        => '1',
+			)
+		);
+		$sync_manual  = $this->coordinator( $provider, executor: $executor )->execute_manual( $sync_command );
+		self::assertSame( 'succeeded', $sync_manual['status'] );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $sync_manual['outcome_code'] );
+		self::assertSame( 1, $provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 1, $executor->calls );
+
+		// 2. Queued manual Reinstall executed by worker also bypasses no-op SHA skip.
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$queued_manual                              = $this->coordinator( $provider, executor: $executor )->execute_claimed( $this->running_update() );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $queued_manual->get_code() );
+		self::assertSame( 2, $provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 2, $executor->calls );
+	}
+
+	public function test_webhook_noop_head_skip_reinstalls_after_later_mutation_or_package_config_drift(): void {
+		$commit_a    = str_repeat( 'a', 40 );
+		$commit_b    = str_repeat( 'b', 40 );
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds intact plugin file.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" ) );
+		$this->download_fixture( 'example' );
+
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+
+		// (a) Commit B mutated disk and ended in needs_attention + resolved: force-pushing back to Commit A MUST reinstall.
+		$prior_a = $this->running_webhook_update( $commit_a, 'delivery-s2-a1' );
+		$this->attempts->record_resolved_ref( $prior_a->get_id(), $commit_a );
+		$this->attempts->mark_mutation_started( $prior_a->get_id() );
+		$this->attempts->finish( $prior_a->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$mutated_b = $this->running_webhook_update( $commit_b, 'delivery-s2-b-mutated' );
+		$this->attempts->record_resolved_ref( $mutated_b->get_id(), $commit_b );
+		$this->attempts->mark_mutation_started( $mutated_b->get_id() );
+		$halted_b = $this->attempts->finish( $mutated_b->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+		$this->attempts->resolve_needs_attention( $halted_b->get_id(), $halted_b->get_correlation_id(), 7 );
+
+		$revert_provider = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$revert_outcome  = $this->coordinator( $revert_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-s2-a-revert' ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $revert_outcome->get_code() );
+		self::assertSame( 1, $revert_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 1, $executor->calls );
+
+		// (b) package_source_revision changed (e.g. Releases round-trip / Return-to-Branch): same Commit A MUST reinstall.
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$this->plugins->managed['fixture']->set_source( PackageSource::BRANCH, 3 );
+		$rev_provider = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$rev_outcome  = $this->coordinator( $rev_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-s2-source-rev', source_revision: 3 ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $rev_outcome->get_code() );
+		self::assertSame( 1, $rev_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 2, $executor->calls );
+
+		// (c) Configured branch changed (main -> release-1): same Commit A MUST reinstall.
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$this->plugins->managed['fixture']->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'release-1' ) );
+		$branch_provider = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$branch_outcome  = $this->coordinator( $branch_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-s2-branch', branch: 'release-1', source_revision: 3 ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $branch_outcome->get_code() );
+		self::assertSame( 1, $branch_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 3, $executor->calls );
+
+		// (d) Configured subdirectory changed (null -> packages/example): same Commit A MUST reinstall.
+		$GLOBALS['ran_booster_admitted_http_calls'] = array();
+		$sub_zip                                    = tempnam( sys_get_temp_dir(), 'ran-booster-parity-sub-' );
+		self::assertIsString( $sub_zip );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O prepares isolated subdirectory ZIP fixture.
+		unlink( $sub_zip );
+		$zip = new ZipArchive();
+		self::assertTrue( true === $zip->open( $sub_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		$zip->addFromString( 'repo-root/packages/example/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" );
+		$zip->close();
+		$this->fixtures[]                                 = $sub_zip;
+		$GLOBALS['ran_booster_admitted_download_fixture'] = $sub_zip;
+		$this->plugins->managed['fixture']->set_subdirectory( 'packages/example' );
+		$sub_provider = new ParityRepositoryProvider( new ParityProviderArchive( $commit_a ) );
+		$sub_outcome  = $this->coordinator( $sub_provider, executor: $executor )->execute_claimed( $this->running_webhook_update( $commit_a, 'delivery-s2-subdir', branch: 'release-1', subdirectory: 'packages/example', source_revision: 3 ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $sub_outcome->get_code() );
+		self::assertSame( 1, $sub_provider->prepare_calls );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 4, $executor->calls );
+	}
+
 	public function test_admission_refuses_an_install_into_a_managed_folder_with_its_own_signal_and_records_nothing(): void {
 		// The service answers a repeat install first; admission stays the atomic guard against a race.
 		// A managed folder in another case could be the same folder (PackageDirectory::names_collide()).
@@ -3106,28 +3327,34 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 	}
 
-	private function running_webhook_update( string $commit = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ): DeploymentAttempt {
+	private function running_webhook_update(
+		string $commit = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+		string $delivery_id = 'delivery-parity-failure',
+		string $branch = 'main',
+		?string $subdirectory = null,
+		int $source_revision = 1
+	): DeploymentAttempt {
 		$identifier                                     = (string) $this->plugins->managed['fixture']->get_identifier();
 		$this->database->management[ $identifier ]      = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 		$this->database->management_rows[ $identifier ] = array(
 			'provider'               => 'gh',
 			'provider_repository_id' => 'R_example',
 			'repository'             => 'owner/example',
-			'branch'                 => 'main',
+			'branch'                 => $branch,
 			'private'                => 0,
 			'credential_id'          => null,
-			'subdirectory'           => null,
+			'subdirectory'           => $subdirectory,
 			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
 			'source'                 => 'branch',
-			'source_revision'        => 1,
+			'source_revision'        => $source_revision,
 		);
 		$request                                        = new DeploymentRequest(
 			'owner/example',
 			null,
 			false,
-			'main',
+			$branch,
 			'example',
-			null,
+			$subdirectory,
 			DeploymentPolicy::AUTOMATIC,
 			null,
 			self::MAXIMUM_ARTIFACT_BYTES,
@@ -3136,8 +3363,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 		$this->attempts->admit_webhook_batch(
 			'gh',
-			'delivery-parity-failure',
-			str_repeat( 'e', 64 ),
+			$delivery_id,
+			hash( 'sha256', $delivery_id ),
 			array(
 				array(
 					'operation'               => 'update',
@@ -3145,7 +3372,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 					'provider_repository_id'  => 'R_example',
 					'requested_ref'           => $commit,
 					'package_source'          => PackageSource::BRANCH->value,
-					'package_source_revision' => 1,
+					'package_source_revision' => $source_revision,
 					'request'                 => $request,
 				),
 			)

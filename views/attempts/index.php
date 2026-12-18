@@ -73,13 +73,90 @@ $origin_labels = array(
 	}
 	?>
 	<?php if ( $has_queued ) { ?>
+		<?php
+		// Read WP-Cron state passively only when queued rows render the runner control (never triggers loopback HTTP).
+		$wp_cron_status    = is_array( $deployment_activity['wp_cron_status'] ?? null )
+			? $deployment_activity['wp_cron_status']
+			: \RAN\Troubleshooting\LocalTroubleshootingService::wp_cron_status();
+		$disable_wp_cron   = true === ( $wp_cron_status['disable_wp_cron'] ?? false );
+		$cron_available    = true === ( $wp_cron_status['cron_array_available'] ?? false );
+		$overdue_other     = is_int( $wp_cron_status['overdue_other_count'] ?? null )
+			? max( 0, $wp_cron_status['overdue_other_count'] )
+			: 0;
+		$auto_update_due   = true === ( $wp_cron_status['auto_update_due'] ?? false );
+		$auto_update_hooks = is_array( $wp_cron_status['auto_update_hooks'] ?? null )
+			? array_values( array_filter( $wp_cron_status['auto_update_hooks'], 'is_string' ) )
+			: array();
+		$cron_intent       = ( $disable_wp_cron || $overdue_other > 0 || $auto_update_due ) ? 'warning' : 'info';
+		$cron_paragraphs   = array(
+			$disable_wp_cron
+				? '<p>' . sprintf(
+					/* translators: %s: DISABLE_WP_CRON constant wrapped in <code> tags. */
+					esc_html__( '%s is enabled. Requesting the deployment runner spawns WP-Cron on demand; otherwise an external system cron job must run due events.', 'ran-booster' ),
+					'<code>DISABLE_WP_CRON</code>'
+				) . '</p>'
+				: '<p>' . esc_html__( 'WP-Cron is enabled (WordPress triggers scheduled events automatically on site visits).', 'ran-booster' ) . '</p>',
+		);
+		if ( $cron_available ) {
+			$cron_paragraphs[] = $overdue_other > 0
+				? '<p>' . esc_html(
+					sprintf(
+						/* translators: %d: number of overdue non-Booster WP-Cron tasks. */
+						_n(
+							'%d overdue non-Booster WP-Cron task is also due and may run when you request the deployment runner.',
+							'%d overdue non-Booster WP-Cron tasks are also due and may run when you request the deployment runner.',
+							$overdue_other,
+							'ran-booster'
+						),
+						$overdue_other
+					)
+				) . '</p>'
+				: '<p>' . esc_html__( 'No overdue non-Booster WP-Cron tasks are currently due.', 'ran-booster' ) . '</p>';
+			if ( $auto_update_due ) {
+				if ( array( 'wp_version_check' ) === $auto_update_hooks ) {
+					$cron_paragraphs[] = '<p>' . sprintf(
+						/* translators: 1: wp_version_check hook wrapped in <code> tags, 2: wp_maybe_auto_update hook wrapped in <code> tags. */
+						esc_html__( '%1$s is currently due and can trigger %2$s, so requesting the deployment runner may also run WordPress automatic updates.', 'ran-booster' ),
+						'<code>wp_version_check</code>',
+						'<code>wp_maybe_auto_update</code>'
+					) . '</p>';
+				} elseif ( array( 'wp_maybe_auto_update' ) === $auto_update_hooks ) {
+					$cron_paragraphs[] = '<p>' . sprintf(
+						/* translators: %s: wp_maybe_auto_update hook name wrapped in <code> tags. */
+						esc_html__( '%s is currently due, so requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' ),
+						'<code>wp_maybe_auto_update</code>'
+					) . '</p>';
+				} else {
+					$cron_paragraphs[] = '<p>' . sprintf(
+						/* translators: 1: wp_maybe_auto_update hook wrapped in <code> tags, 2: wp_version_check hook wrapped in <code> tags. */
+						esc_html__( 'WordPress automatic update checks (%1$s and %2$s) are currently due, so requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' ),
+						'<code>wp_maybe_auto_update</code>',
+						'<code>wp_version_check</code>'
+					) . '</p>';
+				}
+			}
+		} else {
+			$cron_paragraphs[] = '<p>' . esc_html__( 'WordPress cron schedule details are unavailable in this environment.', 'ran-booster' ) . '</p>';
+		}
+		?>
 		<form method="post" data-ran-booster-activity-runner data-ran-booster-submit-busy>
 			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-request-deployment-runner' ); ?>
 			<input type="hidden" name="ran_booster[action]" value="request-deployment-runner">
-			<button type="submit" name="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Requesting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Requesting the deployment runner. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Request deployment runner', 'ran-booster' ); ?></button>
+			<button type="submit" name="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" aria-describedby="ran-booster-activity-cron-status" data-ran-booster-busy-label="<?php esc_attr_e( 'Requesting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Requesting the deployment runner. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Request deployment runner', 'ran-booster' ); ?></button>
 			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		</form>
 		<?php
+		\RAN\Admin\Component\AdminNotice::print(
+			$cron_intent,
+			implode( '', $cron_paragraphs ),
+			array(
+				'id'         => 'ran-booster-activity-cron-status',
+				'title'      => __( 'WP-Cron status before running', 'ran-booster' ),
+				'attributes' => array(
+					'data-ran-booster-activity-cron-status' => true,
+				),
+			)
+		);
 		if ( is_array( $deployment_action_error ?? null ) && 'runner' === ( $deployment_action_error['target'] ?? null ) ) {
 			\RAN\Admin\Component\AdminNotice::print_text(
 				'error',

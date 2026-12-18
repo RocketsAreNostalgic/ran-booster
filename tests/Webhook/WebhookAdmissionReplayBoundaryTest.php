@@ -16,9 +16,12 @@ use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\BoosterLogger;
@@ -215,10 +218,200 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		self::assertSame( 401, $recovered_stack['processor']->handle( 'gh', $this->request_callback( $body, $headers_503 ) )->get_status() );
 	}
 
+	public function test_per_target_webhook_push_cooldown_skips_bursts_allows_other_targets_expiry_and_manual_reinstall(): void {
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$capture_dir                             = sys_get_temp_dir() . '/ran-booster-cooldown-capture-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $capture_dir, 0700 ) );
+		$capture = new TemporaryDebugCapture(
+			$capture_dir . '/secrets.php',
+			static fn (): int => strtotime( '2026-12-12T12:00:00Z' )
+		);
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+
+		try {
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:00 UTC' );
+			$stack = $this->build_stack(
+				clock: static function () use ( &$now ): DateTimeImmutable {
+					return $now;
+				},
+				activity: new ActivityStore( $this->attempt_database, 'wp_ran_booster_activity' ),
+				include_beta: true
+			);
+
+			$commit_a = str_repeat( 'a', 40 );
+			$commit_b = str_repeat( 'b', 40 );
+			$commit_c = str_repeat( 'c', 40 );
+			$commit_d = str_repeat( 'd', 40 );
+			$commit_e = str_repeat( 'e', 40 );
+			$alpha    = static fn ( string $commit ): string => '{"repository":"owner/repository","repository_id":"1001","commit":"' . $commit . '"}';
+			$beta     = static fn ( string $commit ): string => '{"repository":"owner/beta","repository_id":"2002","commit":"' . $commit . '"}';
+
+			// 1. First signed push (Commit A) for example is admitted and queued at T=0.
+			$body_a = $alpha( $commit_a );
+			$first  = $stack['processor']->handle( 'gh', $this->request_callback( $body_a, $this->signed_headers( 'msg_cd_a1', $body_a ) ) );
+			self::assertSame( 202, $first->get_status() );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $first->get_data() );
+			self::assertCount( 1, $this->attempt_database->rows );
+			self::assertCount( 1, $this->attempt_database->activity_rows );
+
+			// 2. While Commit A is queued: duplicate push of Commit A at T+10s is cooled down; distinct Commit B at T+15s IS admitted.
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:10 UTC' );
+			$dup_a = $stack['processor']->handle( 'gh', $this->request_callback( $body_a, $this->signed_headers( 'msg_cd_a_dup', $body_a ) ) );
+			self::assertSame( 202, $dup_a->get_status() );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $dup_a->get_data() );
+			self::assertCount( 1, $this->attempt_database->rows );
+			self::assertCount( 1, $this->attempt_database->activity_rows );
+			$response_text = implode( ' ', array_map( 'strval', $dup_a->get_data() ) );
+			self::assertStringNotContainsString( $this->secret, $response_text );
+			self::assertStringNotContainsString( 'example', $response_text );
+
+			$now    = new DateTimeImmutable( '2026-12-12 12:00:15 UTC' );
+			$body_b = $alpha( $commit_b );
+			$push_b = $stack['processor']->handle( 'gh', $this->request_callback( $body_b, $this->signed_headers( 'msg_cd_b1', $body_b ) ) );
+			self::assertSame( 202, $push_b->get_status() );
+			self::assertCount( 2, $this->attempt_database->rows );
+			self::assertSame( $commit_b, $this->attempt_database->rows[1]['requested_ref'] );
+			self::assertCount( 2, $this->attempt_database->activity_rows );
+
+			// 3. While Commit A is running: duplicate push of newest SHA (Commit B) is cooled down; distinct Commit C IS admitted.
+			$running_a = $stack['attempts']->claim_next();
+			self::assertNotNull( $running_a );
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:20 UTC' );
+			$dup_b = $stack['processor']->handle( 'gh', $this->request_callback( $body_b, $this->signed_headers( 'msg_cd_b_dup', $body_b ) ) );
+			self::assertSame( 202, $dup_b->get_status() );
+			self::assertCount( 2, $this->attempt_database->rows );
+			self::assertCount( 2, $this->attempt_database->activity_rows );
+
+			$body_c = $alpha( $commit_c );
+			$push_c = $stack['processor']->handle( 'gh', $this->request_callback( $body_c, $this->signed_headers( 'msg_cd_c1', $body_c ) ) );
+			self::assertSame( 202, $push_c->get_status() );
+			self::assertCount( 3, $this->attempt_database->rows );
+			self::assertSame( $commit_c, $this->attempt_database->rows[2]['requested_ref'] );
+
+			// 4. Finish A (succeeded), B (succeeded), and C (failed): duplicate Commit C is cooled down; quick-fix Commit D IS admitted.
+			$stack['attempts']->finish( $running_a->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_b = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_b );
+			$stack['attempts']->finish( $claimed_b->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_c = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_c );
+			$stack['attempts']->finish( $claimed_c->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:30 UTC' );
+			$dup_c = $stack['processor']->handle( 'gh', $this->request_callback( $body_c, $this->signed_headers( 'msg_cd_c_dup', $body_c ) ) );
+			self::assertSame( 202, $dup_c->get_status() );
+			self::assertCount( 3, $this->attempt_database->rows );
+
+			$body_d = $alpha( $commit_d );
+			$push_d = $stack['processor']->handle( 'gh', $this->request_callback( $body_d, $this->signed_headers( 'msg_cd_d1', $body_d ) ) );
+			self::assertSame( 202, $push_d->get_status() );
+			self::assertCount( 4, $this->attempt_database->rows );
+			self::assertSame( $commit_d, $this->attempt_database->rows[3]['requested_ref'] );
+
+			// 5. After Commit D succeeds: duplicate Commit D is cooled down; different target (beta) and new Commit E ARE admitted.
+			$claimed_d = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_d );
+			$stack['attempts']->finish( $claimed_d->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:40 UTC' );
+			$dup_d = $stack['processor']->handle( 'gh', $this->request_callback( $body_d, $this->signed_headers( 'msg_cd_d_dup', $body_d ) ) );
+			self::assertSame( 202, $dup_d->get_status() );
+			self::assertCount( 4, $this->attempt_database->rows );
+
+			$beta_body = $beta( $commit_d );
+			$push_beta = $stack['processor']->handle( 'gh', $this->request_callback( $beta_body, $this->signed_headers( 'msg_cd_beta', $beta_body ) ) );
+			self::assertSame( 202, $push_beta->get_status() );
+			self::assertCount( 5, $this->attempt_database->rows );
+			self::assertSame( 'beta', $this->attempt_database->rows[4]['package_slug'] );
+
+			$body_e = $alpha( $commit_e );
+			$push_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e1', $body_e ) ) );
+			self::assertSame( 202, $push_e->get_status() );
+			self::assertCount( 6, $this->attempt_database->rows );
+			self::assertSame( $commit_e, $this->attempt_database->rows[5]['requested_ref'] );
+
+			// Finish Commit E (and beta); within 60s of Commit E (T+99s), duplicate Commit E is cooled down while Manual Reinstall bypasses.
+			$claimed_beta = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_beta );
+			$stack['attempts']->finish( $claimed_beta->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+			$claimed_e = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_e );
+			$stack['attempts']->finish( $claimed_e->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:01:39 UTC' );
+			$dup_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e_dup', $body_e ) ) );
+			self::assertSame( 202, $dup_e->get_status() );
+			self::assertCount( 6, $this->attempt_database->rows );
+
+			$manual_request = new DeploymentRequest(
+				'owner/repository',
+				'profile_1',
+				true,
+				'main',
+				'example',
+				null,
+				DeploymentPolicy::AUTOMATIC,
+				7,
+				installed_identifier: 'example/example.php',
+				adoption_token: 'gh:1001:11111111-1111-4111-8111-111111111111'
+			);
+			$manual_batch   = $stack['coordinator']->queue_manual_updates(
+				array(
+					array(
+						'package_type'            => 'plugin',
+						'provider'                => 'gh',
+						'provider_repository_id'  => '1001',
+						'requested_ref'           => 'main',
+						'package_source'          => 'branch',
+						'package_source_revision' => 1,
+						'request'                 => $manual_request,
+					),
+				)
+			);
+			self::assertSame( 1, $manual_batch['queued'] );
+			self::assertCount( 7, $this->attempt_database->rows );
+			self::assertSame( 'manual', $this->attempt_database->rows[6]['source'] );
+
+			// 6. At T+100s (exact 60s after Commit E's admission at T+40s), a fresh push of Commit E proceeds normally.
+			$now     = new DateTimeImmutable( '2026-12-12 12:01:40 UTC' );
+			$after_e = $stack['processor']->handle( 'gh', $this->request_callback( $body_e, $this->signed_headers( 'msg_cd_e_after', $body_e ) ) );
+			self::assertSame( 202, $after_e->get_status() );
+			self::assertCount( 8, $this->attempt_database->rows );
+			self::assertSame( 'webhook', $this->attempt_database->rows[7]['source'] );
+			self::assertSame( $commit_e, $this->attempt_database->rows[7]['requested_ref'] );
+
+			$log_text = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertSame(
+				5,
+				substr_count( $log_text, '[ran-booster] webhook target skipped (cooldown) {"operation":"update","package_slug":"example","provider":"gh","source":"webhook"}' )
+			);
+			self::assertStringNotContainsString( $this->secret, $log_text );
+			self::assertStringNotContainsString( $capture_dir, $log_text );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $capture_dir . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $capture_dir . $file );
+				}
+			}
+			if ( is_dir( $capture_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+				rmdir( $capture_dir );
+			}
+		}
+	}
+
 	/**
+	 * @param (callable(): DateTimeImmutable)|null $clock
 	 * @return array{attempts: DeploymentAttemptRepository, coordinator: DeploymentCoordinator, processor: WebhookProcessor}
 	 */
-	private function build_stack( bool $use_real_database_lifecycle = false ): array {
+	private function build_stack( bool $use_real_database_lifecycle = false, ?callable $clock = null, ?ActivityStore $activity = null, bool $include_beta = false ): array {
 		$slug       = 'example';
 		$identifier = $slug . '/' . $slug . '.php';
 		$token      = 'gh:1001:11111111-1111-4111-8111-111111111111';
@@ -260,8 +453,50 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		$package->set_source( PackageSource::BRANCH, 1 );
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
+		$packages = array( $package );
+		if ( $include_beta ) {
+			$beta_identifier = 'beta/beta.php';
+			$beta_token      = 'gh:2002:22222222-2222-4222-8222-222222222222';
+			$this->attempt_database->management[ $beta_identifier ]      = $beta_token;
+			$this->attempt_database->management_rows[ $beta_identifier ] = array(
+				'package'                => $beta_identifier,
+				'adoption_token'         => $beta_token,
+				'provider'               => 'gh',
+				'provider_repository_id' => '2002',
+				'repository'             => 'owner/beta',
+				'branch'                 => 'main',
+				'private'                => 1,
+				'credential_id'          => 'profile_1',
+				'subdirectory'           => null,
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'source'                 => 'branch',
+				'source_revision'        => 1,
+			);
+			$beta = Plugin::from_wp_array(
+				$beta_identifier,
+				array(
+					'Name'        => 'Beta',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Beta',
+					'AuthorName'  => '',
+				)
+			);
+			$beta->set_repository( new ManagedRepository( 'gh', 'owner/beta', '2002', 'main', true, 'profile_1' ) );
+			$beta->set_adoption_token( $beta_token );
+			$beta->set_source( PackageSource::BRANCH, 1 );
+			$beta->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+			$packages[] = $beta;
+		}
+
 		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
 		$themes = $this->createMock( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
@@ -275,8 +510,9 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		$attempts  = new DeploymentAttemptRepository(
 			$this->attempt_database,
 			'wp_ran_booster_deployment_attempts',
-			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-12 12:00:00 UTC' ),
-			database_lifecycle: $lifecycle
+			$clock ?? static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-12 12:00:00 UTC' ),
+			database_lifecycle: $lifecycle,
+			activity: $activity
 		);
 		$lock      = $this->createMock( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willThrowException( new RuntimeException( 'Execution lock unused in admission boundary test.' ) );
@@ -291,17 +527,24 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 			$lock
 		);
 
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'webhook_materials' )->willReturn(
-			array(
-				'repo-profile' => array(
-					'scope'        => 'repository',
-					'target'       => 'owner/repository',
-					'authority_id' => '1001',
-					'secret'       => $this->secret,
-				),
-			)
+		$materials = array(
+			'repo-profile' => array(
+				'scope'        => 'repository',
+				'target'       => 'owner/repository',
+				'authority_id' => '1001',
+				'secret'       => $this->secret,
+			),
 		);
+		if ( $include_beta ) {
+			$materials['beta-profile'] = array(
+				'scope'        => 'repository',
+				'target'       => 'owner/beta',
+				'authority_id' => '2002',
+				'secret'       => $this->secret,
+			);
+		}
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_materials' )->willReturn( $materials );
 
 		$verifier  = new SignedWebhookVerifier( $secrets, static fn (): int => self::NOW );
 		$processor = new WebhookProcessor( $registry, $coordinator, $verifier );
@@ -425,13 +668,19 @@ final readonly class WebhookAdmissionBoundaryProvider implements RepositoryProvi
 	}
 
 	public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Isolated test fixture decodes its own synthetic payload.
+		$decoded       = json_decode( $request->get_body(), true );
+		$repository    = is_array( $decoded ) && is_string( $decoded['repository'] ?? null ) ? $decoded['repository'] : 'owner/repository';
+		$repository_id = is_array( $decoded ) && is_string( $decoded['repository_id'] ?? null ) ? $decoded['repository_id'] : '1001';
+		$commit        = is_array( $decoded ) && is_string( $decoded['commit'] ?? null ) ? $decoded['commit'] : str_repeat( 'a', 40 );
+
 		return WebhookEnvelope::events(
 			new PushEvent(
 				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'1001',
+				$repository,
+				$repository_id,
 				'main',
-				str_repeat( 'a', 40 ),
+				$commit,
 				(string) $request->get_header( 'webhook-id' )
 			)
 		);

@@ -234,12 +234,9 @@ final class ReleaseManagementDisplay {
 						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
 						<?php echo $operation_notice_html; ?>
 						<?php if ( $status_notice_visible ) { ?>
-							<?php
-							$status_reason = null === $status->preflight() ? '' : $status->preflight()->reason_code();
-							$status_detail = null === $status->preflight() ? '' : $status->preflight()->detail_text();
-							?>
+							<?php $status_reason = null === $status->preflight() ? '' : $status->preflight()->reason_code(); ?>
 							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-status-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-								<p><?php echo esc_html( $this->diagnostics->diagnostic_message( $failure_code, $status_reason, $status_detail ) ); ?></p>
+								<p><?php echo esc_html( $this->diagnostics->diagnostic_message( $failure_code, $status_reason ) ); ?></p>
 							</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 							<?php $this->render_failure_help( $failure_code, '', $status_reason ); ?></div>
 						<?php } ?>
@@ -3468,7 +3465,7 @@ final class ReleaseManagementDisplay {
 					if ( '' !== $status->failure_code() ) {
 						$rows[ $identifier ]['status'] = $this->diagnostics->eligibility_explains_failure( $status )
 							? $this->diagnostics->eligibility_message( $status->eligibility(), $status->source() )
-							: $this->diagnostics->diagnostic_message( $status->failure_code(), $status->preflight()?->reason_code() ?? '', $status->preflight()?->detail_text() ?? '' );
+							: $this->diagnostics->diagnostic_message( $status->failure_code(), null === $status->preflight() ? '' : $status->preflight()->reason_code() );
 					} else {
 						$rows[ $identifier ]['status'] = $this->diagnostics->release_status_message( $status, $status->update_available() ? $status->latest_version() : '' );
 					}

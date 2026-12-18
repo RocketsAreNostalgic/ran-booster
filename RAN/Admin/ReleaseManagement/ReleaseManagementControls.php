@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
@@ -2122,6 +2123,15 @@ final class ReleaseManagementControls {
 			'release_version_mismatch'   => $reason,
 			default                      => 'release_invalid',
 		};
+		if ( 'package_compatibility_invalid' === $outcome['code'] ) {
+			$compat_detail = ManagedReleaseSourceBridge::encode_compatibility_requirements(
+				is_string( $outcome['data']['requires_php'] ?? null ) ? $outcome['data']['requires_php'] : '',
+				is_string( $outcome['data']['requires_wordpress'] ?? null ) ? $outcome['data']['requires_wordpress'] : ''
+			);
+			if ( '' !== $compat_detail ) {
+				$outcome['detail'] = $compat_detail;
+			}
+		}
 
 		return $outcome;
 	}
@@ -2550,6 +2560,14 @@ final class ReleaseManagementControls {
 			$rejection_reason = $raw_data['rejection_reason'] ?? null;
 			if ( is_string( $rejection_reason ) && in_array( $rejection_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true ) ) {
 				$data['rejection_reason'] = $rejection_reason;
+			}
+			$requires_php = ManagedReleaseSourceBridge::valid_compatibility_version( $raw_data['requires_php'] ?? null );
+			if ( '' !== $requires_php ) {
+				$data['requires_php'] = $requires_php;
+			}
+			$requires_wp = ManagedReleaseSourceBridge::valid_compatibility_version( $raw_data['requires_wordpress'] ?? null );
+			if ( '' !== $requires_wp ) {
+				$data['requires_wordpress'] = $requires_wp;
 			}
 		}
 		if ( ! $successful && 'unable_to_check' === $code ) {

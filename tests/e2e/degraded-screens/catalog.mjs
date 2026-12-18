@@ -86,7 +86,6 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 			'Go-back rollback confirmation dialog',
 			'Host-plan gate refusal (plan_feature_unavailable / HTTP 402 — external Bitbucket provider add-on)',
 			'Stale Switch-to-Releases check state',
-			'Switch-to-Releases expanded disclosure mobile (390x844) capture (blocked by pre-existing #ran-booster-release-channel-ui WCAG 2.2 AA target-size defect)',
 		]),
 	}),
 	Object.freeze({

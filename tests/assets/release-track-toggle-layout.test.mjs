@@ -209,3 +209,73 @@ test('release track markup orders label, inline switch row with badge, then desc
 	assert.ok(badgePos > switchPos, 'status badge must follow switch host');
 	assert.ok(descPos > badgePos, 'description must follow switch row');
 });
+
+test('narrow-viewport release-channel switch scales to 24px without affecting desktop or General switches', () => {
+	const css = stripComments(
+		fs.readFileSync(new URL('65-package-settings.css', partialsDir), 'utf8')
+	);
+	const mobileBlocks = [
+		...css.matchAll(
+			/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{((?:[^{}]*\{[^}]*\})*[^{}]*)\}/g
+		),
+	].map((match) => match[1]);
+	const coarseMobileBlocks = [
+		...css.matchAll(
+			/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s+and\s+\(pointer:\s*coarse\)\s*\{((?:[^{}]*\{[^}]*\})*[^{}]*)\}/g
+		),
+	].map((match) => match[1]);
+
+	const parseRules = (block) =>
+		[...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+			selector: match[1].replace(/\s+/g, ' ').trim(),
+			body: match[2],
+		}));
+
+	const mobileRules = mobileBlocks.flatMap(parseRules);
+	const coarseMobileRules = coarseMobileBlocks.flatMap(parseRules);
+
+	const mobileTokenRule = mobileRules.find(
+		(rule) =>
+			rule.selector ===
+			'.ran-booster-admin .ran-booster-release-track-control [data-ran-booster-ui-switch="release-channel"]'
+	);
+	assert.ok(
+		mobileTokenRule,
+		'mobile release-channel switch size-token rule is missing'
+	);
+	assert.match(
+		mobileTokenRule.body,
+		/--wpds-dimension-size-2xs:\s*var\(--ran-booster-space-24\);/
+	);
+
+	// No rule outside the <= 782px release-track scope may override --wpds-dimension-size-2xs.
+	const allTokenOverrides = packageSettingsRules.filter((rule) =>
+		/--wpds-dimension-size-2xs\s*:/.test(rule.body)
+	);
+	assert.deepEqual(
+		allTokenOverrides.map((rule) => rule.selector),
+		[
+			'.ran-booster-admin .ran-booster-release-track-control [data-ran-booster-ui-switch="release-channel"]',
+		]
+	);
+
+	const hitAreaSelector =
+		'.ran-booster-admin .ran-booster-release-track-control [data-ran-booster-ui-switch="release-channel"] > [data-ran-booster-ui-switch-mount] button[role="switch"]::before';
+	const mobileHitAreaRule = mobileRules.find(
+		(rule) => rule.selector === hitAreaSelector
+	);
+	assert.ok(
+		mobileHitAreaRule,
+		'mobile release-channel hit-area rule missing'
+	);
+	assert.match(mobileHitAreaRule.body, /inset-block:/);
+
+	const coarseHitAreaRule = coarseMobileRules.find(
+		(rule) => rule.selector === hitAreaSelector
+	);
+	assert.ok(
+		coarseHitAreaRule,
+		'coarse-pointer mobile release-channel hit-area rule missing'
+	);
+	assert.match(coarseHitAreaRule.body, /inset-block:/);
+});

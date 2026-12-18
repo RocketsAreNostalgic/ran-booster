@@ -1689,6 +1689,39 @@ body.js:not(.ran-booster-settings-ready)
 	}
 }
 
+/*
+ * On narrow admin viewports (<= 782px), scale the release-channel switch track
+ * from 16px to 24px so both the mounted @wordpress/ui Switch button and its
+ * native fallback satisfy WCAG 2.2 AA SC 2.5.8 (24x24px) directly without
+ * relying on spacing from neighboring controls when Switch-to-Releases wraps.
+ */
+@media screen and (max-width: 782px) {
+	.ran-booster-admin
+		.ran-booster-release-track-control
+		[data-ran-booster-ui-switch="release-channel"] {
+		/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Step the release-channel switch size token to 24px on narrow viewports so the rendered button meets SC 2.5.8 directly. */
+		--wpds-dimension-size-2xs: var(--ran-booster-space-24);
+	}
+
+	.ran-booster-admin
+		.ran-booster-release-track-control
+		[data-ran-booster-ui-switch="release-channel"]
+		> [data-ran-booster-ui-switch-mount]
+		button[role="switch"]::before {
+		inset-block: calc(-4px - var(--ran-booster-switch-border-width));
+	}
+}
+
+@media screen and (max-width: 782px) and (pointer: coarse) {
+	.ran-booster-admin
+		.ran-booster-release-track-control
+		[data-ran-booster-ui-switch="release-channel"]
+		> [data-ran-booster-ui-switch-mount]
+		button[role="switch"]::before {
+		inset-block: calc(-10px - var(--ran-booster-switch-border-width));
+	}
+}
+
 .ran-booster-admin
 	.ran-booster-package-source-pane__header
 	> .ran-booster-release-notices {

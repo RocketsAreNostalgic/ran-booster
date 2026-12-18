@@ -431,7 +431,7 @@ operator acceptance.
 ## Signed security advisories
 
 When Core update checks are active, Booster fetches a static, Ed25519-signed
-`advisories.json` file from `RocketsAreNostalgic/ran-booster` on GitHub every
+`advisories.json` file from `RocketsAreNostalgic/ran-booster-advisories` on GitHub every
 12–24 hours (sending only `User-Agent: RAN-Booster/<version>`, with no site
 URL, installation ID, credentials, or usage statistics; GitHub processes the
 HTTPS request under GitHub's privacy policy and provides no IP or access logs

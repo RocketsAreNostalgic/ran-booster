@@ -165,7 +165,7 @@ includes the effective preference state and source.
 Security advisories governs **Check for RAN Booster security advisories** in its own
 scope, without site-address binding. It is on by default when Core update checks are
 admitted, fetching the static Ed25519-signed `advisories.json` release asset from
-`RocketsAreNostalgic/ran-booster` every 12–24 hours without credentials, cookies,
+`RocketsAreNostalgic/ran-booster-advisories` every 12–24 hours without credentials, cookies,
 referer, or site URLs, and filtering targets locally in PHP. `RAN_BOOSTER_ADVISORIES`
 in `wp-config.php`, set to `true` or `false`, overrides the saved value and locks the
 setting (`true` forces checks on even when Core self-update discovery is not admitted;

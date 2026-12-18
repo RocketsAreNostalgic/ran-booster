@@ -172,7 +172,9 @@ final class AdvisoryVerifier {
 		}
 
 		$payload = $normalized['payload'];
-		if ( $payload['issued_at_ts'] > $now + self::MAX_FUTURE_ISSUED_SKEW_SECONDS ) {
+		if ( $payload['issued_at_ts'] > $now + self::MAX_FUTURE_ISSUED_SKEW_SECONDS
+			|| $payload['sequence'] > $now + self::MAX_FUTURE_ISSUED_SKEW_SECONDS
+		) {
 			return array(
 				'valid' => false,
 				'code'  => 'not_yet_valid',
@@ -245,6 +247,13 @@ final class AdvisoryVerifier {
 			return array(
 				'valid' => false,
 				'code'  => 'invalid_timestamps',
+			);
+		}
+
+		if ( $sequence !== $issued_ts ) {
+			return array(
+				'valid' => false,
+				'code'  => 'invalid_sequence',
 			);
 		}
 
@@ -347,6 +356,7 @@ final class AdvisoryVerifier {
 	public static function is_valid_action_url( string $url ): bool {
 		if ( '' === $url
 			|| strlen( $url ) > self::MAX_ACTION_URL_BYTES
+			|| ! str_starts_with( $url, 'https://github.com' . self::ACTION_URL_PATH_PREFIX )
 			|| 1 === preg_match( '/[\x00-\x20\x7F\\\\%]/', $url )
 			|| false === filter_var( $url, FILTER_VALIDATE_URL )
 		) {
@@ -603,12 +613,16 @@ final class AdvisoryVerifier {
 
 		$clauses = array();
 		foreach ( $parts as $part ) {
-			if ( 1 !== preg_match( '/\A(<=|>=|!=|==|<|>|=)?([0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z.-]+)?)\z/D', $part, $matches ) ) {
+			if ( 1 !== preg_match( '/\A(<=|>=|!=|==|<|>|=)?(.+)\z/D', $part, $matches ) ) {
+				return null;
+			}
+			$bound = self::normalize_comparable_version( $matches[2], false );
+			if ( '' === $bound ) {
 				return null;
 			}
 			$raw_op    = $matches[1];
 			$operator  = ( '' === $raw_op || '=' === $raw_op ) ? '==' : $raw_op;
-			$clauses[] = array( $operator, $matches[2] );
+			$clauses[] = array( $operator, $bound );
 		}
 
 		return $clauses;
@@ -630,10 +644,46 @@ final class AdvisoryVerifier {
 	}
 
 	private static function normalize_runtime_version( string $version ): string {
-		$cleaned = trim( explode( '+', trim( $version ), 2 )[0] );
+		return self::normalize_comparable_version( $version, true );
+	}
 
-		return 1 === preg_match( '/\A[0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z.-]+)?\z/D', $cleaned )
-			? $cleaned
-			: '';
+	/**
+	 * Normalize versions for PHP `version_compare()`: pad 1-2 part versions (`7.2` -> `7.2.0`),
+	 * normalize PHP/SemVer pre-release tags (`8.5.0RC1` -> `8.5.0-rc.1`), and optionally strip
+	 * runtime build/distro suffixes (`8.4.1~deb1`, `8.3.6-0ubuntu0.24.04.1`, `8.3.12+ubuntu`).
+	 */
+	private static function normalize_comparable_version( string $version, bool $strip_distro_metadata ): string {
+		$cleaned = trim( $version );
+		if ( $strip_distro_metadata ) {
+			$cleaned = trim( (string) preg_replace( '/[+~].*\z/', '', $cleaned ) );
+		}
+
+		$pattern = $strip_distro_metadata
+			? '/\A([0-9]+(?:\.[0-9]+){0,3})(?:[-.]?(dev|alpha|a|beta|b|rc|pl|p)(?:[.-]?([0-9]+))?)?(?:-[0-9][0-9A-Za-z.-]*)?\z/iD'
+			: '/\A([0-9]+(?:\.[0-9]+){0,3})(?:[-.]?(dev|alpha|a|beta|b|rc|pl|p)(?:[.-]?([0-9]+))?)?\z/iD';
+		if ( 1 !== preg_match( $pattern, $cleaned, $matches ) ) {
+			return '';
+		}
+
+		$segments   = array_pad( explode( '.', $matches[1] ), 3, '0' );
+		$normalized = implode( '.', $segments );
+
+		$raw_tag = strtolower( $matches[2] ?? '' );
+		if ( '' !== $raw_tag ) {
+			$tag_map     = array(
+				'a'  => 'alpha',
+				'b'  => 'beta',
+				'p'  => 'pl',
+				'pl' => 'pl',
+			);
+			$tag         = $tag_map[ $raw_tag ] ?? $raw_tag;
+			$normalized .= '-' . $tag;
+			$tag_number  = $matches[3] ?? '';
+			if ( '' !== $tag_number ) {
+				$normalized .= '.' . $tag_number;
+			}
+		}
+
+		return $normalized;
 	}
 }

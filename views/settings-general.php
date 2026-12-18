@@ -498,7 +498,6 @@ if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
 			array(
 				$advisories_waiting ? 'ran-booster-security-advisories-status' : '',
 				'ran-booster-security-advisories-help',
-				'ran-booster-security-advisories-transparency',
 				null === $field_error( 'security_advisories' ) ? '' : 'ran-booster-security-advisories-error',
 			)
 		)
@@ -529,7 +528,8 @@ if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
 			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Core update checks are active on this installation.', 'ran-booster' ) );
 		}
 		?>
-		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( "When Core update checks are active, Booster fetches a static, Ed25519-signed advisories.json file from RocketsAreNostalgic/ran-booster on GitHub every 12–24 hours (sending only User-Agent: RAN-Booster/<version>, with no site URL, installation ID, credentials, or usage statistics; GitHub processes the HTTPS request under GitHub's privacy policy and provides no IP or access logs to Rockets Are Nostalgic). Advisory checks carry security and compatibility notices only, are a best-effort informational convenience provided AS-IS under GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace testing updates or subscribing to GitHub Security Advisories. Disable anytime in Booster → Settings or with define( 'RAN_BOOSTER_ADVISORIES', false ); in wp-config.php.", 'ran-booster' ); ?></p>
+		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( 'Checks GitHub every 12–24 hours for signed RAN Booster security and compatibility notices.', 'ran-booster' ); ?></p>
+		<p id="ran-booster-security-advisories-disclosure" class="description"><?php esc_html_e( "When Core update checks are active, Booster fetches a static, Ed25519-signed advisories.json file from RocketsAreNostalgic/ran-booster-advisories on GitHub every 12–24 hours (sending only User-Agent: RAN-Booster/<version>, with no site URL, installation ID, credentials, or usage statistics; GitHub processes the HTTPS request under GitHub's privacy policy and provides no IP or access logs to Rockets Are Nostalgic). Advisory checks carry security and compatibility notices only, are a best-effort informational convenience provided AS-IS under GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace testing updates or subscribing to GitHub Security Advisories. Disable anytime in Booster → Settings or with define( 'RAN_BOOSTER_ADVISORIES', false ); in wp-config.php.", 'ran-booster' ); ?></p>
 		<p id="ran-booster-security-advisories-transparency" class="description"><?php esc_html_e( 'Booster sends no usage statistics today. If optional usage statistics are offered in a future release, they will always be off by default and require explicit opt-in.', 'ran-booster' ); ?></p>
 		<?php $render_configuration( array( 'security_advisories' => 'RAN_BOOSTER_ADVISORIES' ) ); ?>
 	</fieldset>

@@ -26,7 +26,7 @@ final class AdvisoryService {
 
 	public const string OPTION_NAME   = 'ran_booster_advisories_state';
 	public const string CONSTANT_NAME = 'RAN_BOOSTER_ADVISORIES';
-	public const string FEED_URL      = 'https://github.com/RocketsAreNostalgic/ran-booster/releases/download/advisories/advisories.json';
+	public const string FEED_URL      = 'https://github.com/RocketsAreNostalgic/ran-booster-advisories/releases/latest/download/advisories.json';
 
 	public const int MIN_CACHE_TTL_SECONDS   = 43200;
 	public const int MAX_CACHE_TTL_SECONDS   = 86400;
@@ -146,7 +146,10 @@ final class AdvisoryService {
 		}
 
 		$payload = $normalized['payload'];
-		if ( $now > $payload['expires_at_ts'] || $payload['sequence'] < $state['min_sequence'] ) {
+		if ( $payload['issued_at_ts'] > $now + AdvisoryVerifier::MAX_FUTURE_ISSUED_SKEW_SECONDS
+			|| $now > $payload['expires_at_ts']
+			|| $payload['sequence'] < $state['min_sequence']
+		) {
 			return array();
 		}
 
@@ -188,14 +191,21 @@ final class AdvisoryService {
 			return $verified['code'];
 		}
 
-		$payload = $verified['payload'];
-		$jitter  = max( 0, min( self::MAX_CACHE_TTL_SECONDS - self::MIN_CACHE_TTL_SECONDS, ( $this->ttl_jitter )() ) );
-		$ttl     = self::MIN_CACHE_TTL_SECONDS + $jitter;
+		$payload      = $verified['payload'];
+		$latest_state = $this->read_state();
+		$floor        = max( $state['min_sequence'], $latest_state['min_sequence'] );
+		if ( $payload['sequence'] < $floor ) {
+			$this->record_quiet_failure( $latest_state, $now, 'sequence_rollback' );
+			return 'sequence_rollback';
+		}
+
+		$jitter = max( 0, min( self::MAX_CACHE_TTL_SECONDS - self::MIN_CACHE_TTL_SECONDS, ( $this->ttl_jitter )() ) );
+		$ttl    = self::MIN_CACHE_TTL_SECONDS + $jitter;
 
 		$this->write_state(
 			array(
 				'schema_version' => self::STATE_SCHEMA_VERSION,
-				'min_sequence'   => max( $state['min_sequence'], $payload['sequence'] ),
+				'min_sequence'   => max( $floor, $payload['sequence'] ),
 				'fetched_at'     => $now,
 				'next_fetch_at'  => $now + $ttl,
 				'document'       => array(
@@ -270,7 +280,7 @@ final class AdvisoryService {
 			}
 
 			$args     = $this->request_args( $user_agent );
-			$response = $this->dispatch_sanitized_request( $current_url, $args, $user_agent );
+			$response = $this->dispatch_sanitized_request( $current_url, $args );
 
 			if ( ( function_exists( 'is_wp_error' ) && is_wp_error( $response ) ) || $response instanceof \WP_Error ) {
 				$context = BoosterLogger::wp_http_error_context( $response );
@@ -338,40 +348,19 @@ final class AdvisoryService {
 	}
 
 	/**
-	 * Dispatch one hop while attaching a scoped `http_request_args` guard that prevents third-party
-	 * filters from injecting `Authorization`, `Cookie`, `Referer`, or WordPress's `home_url()` User-Agent.
+	 * Dispatch one hop while attaching a scoped `http_request_args` guard that replaces any
+	 * third-party-mutated arguments with Core's exact allowlisted, credential-free request array.
 	 *
 	 * @param array<string, mixed> $args
 	 */
-	private function dispatch_sanitized_request( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $args, string $user_agent ): mixed {
+	private function dispatch_sanitized_request( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $args ): mixed {
 		$has_filters = self::has_function( 'add_filter' ) && self::has_function( 'remove_filter' );
-		$sanitizer   = static function ( mixed $filtered_args, mixed $request_url ) use ( $url, $user_agent ): mixed {
-			if ( ! is_array( $filtered_args ) || $request_url !== $url ) {
+		$sanitizer   = static function ( #[\SensitiveParameter] mixed $filtered_args, #[\SensitiveParameter] mixed $request_url ) use ( $url, $args ): mixed {
+			if ( $request_url !== $url ) {
 				return $filtered_args;
 			}
 
-			$clean_headers = array();
-			if ( is_array( $filtered_args['headers'] ?? null ) ) {
-				foreach ( $filtered_args['headers'] as $name => $value ) {
-					if ( ! is_string( $name ) || ! is_string( $value ) ) {
-						continue;
-					}
-					if ( in_array( strtolower( trim( $name ) ), array( 'authorization', 'cookie', 'referer', 'user-agent' ), true ) ) {
-						continue;
-					}
-					$clean_headers[ $name ] = $value;
-				}
-			}
-			$clean_headers['Accept']     = 'application/json';
-			$clean_headers['User-Agent'] = $user_agent;
-
-			$filtered_args['headers']            = $clean_headers;
-			$filtered_args['cookies']            = array();
-			$filtered_args['redirection']        = 0;
-			$filtered_args['reject_unsafe_urls'] = true;
-			$filtered_args['user-agent']         = $user_agent;
-
-			return $filtered_args;
+			return $args;
 		};
 
 		if ( $has_filters ) {
@@ -387,22 +376,23 @@ final class AdvisoryService {
 	}
 
 	/**
-	 * Build strictly anonymous, non-redirecting request arguments for one advisory hop.
+	 * Build strictly allowlisted, anonymous, non-redirecting request arguments for one advisory hop.
 	 *
 	 * @return array<string, mixed>
 	 */
 	private function request_args( string $user_agent ): array {
 		return array(
+			'method'              => 'GET',
 			'timeout'             => self::HTTP_TIMEOUT_SECONDS,
 			'redirection'         => 0,
-			'reject_unsafe_urls'  => true,
+			'httpversion'         => '1.1',
+			'sslverify'           => true,
 			'limit_response_size' => AdvisoryVerifier::MAX_DOCUMENT_BYTES + 1,
+			'reject_unsafe_urls'  => true,
 			'user-agent'          => $user_agent,
+			'headers'             => array(),
 			'cookies'             => array(),
-			'headers'             => array(
-				'Accept'     => 'application/json',
-				'User-Agent' => $user_agent,
-			),
+			'body'                => null,
 		);
 	}
 
@@ -446,8 +436,14 @@ final class AdvisoryService {
 		}
 
 		$host = strtolower( $parts['host'] );
+		if ( ! in_array( $host, self::ALLOWED_HOSTS, true ) ) {
+			return null;
+		}
+		if ( 1 !== preg_match( '/\Ahttps:\/\/' . preg_quote( $host, '/' ) . '(?::443)?(?:\/|\z)/i', $url ) ) {
+			return null;
+		}
 
-		return in_array( $host, self::ALLOWED_HOSTS, true ) ? $host : null;
+		return $host;
 	}
 
 	/**
@@ -503,10 +499,14 @@ final class AdvisoryService {
 			)
 		);
 
-		$retained_document = $state['document'];
+		$latest_state      = $this->read_state();
+		$min_sequence      = max( $state['min_sequence'], $latest_state['min_sequence'] );
+		$retained_document = $latest_state['min_sequence'] > $state['min_sequence']
+			? $latest_state['document']
+			: $state['document'];
 		if ( null !== $retained_document ) {
 			$normalized = AdvisoryVerifier::normalize_payload( $retained_document );
-			if ( ! $normalized['valid'] || $now > $normalized['payload']['expires_at_ts'] ) {
+			if ( ! $normalized['valid'] || $now > $normalized['payload']['expires_at_ts'] || $normalized['payload']['sequence'] < $min_sequence ) {
 				$retained_document = null;
 			}
 		}
@@ -514,7 +514,7 @@ final class AdvisoryService {
 		$this->write_state(
 			array(
 				'schema_version' => self::STATE_SCHEMA_VERSION,
-				'min_sequence'   => $state['min_sequence'],
+				'min_sequence'   => $min_sequence,
 				'fetched_at'     => $now,
 				'next_fetch_at'  => $now + self::FAILURE_BACKOFF_SECONDS,
 				'document'       => $retained_document,

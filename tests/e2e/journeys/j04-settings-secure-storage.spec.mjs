@@ -325,7 +325,14 @@ test.describe('J04: General Settings & Secure Storage', () => {
 
 		// Verify zero double-switch regression: exactly 1 exposed switch per preference scope.
 		const allSwitches = page.getByRole('switch');
-		await expect(allSwitches).toHaveCount(5);
+		await expect(allSwitches).toHaveCount(6);
+
+		const advisoriesSwitch = page.getByRole('switch', {
+			name: 'Check for RAN Booster security advisories',
+		});
+		await expect(advisoriesSwitch).toHaveCount(1);
+		await expect(advisoriesSwitch).toBeVisible();
+		await expect(advisoriesSwitch).toHaveAttribute('aria-checked', 'true');
 
 		const mutableReleasesSwitch = page.getByRole('switch', {
 			name: 'Allow automatic updates from mutable releases',
@@ -388,7 +395,7 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		await expect(notificationsStatus).toHaveText('Off');
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
-		await expect(allSwitches).toHaveCount(5);
+		await expect(allSwitches).toHaveCount(6);
 		await expect(emailSwitch).toHaveCount(1);
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'false');
 		await expect(notificationsStatus).toHaveText('Off');

@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit tests for AdvisorySeverity, AdvisoryVerifier, and scripts/sign-advisories.php.
+ * Unit tests for AdvisorySeverity and AdvisoryVerifier.
  *
  * @package RAN\Booster\Tests
  */
@@ -14,11 +14,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\Advisories\AdvisoryService;
 use RAN\Advisories\AdvisorySeverity;
 use RAN\Advisories\AdvisoryVerifier;
-use RAN\Tooling\AdvisorySigner;
 
-require_once dirname( __DIR__, 2 ) . '/scripts/sign-advisories.php';
-
-/** Verifies closed severity taxonomy, pinned Ed25519 keys, anti-rollback, URL pinning, and CLI signing. */
+/** Verifies closed severity taxonomy, pinned Ed25519 keys, epoch-bounded anti-rollback, URL pinning, and version matching. */
 final class AdvisoryVerifierTest extends TestCase {
 
 	private const int BASE_NOW = 1797638400; // 2026-12-19T00:00:00Z.
@@ -70,58 +67,46 @@ final class AdvisoryVerifierTest extends TestCase {
 		}
 	}
 
-	public function test_two_key_verifier_accepts_both_primary_and_backup_keys_and_rejects_tampering(): void {
+	public function test_two_key_verifier_accepts_primary_and_backup_and_rejects_tampering_or_rogue_keys(): void {
 		$primary  = sodium_crypto_sign_keypair();
 		$backup   = sodium_crypto_sign_keypair();
 		$rogue    = sodium_crypto_sign_keypair();
-		$keys     = array(
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 public keys.
-			'advisory-primary-2026' => base64_encode( sodium_crypto_sign_publickey( $primary ) ),
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 public keys.
-			'advisory-backup-2026'  => base64_encode( sodium_crypto_sign_publickey( $backup ) ),
+		$keys     = AdvisoryTestHelper::public_key_map(
+			array(
+				'advisory-primary-2026' => $primary,
+				'advisory-backup-2026'  => $backup,
+			)
 		);
 		$verifier = new AdvisoryVerifier( $keys );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure PHP unit test outside WordPress bootstrap.
-		$source = json_encode(
+		$items    = array(
 			array(
-				'schema'         => AdvisorySigner::SOURCE_SCHEMA,
-				'schema_version' => AdvisorySigner::SOURCE_SCHEMA_VERSION,
-				'advisories'     => array(
-					array(
-						'id'           => 'RAN-2026-0001',
-						'severity'     => 'critical',
-						'title'        => 'Urgent security update required',
-						'summary'      => 'Upgrade to 1.0.0-beta.60 immediately.',
-						'action_label' => 'View GHSA advisory',
-						'action_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster/security/advisories/GHSA-1234-5678-9abc',
-						'targets'      => array(
-							'booster' => '<1.0.0-beta.60',
-							'php'     => '>=8.3',
-							'wp'      => '>=7.0',
-						),
-					),
+				'id'           => 'RAN-2026-0001',
+				'severity'     => 'critical',
+				'title'        => 'Urgent security update required',
+				'summary'      => 'Upgrade to 1.0.0-beta.60 immediately.',
+				'action_label' => 'View GHSA advisory',
+				'action_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster/security/advisories/GHSA-1234-5678-9abc',
+				'targets'      => array(
+					'booster' => '<1.0.0-beta.60',
+					'php'     => '>=8.3',
+					'wp'      => '>=7.0',
 				),
 			),
-			JSON_THROW_ON_ERROR
 		);
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 secret key.
-		$primary_doc = AdvisorySigner::sign_source_json( $source, base64_encode( sodium_crypto_sign_secretkey( $primary ) ), 5, 'advisory-primary-2026', 75, self::BASE_NOW, $keys );
-		$verified_1  = $verifier->verify( $primary_doc, self::BASE_NOW + 60, 5 );
+		$primary_doc = AdvisoryTestHelper::sign_document( $primary, $items, self::BASE_NOW, 'advisory-primary-2026', 75 );
+		$verified_1  = $verifier->verify( $primary_doc, self::BASE_NOW + 60, self::BASE_NOW );
 		self::assertTrue( $verified_1['valid'] );
 		self::assertSame( 'advisory-primary-2026', $verified_1['key_id'] );
-		self::assertSame( 5, $verified_1['payload']['sequence'] );
+		self::assertSame( self::BASE_NOW, $verified_1['payload']['sequence'] );
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 backup key.
-		$backup_doc = AdvisorySigner::sign_source_json( $source, base64_encode( sodium_crypto_sign_secretkey( $backup ) ), 6, 'advisory-backup-2026', 60, self::BASE_NOW, $keys );
-		$verified_2 = $verifier->verify( $backup_doc, self::BASE_NOW + 60, 5 );
+		$backup_doc = AdvisoryTestHelper::sign_document( $backup, $items, self::BASE_NOW + 60, 'advisory-backup-2026', 60 );
+		$verified_2 = $verifier->verify( $backup_doc, self::BASE_NOW + 60, self::BASE_NOW );
 		self::assertTrue( $verified_2['valid'] );
 		self::assertSame( 'advisory-backup-2026', $verified_2['key_id'] );
-		self::assertSame( 6, $verified_2['payload']['sequence'] );
+		self::assertSame( self::BASE_NOW + 60, $verified_2['payload']['sequence'] );
 
-		// Tampered title invalidates the signature.
-		$tampered = str_replace( 'Urgent security update required', 'Tampered security title', $primary_doc );
+		$tampered = str_replace( 'Urgent security update required', 'Tampered title', $primary_doc );
 		self::assertSame(
 			array(
 				'valid' => false,
@@ -130,91 +115,89 @@ final class AdvisoryVerifierTest extends TestCase {
 			$verifier->verify( $tampered, self::BASE_NOW + 60, 0 )
 		);
 
-		// Signature produced by an unpinned rogue key fails verification.
-		$rogue_decoded      = json_decode( $primary_doc, true, 16, JSON_THROW_ON_ERROR );
-		$normalized_payload = AdvisoryVerifier::normalize_payload( $rogue_decoded['payload'] );
-		self::assertTrue( $normalized_payload['valid'] );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 rogue signature.
-		$rogue_decoded['signature'] = base64_encode( sodium_crypto_sign_detached( AdvisoryVerifier::canonical_payload_bytes( $normalized_payload['payload'] ), sodium_crypto_sign_secretkey( $rogue ) ) );
+		$rogue_doc = AdvisoryTestHelper::sign_document( $rogue, $items, self::BASE_NOW, 'advisory-primary-2026', 75 );
 		self::assertSame(
 			array(
 				'valid' => false,
 				'code'  => 'signature_invalid',
 			),
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure PHP unit test outside WordPress bootstrap.
-			$verifier->verify( json_encode( $rogue_decoded, JSON_THROW_ON_ERROR ), self::BASE_NOW + 60, 0 )
+			$verifier->verify( $rogue_doc, self::BASE_NOW + 60, 0 )
 		);
 	}
 
-	public function test_verifier_enforces_expiry_validity_window_and_monotonic_sequence_anti_rollback(): void {
-		$pair     = sodium_crypto_sign_keypair();
-		$keys     = array(
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 public key.
-			'advisory-primary-2026' => base64_encode( sodium_crypto_sign_publickey( $pair ) ),
+	public function test_verifier_enforces_epoch_bounded_sequence_expiry_window_and_backup_recovery(): void {
+		$primary  = sodium_crypto_sign_keypair();
+		$backup   = sodium_crypto_sign_keypair();
+		$keys     = AdvisoryTestHelper::public_key_map(
+			array(
+				'advisory-primary-2026' => $primary,
+				'advisory-backup-2026'  => $backup,
+			)
 		);
 		$verifier = new AdvisoryVerifier( $keys );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure PHP unit test outside WordPress bootstrap.
-		$empty = json_encode(
-			array(
-				'schema'         => AdvisorySigner::SOURCE_SCHEMA,
-				'schema_version' => AdvisorySigner::SOURCE_SCHEMA_VERSION,
-				'advisories'     => array(),
-			),
-			JSON_THROW_ON_ERROR
-		);
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test Ed25519 secret key.
-		$doc = AdvisorySigner::sign_source_json( $empty, base64_encode( sodium_crypto_sign_secretkey( $pair ) ), 10, 'advisory-primary-2026', 60, self::BASE_NOW, $keys );
-
-		// Valid at exact expires_at boundary, expired 1 second later.
-		self::assertTrue( $verifier->verify( $doc, self::BASE_NOW + ( 60 * 86400 ), 10 )['valid'] );
+		// Compromised primary signing PHP_INT_MAX sequence is rejected by epoch equality.
+		$poisoned_max = AdvisoryTestHelper::sign_document( $primary, array(), self::BASE_NOW, 'advisory-primary-2026', 60, PHP_INT_MAX );
 		self::assertSame(
 			array(
 				'valid' => false,
-				'code'  => 'expired',
+				'code'  => 'invalid_sequence',
 			),
-			$verifier->verify( $doc, self::BASE_NOW + ( 60 * 86400 ) + 1, 10 )
+			$verifier->verify( $poisoned_max, self::BASE_NOW, 0 )
 		);
 
-		// Future issued_at beyond skew tolerance is rejected.
+		// Compromised primary signing far-future issued_at == sequence beyond skew is rejected.
+		$far_future = AdvisoryTestHelper::sign_document( $primary, array(), self::BASE_NOW + 301, 'advisory-primary-2026', 60 );
 		self::assertSame(
 			array(
 				'valid' => false,
 				'code'  => 'not_yet_valid',
 			),
-			$verifier->verify( $doc, self::BASE_NOW - 301, 0 )
+			$verifier->verify( $far_future, self::BASE_NOW, 0 )
 		);
 
-		// Monotonic anti-rollback rejects any sequence lower than stored floor.
+		// Offline backup key still succeeds cleanly at current epoch.
+		$backup_doc = AdvisoryTestHelper::sign_document( $backup, array(), self::BASE_NOW + 10, 'advisory-backup-2026', 60 );
+		self::assertTrue( $verifier->verify( $backup_doc, self::BASE_NOW + 10, self::BASE_NOW )['valid'] );
+
+		// Valid at exact expires_at boundary, expired 1 second later, rollback rejected.
+		self::assertTrue( $verifier->verify( $backup_doc, self::BASE_NOW + 10 + ( 60 * 86400 ), self::BASE_NOW + 10 )['valid'] );
+		self::assertSame(
+			array(
+				'valid' => false,
+				'code'  => 'expired',
+			),
+			$verifier->verify( $backup_doc, self::BASE_NOW + 10 + ( 60 * 86400 ) + 1, self::BASE_NOW + 10 )
+		);
 		self::assertSame(
 			array(
 				'valid' => false,
 				'code'  => 'sequence_rollback',
 			),
-			$verifier->verify( $doc, self::BASE_NOW + 10, 11 )
+			$verifier->verify( $backup_doc, self::BASE_NOW + 20, self::BASE_NOW + 11 )
 		);
 
-		// Window outside 60-90 days fails normalization/verification.
 		foreach ( array( 59, 91 ) as $bad_days ) {
-			$bad_payload = array(
-				'sequence'   => 1,
-				'issued_at'  => '2026-12-19T00:00:00Z',
-				'expires_at' => gmdate( 'Y-m-d\TH:i:s\Z', self::BASE_NOW + ( $bad_days * 86400 ) ),
-				'advisories' => array(),
-			);
 			self::assertSame(
 				array(
 					'valid' => false,
 					'code'  => 'invalid_validity_window',
 				),
-				AdvisoryVerifier::normalize_payload( $bad_payload )
+				AdvisoryVerifier::normalize_payload(
+					array(
+						'sequence'   => self::BASE_NOW,
+						'issued_at'  => gmdate( 'Y-m-d\TH:i:s\Z', self::BASE_NOW ),
+						'expires_at' => gmdate( 'Y-m-d\TH:i:s\Z', self::BASE_NOW + ( $bad_days * 86400 ) ),
+						'advisories' => array(),
+					)
+				)
 			);
 		}
 	}
 
 	public function test_verifier_rejects_marketing_severity_and_unknown_fields(): void {
 		$base = array(
-			'sequence'   => 1,
+			'sequence'   => self::BASE_NOW,
 			'issued_at'  => '2026-12-19T00:00:00Z',
 			'expires_at' => '2027-03-04T00:00:00Z',
 			'advisories' => array(
@@ -257,6 +240,7 @@ final class AdvisoryVerifierTest extends TestCase {
 			'userinfo rejected'          => array( 'https://user@github.com/RocketsAreNostalgic/ran-booster', false ),
 			'userpass rejected'          => array( 'https://user:pass@github.com/RocketsAreNostalgic/ran-booster', false ),
 			'explicit port rejected'     => array( 'https://github.com:443/RocketsAreNostalgic/ran-booster', false ),
+			'empty port rejected'        => array( 'https://github.com:/RocketsAreNostalgic/ran-booster', false ),
 			'other org rejected'         => array( 'https://github.com/OtherOrg/ran-booster', false ),
 			'wrong org case rejected'    => array( 'https://github.com/rocketsarenostalgic/ran-booster', false ),
 			'empty org path rejected'    => array( 'https://github.com/RocketsAreNostalgic/', false ),
@@ -276,13 +260,38 @@ final class AdvisoryVerifierTest extends TestCase {
 		self::assertSame( $expected, AdvisoryVerifier::is_valid_action_url( $url ), $url );
 	}
 
-	public function test_local_target_filtering_and_surface_placement_order_by_severity(): void {
+	/** @return array<string, array{0: array{booster?: string, php?: string, wp?: string}, 1: string, 2: string, 3: string, 4: bool}> */
+	public static function version_target_provider(): array {
+		return array(
+			'two-part WP matches 3-part bound'      => array( array( 'wp' => '>=7.2.0' ), '1.0.0-beta.60', '8.3.0', '7.2', true ),
+			'debian tilde suffix stripped'          => array( array( 'php' => '>=8.4.1 <8.5.0' ), '1.0.0-beta.60', '8.4.1~deb12u1', '7.0', true ),
+			'ubuntu revision suffix stripped'       => array( array( 'php' => '>=8.3.6' ), '1.0.0-beta.60', '8.3.6-0ubuntu0.24.04.1', '7.0', true ),
+			'php RC tag compares below stable'      => array( array( 'php' => '<8.5.0 >=8.5.0-beta.1' ), '1.0.0-beta.60', '8.5.0RC1', '7.0', true ),
+			'php RC tag excluded by stable floor'   => array( array( 'php' => '>=8.5.0' ), '1.0.0-beta.60', '8.5.0RC1', '7.0', false ),
+			'wp nightly beta compares below stable' => array( array( 'wp' => '<7.0.0' ), '1.0.0-beta.60', '8.3.0', '7.0-beta1-59812', true ),
+			'booster prerelease range matches'      => array( array( 'booster' => '>=1.0.0-beta.50 <1.0.0-beta.60' ), '1.0.0-beta.58', '8.3.12+ubuntu', '7.0', true ),
+		);
+	}
+
+	/** @param array{booster?: string, php?: string, wp?: string} $targets */
+	#[DataProvider( 'version_target_provider' )]
+	public function test_version_matching_normalizes_two_part_distro_and_prerelease_versions(
+		array $targets,
+		string $booster,
+		string $php,
+		string $wp,
+		bool $expected
+	): void {
+		self::assertSame( $expected, AdvisoryVerifier::matches_targets( $targets, $booster, $php, $wp ) );
+	}
+
+	public function test_filter_advisories_orders_by_severity_and_respects_surface_placement(): void {
 		$advisories = array(
 			array(
 				'id'           => 'notice-1',
 				'severity'     => 'notice',
-				'title'        => 'Compatibility note',
-				'summary'      => 'Informational note for PHP 8.3+.',
+				'title'        => 'Note',
+				'summary'      => 'PHP 8.3+.',
 				'action_label' => null,
 				'action_url'   => null,
 				'targets'      => array( 'php' => '>=8.3' ),
@@ -290,69 +299,25 @@ final class AdvisoryVerifierTest extends TestCase {
 			array(
 				'id'           => 'warning-1',
 				'severity'     => 'warning',
-				'title'        => 'Beta warning',
-				'summary'      => 'Affects beta.50 to beta.59.',
+				'title'        => 'Warn',
+				'summary'      => 'Pre-beta.60.',
 				'action_label' => null,
 				'action_url'   => null,
-				'targets'      => array(
-					'booster' => '>=1.0.0-beta.50 <1.0.0-beta.60',
-					'wp'      => '>=7.0',
-				),
+				'targets'      => array( 'booster' => '<1.0.0-beta.60' ),
 			),
 			array(
 				'id'           => 'critical-1',
 				'severity'     => 'critical',
-				'title'        => 'Critical fix',
-				'summary'      => 'Applies to all versions.',
-				'action_label' => 'Read advisory',
-				'action_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster/security/advisories/GHSA-aaaa-bbbb-cccc',
-				'targets'      => array(),
-			),
-			array(
-				'id'           => 'unmatched-1',
-				'severity'     => 'critical',
-				'title'        => 'Old PHP only',
-				'summary'      => 'Does not match PHP 8.3.',
+				'title'        => 'Crit',
+				'summary'      => 'All.',
 				'action_label' => null,
 				'action_url'   => null,
-				'targets'      => array( 'php' => '<8.3' ),
+				'targets'      => array(),
 			),
 		);
 
-		$booster_wide = AdvisoryVerifier::filter_advisories( $advisories, 'booster_wide', '1.0.0-beta.58', '8.3.12+ubuntu', '7.0' );
-		self::assertSame( array( 'critical-1', 'warning-1' ), array_column( $booster_wide, 'id' ) );
-
-		$overview = AdvisoryVerifier::filter_advisories( $advisories, 'overview', '1.0.0-beta.58', '8.3.12+ubuntu', '7.0' );
-		self::assertSame( array( 'critical-1', 'warning-1', 'notice-1' ), array_column( $overview, 'id' ) );
-
-		$widget_upgraded = AdvisoryVerifier::filter_advisories( $advisories, 'dashboard_widget', '1.0.0-beta.60', '8.3.12', '7.0' );
-		self::assertSame( array( 'critical-1', 'notice-1' ), array_column( $widget_upgraded, 'id' ) );
-	}
-
-	public function test_cli_signer_supports_32_byte_seed_and_round_trips_repository_source_manifest(): void {
-		$seed    = random_bytes( SODIUM_CRYPTO_SIGN_SEEDBYTES );
-		$keypair = sodium_crypto_sign_seed_keypair( $seed );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test seed and public key.
-		$pubkey_b64 = base64_encode( sodium_crypto_sign_publickey( $keypair ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Ephemeral test seed.
-		$seed_b64 = base64_encode( $seed );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read tracked repository advisory source manifest.
-		$source_json = file_get_contents( dirname( __DIR__, 2 ) . '/advisories/source.json' );
-		self::assertIsString( $source_json );
-
-		$signed = AdvisorySigner::sign_source_json(
-			$source_json,
-			$seed_b64,
-			1,
-			'advisory-primary-2026',
-			75,
-			self::BASE_NOW,
-			array( 'advisory-primary-2026' => $pubkey_b64 )
-		);
-
-		$verified = ( new AdvisoryVerifier( array( 'advisory-primary-2026' => $pubkey_b64 ) ) )->verify( $signed, self::BASE_NOW, 1 );
-		self::assertTrue( $verified['valid'] );
-		self::assertSame( array(), $verified['payload']['advisories'] );
+		self::assertSame( array( 'critical-1', 'warning-1' ), array_column( AdvisoryVerifier::filter_advisories( $advisories, 'booster_wide', '1.0.0-beta.58', '8.3.12+ubuntu', '7.0' ), 'id' ) );
+		self::assertSame( array( 'critical-1', 'warning-1', 'notice-1' ), array_column( AdvisoryVerifier::filter_advisories( $advisories, 'overview', '1.0.0-beta.58', '8.3.12+ubuntu', '7.0' ), 'id' ) );
+		self::assertSame( array( 'critical-1', 'notice-1' ), array_column( AdvisoryVerifier::filter_advisories( $advisories, 'dashboard_widget', '1.0.0-beta.60', '8.3.12', '7.0' ), 'id' ) );
 	}
 }

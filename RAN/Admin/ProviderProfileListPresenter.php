@@ -1133,10 +1133,10 @@ final readonly class ProviderProfileListPresenter {
 		}
 		try {
 			$record = $store->find_rejection( $provider_code );
+			if ( null === $record || WebhookStateStore::rejection_superseded( $store->all(), $provider_code, $record['rejected_at'] ) ) {
+				return null;
+			}
 		} catch ( Throwable ) {
-			return null;
-		}
-		if ( null === $record ) {
 			return null;
 		}
 
@@ -1175,8 +1175,6 @@ final readonly class ProviderProfileListPresenter {
 			'request_too_large'               => array( __( 'Webhook payload too large', 'ran-booster' ), __( 'An incoming webhook delivery exceeded the maximum allowed payload size.', 'ran-booster' ) ),
 			'payload_invalid'                 => array( __( 'Webhook payload invalid', 'ran-booster' ), __( 'An incoming webhook payload could not be parsed. Confirm the Git provider webhook content type is set to application/json.', 'ran-booster' ) ),
 			'event_fanout_exceeded'           => array( __( 'Too many events in one delivery', 'ran-booster' ), __( 'An incoming webhook delivery contained more events than Booster allows in a single request.', 'ran-booster' ) ),
-			'configured_ref_refused'          => array( __( 'Configured branch ref refused', 'ran-booster' ), __( 'An incoming webhook matched a package whose configured branch ref was refused for safety.', 'ran-booster' ) ),
-			'invalid_request'                 => array( __( 'Invalid webhook request', 'ran-booster' ), __( 'An incoming webhook failed request validation. Confirm the Git provider sends POST requests directly to the payload URL.', 'ran-booster' ) ),
 			default                           => array( __( 'Webhook delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery was rejected by Booster. Enable temporary capture in Troubleshooting → Logging if you need to trace a fresh delivery.', 'ran-booster' ) ),
 		};
 	}

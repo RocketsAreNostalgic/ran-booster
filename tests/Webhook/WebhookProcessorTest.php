@@ -2840,10 +2840,47 @@ final class WebhookProcessorTest extends TestCase {
 		self::assertSame( 4, ( $throttled['writes'] )() );
 		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
 		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'bb' )['reason'] ?? null );
-		// Repository verification rows remain intact across rejection writes, and rejection rows survive repo updates.
+		// Repository verification rows remain intact across rejection writes, and rejection rows survive repo deletes.
 		self::assertSame( 'owner_hook', $throttled['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
 		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->delete( 'gh', '4001' ) );
 		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
+
+		// A newer verified delivery clears that provider's rejection slot in the same write without clearing other providers or newer rejections.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_verified( 'gh', '4001', '2026-09-03T10:02:00Z', 'owner_hook' ) );
+		self::assertNull( $throttled['store']->find_rejection( 'gh' ) );
+		self::assertSame( 'signature_mismatch', $throttled['store']->find_rejection( 'bb' )['reason'] ?? null );
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $throttled['store']->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:05:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $throttled['store']->record_verified( 'gh', '4001', '2026-09-03T10:02:00Z', 'owner_hook' ) );
+		self::assertSame( 'signature_missing', $throttled['store']->find_rejection( 'gh' )['reason'] ?? null );
+
+		// 3b. MAX_REJECTION_RECORDS (32) cap, single-attempt CAS conflict loser, and >1000 repo-row fail-closed refusal.
+		$capped = $this->state_store();
+		for ( $i = 1; $i <= 32; ++$i ) {
+			self::assertSame( WebhookStateStore::WRITE_APPLIED, $capped['store']->record_rejected( 'p' . $i, 'signature_missing', '2026-09-03T10:00:00Z' ) );
+		}
+		self::assertSame( 32, ( $capped['writes'] )() );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $capped['store']->record_rejected( 'p33', 'signature_missing', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( 32, ( $capped['writes'] )() );
+		self::assertCount( 32, $capped['store']->all_rejections() );
+
+		$conflict_store = $this->state_store( array(), false );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $conflict_store['store']->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( 1, ( $conflict_store['writes'] )() );
+
+		$oversized_repos = array();
+		for ( $i = 1; $i <= 1001; ++$i ) {
+			$oversized_repos[ 'gh:' . $i ] = array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-09-03T09:00:00Z',
+				'last_verified_secret_id' => 'owner_hook',
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			);
+		}
+		$oversized_store = $this->state_store( $oversized_repos );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $oversized_store['store']->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( 0, ( $oversized_store['writes'] )() );
+		self::assertCount( 1001, ( $oversized_store['get'] )() );
 
 		// 4. End-to-end WebhookProcessor 401 flood is throttled to 1 write and leaks zero payload/header/signature/secret/IP data.
 		$secret_canary    = 'super-secret-signing-key-canary-' . str_repeat( 's', 16 );

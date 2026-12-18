@@ -92,13 +92,6 @@ final class WebhookStateStore {
 			: Closure::fromCallable( $compare_and_swap );
 		$this->read_snapshot    = null === $read_snapshot
 			? static function (): array {
-				if ( ! function_exists( 'get_option' ) ) {
-					return array(
-						'exists' => false,
-						'value'  => array(),
-					);
-				}
-
 				$missing = new \stdClass();
 				$value   = get_option( self::OPTION_NAME, $missing );
 
@@ -141,6 +134,7 @@ final class WebhookStateStore {
 	/**
 	 * Return the latest recorded webhook intake rejection per provider, keyed by provider code.
 	 *
+	 * @phpstan-impure
 	 * @return array<string, WebhookRejectionRecord>
 	 */
 	public function all_rejections(): array {
@@ -151,7 +145,10 @@ final class WebhookStateStore {
 		return $rejections;
 	}
 
-	/** @return WebhookRejectionRecord|null */
+	/**
+	 * @phpstan-impure
+	 * @return WebhookRejectionRecord|null
+	 */
 	public function find_rejection( string $provider_code ): ?array {
 		try {
 			$provider = ProviderCode::parse( $provider_code )->value;
@@ -227,7 +224,8 @@ final class WebhookStateStore {
 	/**
 	 * Record an authenticated inbound webhook delivery timestamp and verifying
 	 * secret ID while preserving any existing Booster-created signing-secret
-	 * provenance for this repository.
+	 * provenance for this repository and clearing any older or same-instant
+	 * provider rejection slot in the same write.
 	 *
 	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
 	 */
@@ -245,26 +243,37 @@ final class WebhookStateStore {
 		}
 
 		try {
-			$key = self::key( $provider_code, $repository_id );
+			$provider = ProviderCode::parse( $provider_code )->value;
+			$key      = self::key( $provider, $repository_id );
 		} catch ( InvalidArgumentException ) {
 			return self::WRITE_FAILED;
 		}
 
-		return $this->mutate(
-			$key,
-			static function ( ?array $current ) use ( $verified_at, $verified_secret_id ): ?array {
+		return $this->mutate_all(
+			static function ( array $records ) use ( $key, $verified_at, $verified_secret_id ): array {
+				$current           = $records[ $key ] ?? null;
 				$existing_verified = $current['last_verified_at'] ?? null;
 				if ( null !== $existing_verified && self::compare_timestamps( $existing_verified, $verified_at ) >= 0 ) {
-					return $current;
+					return $records;
 				}
 
-				return array(
+				$records[ $key ] = array(
 					'schema_version'          => self::SCHEMA_VERSION,
 					'last_verified_at'        => $verified_at,
 					'last_verified_secret_id' => $verified_secret_id,
 					'created_secret_id'       => $current['created_secret_id'] ?? null,
 					'created_secret_revision' => $current['created_secret_revision'] ?? null,
 				);
+
+				return $records;
+			},
+			static function ( array $rejections ) use ( $provider, $verified_at ): array {
+				$existing = $rejections[ $provider ] ?? null;
+				if ( null !== $existing && self::compare_timestamps( $existing['rejected_at'], $verified_at ) <= 0 ) {
+					unset( $rejections[ $provider ] );
+				}
+
+				return $rejections;
 			}
 		);
 	}
@@ -397,10 +406,11 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * @param callable(array<string, WebhookStateRecord>): array<string, WebhookStateRecord> $transform
+	 * @param callable(array<string, WebhookStateRecord>): array<string, WebhookStateRecord>              $transform
+	 * @param (callable(array<string, WebhookRejectionRecord>): array<string, WebhookRejectionRecord>)|null $transform_rejections
 	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
 	 */
-	private function mutate_all( callable $transform ): string {
+	private function mutate_all( callable $transform, ?callable $transform_rejections = null ): string {
 		for ( $attempt = 0; $attempt < self::CAS_ATTEMPTS; ++$attempt ) {
 			$snapshot = ( $this->read_snapshot )();
 			$parsed   = $this->parse_map( $snapshot['value'] );
@@ -408,18 +418,20 @@ final class WebhookStateStore {
 				return self::WRITE_FAILED;
 			}
 
-			$records = $parsed['records'];
-			$next    = $transform( $records );
+			$records         = $parsed['records'];
+			$rejections      = $parsed['rejections'];
+			$next_records    = $transform( $records );
+			$next_rejections = null === $transform_rejections ? $rejections : $transform_rejections( $rejections );
 
-			if ( $next === $records && ! $parsed['dropped'] ) {
+			if ( $next_records === $records && $next_rejections === $rejections && ! $parsed['dropped'] ) {
 				return self::WRITE_UNCHANGED;
 			}
 
-			if ( count( $next ) > self::MAX_RECORDS ) {
+			if ( count( $next_records ) > self::MAX_RECORDS || count( $next_rejections ) > self::MAX_REJECTION_RECORDS ) {
 				return self::WRITE_FAILED;
 			}
 
-			$stored = self::storage_map( $next, $parsed['rejections'] );
+			$stored = self::storage_map( $next_records, $next_rejections );
 			if ( ( $this->compare_and_swap )( self::OPTION_NAME, $snapshot['value'], $stored, $snapshot['exists'] ) ) {
 				$this->refresh_option_cache();
 
@@ -433,7 +445,7 @@ final class WebhookStateStore {
 
 	/**
 	 * Parse valid schema-6 repository and provider-rejection rows, silently skipping
-	 * legacy/malformed rows so old schema-5 entries drop out on the next CAS write.
+	 * legacy/malformed rows while failing closed if either map exceeds its hard cap.
 	 *
 	 * @return array{
 	 *   records:array<string, WebhookStateRecord>,
@@ -443,13 +455,14 @@ final class WebhookStateStore {
 	 * }
 	 */
 	private function parse_map( mixed $raw ): array {
+		$unwritable = array(
+			'records'    => array(),
+			'rejections' => array(),
+			'writable'   => false,
+			'dropped'    => false,
+		);
 		if ( ! is_array( $raw ) || count( $raw ) > self::MAX_RECORDS + self::MAX_REJECTION_RECORDS ) {
-			return array(
-				'records'    => array(),
-				'rejections' => array(),
-				'writable'   => false,
-				'dropped'    => false,
-			);
+			return $unwritable;
 		}
 
 		$records    = array();
@@ -463,18 +476,19 @@ final class WebhookStateStore {
 
 			if ( str_starts_with( $key, self::REJECTION_KEY_PREFIX ) ) {
 				$provider = substr( $key, strlen( self::REJECTION_KEY_PREFIX ) );
-				$parsed   = self::valid_rejection_provider( $provider ) && count( $rejections ) < self::MAX_REJECTION_RECORDS
-					? $this->parse_rejection_row( $row )
-					: null;
+				$parsed   = self::valid_rejection_provider( $provider ) ? $this->parse_rejection_row( $row ) : null;
 				if ( null === $parsed ) {
 					$dropped = true;
 					continue;
+				}
+				if ( count( $rejections ) >= self::MAX_REJECTION_RECORDS ) {
+					return $unwritable;
 				}
 				$rejections[ $provider ] = $parsed;
 				continue;
 			}
 
-			if ( ! self::valid_storage_key( $key ) || count( $records ) >= self::MAX_RECORDS ) {
+			if ( ! self::valid_storage_key( $key ) ) {
 				$dropped = true;
 				continue;
 			}
@@ -483,6 +497,10 @@ final class WebhookStateStore {
 			if ( null === $parsed ) {
 				$dropped = true;
 				continue;
+			}
+
+			if ( count( $records ) >= self::MAX_RECORDS ) {
+				return $unwritable;
 			}
 
 			$records[ $key ] = $parsed;
@@ -653,6 +671,26 @@ final class WebhookStateStore {
 
 		return $delta_seconds < self::REJECTION_THROTTLE_SECONDS
 			|| ( self::REJECTION_THROTTLE_SECONDS === $delta_seconds && $incoming['micros'] < $existing['micros'] );
+	}
+
+	/**
+	 * Return whether a recorded rejection is superseded by a newer or same-instant
+	 * verified delivery for the same provider in `$records`.
+	 *
+	 * @param array<string, WebhookStateRecord> $records
+	 */
+	public static function rejection_superseded( array $records, string $provider_code, string $rejected_at ): bool {
+		$prefix = $provider_code . ':';
+		foreach ( $records as $key => $record ) {
+			if ( str_starts_with( $key, $prefix )
+				&& null !== $record['last_verified_at']
+				&& self::compare_timestamps( $rejected_at, $record['last_verified_at'] ) <= 0
+			) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/** Format a valid stored UTC timestamp to whole-second ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). */

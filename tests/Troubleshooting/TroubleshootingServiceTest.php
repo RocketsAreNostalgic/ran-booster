@@ -29,6 +29,7 @@ use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
+use RAN\Webhook\WebhookStateStore;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
@@ -667,6 +668,60 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( 0, $provider->readiness_runs );
 	}
 
+	public function test_retained_webhook_rejection_does_not_crowd_out_webhook_readiness_or_bleed_across_providers(): void {
+		$storage  = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$store    = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+		$provider = new TroubleshootingWebhookProviderFixture(
+			'gh',
+			fn(): array => array( $this->diagnostic_result( 'gh.connectivity' ), $this->diagnostic_result( 'gh.credential' ) ),
+			fn(): ProviderDiagnosticResult => $this->diagnostic_result( 'gh.webhook' )
+		);
+		$service  = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results(), webhook_state: $store ),
+			new ProviderRegistry( array( $provider ) )
+		);
+
+		// A rejection recorded for another provider (bb) does not appear or consume a slot when diagnosing gh.
+		$store->record_rejected( 'bb', 'signature_mismatch', '2026-09-03T10:00:00Z' );
+		$other_provider_payload = $service->diagnose( 'gh', null, null );
+		self::assertFalse( $other_provider_payload['partial'] );
+		self::assertCount( 8, $other_provider_payload['results'] );
+		self::assertSame( 1, $provider->readiness_runs );
+		self::assertSame( 'gh.webhook', $other_provider_payload['results'][7]['code'] );
+		self::assertNotContains( 'local.webhook_intake.rejected', array_column( $other_provider_payload['results'], 'code' ) );
+
+		// A rejection recorded for gh itself still preserves the slot for diagnose_webhook_readiness().
+		$store->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:05:00Z' );
+		$payload = $service->diagnose( 'gh', null, null );
+		self::assertFalse( $payload['partial'] );
+		self::assertSame( 2, $provider->readiness_runs );
+		self::assertContains( 'gh.webhook', array_column( $payload['results'], 'code' ) );
+		self::assertContains( 'local.webhook_intake.rejected', array_column( $payload['results'], 'code' ) );
+		self::assertCount( 9, $payload['results'] );
+
+		// A newer verified delivery clears the rejection so Diagnostics returns to the 8-row set.
+		$store->record_verified( 'gh', '4001', '2026-09-03T10:06:00Z', 'owner_hook' );
+		$cleared_payload = $service->diagnose( 'gh', null, null );
+		self::assertFalse( $cleared_payload['partial'] );
+		self::assertCount( 8, $cleared_payload['results'] );
+		self::assertSame( 3, $provider->readiness_runs );
+		self::assertNotContains( 'local.webhook_intake.rejected', array_column( $cleared_payload['results'], 'code' ) );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_retained_server_results_survive_navigation_without_repeating_diagnostics(): void {
@@ -1109,9 +1164,10 @@ class TroubleshootingLocalFixture extends LocalTroubleshootingService {
 	public function __construct(
 		private array $results,
 		private bool $partial = false,
-		private ?Closure $on_run = null
+		private ?Closure $on_run = null,
+		?WebhookStateStore $webhook_state = null
 	) {
-		parent::__construct( new SecretsFile( '/unused/ran-booster-troubleshooting.php', array() ) );
+		parent::__construct( new SecretsFile( '/unused/ran-booster-troubleshooting.php', array() ), webhook_state: $webhook_state );
 	}
 
 	public function diagnose(): array {

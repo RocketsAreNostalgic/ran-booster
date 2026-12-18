@@ -1634,6 +1634,18 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringContainsString( 'Last rejected webhook intake: Signing secret mismatch', $mismatch_html );
 		self::assertStringContainsString( '<code>signature_mismatch</code>', $mismatch_html );
 		self::assertStringContainsString( '<time datetime="2026-09-03T10:02:00Z">2026-09-03 10:02:00 UTC</time>', $mismatch_html );
+
+		// A subsequent verified delivery clears the rejection warning on Push-to-Deploy.
+		$store->record_verified( 'gh', '4001', '2026-09-03T10:03:00Z', 'owner_hook' );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
+
+		// Belt-and-suspenders: a stale stored rejection older than or equal to last_verified_at is suppressed at read time.
+		$storage['value']['@rejected:gh'] = array(
+			'schema_version' => WebhookStateStore::SCHEMA_VERSION,
+			'reason'         => 'signature_mismatch',
+			'rejected_at'    => '2026-09-03T10:03:00Z',
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 	}
 
 	/**

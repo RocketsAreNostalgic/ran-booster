@@ -758,48 +758,73 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 		$service = $this->service( null, $store );
 
-		// With no rejections stored, baseline 5-row local diagnostics remain unchanged.
-		$empty_payload = $service->diagnose();
-		self::assertCount( 5, $empty_payload['results'] );
+		// Baseline 5-row local diagnostics remain unchanged regardless of retained rejections.
+		self::assertCount( 5, $service->diagnose()['results'] );
+		self::assertNull( $service->webhook_intake_rejection_result() );
 
 		// Every closed WebhookRejected::REASONS code produces a FailureText-safe WARNING diagnostic row.
 		$base_epoch = 1788429600;
 		foreach ( WebhookRejected::REASONS as $index => $reason ) {
 			$timestamp = gmdate( 'Y-m-d\TH:i:s', $base_epoch + ( $index * WebhookStateStore::REJECTION_THROTTLE_SECONDS ) ) . '.123456Z';
 			self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_rejected( 'gh', $reason, $timestamp ), $reason );
-			$payload = $service->diagnose();
-			self::assertCount( 6, $payload['results'], $reason );
-			$row = $payload['results'][5];
+			self::assertCount( 5, $service->diagnose()['results'], $reason );
+			$row = $service->webhook_intake_rejection_result( 'gh' );
+			self::assertInstanceOf( ProviderDiagnosticResult::class, $row, $reason );
 			self::assertSame( ProviderDiagnosticResult::WARNING, $row->status, $reason );
 			self::assertSame( 'local.webhook_intake.rejected', $row->code, $reason );
 			self::assertStringContainsString( $reason, $row->message, $reason );
 			self::assertStringContainsString( WebhookStateStore::utc_seconds( $timestamp ), $row->message, $reason );
 		}
 
-		// Signature missing vs mismatch guidance is clearly distinguished.
+		// Signature missing vs mismatch guidance is clearly distinguished, and provider scoping isolates unrelated providers.
 		$storage = array(
 			'exists' => false,
 			'value'  => array(),
 		);
 		$store->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00Z' );
-		$missing_row = $service->diagnose()['results'][5];
+		self::assertNull( $service->webhook_intake_rejection_result( 'bb' ) );
+		$missing_row = $service->webhook_intake_rejection_result( 'gh' );
+		self::assertInstanceOf( ProviderDiagnosticResult::class, $missing_row );
 		self::assertStringContainsString( 'missing webhook signature header', $missing_row->message );
 		self::assertStringContainsString( 'stripping the signature header', $missing_row->remediation );
 
 		$store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:05:00Z' );
-		$mismatch_row = $service->diagnose()['results'][5];
+		$mismatch_row = $service->webhook_intake_rejection_result( 'gh' );
+		self::assertInstanceOf( ProviderDiagnosticResult::class, $mismatch_row );
 		self::assertStringContainsString( 'did not match any saved signing secret', $mismatch_row->message );
 
 		// Multiple providers are ordered newest-first and bounded safely when > 3 providers are present.
 		$store->record_rejected( 'bb', 'signature_malformed', '2026-09-03T10:10:00Z' );
 		$store->record_rejected( 'gl', 'profiles_missing', '2026-09-03T10:02:00Z' );
 		$store->record_rejected( 'gt', 'scope_mismatch', '2026-09-03T10:01:00Z' );
-		$multi_row = $service->diagnose()['results'][5];
+		$multi_row = $service->webhook_intake_rejection_result();
+		self::assertInstanceOf( ProviderDiagnosticResult::class, $multi_row );
 		self::assertSame( ProviderDiagnosticResult::WARNING, $multi_row->status );
 		self::assertLessThanOrEqual( 512, strlen( $multi_row->message ) );
 		self::assertStringContainsString( 'bb signature_malformed at 2026-09-03T10:10:00Z', $multi_row->message );
 		self::assertStringContainsString( 'gh signature_mismatch at 2026-09-03T10:05:00Z', $multi_row->message );
 		self::assertStringContainsString( 'and 1 more provider.', $multi_row->message );
+
+		// Read-time suppression ignores any rejection older than or equal to the provider's newest last_verified_at.
+		$storage = array(
+			'exists' => true,
+			'value'  => array(
+				'gh:4001'      => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-09-03T10:05:00Z',
+					'last_verified_secret_id' => 'owner_hook',
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+				'@rejected:gh' => array(
+					'schema_version' => WebhookStateStore::SCHEMA_VERSION,
+					'reason'         => 'signature_mismatch',
+					'rejected_at'    => '2026-09-03T10:05:00Z',
+				),
+			),
+		);
+		self::assertNull( $service->webhook_intake_rejection_result( 'gh' ) );
+		self::assertNull( $service->webhook_intake_rejection_result() );
 	}
 
 	/** @return list<string> */

@@ -392,6 +392,30 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			'',
 			'no_candidates',
 		);
+		yield 'stored branch install normalizes to package.install' => array(
+			array( 'operation' => 'install' ),
+			'example/example.php',
+			'package.install',
+			'no_candidates',
+		);
+		yield 'stored branch update normalizes to package.update' => array(
+			array( 'operation' => 'update' ),
+			'example/example.php',
+			'package.update',
+			'no_candidates',
+		);
+		yield 'directional package.switch stays package.switch' => array(
+			array( 'operation' => 'package.switch' ),
+			'example/example.php',
+			'package.switch',
+			'no_candidates',
+		);
+		yield 'directional package.switch_to_branch stays package.switch_to_branch' => array(
+			array( 'operation' => 'package.switch_to_branch' ),
+			'example/example.php',
+			'package.switch_to_branch',
+			'no_candidates',
+		);
 	}
 
 	/** @param array<string, string> $stored */

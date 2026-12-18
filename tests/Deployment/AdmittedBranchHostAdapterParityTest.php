@@ -1635,7 +1635,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 					'slug'             => 'example',
 					'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
 					'source'           => 'branch',
-					'trigger'          => $route,
+					'trigger'          => 'reinstall' === $route ? 'manual' : $route,
 					'version'          => '2.0.0',
 					'previous_version' => 'manual' === $route ? null : '1.0.0',
 					'branch'           => 'main',
@@ -1669,7 +1669,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 'theme', $fired[0]['package_type'] );
 		self::assertSame( 'example', $fired[0]['identifier'] );
 		self::assertSame( rtrim( Recorder::theme_root( 'example' ), '/\\' ) . '/example', $fired[0]['path'] );
-		self::assertSame( array( '1.0.0', '2.0.0', 'reinstall' ), array( $fired[0]['previous_version'], $fired[0]['version'], $fired[0]['trigger'] ) );
+		self::assertSame( array( '1.0.0', '2.0.0', 'manual' ), array( $fired[0]['previous_version'], $fired[0]['version'], $fired[0]['trigger'] ) );
 	}
 
 	public function test_a_failed_or_unverified_branch_deployment_announces_nothing(): void {

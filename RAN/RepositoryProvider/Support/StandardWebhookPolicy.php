@@ -60,25 +60,17 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 	/** @var (Closure(string): ?string)|null */
 	private ?Closure $owner_from_repository;
 
-	/** @var list<string> */
-	private array $constant_names;
-
-	/** @var (Closure(array<string, mixed>): (?array{label: string, scope: string, target: string, authority_id: string, secret: string}))|null */
-	private ?Closure $from_constants;
-
 	/**
-	 * @param list<string>                                                                                                                         $retained_headers      Additional HTTP header names retained for webhook verification (`$signature_header` and Standard Webhooks headers are included automatically).
-	 * @param string                                                                                                                               $signature_header      HTTP header carrying the webhook signature or shared token.
-	 * @param callable(string): bool                                                                                                               $is_valid_repository   Validates a repository-scoped target or locator.
-	 * @param (callable(string): bool)|null                                                                                                        $is_valid_owner        Optional owner-scope validator; omit for repository-only or multi-host providers.
-	 * @param (callable(string): ?string)|null                                                                                                     $settings_url          Optional closure returning the provider's remote webhook-settings URL for a locator.
-	 * @param (callable(string): ?string)|null                                                                                                     $owner_from_repository Optional closure extracting owner from a repository locator (defaults to segment before `/`).
-	 * @param list<string>                                                                                                                         $constant_names        Optional PHP constant names (`RAN_BOOSTER_[A-Z0-9_]{1,64}`) for `get_constant_names()`.
-	 * @param (callable(array<string, mixed>): (?array{label: string, scope: string, target: string, authority_id: string, secret: string}))|null $from_constants        Optional constant resolver.
-	 * @param int                                                                                                                                  $min_secret_bytes      Minimum signing secret length in bytes (at least 32).
-	 * @param int|null                                                                                                                             $max_secret_bytes      Optional maximum signing secret length in bytes; defaults to 256 for `shared-token` and 512 otherwise.
-	 * @param string                                                                                                                               $verification_scheme   Core-owned scheme from `WebhookVerificationSchemePolicy::SCHEMES`.
-	 * @throws InvalidArgumentException When headers, constants, verification scheme, or secret byte bounds are invalid.
+	 * @param list<string>                     $retained_headers      Additional HTTP header names retained for webhook verification (`$signature_header` and Standard Webhooks headers are included automatically).
+	 * @param string                           $signature_header      HTTP header carrying the webhook signature or shared token.
+	 * @param callable(string): bool           $is_valid_repository   Validates a repository-scoped target or locator.
+	 * @param (callable(string): bool)|null    $is_valid_owner        Optional owner-scope validator; omit for repository-only or multi-host providers.
+	 * @param (callable(string): ?string)|null $settings_url          Optional closure returning the provider's remote webhook-settings URL for a locator.
+	 * @param (callable(string): ?string)|null $owner_from_repository Optional closure extracting owner from a repository locator (defaults to segment before `/`).
+	 * @param int                              $min_secret_bytes      Minimum signing secret length in bytes (at least 32).
+	 * @param int|null                         $max_secret_bytes      Optional maximum signing secret length in bytes; defaults to 256 for `shared-token` and 512 otherwise.
+	 * @param string                           $verification_scheme   Core-owned scheme from `WebhookVerificationSchemePolicy::SCHEMES`.
+	 * @throws InvalidArgumentException When headers, verification scheme, or secret byte bounds are invalid.
 	 */
 	public function __construct(
 		private ProviderCode $provider,
@@ -88,8 +80,6 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 		?callable $is_valid_owner = null,
 		?callable $settings_url = null,
 		?callable $owner_from_repository = null,
-		array $constant_names = array(),
-		?callable $from_constants = null,
 		private int $min_secret_bytes = self::DEFAULT_MIN_SECRET_BYTES,
 		?int $max_secret_bytes = null,
 		private string $verification_scheme = WebhookVerificationSchemePolicy::HUB_HMAC_SHA256
@@ -123,14 +113,6 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 			throw new InvalidArgumentException( 'Webhook policy headers or secret length bounds are invalid.' );
 		}
 
-		$validated_constants = array();
-		foreach ( $constant_names as $name ) {
-			if ( 1 !== preg_match( '/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D', $name ) ) {
-				throw new InvalidArgumentException( 'Webhook constant names must match RAN_BOOSTER_[A-Z0-9_]{1,64}.' );
-			}
-			$validated_constants[ $name ] = true;
-		}
-
 		$this->max_secret_bytes      = $effective_max_bytes;
 		$this->retained_headers      = array_keys( $normalized_retained );
 		$this->signature_header      = $normalized_signature;
@@ -138,8 +120,6 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 		$this->is_valid_owner        = null === $is_valid_owner ? null : Closure::fromCallable( $is_valid_owner );
 		$this->settings_url          = null === $settings_url ? null : Closure::fromCallable( $settings_url );
 		$this->owner_from_repository = null === $owner_from_repository ? null : Closure::fromCallable( $owner_from_repository );
-		$this->constant_names        = array_keys( $validated_constants );
-		$this->from_constants        = null === $from_constants ? null : Closure::fromCallable( $from_constants );
 	}
 
 	public function get_verification_scheme(): string {
@@ -203,19 +183,6 @@ final readonly class StandardWebhookPolicy implements ProviderWebhookPolicy, Web
 			'authority_id' => $authority_id,
 			'secret'       => $secret,
 		);
-	}
-
-	/** @return list<string> */
-	public function get_constant_names(): array {
-		return $this->constant_names;
-	}
-
-	/**
-	 * @param array<string, mixed> $constants
-	 * @return array{label: string, scope: string, target: string, authority_id: string, secret: string}|null
-	 */
-	public function webhook_from_constants( #[\SensitiveParameter] array $constants ): ?array {
-		return null === $this->from_constants ? null : ( $this->from_constants )( $constants );
 	}
 
 	public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {

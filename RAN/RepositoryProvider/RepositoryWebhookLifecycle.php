@@ -1,4 +1,9 @@
 <?php
+/**
+ * Stateless repository-webhook-management/4 lifecycle capability contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -73,11 +78,13 @@ interface RepositoryWebhookLifecycle extends ProviderCapability {
 	): RepositoryWebhookOperationResult;
 
 	/**
-	 * Ask the provider to send a ping to the single matching hook. Success means
-	 * the provider accepted the request, not that a delivery arrived. No
-	 * matching hook fails with delivery `absent`. A provider with no remote ping
-	 * endpoint fails at once with its own code and remediation, without
-	 * contacting the remote.
+	 * Ask the provider to send a ping to the single matching hook. Success with
+	 * code `ping_requested` means the provider accepted the request, not that a
+	 * delivery arrived. No matching hook returns an absence result
+	 * (`RepositoryWebhookOperationResult::absent( 'hook_absent', ... )`, state
+	 * `succeeded` with delivery `absent`), consistently with `check()`. A
+	 * provider with no remote ping endpoint fails at once with its own code and
+	 * remediation, without contacting the remote.
 	 */
 	public function ping(
 		string $repository_id,

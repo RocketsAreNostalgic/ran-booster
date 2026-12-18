@@ -3332,7 +3332,7 @@ PHP;
 		// The package's own result is settled and logged first; the listener's exception then reaches the caller
 		// instead of being converted into a generic failed apply.
 		self::assertInstanceOf( \DomainException::class, $thrown );
-		self::assertSame( array( 'install failed provider_unavailable' ), $heard->getArrayCopy() );
+		self::assertSame( array( 'package.install failed provider_unavailable' ), $heard->getArrayCopy() );
 		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $lines );
 	}
 

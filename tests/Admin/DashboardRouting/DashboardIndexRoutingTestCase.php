@@ -329,10 +329,6 @@ abstract class DashboardIndexRoutingTestCase extends TestCase {
 						return $this->inner->get_signature_header(); }
 					public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
 						return $this->inner->normalize_webhook( $metadata, $secret ); }
-					public function get_constant_names(): array {
-						return $this->inner->get_constant_names(); }
-					public function webhook_from_constants( array $constants ): ?array {
-						return $this->inner->webhook_from_constants( $constants ); }
 					public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 						return $this->inner->authorize_webhook( $verification, $repository_authority_id, $repository ); }
 					public function repository_target_matches( string $target, string $repository_locator ): bool {

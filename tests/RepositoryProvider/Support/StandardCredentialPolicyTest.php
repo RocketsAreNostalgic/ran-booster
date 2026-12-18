@@ -16,8 +16,13 @@ use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
+use ReflectionMethod;
 use RuntimeException;
+use SensitiveParameter;
+use SensitiveParameterValue;
+use Throwable;
 
 #[CoversClass( StandardCredentialPolicy::class )]
 final class StandardCredentialPolicyTest extends TestCase {
@@ -255,6 +260,84 @@ final class StandardCredentialPolicyTest extends TestCase {
 		// Invalid constant name rejected at construction.
 		$this->expectException( InvalidArgumentException::class );
 		$this->policy( constant_names: array( 'INVALID_CONST' ) );
+	}
+
+	public function test_marks_metadata_sensitive_and_redacts_configuration_in_exception_traces(): void {
+		foreach ( array( ProviderCredentialPolicy::class, StandardCredentialPolicy::class ) as $type ) {
+			foreach ( array( 'normalize_credential', 'validate_submitted_credential' ) as $method_name ) {
+				$metadata_param = ( new ReflectionMethod( $type, $method_name ) )->getParameters()[0];
+				self::assertSame( 'metadata', $metadata_param->getName() );
+				self::assertNotSame( array(), $metadata_param->getAttributes( SensitiveParameter::class ), $type . '::' . $method_name . '($metadata) must carry #[\\SensitiveParameter].' );
+			}
+		}
+
+		$email_canary  = 'sensitive-account-canary@example.invalid';
+		$secret_canary = 'sensitive-token-canary-9876543210';
+		$policy        = $this->policy(
+			submission_validator: static function ( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
+				unset( $metadata, $secret );
+				throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Submission rejected.' );
+			}
+		);
+
+		$cases = array(
+			array(
+				'normalize_credential',
+				static fn () => $policy->normalize_credential(
+					array(
+						'label'         => 'Account token',
+						'kind'          => 'workspace',
+						'configuration' => array(
+							'workspace' => $email_canary,
+							'injected'  => 'force-throw',
+						),
+					),
+					$secret_canary
+				),
+			),
+			array(
+				'validate_submitted_credential',
+				static fn () => $policy->validate_submitted_credential(
+					array(
+						'label'         => 'Account token',
+						'kind'          => 'workspace',
+						'configuration' => array( 'workspace' => $email_canary ),
+					),
+					$secret_canary
+				),
+			),
+		);
+
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporarily enable exception frame arguments to prove #[\\SensitiveParameter] redaction at runtime.
+		$previous_ignore_args = ini_set( 'zend.exception_ignore_args', '0' );
+		try {
+			foreach ( $cases as list( $method_name, $invoke ) ) {
+				try {
+					$invoke();
+					self::fail( 'Expected ' . $method_name . '() to throw for trace inspection.' );
+				} catch ( Throwable $failure ) {
+					$frame = null;
+					foreach ( $failure->getTrace() as $candidate ) {
+						if ( StandardCredentialPolicy::class === ( $candidate['class'] ?? null ) && ( $candidate['function'] ?? null ) === $method_name ) {
+							$frame = $candidate;
+							break;
+						}
+					}
+					self::assertIsArray( $frame, 'Expected trace frame for StandardCredentialPolicy::' . $method_name );
+					self::assertInstanceOf( SensitiveParameterValue::class, $frame['args'][0] ?? null );
+					self::assertInstanceOf( SensitiveParameterValue::class, $frame['args'][1] ?? null );
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect trace bytes in test to prove metadata/secret redaction.
+					$serialized = var_export( $failure->getTrace(), true ) . "\n" . $failure->getMessage();
+					self::assertStringNotContainsString( $email_canary, $serialized );
+					self::assertStringNotContainsString( $secret_canary, $serialized );
+				}
+			}
+		} finally {
+			if ( false !== $previous_ignore_args ) {
+				// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore the process zend.exception_ignore_args setting immediately after trace inspection.
+				ini_set( 'zend.exception_ignore_args', $previous_ignore_args );
+			}
+		}
 	}
 
 	/**

@@ -58,11 +58,6 @@ final class ShippedSecretPolicyCatalog {
 						'authority_id' => '',
 						'secret'       => '',
 					); }
-				public function get_constant_names(): array {
-					return array(); }
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The fixture implementation of webhook_from_constants retains the production method contract; these inputs do not affect this controlled result.
-				public function webhook_from_constants( array $constants ): ?array {
-					return null; }
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of authorize_webhook retains the production method contract; these inputs do not affect this controlled result.
 				public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 					return false; }

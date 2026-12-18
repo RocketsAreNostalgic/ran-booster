@@ -176,10 +176,12 @@ callback URL and one saved credential ID:
 - `check` is Validate's read-only readback. One matching hook succeeds only when
   every configuration value is `matched` or `mismatched`; any `unknown` value
   fails. No matching hook succeeds with delivery `absent`.
-- `ping` asks the provider to ping the single matching hook. Success means the
-  request was accepted, not that a delivery arrived. No matching hook fails with
-  delivery `absent`. A provider with no remote ping endpoint fails at once with
-  its own code and remediation, without contacting the remote.
+- `ping` asks the provider to ping the single matching hook. Success with code
+  `ping_requested` means the request was accepted, not that a delivery arrived.
+  No matching hook returns `RepositoryWebhookOperationResult::absent( 'hook_absent', ... )`
+  (state `succeeded` with delivery `absent`), consistently with `check`. A
+  provider with no remote ping endpoint fails at once with its own code and
+  remediation, without contacting the remote.
 - `delete` removes the single matching hook. Success requires delivery `absent`,
   proven by a readable hook list without a match, so a hook that was already
   gone is a success.
@@ -629,16 +631,19 @@ Provider API 17 owns shared helpers for ordinary vendor implementations:
     required values, HTTPS base URLs (with optional clean subpath prefixes) on
     `type: 'url'` fields, `RAN_BOOSTER_[A-Z0-9_]{1,64}` constant names, and
     control characters directly from `CredentialKindMetadata[]`, re-validating
-    host-validator return arrays.
+    host-validator return arrays and marking both `$metadata` and `$secret`
+    with `#[\SensitiveParameter]` (matching `ProviderCredentialPolicy`).
   - `StandardWebhookPolicy` — parameterized `ProviderWebhookPolicy` and
     `WebhookVerificationSchemePolicy` (`hub-hmac-sha256`, `raw-hmac-sha256`,
     `shared-token`, `standard-webhooks`) auto-including `signature_header` in
     retained headers, enforcing scheme-appropriate secret byte caps (`<= 256`
     for `shared-token`), rejecting sensitive headers and malformed names,
-    validating `RAN_BOOSTER_[A-Z0-9_]{1,64}` constants, scope authorization,
-    and settings URLs. Multi-host providers should omit owner-scoped secrets
-    and use repository-scoped webhook secrets only until host-aware owner
-    scoping lands (#1564).
+    supporting optional `$owner_from_repository` extraction for nested-group
+    providers, scope authorization, and settings URLs. Webhook signing secrets
+    are not read from `wp-config.php` constants (`ProviderWebhookPolicy` has no
+    constant-resolution methods). Multi-host providers should omit owner-scoped
+    secrets and use repository-scoped webhook secrets only until host-aware
+    owner scoping lands (#1564).
   - `ArchivePreparationFlow` — runs the three-mode `prepare_archive()` flow
     (`selected_commit`, `expected_branch`, manual `ref`), enforces HTTPS
     allowed-origin verification on prepared URLs and permanent repository-ID
@@ -1011,12 +1016,16 @@ credential under its current provider policy immediately before delivery, and
 provider callbacks never run while Core holds the sidecar lock. A displayed
 file-backed profile is stored; its provider validity is checked on use.
 
-`ProviderCredentialPolicy::validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void`
+`ProviderCredentialPolicy::validate_submitted_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void`
 is called by Core for newly submitted or replacement material and for retained
 secrets when an edit changes `kind` (providers without extra shape rules
 implement it as a no-op); unchanged-kind edits, constant-backed, and imported
 credentials continue to bypass this shape check so a later provider-format
-change cannot make historical material unreadable.
+change cannot make historical material unreadable. Because PHP does not inherit
+parameter attributes from interfaces, provider implementations must repeat
+`#[\SensitiveParameter]` on both `$metadata` (whose `configuration` map may
+hold provider-defined sensitive fields such as account email) and `$secret` on
+`normalize_credential()` and `validate_submitted_credential()`.
 
 Validation may throw `InvalidCredentialInput` with one of three provider-neutral
 reasons: `invalid_configuration`, `credential_kind_mismatch` or

@@ -502,23 +502,9 @@ class SecretsFile {
 		}
 
 		$provider_code = $this->documents->provider_value( $provider );
-		$records       = array();
-		$constant      = $this->documents->constant_webhook( $provider_code, $this->provider_policies->webhook_policy( $provider ) );
-		if ( null !== $constant ) {
-			$records[ self::CONSTANT_PROFILE ] = $constant + array(
-				'source'    => 'constant',
-				'immutable' => true,
-			);
-		}
-		foreach ( $this->file_document()[ self::WEBHOOKS ][ $provider_code ] ?? array() as $id => $record ) {
-			$records[ $id ] = $record + array(
-				'source'    => 'file',
-				'immutable' => false,
-			);
-		}
-
+		$this->provider_policies->webhook_policy( $provider );
 		$profiles = array();
-		foreach ( $records as $id => $record ) {
+		foreach ( $this->file_document()[ self::WEBHOOKS ][ $provider_code ] ?? array() as $id => $record ) {
 			$profiles[ $id ] = array(
 				'id'           => $id,
 				'provider'     => $provider_code,
@@ -528,8 +514,8 @@ class SecretsFile {
 				'authority_id' => $record['authority_id'] ?? '',
 				'revision'     => $record['revision'] ?? 1,
 				'origin'       => $record['origin'] ?? 'manual',
-				'source'       => $record['source'],
-				'immutable'    => $record['immutable'],
+				'source'       => 'file',
+				'immutable'    => false,
 				'configured'   => true,
 			);
 		}
@@ -540,7 +526,7 @@ class SecretsFile {
 	/** @return array<string, array<string, mixed>> */
 	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
 		$this->store->assert_available();
-		$policy        = $this->provider_policies->webhook_policy( $provider );
+		$this->provider_policies->webhook_policy( $provider );
 		$provider_code = $this->documents->provider_value( $provider );
 		$stored        = $this->file_document()[ self::WEBHOOKS ][ $provider_code ] ?? array();
 		$limit         = self::webhook_profile_limit( $this->constants );
@@ -549,11 +535,7 @@ class SecretsFile {
 			throw new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, $limit );
 		}
 
-		$records  = array();
-		$constant = $this->documents->constant_webhook( $provider_code, $policy );
-		if ( null !== $constant ) {
-			$records[ self::CONSTANT_PROFILE ] = $this->webhook_material_entry( self::CONSTANT_PROFILE, $provider_code, $constant, 'constant', true, 1, 'manual' );
-		}
+		$records = array();
 		foreach ( $stored as $id => $record ) {
 			$record         = $this->documents->revalidate_stored_webhook( $provider_code, $record );
 			$records[ $id ] = $this->webhook_material_entry( $id, $provider_code, $record, 'file', false, $record['revision'], $record['origin'] );

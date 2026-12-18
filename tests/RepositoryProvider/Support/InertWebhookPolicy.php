@@ -38,14 +38,6 @@ final readonly class InertWebhookPolicy implements ProviderWebhookPolicy {
 		throw new RuntimeException( 'The inert webhook policy cannot store secrets.' );
 	}
 
-	public function get_constant_names(): array {
-		return array();
-	}
-
-	public function webhook_from_constants( array $constants ): ?array {
-		return null;
-	}
-
 	public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 		return true;
 	}

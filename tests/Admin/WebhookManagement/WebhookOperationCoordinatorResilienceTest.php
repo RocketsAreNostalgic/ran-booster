@@ -845,17 +845,8 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 					);
 				}
 
-				public function get_constant_names(): array {
-					return array();
-				}
-
 				public function repository_webhook_settings_url( string $locator ): ?string {
 					unset( $locator );
-					return null;
-				}
-
-				public function webhook_from_constants( array $constants ): ?array {
-					unset( $constants );
 					return null;
 				}
 

@@ -147,4 +147,60 @@ final class WebhookValidateConfigurationDriftTest extends WebhookManagementContr
 		self::assertSame( 'configuration_confirmed', $query['webhook_management_result'] ?? null );
 		self::assertSame( 'ping_requested', $query['webhook_management_ping'] ?? null );
 	}
+
+	public function test_validate_and_upsert_handle_ping_absent_result_consistently_with_check(): void {
+		$absent_ping = RepositoryWebhookOperationResult::absent(
+			'hook_absent',
+			null,
+			'No webhook for this site is configured on the provider.',
+			'2026-09-05T12:00:00Z'
+		);
+		$provider    = new ControllerTestLifecycleProvider(
+			upsert_result: self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
+			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
+			ping_result: $absent_ping
+		);
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$db       = new InMemoryActivityConnection();
+			$activity = new ActivityStore( $db );
+			$harness  = $this->harness( $provider, activity: $activity );
+
+			$validate_redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'validate', 'cred_1', '' ),
+				$this->nonce( 'validate' )
+			);
+			$validate_query    = $this->query_of( $validate_redirect );
+
+			self::assertSame( array( 'check', 'ping' ), $provider->calls );
+			self::assertSame( 'configuration_confirmed', $validate_query['webhook_management_result'] ?? null );
+			self::assertSame( 'hook_absent', $validate_query['webhook_management_ping'] ?? null );
+			self::assertArrayNotHasKey( 'webhook_management_listen_since', $validate_query );
+
+			$upsert_redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+				$this->nonce( 'upsert' )
+			);
+			$upsert_query    = $this->query_of( $upsert_redirect );
+
+			self::assertSame( array( 'check', 'ping', 'upsert', 'ping' ), $provider->calls );
+			self::assertSame( 'configured_pending_delivery', $upsert_query['webhook_management_result'] ?? null );
+			self::assertSame( 'hook_absent', $upsert_query['webhook_management_ping'] ?? null );
+			self::assertArrayNotHasKey( 'webhook_management_listen_since', $upsert_query );
+
+			self::assertCount( 4, $db->rows );
+			foreach ( array( 1, 3 ) as $ping_index ) {
+				self::assertSame( 'webhook.ping', $db->rows[ $ping_index ]['operation'] ?? null );
+				self::assertSame( 'failed', $db->rows[ $ping_index ]['status'] ?? null );
+				self::assertSame( 'webhook.operation_failed', $db->rows[ $ping_index ]['reason'] ?? null );
+				$facts = json_decode( (string) ( $db->rows[ $ping_index ]['facts'] ?? '{}' ), true );
+				self::assertIsArray( $facts );
+				self::assertSame( 'absent', $facts['webhook_delivery'] ?? null );
+				self::assertSame( 'hook_absent', $facts['webhook_local_code'] ?? null );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
 }

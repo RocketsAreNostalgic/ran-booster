@@ -198,9 +198,14 @@ audit outcomes, including failures.
 ### `ran_booster_activity_recorded`
 
 Fires once when an Activity record's outcome is stored, whatever the operation.
-Listeners filter on `operation`: `install` and `update` are deployments; others
-include `release.check`, `branch.check`, `credential.validate`,
-`diagnostics.run`, `blueprint.export`, `addon.report`, `webhook.*` and `workflow.*`.
+Listeners filter on `operation`: `package.install` and `package.update` cover
+both Branch and Releases deployments (stored Branch `install`/`update` rows are
+normalized to `package.install`/`package.update` at this public hook boundary);
+other package lifecycle operations are `package.adopt`, `package.switch`
+(Branch to Releases), `package.switch_to_branch` (Releases to Branch),
+`package.unlink` and `package.delete`. Additional operations include
+`release.check`, `branch.check`, `credential.validate`, `diagnostics.run`,
+`blueprint.export`, `addon.report`, `webhook.*` and `workflow.*`.
 
 The one argument is an array holding only these fields:
 
@@ -337,7 +342,7 @@ Activity remains the record.
 add_action(
 	'ran_booster_activity_recorded',
 	static function ( array $record ): void {
-		if ( in_array( $record['operation'], array( 'install', 'update' ), true ) ) {
+		if ( in_array( $record['operation'], array( 'package.install', 'package.update' ), true ) ) {
 			error_log( 'Deployment ' . $record['status'] . ': ' . $record['subject_identity'] );
 		}
 	}
@@ -351,8 +356,7 @@ theme, and only when that succeeded. It covers every route:
 
 | `trigger` | Route |
 | --- | --- |
-| `manual` | A branch install, update or per-package Reinstall started from the dashboard or a Blueprint; a new release install from the install form or a Blueprint; or an install of a chosen release. |
-| `reinstall` | A branch package reinstalled from the bulk Reinstall queue. The per-package Reinstall button reports `manual`. |
+| `manual` | An administrator-initiated branch install, update, per-package Reinstall, or bulk-queued Reinstall; a new release install from the install form or a Blueprint; or an install of a chosen release. |
 | `push` | A branch deploy started by a repository webhook. |
 | `update` | A WordPress update of a package that follows releases, whether automatic or started from the Updates or Plugins screen. |
 | `switch` | A switch from Branch to Releases, or from Releases to Branch. |
@@ -365,13 +369,13 @@ The one argument is a read-only array holding only these fields:
 | `identifier` | The plugin file, such as `example/example.php`, or the theme stylesheet. |
 | `slug` | The package folder. |
 | `path` | The package folder's absolute path. |
-| `source` | `branch` or `releases`: what the installed files came from. |
+| `source` | `branch` or `release_asset`: what the installed files came from (matching `AdminPackageProjection::source()`). |
 | `trigger` | One of the triggers above. |
 | `version` | The installed version header, or `null`. |
 | `previous_version` | The version it replaced, or `null` for a new install or when Booster did not read it. |
 | `branch` | The configured branch for a `branch` source, otherwise `null`. |
 | `commit` | The installed commit for a `branch` source, otherwise `null`. |
-| `release_tag` | The installed release's tag for a `releases` source, or `null` when Booster cannot confirm which release WordPress installed. |
+| `release_tag` | The installed release's tag for a `release_asset` source, or `null` when Booster cannot confirm which release WordPress installed. |
 
 Text values are `null` when empty, longer than 255 bytes or holding control
 characters. Credentials, provider responses, messages and package settings are

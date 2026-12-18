@@ -979,6 +979,11 @@ final class ActivityStore {
 				default => $row['stage'],
 			};
 		}
+		$operation = match ( (string) $row['operation'] ) {
+			'install' => 'package.install',
+			'update'  => 'package.update',
+			default   => (string) $row['operation'],
+		};
 		/**
 		 * Fires once when an Activity record's outcome is stored. See docs/deployment-activity-reporting.md.
 		 *
@@ -988,7 +993,7 @@ final class ActivityStore {
 			'ran_booster_activity_recorded',
 			array(
 				'correlation'      => (string) $row['correlation'],
-				'operation'        => FailureText::identifier( (string) $row['operation'] ) ?? '',
+				'operation'        => FailureText::identifier( $operation ) ?? '',
 				'provider'         => (string) $row['provider'],
 				'subject_type'     => (string) $row['subject_type'],
 				'subject_identity' => $this->public_identity( (string) $row['subject_type'], (string) $row['subject_identity'], (string) $row['provenance'] ),

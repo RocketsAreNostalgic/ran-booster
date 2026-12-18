@@ -52,13 +52,13 @@ final class PackageInstalledActionTest extends TestCase {
 	}
 
 	public function test_a_release_theme_context_names_its_tag_and_never_branch_facts(): void {
-		PackageInstalledAction::announce( 'theme', 'example-theme', 'releases', 'update', '3.1.0', null, 'main', str_repeat( 'b', 40 ), 'v3.1.0' );
+		PackageInstalledAction::announce( 'theme', 'example-theme', 'release_asset', 'update', '3.1.0', null, 'main', str_repeat( 'b', 40 ), 'v3.1.0' );
 
 		$context = Recorder::fired()[0] ?? array();
 		self::assertSame( 'theme', $context['package_type'] );
 		self::assertSame( 'example-theme', $context['slug'] );
 		self::assertSame( rtrim( Recorder::theme_root( 'example-theme' ), '/\\' ) . '/example-theme', $context['path'] );
-		self::assertSame( 'releases', $context['source'] );
+		self::assertSame( 'release_asset', $context['source'] );
 		self::assertNull( $context['previous_version'] );
 		self::assertNull( $context['branch'] );
 		self::assertNull( $context['commit'] );
@@ -69,9 +69,11 @@ final class PackageInstalledActionTest extends TestCase {
 	public static function refused_contexts(): iterable {
 		yield 'unknown type' => array( 'mu-plugin', 'example/example.php', 'branch', 'manual' );
 		yield 'unknown source' => array( 'plugin', 'example/example.php', 'zip', 'manual' );
+		yield 'legacy releases source' => array( 'plugin', 'example/example.php', 'releases', 'manual' );
 		yield 'unknown trigger' => array( 'plugin', 'example/example.php', 'branch', 'cron' );
+		yield 'legacy reinstall trigger' => array( 'plugin', 'example/example.php', 'branch', 'reinstall' );
 		yield 'single-file plugin' => array( 'plugin', 'example.php', 'branch', 'manual' );
-		yield 'control character' => array( 'theme', "example\ntheme", 'releases', 'manual' );
+		yield 'control character' => array( 'theme', "example\ntheme", 'release_asset', 'manual' );
 	}
 
 	#[DataProvider( 'refused_contexts' )]
@@ -141,7 +143,7 @@ final class PackageInstalledActionTest extends TestCase {
 			array(
 				'type'             => 'plugin',
 				'identifier'       => 'example/example.php',
-				'source'           => 'releases',
+				'source'           => 'release_asset',
 				'trigger'          => 'update',
 				'version'          => '2.0.0',
 				'previous_version' => '1.0.0',
@@ -163,7 +165,7 @@ final class PackageInstalledActionTest extends TestCase {
 			array(
 				'type'             => 'plugin',
 				'identifier'       => 'example/example.php',
-				'source'           => 'releases',
+				'source'           => 'release_asset',
 				'trigger'          => 'update',
 				'version'          => '2.0.0',
 				'previous_version' => '1.0.0',

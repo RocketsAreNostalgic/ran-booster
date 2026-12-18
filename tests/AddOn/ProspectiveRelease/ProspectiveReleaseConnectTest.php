@@ -208,7 +208,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 			self::assertSame( array( false ), $lock_held, 'Announced once, after cleanup and lock release.' );
 			self::assertCount( 1, $fired );
 			self::assertSame( $identifier, $fired[0]['identifier'] );
-			self::assertSame( 'releases', $fired[0]['source'] );
+			self::assertSame( 'release_asset', $fired[0]['source'] );
 			self::assertSame( 'v1.2.3', $fired[0]['release_tag'] );
 		} else {
 			self::assertSame( 1, $theme_adoptions );

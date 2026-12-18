@@ -1298,14 +1298,6 @@ final class TroubleshootingWebhookProviderFixture extends TroubleshootingProvide
 				);
 			}
 
-			public function get_constant_names(): array {
-				return array();
-			}
-
-			public function webhook_from_constants( array $constants ): ?array {
-				return null;
-			}
-
 			public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 				return true;
 			}

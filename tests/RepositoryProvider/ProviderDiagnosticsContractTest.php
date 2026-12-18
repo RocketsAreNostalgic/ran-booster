@@ -725,14 +725,6 @@ final readonly class RegistrationGuardWebhookPolicy implements ProviderWebhookPo
 		throw new LogicException( 'Unused registration-guard test method.' );
 	}
 
-	public function get_constant_names(): array {
-		return array();
-	}
-
-	public function webhook_from_constants( array $constants ): ?array {
-		return null;
-	}
-
 	public function authorize_webhook(
 		SignedWebhookVerification $verification,
 		string $repository_authority_id,

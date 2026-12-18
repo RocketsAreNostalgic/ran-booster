@@ -267,9 +267,8 @@ final class WebhookProfileStorageTest extends TestCase {
 	}
 
 	public function test_removed_global_scope_and_constant_are_unavailable(): void {
-		$policy = ShippedSecretPolicyCatalog::create()->webhook_policy( 'gh' );
-		self::assertSame( array(), $policy->get_constant_names() );
-		self::assertNull( $policy->webhook_from_constants( array( 'RAN_BOOSTER_GITHUB_WEBHOOK_SECRET' => str_repeat( 'a', 32 ) ) ) );
+		self::assertFalse( method_exists( ProviderWebhookPolicy::class, 'get_constant_names' ) );
+		self::assertFalse( method_exists( ProviderWebhookPolicy::class, 'webhook_from_constants' ) );
 
 		$this->expectException( RuntimeException::class );
 		$this->secrets->save_webhook(
@@ -530,17 +529,8 @@ final class WebhookProfileStorageTest extends TestCase {
 					return $result;
 				}
 
-				public function get_constant_names(): array {
-					return array();
-				}
-
 				public function repository_webhook_settings_url( string $locator ): ?string {
 					unset( $locator );
-					return null;
-				}
-
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_from_constants retains the production method contract; these inputs do not affect this controlled result.
-				public function webhook_from_constants( array $constants ): ?array {
 					return null;
 				}
 
@@ -591,17 +581,8 @@ final class WebhookProfileStorageTest extends TestCase {
 					);
 				}
 
-				public function get_constant_names(): array {
-					return array();
-				}
-
 				public function repository_webhook_settings_url( string $locator ): ?string {
 					unset( $locator );
-					return null;
-				}
-
-				public function webhook_from_constants( array $constants ): ?array {
-					unset( $constants );
 					return null;
 				}
 

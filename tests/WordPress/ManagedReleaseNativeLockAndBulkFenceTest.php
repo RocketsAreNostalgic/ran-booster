@@ -196,7 +196,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			'identifier'       => self::NATIVE_PLUGIN,
 			'slug'             => 'example',
 			'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
-			'source'           => 'releases',
+			'source'           => 'release_asset',
 			'trigger'          => $trigger,
 			'version'          => $version,
 			'previous_version' => '1.0.0',

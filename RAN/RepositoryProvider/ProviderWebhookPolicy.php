@@ -29,17 +29,6 @@ interface ProviderWebhookPolicy {
 	 */
 	public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array;
 
-	/**
-	 * @return list<string>
-	 */
-	public function get_constant_names(): array;
-
-	/**
-	 * @param array<string, mixed> $constants Raw values for the declared constant names.
-	 * @return array{label: string, scope: string, target: string, authority_id: string, secret: string}|null
-	 */
-	public function webhook_from_constants( #[\SensitiveParameter] array $constants ): ?array;
-
 	public function authorize_webhook(
 		SignedWebhookVerification $verification,
 		string $repository_authority_id,

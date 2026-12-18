@@ -1196,7 +1196,7 @@ final class ManagedReleaseTargetRegistrar {
 		$arguments  = array(
 			'type'             => $type,
 			'identifier'       => $identifier,
-			'source'           => 'releases',
+			'source'           => PackageSource::RELEASE_ASSET->value,
 			'trigger'          => $switched ? 'switch' : ( isset( self::$exact_installs[ $key ] ) ? 'manual' : 'update' ),
 			'version'          => $version,
 			'previous_version' => $pending['previous'],

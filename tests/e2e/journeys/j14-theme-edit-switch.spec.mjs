@@ -1003,12 +1003,12 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 					.first()
 			).toBeVisible({ timeout: 15_000 });
 
-			const useBranchButton = page.getByRole('button', {
-				name: 'Use branch',
+			const checkBranchButton = page.getByRole('button', {
+				name: 'Check branch',
 				exact: true,
 			});
-			await expect(useBranchButton).toBeEnabled();
-			await useBranchButton.click();
+			await expect(checkBranchButton).toBeEnabled();
+			await checkBranchButton.click();
 
 			// Step 1 preflight reveals Branch readiness inline before Step 2 confirmation dialog.
 			await expect(
@@ -1264,7 +1264,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			});
 			expect(afterReleasesState.headers.Version).toBe('2.0.0');
 
-			// 2. Native PRG Switch back to Branch: Step 1 Look up -> Use branch -> Step 2 inline confirmation.
+			// 2. Native PRG Switch back to Branch: Step 1 Look up -> Check branch -> Step 2 inline confirmation.
 			await page
 				.locator('summary', { hasText: 'Switch to branch' })
 				.click();
@@ -1287,7 +1287,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 			).toBeVisible({ timeout: 15_000 });
 
 			await page
-				.getByRole('button', { name: 'Use branch', exact: true })
+				.getByRole('button', { name: 'Check branch', exact: true })
 				.click();
 
 			const branchConfirmRegion = page.getByRole('region', {

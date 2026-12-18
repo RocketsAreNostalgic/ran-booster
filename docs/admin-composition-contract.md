@@ -1885,9 +1885,9 @@ source footer), while the final confirmation opens in the shared
   `admin_post_ran_booster_branch_return_list` to render the inline filterable
   branch picker (`.ran-booster-branch-picker`, with native POST fallback) when
   the provider implements `RepositoryBranchLister`, and a start-aligned panel
-  footer band with **Use branch** (primary) and **Cancel** (`outline` neutral).
+  footer band with **Check branch** (primary) and **Cancel** (`outline` neutral).
 - **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback):**
-  With JavaScript, submitting **Use branch** posts an HTMX fragment request to
+  With JavaScript, submitting **Check branch** posts an HTMX fragment request to
   `admin_post_ran_booster_branch_return_preflight` and replaces Step 1 inline
   with the PHP-rendered **Branch readiness** list (`Branch`, `Package build`,
   and the retained webhook readiness rows injected from

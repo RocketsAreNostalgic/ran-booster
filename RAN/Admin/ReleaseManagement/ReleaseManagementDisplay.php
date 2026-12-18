@@ -2412,7 +2412,7 @@ final class ReleaseManagementDisplay {
 				</form>
 				<div class="ran-booster-switch-panel__footer">
 					<span class="ran-booster-reason-tooltip"<?php echo $blocked ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $return_describedby ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="false" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking the target branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $return_describedby ) . '"' : ''; ?>><?php esc_html_e( 'Check branch', 'ran-booster' ); ?></button>
 						<span id="<?php echo esc_attr( $reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $tooltip_text ); ?></span>
 					</span>
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
@@ -2618,7 +2618,7 @@ final class ReleaseManagementDisplay {
 					</ul>
 				</div>
 				<div class="ran-booster-switch-panel__footer">
-					<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-review><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+					<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-review data-ran-booster-use-branch-ready="true"><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Choose another branch', 'ran-booster' ); ?></button>
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				</div>

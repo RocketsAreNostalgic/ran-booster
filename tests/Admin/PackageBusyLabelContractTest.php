@@ -20,7 +20,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 	public static function action_provider(): iterable {
 		yield 'check now' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Check now'", 'Checking…' );
 		yield 'use releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-releases ', 'Switching…' );
-		yield 'use branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Switching…' );
+		yield 'check branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Checking…' );
 		yield 'branch check now' => array( 'views/packages/branch-readiness.php', "'Check now'", 'Checking…' );
 		yield 'save settings' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', 'Saving…' );
 		yield 'install' => array( 'views/packages/create.php', "__( 'Install %s'", 'Installing…' );

@@ -6,6 +6,8 @@ namespace RAN\Tests\Admin;
 
 use LogicException;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\OnboardingPresenter;
 
 final class OnboardingPresenterTest extends TestCase {
@@ -123,6 +125,7 @@ final class OnboardingPresenterTest extends TestCase {
 	public static function new_operation_labels(): iterable {
 		yield 'package.update' => array( 'package.update', 'Update' );
 		yield 'package.switch' => array( 'package.switch', 'Switch to releases' );
+		yield 'package.switch_to_branch' => array( 'package.switch_to_branch', 'Switch to branch' );
 		yield 'package.unlink' => array( 'package.unlink', 'Untrack package' );
 		yield 'package.delete' => array( 'package.delete', 'Delete package' );
 		yield 'credential.delete' => array( 'credential.delete', 'Delete credential' );
@@ -134,5 +137,78 @@ final class OnboardingPresenterTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'new_operation_labels' )]
 	public function test_operation_label_maps_native_update_removal_credential_and_storage_operations( string $operation, string $expected ): void {
 		self::assertSame( $expected, OnboardingPresenter::operation_label( $operation ) );
+	}
+
+	public function test_switch_to_branch_icon_and_outcome_messages_use_branch_copy(): void {
+		self::assertSame( 'git-branch', AdminIcon::for_operation( 'package.switch_to_branch' ) );
+		self::assertSame( 'tag', AdminIcon::for_operation( 'package.switch' ) );
+
+		self::assertSame(
+			'Switched package to branch.',
+			DeploymentOutcomeMessage::for_activity( 'succeeded', 'branch_restored' )
+		);
+		self::assertSame(
+			'Switch to branch was refused before installation.',
+			DeploymentOutcomeMessage::for_activity( 'rejected', 'branch_switch_refused' )
+		);
+		self::assertSame(
+			'Switch to branch did not complete.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'branch_switch_failed' )
+		);
+		self::assertStringNotContainsString(
+			'published releases',
+			DeploymentOutcomeMessage::for_activity( 'succeeded', 'branch_restored' )
+		);
+
+		$deployment_activity     = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => 1,
+					'created_at'         => '2026-11-29 12:00:00',
+					'package_type'       => 'plugin',
+					'package_slug'       => 'example',
+					'subject_identity'   => 'example/example.php',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'operation'          => 'package.switch_to_branch',
+					'state'              => 'succeeded',
+					'reason'             => 'branch_restored',
+					'message'            => 'Switched package to branch.',
+					'provenance'         => 'core',
+					'correlation'        => str_repeat( 'a', 32 ),
+					'completed_at'       => '2026-11-29 12:00:01',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => 2,
+					'created_at'         => '2026-11-29 12:01:00',
+					'package_type'       => 'plugin',
+					'package_slug'       => 'example',
+					'subject_identity'   => 'example/example.php',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'operation'          => 'package.switch_to_branch',
+					'state'              => 'incomplete',
+					'stage'              => 'branch_switch.unconfirmed',
+					'reason'             => '',
+					'message'            => 'Switch to branch could not be confirmed.',
+					'provenance'         => 'core',
+					'correlation'        => str_repeat( 'b', 32 ),
+				),
+			),
+		);
+		$deployment_action_error = null;
+		$troubleshooting_base    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+		$text = trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( $html ) ) ?? '' );
+
+		self::assertStringContainsString( 'Switch to branch', $text );
+		self::assertStringContainsString( 'Switched package to branch.', $text );
+		self::assertStringContainsString( 'branch_switch.unconfirmed', $text );
+		self::assertStringContainsString( 'data-ran-booster-activity-incident-guidance', $html );
+		self::assertStringNotContainsString( 'published releases', $text );
 	}
 }

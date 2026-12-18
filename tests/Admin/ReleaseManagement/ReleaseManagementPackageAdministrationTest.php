@@ -2090,14 +2090,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'Why this happened and how to fix it', $html );
 		self::assertStringNotContainsString( 'The repository provider does not support published releases.', $html );
 		self::assertStringNotContainsString( 'The saved repository needs attention.', $html );
-		$recovery_position  = strpos( $html, 'Use branch' );
+		$recovery_position  = strpos( $html, '>Check branch</button>' );
 		$checklist_position = strpos( $html, 'Installed identity and Update URI' );
-		self::assertSame( 1, substr_count( $html, 'Use branch' ) );
+		self::assertSame( 1, substr_count( $html, '>Check branch</button>' ) );
 		self::assertIsInt( $recovery_position );
 		self::assertIsInt( $checklist_position );
 		self::assertTrue( $recovery_position < $checklist_position );
 		self::assertSame( 1, preg_match_all( '/class="[^"]*\\bran-booster-source-transition\\b[^"]*"/', $html ) );
-		self::assertStringContainsString( 'class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-disabled="false">Use branch', $html );
+		self::assertStringContainsString( 'data-ran-booster-use-branch-ready="false"', $html );
+		self::assertStringContainsString( 'class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-disabled="false">Check branch', $html );
 		self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-switch-to-branch"[^>]*\bopen\b/', $html );
 	}
 
@@ -2128,7 +2129,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '>Switch to branch</h3>', $html );
 		self::assertStringContainsString( 'data-ran-booster-return-lookup', $html );
 		self::assertStringContainsString( '>Look up</button>', $html );
-		self::assertStringContainsString( '>Use branch</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-use-branch-ready="false"', $html );
+		self::assertStringContainsString( '>Check branch</button>', $html );
 		self::assertStringContainsString( 'is-neutral is-outline" data-ran-booster-return-cancel>Cancel</a>', $html );
 		self::assertStringNotContainsString( '<!-- ran-booster:retained-branch-readiness -->', $html );
 		// The webhook rows only reach Step 1 as an inert template for the enhanced readiness step.
@@ -2309,7 +2311,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertIsInt( $bar );
 		self::assertTrue( $notices < $bar );
 		self::assertStringContainsString( 'Package settings changed after this browser page was opened.', $html );
-		self::assertStringContainsString( '>Use branch<', $html );
+		self::assertStringContainsString( '>Check branch<', $html );
 	}
 
 	public function test_return_to_branch_notice_reports_unavailable_readback(): void {
@@ -4494,7 +4496,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'name="target_branch" value="develop"', $ready_html );
 		self::assertStringContainsString( 'Leave empty to use the repository’s default branch.', $ready_html );
 		self::assertStringContainsString( 'data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight"', $ready_html );
-		self::assertStringContainsString( 'aria-disabled="false">Use branch', $ready_html );
+		self::assertStringContainsString( 'data-ran-booster-use-branch-ready="false"', $ready_html );
+		self::assertStringContainsString( 'aria-disabled="false">Check branch</button>', $ready_html );
 		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $ready_html );
 
 		// Policy disabled blocks Use branch with a warning notice linking to #ran-booster-deployment-policy and plain-text tooltip.
@@ -4514,7 +4517,32 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$disabled_html
 		);
 		self::assertStringContainsString( 'aria-disabled="true"', $disabled_html );
+		self::assertStringContainsString( 'data-ran-booster-use-branch-ready="false"', $disabled_html );
+		self::assertStringContainsString( '>Check branch</button>', $disabled_html );
 		self::assertStringNotContainsString( 'data-ran-booster-return-preflight-action=', $disabled_html );
+
+		// Step 2 readiness fragment renders Use branch once branch readiness has passed.
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		ob_start();
+		$display->render_return_readiness_step_fragment(
+			$package,
+			array(
+				'branch'                 => 'develop',
+				'commit'                 => 'abcdef1234567890abcdef1234567890abcdef12',
+				'short_commit'           => 'abcdef1',
+				'branch_version'         => '2.0.0',
+				'installed_version'      => '1.0.0',
+				'relationship'           => 'newer',
+				'version_relationship'   => 'newer',
+				'is_older'               => false,
+				'return_nonce'           => 'return-nonce',
+				'confirmed_return_nonce' => 'confirmed-return-nonce',
+			),
+			'return-nonce-action',
+			$package->settings_url()
+		);
+		$step2_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-return-review data-ran-booster-use-branch-ready="true">Use branch</button>', $step2_html );
 
 		// Provider unavailable blocks Use branch with a warning notice.
 		$unavail_tracking                            = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );

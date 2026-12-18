@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
+use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
@@ -47,6 +48,22 @@ use Throwable;
 final readonly class ReleaseTrackingMutationService {
 	public const string SOURCE_CHANGED_MESSAGE = 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.';
 	private const string SUBDIRECTORY_MESSAGE  = 'Published releases require this plugin or theme to be at the repository root. Return to Branch to keep using its configured repository subdirectory.';
+	/** Closed return-to-branch codes classified as pre-install refusals. */
+	private const array RETURN_REFUSED_CODES = array(
+		'source_changed',
+		'policy_disabled',
+		'policy_forced_off',
+		DeploymentOutcome::CODE_POLICY_BLOCKED,
+		DeploymentOutcome::CODE_SOURCE_PAUSED,
+		DeploymentOutcome::CODE_DOWNGRADE_BLOCKED,
+		DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+		'branch_switch_unavailable',
+		'invalid_branch',
+		'branch_selection_changed',
+		'operation_in_progress',
+		'forbidden',
+		DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
+	);
 
 	/** @var (\Closure(string, string): mixed)|null */
 	private ?\Closure $refresh_target;
@@ -80,7 +97,8 @@ final readonly class ReleaseTrackingMutationService {
 		?callable $check_without_offer = null,
 		private bool $check_cooldown = true,
 		?callable $switch_install = null,
-		private string $maintenance_path = ''
+		private string $maintenance_path = '',
+		private ?ActivityStore $activity = null
 	) {
 		$this->refresh_target      = null === $refresh_target ? null : \Closure::fromCallable( $refresh_target );
 		$this->invalidate_native   = null === $invalidate_native ? null : \Closure::fromCallable( $invalidate_native );
@@ -520,6 +538,9 @@ final readonly class ReleaseTrackingMutationService {
 	/**
 	 * Switch an authorized release-managed package back to Branch under the updater lock.
 	 *
+	 * Records all four outcomes (completed, refused, failed, unconfirmed) in ActivityStore and
+	 * holds ran_booster_activity_recorded announcements until the lock and completion work finish.
+	 *
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 */
 	public function execute_return(
@@ -530,37 +551,50 @@ final readonly class ReleaseTrackingMutationService {
 		?array $confirmed_return,
 		int $actor_user_id
 	): ReleaseTrackingResult {
+		return ActivityStore::announce_after(
+			fn (): ReleaseTrackingResult => $this->perform_return(
+				$type,
+				$identifier,
+				$expected_source_revision,
+				$authorized_package,
+				$confirmed_return,
+				$actor_user_id
+			)
+		);
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
+	 */
+	private function perform_return(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		Package $authorized_package,
+		?array $confirmed_return,
+		int $actor_user_id
+	): ReleaseTrackingResult {
 		$package = $this->reader->recheck_return_package( $type, $identifier, $expected_source_revision, $authorized_package );
 		if ( null === $package ) {
-			$this->log_return_to_branch( 'return to branch refused', $authorized_package, 'return_to_branch_preflight', 'source_changed' );
-
-			return self::failure_result( 'source_changed' );
+			return $this->refuse_return( $type, $identifier, $authorized_package, $actor_user_id, 'return_to_branch_preflight', 'source_changed' );
 		}
 		$blocker = $this->reader->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package, include_expired_lock: false );
 		if ( '' !== $blocker ) {
-			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $blocker );
-
-			return self::failure_result( $blocker );
+			return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_preflight', $blocker );
 		}
 		$adoption_token = AdoptionIdentity::of( $package );
 		if ( null !== $this->registrar->target( $type, $identifier ) || null === $adoption_token ) {
-			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', 'branch_switch_unavailable' );
-
-			return self::failure_result( 'branch_switch_unavailable' );
+			return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_preflight', 'branch_switch_unavailable' );
 		}
 
 		// O1: Run programmatic fallback preview before acquiring the global updater lock.
 		if ( null === $confirmed_return ) {
 			$preview = $this->reader->resolve_and_preview_branch( $type, $identifier, $package, (string) $package->get_branch(), false );
 			if ( ! $preview['successful'] ) {
-				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $preview['code'] );
-
-				return self::failure_result( $preview['code'] );
+				return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_preflight', $preview['code'] );
 			}
 			if ( 'older' === ( $preview['relationship'] ?? '' ) ) {
-				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
-
-				return self::failure_result( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+				return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_preflight', DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
 			}
 			$confirmed_return = array(
 				'branch'            => $preview['branch'] ?? '',
@@ -573,9 +607,7 @@ final readonly class ReleaseTrackingMutationService {
 
 		$validated = $this->validate_confirmed_return( $confirmed_return, $package );
 		if ( is_string( $validated ) ) {
-			$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_preflight', $validated );
-
-			return self::failure_result( $validated );
+			return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_preflight', $validated );
 		}
 
 		$deployed     = false;
@@ -655,19 +687,32 @@ final readonly class ReleaseTrackingMutationService {
 		};
 		if ( null !== $error_code ) {
 			if ( DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked ) {
-				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch_lock_acquire', DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
-			} elseif ( 'management_state_uncertain' === $error_code ) {
-				$this->log_return_to_branch( 'return to branch outcome uncertain', $package, 'return_to_branch', $error_code );
-			} elseif ( in_array( $error_code, array( 'policy_disabled', 'policy_forced_off', DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentOutcome::CODE_DOWNGRADE_BLOCKED, 'invalid_branch', 'branch_selection_changed', 'operation_in_progress', 'forbidden', DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE ), true ) ) {
-				$this->log_return_to_branch( 'return to branch refused', $package, 'return_to_branch', $error_code );
-			} else {
-				$this->log_return_to_branch( 'return to branch failed', $package, 'return_to_branch', $error_code );
+				return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch_lock_acquire', DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
 			}
+			if ( 'management_state_uncertain' === $error_code ) {
+				$this->log_return_to_branch( 'return to branch outcome uncertain', $package, 'return_to_branch', $error_code );
+				$this->record_return_activity( $type, $identifier, $package, $actor_user_id, null, 'branch_switch.unconfirmed' );
+
+				return self::failure_result( $error_code );
+			}
+			if ( in_array( $error_code, self::RETURN_REFUSED_CODES, true ) ) {
+				return $this->refuse_return( $type, $identifier, $package, $actor_user_id, 'return_to_branch', $error_code );
+			}
+			$this->log_return_to_branch( 'return to branch failed', $package, 'return_to_branch', $error_code );
+			$this->record_return_activity(
+				$type,
+				$identifier,
+				$package,
+				$actor_user_id,
+				'failed',
+				'wordpress_failed' === $error_code ? DeploymentOutcome::CODE_UPGRADER_FAILED : 'branch_switch_failed'
+			);
 
 			return self::failure_result( $error_code );
 		}
 
-		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
+		// Record Activity before announcing install (symmetric with Branch-to-Releases); announce_after() defers ran_booster_activity_recorded until completion work finishes.
+		$this->record_return_activity( $type, $identifier, $package, $actor_user_id, 'succeeded', 'branch_restored' );
 		PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
 		$this->log_return_to_branch( 'return to branch completed', $package, 'return_to_branch_transition', 'branch_restored' );
 
@@ -814,6 +859,87 @@ final readonly class ReleaseTrackingMutationService {
 				'step'      => $step,
 			)
 		);
+	}
+
+	private function refuse_return(
+		string $type,
+		string $identifier,
+		Package $package,
+		int $actor_user_id,
+		string $step,
+		string $code
+	): ReleaseTrackingResult {
+		$this->log_return_to_branch( 'return to branch refused', $package, $step, $code );
+		$this->record_return_activity( $type, $identifier, $package, $actor_user_id, 'rejected', 'branch_switch_refused' );
+
+		return self::failure_result( $code );
+	}
+
+	/** Best-effort Activity recording for Releases-to-Branch outcomes; storage failures never alter the result. */
+	private function record_return_activity(
+		string $type,
+		string $identifier,
+		Package $package,
+		int $actor_user_id,
+		?string $status,
+		string $code
+	): void {
+		$store = $this->available_activity_store();
+		if ( null === $store ) {
+			return;
+		}
+		$provider = (string) ( $package->get_provider_code() ?? '' );
+		if ( '' === $provider ) {
+			return;
+		}
+		try {
+			ProviderCode::parse( $provider );
+			$message = self::return_activity_message( $code );
+			$id      = $store->begin(
+				$provider,
+				new ActivityRequest( 'package.switch_to_branch', null, $type, $identifier ),
+				array(
+					'subject_type'     => $type,
+					'subject_identity' => $identifier,
+					'adoption_token'   => null,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => max( 0, $actor_user_id ),
+				)
+			);
+			if ( null === $status ) {
+				$store->needs_attention( $id, $code, $message );
+			} else {
+				$store->complete( $id, $status, $code, $message );
+			}
+		} catch ( Throwable $failure ) {
+			$this->log_mutation_failure( 'Return-to-branch Activity not recorded.', $failure, 'package.switch_to_branch', 'activity' );
+		}
+	}
+
+	private function available_activity_store(): ?ActivityStore {
+		try {
+			$store = $this->activity ?? new ActivityStore();
+
+			return $store->available() ? $store : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private static function return_activity_message( string $code ): string {
+		if ( ! function_exists( '__' ) ) {
+			return '';
+		}
+
+		return match ( $code ) {
+			'branch_restored' => __( 'Switched package to branch.', 'ran-booster' ),
+			'branch_switch.unconfirmed' => __( 'Switch to branch could not be confirmed.', 'ran-booster' ),
+			DeploymentOutcome::CODE_UPGRADER_FAILED => __( 'Switch to branch failed during WordPress installation.', 'ran-booster' ),
+			'branch_switch_failed' => __( 'Switch to branch did not complete.', 'ran-booster' ),
+			default => __( 'Switch to branch was refused before installation.', 'ran-booster' ),
+		};
 	}
 
 	private function log_return_to_branch( string $message, Package $package, string $step, string $outcome_code ): void {

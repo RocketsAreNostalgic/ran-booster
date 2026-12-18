@@ -50,9 +50,9 @@ return static function ( CoreContainer $container, string $type, string $identif
 		$mode          = $wire->mode;
 		if ( 'digest' === $mode ) {
 			if ( in_array( $url, array( $release_url . '/42', $release_url . '/tags/v2.0.0' ), true ) ) {
-				$release = json_decode( $response['body'], true, 16, JSON_THROW_ON_ERROR );
-				unset( $release['assets'][0]['digest'] );
-				$response['body'] = wp_json_encode( $release );
+				$release                        = json_decode( $response['body'], true, 16, JSON_THROW_ON_ERROR );
+				$release['assets'][0]['digest'] = 'sha256:corrupt';
+				$response['body']               = wp_json_encode( $release );
 			}
 			return $response;
 		}
@@ -147,15 +147,15 @@ return static function ( CoreContainer $container, string $type, string $identif
 			throw new RuntimeException( 'The installed provider lost the listing failure.' );
 		} catch ( ProviderRequestFailed $failure ) {
 			$fact = $failure->failure;
-			if ( 'rate_limited' !== $fact->reason || 120 !== $fact->retry_after || null !== $fact->http_status || 'release_updater.rate_limited' !== $fact->source_code ) {
-				throw new RuntimeException( 'The listing carrier lost its retry delay or screened updater code.' );
+			if ( 'rate_limited' !== $fact->reason || 120 !== $fact->retry_after || 429 !== $fact->http_status || null !== $fact->source_code ) {
+				throw new RuntimeException( 'The listing carrier lost its retry delay or HTTP 429 status.' );
 			}
 			$assert_capture(
 				static fn () => BoosterLogger::log_failure( 'provider proof', $fact, array( 'provider' => 'gh' ) ),
 				array(
 					'reason'      => 'rate_limited',
+					'http_status' => 429,
 					'retry_after' => 120,
-					'source_code' => 'release_updater.rate_limited',
 					'provider'    => 'gh',
 				)
 			);
@@ -202,7 +202,7 @@ return static function ( CoreContainer $container, string $type, string $identif
 						delete_site_transient( 'ran_booster_anonymous_cooldown_gh' );
 					} else {
 						$assert( ! isset( $data['rate_limit'], $data['rate_limited_provider'], $data['lookup_hint'] ) && false === get_site_transient( 'ran_booster_anonymous_cooldown_gh' ), 'A service failure inherited a rate-limit hint or cooldown.' );
-						$assert( array( 'provider_failure' => 'transport_other' ) === $data, 'A service failure lost its closed failure reason.' );
+						$assert( array( 'provider_failure' => 'http_5xx' ) === $data, 'A service failure lost its closed failure reason.' );
 					}
 					continue;
 				}

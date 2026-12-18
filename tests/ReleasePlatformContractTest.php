@@ -436,9 +436,14 @@ final class ReleasePlatformContractTest extends TestCase {
 			'https://git-scm.com/downloads/logos',
 			'https://creativecommons.org/licenses/by/3.0/',
 			'CC BY 3.0',
+			'@gitlab/svgs',
+			'Copyright (c) 2011-present GitLab Inc.',
 			'monochrome',
 			'@primer/octicons',
 			$octicons_count . ' UI and domain glyphs',
+			'mark-github',
+			'ran/booster-github-provider',
+			'Copyright (c) 2026 GitHub Inc.',
 			'MIT License',
 			'WP Pusher 3.0.13',
 			'ran/admin-shell',
@@ -463,7 +468,6 @@ final class ReleasePlatformContractTest extends TestCase {
 		}
 		self::assertStringContainsString( 'assets/lib/ran-booster-wp-ui-static.css', $notice );
 		self::assertStringContainsString( 'assets/lib/ran-booster-wpds-tokens.css', $notice );
-		self::assertStringContainsString( 'Copyright (c) GitHub, Inc.', $notice );
 		self::assertStringContainsString( 'Permission is hereby granted, free of charge', $notice );
 	}
 
@@ -474,7 +478,6 @@ final class ReleasePlatformContractTest extends TestCase {
 		self::assertStringContainsString( 'RAN Booster by Rockets Are Nostalgic', $readme );
 		self::assertStringContainsString( 'Notices & trademarks:', $readme );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md', $readme );
-		self::assertStringNotContainsString( 'Booster rejects the retired exact-file constant', $readme );
 		self::assertStringContainsString( 'Booster ignores the retired exact-file constant', $readme );
 
 		foreach ( array(

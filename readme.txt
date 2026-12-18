@@ -315,10 +315,14 @@ Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
 * Git Logo (`repo` glyph): Monochrome adaptation of the "Git Logo" by Jason
   Long (`https://git-scm.com/downloads/logos`), licensed under Creative Commons
   Attribution 3.0 Unported (CC BY 3.0)
-  (`https://creativecommons.org/licenses/by/3.0/`), adapted for monochrome UI
-  use.
+  (`https://creativecommons.org/licenses/by/3.0/`), via GitLab SVGs
+  (`@gitlab/svgs`, MIT License, Copyright (c) 2011-present GitLab Inc.), adapted
+  for monochrome UI use.
 * GitHub Primer Octicons (`@primer/octicons`): 27 UI and domain glyphs adapted
-  and bundled under the MIT License (Copyright GitHub, Inc.).
+  and bundled under the MIT License (Copyright (c) 2026 GitHub Inc.). The
+  bundled `ran/booster-github-provider` package also includes `@primer/octicons`
+  `mark-github` (MIT; the GitHub mark remains a GitHub trademark excluded from
+  the GPL license).
 
 Bundled runtime notices: RAN Booster is a GPLv2 derivative of WP Pusher 3.0.13
 and ships four bundled RAN libraries plus synced `ran/admin-shell` runtime

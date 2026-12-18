@@ -69,20 +69,30 @@ following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
 - **Git Logo** (`repo` glyph): Monochrome adaptation of the "Git Logo" by Jason
   Long (`https://git-scm.com/downloads/logos`), licensed under Creative Commons
   Attribution 3.0 Unported (CC BY 3.0)
-  (`https://creativecommons.org/licenses/by/3.0/`). The original color mark was
-  adapted to a single-color (`currentColor`) monochrome SVG glyph for admin UI
-  use.
+  (`https://creativecommons.org/licenses/by/3.0/`), via GitLab SVGs
+  (`@gitlab/svgs`, MIT License, Copyright (c) 2011-present GitLab Inc.). The
+  original color mark was adapted to a single-color (`currentColor`) monochrome
+  SVG glyph for admin UI use.
 - **GitHub Primer Octicons** (`@primer/octicons`): 27 UI and domain glyphs
   (`broadcast`, `git-branch`, `tag`, `beaker`, `key`, `lock`, `history`,
   `pulse`, `checklist`, `download`, `sync`, `sliders`, `server`, `terminal`,
   `file-code`, `book`, `bookmark`, `home`, `gear`, `tools`, `rocket`, `eye`,
   `eye-off`, `close`, `copy`, `chevron-left`, and `chevron-right`) adapted and
-  bundled under the MIT License:
+  bundled under the MIT License (Copyright (c) 2026 GitHub Inc.).
+
+The bundled `ran/booster-github-provider` package
+(`vendor/ran/booster-github-provider/src/GitHubProvider.php`) also includes the
+`@primer/octicons` `mark-github` glyph under the MIT License below; the GitHub
+mark remains a trademark of GitHub, Inc. and is excluded from the GPL license.
+
+MIT License text applicable to the bundled GitHub Primer Octicons
+(`@primer/octicons`) and GitLab SVGs (`@gitlab/svgs`) icon paths above:
 
 ```text
 MIT License
 
-Copyright (c) GitHub, Inc.
+Copyright (c) 2026 GitHub Inc. (GitHub Primer Octicons / @primer/octicons)
+Copyright (c) 2011-present GitLab Inc. (GitLab SVGs / @gitlab/svgs)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

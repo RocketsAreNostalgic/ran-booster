@@ -427,3 +427,31 @@ callbacks or transport interception are used. Exact real native-filter proof
 and independent review must be bound to the integrated PR tuple before
 admission; this source description is not Core release, installed-site, or
 operator acceptance.
+
+## Signed security advisories
+
+When Core update checks are active, Booster fetches a static, Ed25519-signed
+`advisories.json` file from `RocketsAreNostalgic/ran-booster-advisories` on GitHub every
+12–24 hours (sending only `User-Agent: RAN-Booster/<version>`, with no site
+URL, installation ID, credentials, or usage statistics; GitHub processes the
+HTTPS request under GitHub's privacy policy and provides no IP or access logs
+to Rockets Are Nostalgic). Advisory checks carry security and compatibility
+notices only, are a best-effort informational convenience provided AS-IS under
+GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace
+testing updates or subscribing to GitHub Security Advisories. Disable anytime
+in Booster → Settings or with `define( 'RAN_BOOSTER_ADVISORIES', false );` in
+`wp-config.php`.
+
+Booster sends no usage statistics today. If optional usage statistics are
+offered in a future release, they will always be off by default and require
+explicit opt-in.
+
+When `RAN_BOOSTER_ADVISORIES` is not explicitly set to `true`, advisory
+fetching follows the same Core self-update admission gate (valid
+`ran-booster-release.json` marker, no `.git` or `composer.json` working tree,
+and `RAN_BOOSTER_SELF_UPDATE_MODE !== 'disabled'`) and strictly honors
+`WP_HTTP_BLOCK_EXTERNAL` and `WP_ACCESSIBLE_HOSTS`. Outgoing requests never
+attach saved GitHub PATs and strip `Authorization`, `Referer`, `Cookie`, and
+`home_url()`/`site_url()` across both `github.com` and the `302` redirect to
+GitHub's release asset host. Target matching (`booster`, `php`, `wp`) runs
+100% locally in PHP, and expired or unverifiable feeds degrade silently.

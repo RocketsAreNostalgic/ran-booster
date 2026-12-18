@@ -38,6 +38,7 @@ final readonly class GeneralSettingsAdminService {
 		'branch_sources',
 		'mutable_release_auto_updates',
 		'deployment_failure_emails',
+		'security_advisories',
 	);
 
 	public function __construct(
@@ -204,7 +205,7 @@ final readonly class GeneralSettingsAdminService {
 			}
 		}
 
-		$fields = $preferences->projection();
+		$fields = $preferences->projection( false, true );
 		foreach ( $fields as $key => $field ) {
 			$request_key = 'max_download_bytes' === $key ? 'max_download_mib' : $key;
 			if ( ! $field['locked'] && is_string( $values[ $request_key ] ?? null ) ) {

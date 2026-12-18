@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
 use RAN\Admin\AdminAddOnRegistry;
+use RAN\Advisories\AdvisoryService;
 
 use RAN\AddOn\Portability\NativePortabilityFacade;
 use RAN\AddOn\Portability\PortabilityFacade;
@@ -336,6 +337,18 @@ final class BoosterServiceProvider {
 		$container->bind( ProviderRegistry::class, $providers );
 		$preferences = new \RAN\Settings\GeneralPreferenceStore();
 		$container->bind( \RAN\Settings\GeneralPreferenceStore::class, $preferences );
+		$installed_version = is_string( $plugin_headers['version'] ?? null ) && '' !== $plugin_headers['version']
+			? $plugin_headers['version']
+			: null;
+		$container->bind(
+			AdvisoryService::class,
+			static fn ( CoreContainer $container ): AdvisoryService => new AdvisoryService(
+				rtrim( (string) ( $runtime->booster_path ?? dirname( __DIR__ ) ), '/\\' ) . '/ran-booster.php',
+				$installed_version ?? '',
+				$container->make( \RAN\Settings\GeneralPreferenceStore::class )
+			),
+			shared: true
+		);
 		$release_bridge = new \RAN\WordPress\ManagedReleaseSourceBridge(
 			$release_registrar,
 			static fn (): int => PackageArtifactLimit::resolve(),
@@ -493,9 +506,6 @@ final class BoosterServiceProvider {
 			shared: true
 		);
 		$container->bind( \RAN\Troubleshooting\DiagnosticRunStore::class, new \RAN\Troubleshooting\DiagnosticRunStore() );
-		$installed_version = is_string( $plugin_headers['version'] ?? null ) && '' !== $plugin_headers['version']
-			? $plugin_headers['version']
-			: null;
 		$container->bind(
 			\RAN\Troubleshooting\InstallationFacts::class,
 			static fn ( CoreContainer $container ): \RAN\Troubleshooting\InstallationFacts => new \RAN\Troubleshooting\InstallationFacts(

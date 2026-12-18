@@ -22,6 +22,7 @@
 					'branch_sources',
 					'mutable_release_auto_updates',
 					'deployment_failure_emails',
+					'security_advisories',
 				].includes(form.dataset.ranBoosterSettingsScope) &&
 				(form.matches(':active') || form.querySelector(':active'))
 		);

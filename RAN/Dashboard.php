@@ -185,7 +185,8 @@ class Dashboard {
 		?RepositoryPickerController $repository_picker = null,
 		?DeploymentAdminPresenter $deployment_admin = null,
 		?PackageAdminController $package_admin = null,
-		private ?PortabilityController $portability = null
+		private ?PortabilityController $portability = null,
+		private ?\RAN\Advisories\AdvisoryService $advisories = null
 	) {
 		$this->db                = $db;
 		$this->plugins           = $plugins;
@@ -325,7 +326,8 @@ class Dashboard {
 		}
 
 		if ( null !== $selected_tab && 'overview' === $selected_tab->get_key() ) {
-			$data['onboarding'] = ( new OnboardingPresenter( $this->webhook_readiness ) )->build_overview(
+			$data['security_advisories'] = $this->advisories?->active_advisories( 'overview' ) ?? array();
+			$data['onboarding']          = ( new OnboardingPresenter( $this->webhook_readiness ) )->build_overview(
 				$tabs,
 				$admin_url . '?page=ran-booster-plugins-create',
 				$admin_url . '?page=ran-booster-themes-create',
@@ -696,6 +698,12 @@ class Dashboard {
 		$this->general_state['core_update_check_error'] = $succeeded
 			? null
 			: __( 'The Core updates check did not complete successfully. Review the check status below.', 'ran-booster' );
+		try {
+			$this->advisories?->refresh_if_due();
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Advisory refresh degrades silently alongside explicit Core update checks.
+		} catch ( Throwable ) {
+			// Advisory refresh degrades silently and never alters Core update check results.
+		}
 
 		return $succeeded;
 	}

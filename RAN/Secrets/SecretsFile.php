@@ -226,61 +226,35 @@ class SecretsFile {
 		return null !== $this->credential_material( $provider, $id );
 	}
 
-	/** @return array<string, mixed>|null */
+	/**
+	 * Resolve secret-bearing credential material by explicit ID, or only the configured deployment constant when ID is null.
+	 *
+	 * @return array<string, mixed>|null
+	 */
 	public function credential_material( ProviderCode|string $provider, ?string $id = null ): ?array {
 		if ( ! $this->availability->is_available() && self::CONSTANT_PROFILE !== $id ) {
 			$this->store->assert_available();
 		}
 
 		$provider_code = $this->documents->provider_value( $provider );
-		if ( null !== $id && '' !== trim( $id ) ) {
-			$id = trim( $id );
-			if ( self::CONSTANT_PROFILE === $id ) {
-				return $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
-			}
-			if ( isset( $this->temporary_credentials[ $provider_code ][ $id ] ) ) {
-				return $this->temporary_credentials[ $provider_code ][ $id ];
-			}
-
-			$record = $this->file_document()[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null;
-			if ( ! is_array( $record ) || $this->documents->credential_destroyed( $this->documents->runtime_credential_record( $provider_code, $id, $record ) ) ) {
-				return null;
-			}
-
-			return $this->documents->runtime_credential_record(
-				$provider_code,
-				$id,
-				$this->documents->revalidate_stored_credential( $provider_code, $record )
-			);
+		$normalized_id = null !== $id ? trim( $id ) : '';
+		if ( '' === $normalized_id || self::CONSTANT_PROFILE === $normalized_id ) {
+			return $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
 		}
 
-		$constant = $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
-		if ( null !== $constant ) {
-			return $constant;
+		if ( isset( $this->temporary_credentials[ $provider_code ][ $normalized_id ] ) ) {
+			return $this->temporary_credentials[ $provider_code ][ $normalized_id ];
 		}
 
-		$candidates = $this->temporary_credentials[ $provider_code ] ?? array();
-		$document   = $this->file_document();
-		foreach ( $document[ self::CREDENTIALS ][ $provider_code ] ?? array() as $stored_id => $record ) {
-			$runtime = $this->documents->runtime_credential_record( $provider_code, $stored_id, $record );
-			if ( ! $this->documents->credential_destroyed( $runtime ) ) {
-				$candidates[ $stored_id ] = $runtime;
-			}
-		}
-		if ( 1 !== count( $candidates ) ) {
+		$record = $this->file_document()[ self::CREDENTIALS ][ $provider_code ][ $normalized_id ] ?? null;
+		if ( ! is_array( $record ) || $this->documents->credential_destroyed( $this->documents->runtime_credential_record( $provider_code, $normalized_id, $record ) ) ) {
 			return null;
-		}
-
-		$selected_id = (string) array_key_first( $candidates );
-		$selected    = $candidates[ $selected_id ];
-		if ( 'file' !== ( $selected['source'] ?? null ) ) {
-			return $selected;
 		}
 
 		return $this->documents->runtime_credential_record(
 			$provider_code,
-			$selected_id,
-			$this->documents->revalidate_stored_credential( $provider_code, $document[ self::CREDENTIALS ][ $provider_code ][ $selected_id ] )
+			$normalized_id,
+			$this->documents->revalidate_stored_credential( $provider_code, $record )
 		);
 	}
 

@@ -777,7 +777,6 @@ export function cleanupTransporterAdoptVsFreshFixtures(runtime, handle) {
  * @param {number}                          options.phpLogOffset                   Offset from `capturePhpLogOffset`.
  * @param {Object}                          options.runtime                        Pinned runtime descriptor.
  * @param {string}                          [options.outputDir]                    Optional contact sheet output directory.
- * @param {number}                          [options.knownMobileOverflowPx=0]      Bounded tolerance for a documented pre-existing mobile overflow defect (0 enforces strict zero overflow).
  * @param {string}                          [options.knownDefect='']               Explicit pre-existing defect summary recorded into manifest.json and index.html when non-empty.
  * @param {number}                          [options.filteredExpectedHttpErrors=0] Count of expected HTTP 4xx browser console responses explicitly filtered during negative-path assertions.
  * @return {Promise<Object>} Recorded scenario entry for the HTML contact sheet.
@@ -790,7 +789,6 @@ export async function captureDegradedScenario(
 		phpLogOffset,
 		runtime,
 		outputDir = DEFAULT_CONTACT_SHEET_DIR,
-		knownMobileOverflowPx = 0,
 		knownDefect = '',
 		filteredExpectedHttpErrors = 0,
 	}
@@ -820,40 +818,7 @@ export async function captureDegradedScenario(
 	await page.setViewportSize(VIEWPORTS.mobile);
 	await waitForPaintSettle(page);
 	await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
-	let mobileOverflowPx = 0;
-	if (knownMobileOverflowPx > 0) {
-		const metrics = await page.evaluate(() => {
-			const body = document.querySelector('#wpbody-content');
-			return {
-				viewportWidth: window.innerWidth,
-				docScrollWidth: document.documentElement.scrollWidth,
-				bodyClientWidth: body ? body.clientWidth : 0,
-				bodyScrollWidth: body ? body.scrollWidth : 0,
-			};
-		});
-		mobileOverflowPx = Math.max(
-			0,
-			metrics.docScrollWidth - metrics.viewportWidth
-		);
-		expect(
-			mobileOverflowPx,
-			`${id} (mobile): documented pre-existing overflow (+${knownMobileOverflowPx}px) no longer reproduces; remove the knownMobileOverflowPx opt-out.`
-		).toBeGreaterThan(0);
-		expect(
-			metrics.docScrollWidth,
-			`${id} (mobile): overflow (${metrics.docScrollWidth}px) exceeded known pre-existing ceiling (${metrics.viewportWidth + knownMobileOverflowPx}px).`
-		).toBeLessThanOrEqual(metrics.viewportWidth + knownMobileOverflowPx);
-		if (metrics.bodyClientWidth > 0) {
-			expect(
-				metrics.bodyScrollWidth,
-				`${id} (mobile): #wpbody-content overflow (${metrics.bodyScrollWidth}px) exceeded known pre-existing ceiling (${metrics.bodyClientWidth + knownMobileOverflowPx}px).`
-			).toBeLessThanOrEqual(
-				metrics.bodyClientWidth + knownMobileOverflowPx
-			);
-		}
-	} else {
-		await assertNoHorizontalOverflow(page, `${id} (mobile)`);
-	}
+	await assertNoHorizontalOverflow(page, `${id} (mobile)`);
 	const mobileAxe = await scanBoosterAccessibility(page, {
 		journey: 'DEGRADED',
 		state: `${id}-mobile`,
@@ -889,7 +854,7 @@ export async function captureDegradedScenario(
 		mobile: {
 			viewport: `${VIEWPORTS.mobile.width}x${VIEWPORTS.mobile.height}`,
 			axeViolations: mobileAxe.violationCount,
-			overflowPx: mobileOverflowPx,
+			overflowPx: 0,
 			screenshot: mobilePaths.relativePath,
 		},
 	};

@@ -14,10 +14,9 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Conflicting GitHub and non-GitHub provider registrations, failing provider add-on signature, deactivated catalog vs. non-catalog providers with managed packages, Extensions mixed row states, and Troubleshooting Unavailable inline recovery steps.',
+			'Conflicting GitHub and non-GitHub provider registrations, failing provider add-on signature, deactivated catalog vs. non-catalog providers with managed packages, Extensions mixed row states and incompatibility snackbar, and Troubleshooting Unavailable inline recovery steps.',
 		remaining: Object.freeze([
 			'External non-bundled provider trust notice in credential modal',
-			'Extensions incompatibility snackbar (?ran_booster_extension_result=incompatible — blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
 		]),
 	}),
 	Object.freeze({
@@ -46,7 +45,6 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		remaining: Object.freeze([
 			'Public lookup error state',
 			'Credential replacement dialog with active dependents',
-			'Inline Validate failure snackbar Axe capture (blocked by pre-existing .components-snackbar__content WCAG 2.2 AA color-contrast defect)',
 		]),
 	}),
 	Object.freeze({
@@ -98,10 +96,9 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Plain-HTTP webhook endpoint warning, missing/unverified webhook secret state, DISALLOW_FILE_MODS webhook secrets refusal, and mismatched remote webhook / SSL verification off drift warning.',
+			'Plain-HTTP webhook endpoint warning, missing/unverified webhook secret state, DISALLOW_FILE_MODS webhook secrets and repository detail refusal, and mismatched remote webhook / SSL verification off drift warning.',
 		remaining: Object.freeze([
 			'Provider webhook setup failure notice (HTTP 403/404)',
-			'DISALLOW_FILE_MODS repository webhook management detail screen (blocked by pre-existing ProviderRepositoryRowsNormalizer::package_summaries empty edit_url LogicException)',
 			'In-place Booster-created webhook secret replacement rollback / uncertain failure state (#1814)',
 		]),
 	}),
@@ -126,9 +123,8 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Branch & Releases connect gated without update capabilities, Danger Zone layout without delete capabilities, and Extensions permission states without install or activate capabilities.',
+			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Branch & Releases connect gated without update capabilities, Danger Zone delete gated without delete capabilities, and Extensions permission states without install or activate capabilities.',
 		remaining: Object.freeze([
-			'Package Danger Zone delete POST refusal without delete_plugins / delete_themes (surfaced pre-existing UI gap: views/packages/danger-zone.php still renders the "Stop managing and delete plugin" button when the role lacks delete_plugins, refusing only server-side on POST)',
 			'Install Plugin/Theme and Transporter surfaces without install_plugins / install_themes capabilities',
 		]),
 	}),
@@ -179,13 +175,14 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat1-extensions-mixed-states',
 		categoryId: 1,
-		title: 'Extensions catalogue mixed row states (Incompatible vs. Not installed)',
+		title: 'Extensions catalogue mixed row states & incompatibility snackbar',
 		screen: 'Extensions',
 		description:
-			'Seeds an installed ran-booster-bitbucket plugin (requiring a different Provider API version) alongside uninstalled WP Pusher Migrator on the Extensions screen. Verifies Incompatible badge/disabled button copy and Not installed card state.',
+			'Seeds an installed ran-booster-bitbucket plugin (requiring a different Provider API version) alongside uninstalled WP Pusher Migrator on the Extensions screen. Verifies Incompatible badge/disabled button copy, Not installed card state, and the incompatibility warning notice/snackbar (?ran_booster_extension_result=incompatible) under strict Axe WCAG 2.2 AA enforcement.',
 		expectedSignals: Object.freeze([
 			'Bitbucket card shows Incompatible badge, disabled Incompatible button, and version incompatibility copy',
 			'WP Pusher Migrator card shows Not installed badge and Install button',
+			'Incompatibility warning notice and snackbar render with zero Axe WCAG 2.2 AA violations on desktop and mobile',
 		]),
 	}),
 
@@ -322,7 +319,7 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 		expectedSignals: Object.freeze([
 			'Pre-save 401 rejection blocks creation with accessible error alert',
 			'Switching credential kind from fine-grained to classic surfaces explicit re-validation/kind error',
-			'Inline Validate failure surfaces aligned invalid-credential feedback',
+			'Inline Validate failure snackbar renders aligned invalid-credential feedback with zero Axe WCAG 2.2 AA violations',
 		]),
 	}),
 	Object.freeze({
@@ -526,13 +523,14 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat7-webhook-disallow-file-mods-refusal',
 		categoryId: 7,
-		title: 'DISALLOW_FILE_MODS webhook secrets refusal',
-		screen: 'GitHub -> Webhook secrets (view=signing-secrets)',
+		title: 'DISALLOW_FILE_MODS webhook secrets & repository detail refusal',
+		screen: 'GitHub -> Webhook secrets, Provider tab & Repository detail',
 		description:
-			'Sets DISALLOW_FILE_MODS=true and opens GitHub -> Webhook secrets (view=signing-secrets) because Repository detail currently fatals with a pre-existing ProviderRepositoryRowsNormalizer::package_summaries LogicException under DISALLOW_FILE_MODS. Verifies the read-only file-mods notice and disabled secret mutations.',
+			'Sets DISALLOW_FILE_MODS=true with a managed GitHub plugin, verifies the read-only file-mods notice and disabled secret mutations on GitHub -> Webhook secrets (view=signing-secrets), and verifies the GitHub provider tab and repository detail render cleanly without empty edit links.',
 		expectedSignals: Object.freeze([
 			'Webhook secrets screen renders the read-only DISALLOW_FILE_MODS explanation cleanly',
-			'Zero PHP warnings, console errors, or Axe violations on view=signing-secrets',
+			'GitHub provider tab and repository detail render managed package summaries cleanly under DISALLOW_FILE_MODS without empty edit_url links',
+			'Zero PHP warnings, console errors, or Axe violations across Webhook secrets, provider tab, and repository detail',
 		]),
 	}),
 	Object.freeze({
@@ -631,10 +629,11 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 		title: 'Restricted role: Package Danger Zone without delete capabilities',
 		screen: 'Managed Plugins -> Edit settings (custom role without delete_plugins)',
 		description:
-			'Logs in as a custom role holding manage_options + update_plugins without delete_plugins. Opens Edit settings -> Danger Zone and verifies Stop managing plugin renders cleanly (recording the surfaced pre-existing UI gap that views/packages/danger-zone.php still renders the delete button and refuses only server-side on POST).',
+			'Logs in as a custom role holding manage_options + update_plugins without delete_plugins. Opens Edit settings -> Danger Zone and verifies Stop managing plugin remains available while Stop managing and delete plugin is withheld with the Deletion unavailable capability notice.',
 		expectedSignals: Object.freeze([
 			'Edit settings and Danger Zone render cleanly for custom role lacking delete_plugins',
 			'Stop managing plugin button remains visible and accessible',
+			'Stop managing and delete plugin button is withheld and [data-ran-booster-delete-capability-notice] explains the missing delete capability',
 		]),
 	}),
 	Object.freeze({

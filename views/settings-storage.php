@@ -58,6 +58,9 @@ $storage_is_key_reset         = $storage_is_reset
 	&& ( 'database_key' === ( $storage_recovery['reset_scope'] ?? null )
 		|| ( 'manual_required' === $storage_status && null === $storage_candidate_path && null === $storage_path_source ) );
 $storage_custom_recovery_only = 'blocked' === $storage_recovery_state && 'automatic' !== $storage_path_source;
+$storage_moved_site_recovery  = 'storage_needs_attention' === $storage_status
+	&& 'storage_directory_unavailable' === $storage_reason_code
+	&& null === $storage_recovery;
 $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secrets_storage['discarded_candidates'] ?? null )
 	? array()
 	: $secrets_storage['discarded_candidates'];
@@ -228,6 +231,45 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 						<?php } elseif ( ! $storage_custom_recovery_only ) { ?>
 							<p class="description"><?php esc_html_e( 'Automatic adoption remains disabled. Booster will not bypass private-path checks or rewrite an operator-managed storage definition.', 'ran-booster' ); ?></p>
 						<?php } ?>
+					</div>
+				<?php } elseif ( $storage_moved_site_recovery ) { ?>
+					<div class="ran-booster-onboarding__storage-recovery" data-ran-booster-storage-moved-site-guidance>
+						<h4><?php esc_html_e( 'Moved or copied site recovery', 'ran-booster' ); ?></h4>
+						<p><?php esc_html_e( 'If this site was moved or copied to a new server without its outside-webroot storage directory, Booster keeps automatic reset disabled to protect existing credentials. Choose one recovery path:', 'ran-booster' ); ?></p>
+						<p>
+							<strong><?php esc_html_e( 'Keep existing credentials:', 'ran-booster' ); ?></strong>
+							<?php
+							echo wp_kses(
+								sprintf(
+									/* translators: 1: encrypted secrets file name, 2: lock file name, 3: wp-config.php filename. */
+									esc_html__( 'Restore the backed-up %1$s and %2$s files into a private 0700 directory owned by PHP on the new server (mode 0600 on both files), then update the constant in %3$s to match.', 'ran-booster' ),
+									'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>',
+									'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json.lock</code>',
+									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>'
+								),
+								array( 'code' => array( 'class' => true ) )
+							);
+							?>
+						</p>
+						<p>
+							<strong><?php esc_html_e( 'Start fresh on this server:', 'ran-booster' ); ?></strong>
+							<?php
+							echo wp_kses(
+								sprintf(
+									/* translators: 1: directory constant name, 2: file constant name, 3: wp-config.php filename, 4: Reset database key button label. */
+									esc_html__( 'Remove any %1$s and %2$s definitions from %3$s and reload this screen so it can offer %4$s (when a database key is present) or fresh storage setup.', 'ran-booster' ),
+									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
+									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_FILE</code>',
+									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
+									'<strong>' . esc_html__( 'Reset database key', 'ran-booster' ) . '</strong>'
+								),
+								array(
+									'code'   => array( 'class' => true ),
+									'strong' => array(),
+								)
+							);
+							?>
+						</p>
 					</div>
 				<?php } ?>
 

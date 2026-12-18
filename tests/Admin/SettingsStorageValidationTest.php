@@ -182,13 +182,75 @@ final class SettingsStorageValidationTest extends TestCase {
 		}
 	}
 
+	public function test_storage_directory_unavailable_without_recovery_explains_moved_site_paths_without_reset_controls(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$configured_path = '/srv/old-server-private/.ran-booster/0123456789abcdef/ran-booster-store.json';
+
+		$html  = $this->render_storage(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				$configured_path,
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
+				'storage_directory_unavailable',
+				'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.'
+			),
+			null
+		);
+		$xpath = $this->xpath( $html );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage" and @data-ran-booster-storage-reason="storage_directory_unavailable"])' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@data-ran-booster-storage-moved-site-guidance]/h4)' )
+		);
+		$guidance_text = trim( (string) $xpath->evaluate( 'string(//div[@data-ran-booster-storage-moved-site-guidance])' ) );
+		self::assertStringContainsString( 'ran-booster-store.json', $guidance_text );
+		self::assertStringContainsString( 'ran-booster-store.json.lock', $guidance_text );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $guidance_text );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $guidance_text );
+		self::assertStringContainsString( 'Reset database key', $guidance_text );
+		self::assertStringNotContainsString( $configured_path, $guidance_text );
+
+		// Fail-closed invariant: no destructive reset or adoption controls render for an unavailable directory.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[@data-ran-booster-storage-reset-form])' ) );
+		self::assertStringNotContainsString( 'reset-empty-storage', $html );
+		self::assertStringNotContainsString( 'reset-database-key', $html );
+		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
+
+		// Do not render moved-site fallback when another reason code is active or a recovery offer already exists.
+		$other_reason_html = $this->render_storage(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				$configured_path,
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
+				'storage_directory_unusable',
+				'The configured secrets directory uses mode 0755; mode 0700 is required.'
+			),
+			null
+		);
+		self::assertSame( 0.0, $this->xpath( $other_reason_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
+
+		$with_recovery_html = $this->render_storage(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				$configured_path,
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				'storage_directory_unavailable',
+				'Current storage is missing.'
+			),
+			array(
+				'state'          => 'available',
+				'message'        => 'Authenticated prior storage found.',
+				'candidate_path' => '/private/.ran-booster/abcdef0123456789/ran-booster-store.json',
+				'token'          => str_repeat( 'a', 64 ),
+			)
+		);
+		self::assertSame( 0.0, $this->xpath( $with_recovery_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
+	}
+
 	private function render_reset_storage( SecretsStorageProvisioningResult $result ): string {
-		$root                                 = (string) realpath( dirname( __DIR__, 2 ) );
-		$secrets_storage                      = ( new SecretsStorageSetupPresenter() )->build(
+		return $this->render_storage(
 			$result,
-			self::ACTION_URL,
-			$root,
-			true,
 			array(
 				'state'          => 'reset_available',
 				'message'        => 'An orphaned database key was found.',
@@ -196,6 +258,18 @@ final class SettingsStorageValidationTest extends TestCase {
 				'token'          => null,
 				'confirmation'   => SecretsStorageProvisioner::RESET_CONFIRMATION,
 			)
+		);
+	}
+
+	/** @param array<string, mixed>|null $recovery */
+	private function render_storage( SecretsStorageProvisioningResult $result, ?array $recovery ): string {
+		$root                                 = (string) realpath( dirname( __DIR__, 2 ) );
+		$secrets_storage                      = ( new SecretsStorageSetupPresenter() )->build(
+			$result,
+			self::ACTION_URL,
+			$root,
+			true,
+			$recovery
 		);
 		$credential_storage_documentation_url = self::DOCUMENTATION_URL;
 

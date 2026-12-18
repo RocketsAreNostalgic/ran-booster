@@ -1218,6 +1218,9 @@ final class SupportReportTest extends TestCase {
 		$lifecycle_rows = array(
 			array( 'package.update', 'release_updated' ),
 			array( 'package.switch', 'release_enabled' ),
+			array( 'package.switch_to_branch', 'branch_restored' ),
+			array( 'package.switch_to_branch', 'branch_switch_refused' ),
+			array( 'package.switch_to_branch', 'branch_switch_failed' ),
 			array( 'package.unlink', 'package_unlinked' ),
 			array( 'package.unlink', 'package_unlink_failed' ),
 			array( 'package.unlink', 'package_recovery_failed' ),
@@ -1710,9 +1713,20 @@ final class SupportReportTest extends TestCase {
 					'provider'         => 'gl',
 					'subject_type'     => 'plugin',
 					'subject_identity' => 'beta-plugin/beta.php',
-					'operation'        => 'package.switch',
+					'operation'        => 'package.switch_to_branch',
 					'status'           => 'succeeded',
 					'reason'           => 'branch_restored',
+				),
+				(object) array(
+					'id'               => '105',
+					'correlation'      => str_repeat( '5', 32 ),
+					'provider'         => 'gl',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'beta-plugin/beta.php',
+					'operation'        => 'package.switch_to_branch',
+					'status'           => 'incomplete',
+					'stage'            => 'branch_switch.unconfirmed',
+					'reason'           => '',
 				),
 			),
 		);
@@ -1926,8 +1940,10 @@ final class SupportReportTest extends TestCase {
 			$data   = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
 
 			$activity = $data['sections']['activity']['data']['records'];
-			self::assertSame( array( 'release_enabled', 'installed_but_unmanaged', 'installation_cleanup_failed', 'branch_restored' ), array_column( $activity, 'reason' ) );
-			self::assertSame( array( 'Package 1', 'Package 1', 'Package 6', 'Package 2' ), array_column( $activity, 'subject' ) );
+			self::assertSame( array( 'package.switch', 'package.install', 'package.install', 'package.switch_to_branch', 'package.switch_to_branch' ), array_column( $activity, 'operation' ) );
+			self::assertSame( array( 'release_enabled', 'installed_but_unmanaged', 'installation_cleanup_failed', 'branch_restored', 'Unknown' ), array_column( $activity, 'reason' ) );
+			self::assertSame( 'branch_switch.unconfirmed', $activity[4]['stage'] ?? null );
+			self::assertSame( array( 'Package 1', 'Package 1', 'Package 6', 'Package 2', 'Package 2' ), array_column( $activity, 'subject' ) );
 
 			self::assertSame( 'Included', $data['sections']['logging']['state'] );
 			$entries = $data['sections']['logging']['data']['entries'];

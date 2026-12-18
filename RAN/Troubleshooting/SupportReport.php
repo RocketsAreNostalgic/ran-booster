@@ -31,7 +31,7 @@ final class SupportReport {
 	public const MAX_BYTES = 1048576;
 
 	/** Closed Core-owned Activity operation codes exported verbatim; all others project as 'Unknown'. */
-	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'package.update', 'package.switch', 'package.unlink', 'package.delete', 'diagnostics.run', 'credential.validate', 'credential.delete', 'storage.provision', 'storage.adopt', 'storage.reset', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'package.update', 'package.switch', 'package.switch_to_branch', 'package.unlink', 'package.delete', 'diagnostics.run', 'credential.validate', 'credential.delete', 'storage.provision', 'storage.adopt', 'storage.reset', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
 
 	/** Closed Core-owned Activity stage codes exported verbatim; all others project as 'Unknown'. */
 	private const array STAGES = array(
@@ -45,6 +45,7 @@ final class SupportReport {
 		'release_install.unconfirmed',
 		'release_update.unconfirmed',
 		'release_switch.unconfirmed',
+		'branch_switch.unconfirmed',
 		'package_removal.unconfirmed',
 		'blueprint.verification_unconfirmed',
 	);
@@ -134,6 +135,8 @@ final class SupportReport {
 		'release_switch_refused',
 		'release_switch_failed',
 		'branch_restored',
+		'branch_switch_refused',
+		'branch_switch_failed',
 		'branch_switch_unavailable',
 		'branch_selection_changed',
 		'invalid_branch',
@@ -552,6 +555,7 @@ final class SupportReport {
 		'package.install',
 		'package.update',
 		'package.switch',
+		'package.switch_to_branch',
 		'package.unlink',
 		'package.delete',
 		'unlink',

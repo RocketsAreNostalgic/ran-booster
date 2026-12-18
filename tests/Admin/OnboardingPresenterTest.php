@@ -6,6 +6,8 @@ namespace RAN\Tests\Admin;
 
 use LogicException;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\OnboardingPresenter;
 
 final class OnboardingPresenterTest extends TestCase {
@@ -123,6 +125,7 @@ final class OnboardingPresenterTest extends TestCase {
 	public static function new_operation_labels(): iterable {
 		yield 'package.update' => array( 'package.update', 'Update' );
 		yield 'package.switch' => array( 'package.switch', 'Switch to releases' );
+		yield 'package.switch_to_branch' => array( 'package.switch_to_branch', 'Switch to branch' );
 		yield 'package.unlink' => array( 'package.unlink', 'Untrack package' );
 		yield 'package.delete' => array( 'package.delete', 'Delete package' );
 		yield 'credential.delete' => array( 'credential.delete', 'Delete credential' );
@@ -134,5 +137,27 @@ final class OnboardingPresenterTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'new_operation_labels' )]
 	public function test_operation_label_maps_native_update_removal_credential_and_storage_operations( string $operation, string $expected ): void {
 		self::assertSame( $expected, OnboardingPresenter::operation_label( $operation ) );
+	}
+
+	public function test_switch_to_branch_icon_and_outcome_messages_use_branch_copy(): void {
+		self::assertSame( 'git-branch', AdminIcon::for_operation( 'package.switch_to_branch' ) );
+		self::assertSame( 'tag', AdminIcon::for_operation( 'package.switch' ) );
+
+		self::assertSame(
+			'Switched package to branch.',
+			DeploymentOutcomeMessage::for_activity( 'succeeded', 'branch_restored' )
+		);
+		self::assertSame(
+			'Switch to branch was refused before installation.',
+			DeploymentOutcomeMessage::for_activity( 'rejected', 'branch_switch_refused' )
+		);
+		self::assertSame(
+			'Switch to branch did not complete.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'branch_switch_failed' )
+		);
+		self::assertStringNotContainsString(
+			'published releases',
+			DeploymentOutcomeMessage::for_activity( 'succeeded', 'branch_restored' )
+		);
 	}
 }

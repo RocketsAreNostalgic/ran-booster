@@ -717,7 +717,10 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			.first();
 		await switchToBranchDisclosure.click();
 		await page.locator('#ran-booster-return-target-branch').fill('main');
-		await page.getByRole('button', { name: 'Use branch' }).first().click();
+		await page
+			.getByRole('button', { name: 'Check branch' })
+			.first()
+			.click();
 		const returnReviewBtn = page.locator(
 			'[data-ran-booster-return-review]'
 		);

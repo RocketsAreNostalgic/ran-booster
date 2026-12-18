@@ -944,7 +944,7 @@ final readonly class PortabilityController {
 			$release_review = $verified;
 		}
 		$can_install = $package instanceof BlueprintPackage && current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
-		$can_adopt   = $can_install && current_user_can( 'plugin' === $package->type ? 'update_plugins' : 'update_themes' );
+		$can_adopt   = $package instanceof BlueprintPackage && $this->can_adopt_package_type( $package->type );
 		$result      = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected_rows, $release_review, $can_adopt );
 		$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
 
@@ -1640,6 +1640,8 @@ final readonly class PortabilityController {
 	}
 
 	/**
+	 * Project one reviewed Blueprint plan item into display-safe table row data.
+	 *
 	 * @param list<PackageProviderChoice>|null $provider_list
 	 * @return array<string, mixed>
 	 */
@@ -1673,6 +1675,11 @@ final readonly class PortabilityController {
 			),
 		);
 		if ( TargetPackageAction::ADOPT === $item->action ) {
+			if ( ! $this->can_adopt_package_type( $item->package->type ) ) {
+				$row['adopt_unavailable_reason'] = 'plugin' === $item->package->type
+					? __( 'Adopting an existing plugin requires permission to install and update plugins on this site.', 'ran-booster' )
+					: __( 'Adopting an existing theme requires permission to install and update themes on this site.', 'ran-booster' );
+			}
 			$installed = $this->installed_package_identity( $item->package );
 			if ( null !== $installed ) {
 				if ( '' !== $installed['name'] ) {
@@ -2079,6 +2086,11 @@ final readonly class PortabilityController {
 		}
 
 		return null;
+	}
+
+	private function can_adopt_package_type( string $type ): bool {
+		return current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' )
+			&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' );
 	}
 
 	private function admin_base_url(): string {

@@ -5551,6 +5551,127 @@ PHP;
 		}
 	}
 
+	/** @param array<string, bool> $capabilities */
+	#[DataProvider( 'adopt_review_capability_cases' )]
+	public function test_review_gates_adopt_controls_on_install_and_update_capabilities_per_package_type(
+		array $capabilities,
+		bool $plugin_adopt_selectable,
+		bool $theme_adopt_selectable
+	): void {
+		$secrets = new PortabilityReadinessSpySecretsFile( true );
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt-plugin/plugin.php' === $id );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt-theme' === $id );
+		$themes->method( 'has_management_record' )->willReturn( false );
+		$catalog    = new ProviderSecretPolicyCatalog();
+		$provider   = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' );
+		$registry   = new ProviderRegistry( array( $provider ), $catalog );
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets
+			),
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+		);
+		$blueprint  = new PackageBlueprint(
+			array(
+				new BlueprintPackage( 'plugin', 'adopt-plugin/plugin.php', 'Adopt Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/adopt-plugin' ),
+				new BlueprintPackage( 'plugin', 'install-plugin/plugin.php', 'Install Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/install-plugin' ),
+				new BlueprintPackage( 'theme', 'adopt-theme', 'Adopt Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/adopt-theme' ),
+				new BlueprintPackage( 'theme', 'install-theme', 'Install Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/install-theme' ),
+			)
+		);
+		$file       = $this->blueprint_archive( $blueprint );
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = $capabilities;
+		$this->set_uploaded_blueprint( $file );
+
+		try {
+			$result = $controller->handle_preview();
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertTrue( $result['success'] );
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $result['data']['html'], LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		// Install rows (1 and 3 after canonical sort) stay selectable regardless of update_* capabilities.
+		foreach ( array( 1, 3 ) as $install_row ) {
+			self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and @checked and not(@disabled)])', $install_row ) ) );
+		}
+
+		foreach ( array(
+			array( 0, $plugin_adopt_selectable, 'Adopting an existing plugin requires permission to install and update plugins on this site.' ),
+			array( 2, $theme_adopt_selectable, 'Adopting an existing theme requires permission to install and update themes on this site.' ),
+		) as [ $row_index, $selectable, $expected_reason ] ) {
+			$reason_id = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
+			if ( $selectable ) {
+				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)])', $row_index ) ) );
+				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//*[@id="%s"])', $reason_id ) ) );
+			} else {
+				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
+				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
+				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
+			}
+		}
+	}
+
+	/** @return iterable<string, array{array<string, bool>, bool, bool}> */
+	public static function adopt_review_capability_cases(): iterable {
+		yield 'plugin install without update, full theme capabilities' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => false,
+				'install_themes'  => true,
+				'update_themes'   => true,
+			),
+			false,
+			true,
+		);
+		yield 'theme install without update, full plugin capabilities' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => true,
+				'install_themes'  => true,
+				'update_themes'   => false,
+			),
+			true,
+			false,
+		);
+		yield 'update without install for both types' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => false,
+				'update_plugins'  => true,
+				'install_themes'  => false,
+				'update_themes'   => true,
+			),
+			false,
+			false,
+		);
+		yield 'install and update for both types' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => true,
+				'install_themes'  => true,
+				'update_themes'   => true,
+			),
+			true,
+			true,
+		);
+	}
+
 	#[DataProvider( 'repository_privacy_and_presence' )]
 	public function test_package_only_saved_choice_survives_preview_and_public_apply( bool $is_private, bool $installed ): void {
 		$profiles                                  = array(

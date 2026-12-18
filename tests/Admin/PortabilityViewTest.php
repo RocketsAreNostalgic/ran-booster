@@ -262,6 +262,29 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="selected_rows[]" and @checked])' ) );
 	}
 
+	public function test_unavailable_adopt_row_disables_control_escapes_reason_and_excludes_from_selection(): void {
+		$portability_review_rows   = array(
+			$this->row( 'Adopt Plugin', 'adopt/plugin.php', 'adopt', 'Verified.' ) + array(
+				'adopt_unavailable_reason' => 'Missing <script>update</script> permission.',
+			),
+		);
+		$portability_selected_rows = array( 0 );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+		$html = (string) ob_get_clean();
+
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@data-portability-select or @name="selected_rows[]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@type="checkbox" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-review-adopt-unavailable-0"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@data-portability-select-all and @disabled])' ) );
+		self::assertSame( '0 selected', trim( (string) $xpath->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+		self::assertStringNotContainsString( '<script>', $html );
+		self::assertStringContainsString( 'Missing &lt;script&gt;update&lt;/script&gt; permission.', $html );
+	}
+
 	/**
 	 * @param array<int, array<string, mixed>> $rows Review rows.
 	 * @param list<array<string, mixed>>|null  $export_rows Export rows.

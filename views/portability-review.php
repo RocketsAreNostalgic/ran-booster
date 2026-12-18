@@ -83,16 +83,22 @@ $portability_review_rows          = is_array( $portability_review_rows ?? null )
 $portability_credential_rows      = is_array( $portability_credential_rows ?? null )
 	? array_values( array_filter( $portability_credential_rows, 'is_array' ) )
 	: array();
+$portability_adopt_reason         = static fn( array $row ): string => 'adopt' === $row['action'] && is_string( $row['adopt_unavailable_reason'] ?? null )
+	? $row['adopt_unavailable_reason']
+	: '';
+$portability_row_selectable       = static fn( array $row ): bool => true === ( $row['credential_recovery'] ?? false )
+	|| 'install' === $row['action']
+	|| ( 'adopt' === $row['action'] && '' === $portability_adopt_reason( $row ) );
 $portability_actionable_rows      = array_filter(
 	$portability_review_rows,
-	static fn( array $row ): bool => in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false )
+	$portability_row_selectable
 );
 $has_actionable_rows              = array() !== $portability_actionable_rows;
 $portability_review_count         = count( $portability_review_rows );
 $portability_selected_rows        = is_array( $portability_selected_rows ?? null )
 	? array_values( array_filter( $portability_selected_rows, 'is_int' ) )
 	: null;
-$portability_row_is_selected      = static fn( int $row_index, array $row ): bool => ( in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false ) )
+$portability_row_is_selected      = static fn( int $row_index, array $row ): bool => $portability_row_selectable( $row )
 	&& ( null === $portability_selected_rows
 		? 'adopt' !== $row['action']
 		: in_array( $row_index, $portability_selected_rows, true ) );
@@ -431,9 +437,14 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				$requirement_dependency_exceptions = is_array( $requirements ) ? array_filter( $requirements['dependencies'] ?? array(), static fn( string $state ): bool => ! in_array( $state, array( 'active', 'present' ), true ) ) : array();
 				$has_repository_conflict           = true === ( $row['repository_conflict'] ?? false );
 				$update_uri_warning                = is_string( $row['update_uri_warning'] ?? null ) ? $row['update_uri_warning'] : '';
+				$adopt_unavailable_reason          = $portability_adopt_reason( $row );
 				$repository_conflict_id            = 'ran-booster-portability-review-repository-conflict-' . $row_index;
 				$update_uri_warning_id             = 'ran-booster-portability-review-update-uri-warning-' . $row_index;
+				$adopt_unavailable_id              = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
 				$row_warning_ids                   = array();
+				if ( '' !== $adopt_unavailable_reason ) {
+					$row_warning_ids[] = $adopt_unavailable_id;
+				}
 				if ( $has_repository_conflict ) {
 					$row_warning_ids[] = $repository_conflict_id;
 				}
@@ -587,8 +598,11 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<?php endif; ?>
 					</td>
 					<td data-label="<?php esc_attr_e( 'Apply plan', 'ran-booster' ); ?>">
-					<?php if ( true === ( $row['credential_recovery'] ?? false ) || in_array( $review_action, array( 'install', 'adopt' ), true ) ) : ?>
+					<?php if ( $portability_row_selectable( $row ) ) : ?>
 						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]"<?php echo '' !== $row_checkbox_describedby ? ' aria-describedby="' . esc_attr( $row_checkbox_describedby ) . '"' : ''; ?> data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php echo esc_html( $row_apply_label_text ); ?><?php echo '' !== $package_name ? '<span class="screen-reader-text">: ' . esc_html( $package_name ) . '</span>' : ''; ?></label>
+					<?php elseif ( '' !== $adopt_unavailable_reason ) : ?>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" disabled aria-describedby="<?php echo esc_attr( $row_checkbox_describedby ); ?>"> <?php echo esc_html( $row_apply_label_text ); ?><?php echo '' !== $package_name ? '<span class="screen-reader-text">: ' . esc_html( $package_name ) . '</span>' : ''; ?></label>
+						<p id="<?php echo esc_attr( $adopt_unavailable_id ); ?>" class="description"><?php echo esc_html( $adopt_unavailable_reason ); ?></p>
 					<?php else : ?>
 						<?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?>
 					<?php endif; ?>

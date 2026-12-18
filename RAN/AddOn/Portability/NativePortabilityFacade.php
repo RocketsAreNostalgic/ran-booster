@@ -80,6 +80,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		}
 	}
 
+	/** Authorizes and applies one reviewed package adoption with zero mutation on refusal. */
 	public function apply(
 		PortabilityCandidate $candidate,
 		string $expected_fingerprint,
@@ -97,7 +98,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 			return new PortabilityApplyResult(
 				PortabilityApplyResult::FAILED,
 				'forbidden',
-				__( 'The package could not be adopted.', 'ran-booster' ),
+				__( 'You do not have permission to adopt or update this package.', 'ran-booster' ),
 				false
 			);
 		}

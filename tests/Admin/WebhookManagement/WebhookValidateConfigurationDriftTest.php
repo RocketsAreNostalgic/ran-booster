@@ -147,4 +147,46 @@ final class WebhookValidateConfigurationDriftTest extends WebhookManagementContr
 		self::assertSame( 'configuration_confirmed', $query['webhook_management_result'] ?? null );
 		self::assertSame( 'ping_requested', $query['webhook_management_ping'] ?? null );
 	}
+
+	public function test_validate_and_upsert_handle_ping_absent_result_consistently_with_check(): void {
+		$absent_ping = RepositoryWebhookOperationResult::absent(
+			'hook_absent',
+			null,
+			'No webhook for this site is configured on the provider.',
+			'2026-09-05T12:00:00Z'
+		);
+		$provider    = new ControllerTestLifecycleProvider(
+			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
+			ping_result: $absent_ping
+		);
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$db       = new InMemoryActivityConnection();
+			$activity = new ActivityStore( $db );
+			$harness  = $this->harness( $provider, activity: $activity );
+
+			$redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'validate', 'cred_1', '' ),
+				$this->nonce( 'validate' )
+			);
+			$query    = $this->query_of( $redirect );
+
+			self::assertSame( array( 'check', 'ping' ), $provider->calls );
+			self::assertSame( 'configuration_confirmed', $query['webhook_management_result'] ?? null );
+			self::assertSame( 'hook_absent', $query['webhook_management_ping'] ?? null );
+			self::assertArrayNotHasKey( 'webhook_management_listen_since', $query );
+
+			self::assertCount( 2, $db->rows );
+			self::assertSame( 'webhook.ping', $db->rows[1]['operation'] ?? null );
+			self::assertSame( 'failed', $db->rows[1]['status'] ?? null );
+			self::assertSame( 'webhook.operation_failed', $db->rows[1]['reason'] ?? null );
+			$facts = json_decode( (string) ( $db->rows[1]['facts'] ?? '{}' ), true );
+			self::assertIsArray( $facts );
+			self::assertSame( 'absent', $facts['webhook_delivery'] ?? null );
+			self::assertSame( 'hook_absent', $facts['webhook_local_code'] ?? null );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
 }

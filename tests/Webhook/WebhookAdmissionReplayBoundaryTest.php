@@ -622,16 +622,6 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 				);
 			}
 
-			public function get_constant_names(): array {
-				return array();
-			}
-
-			public function webhook_from_constants( array $constants ): ?array {
-				unset( $constants );
-
-				return null;
-			}
-
 			public function repository_webhook_settings_url( string $locator ): ?string {
 				unset( $locator );
 

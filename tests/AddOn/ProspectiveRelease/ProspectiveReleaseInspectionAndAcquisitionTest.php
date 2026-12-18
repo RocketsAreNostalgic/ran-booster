@@ -415,7 +415,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 					'identifier'       => 'example/example.php',
 					'slug'             => 'example',
 					'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
-					'source'           => 'releases',
+					'source'           => 'release_asset',
 					'trigger'          => 'manual',
 					'version'          => '1.2.3',
 					'previous_version' => null,

@@ -164,7 +164,7 @@ final readonly class StatelessWebhookLifecycleRunner implements RepositoryWebhoo
 			return $prepared;
 		}
 		if ( null === $prepared ) {
-			return RepositoryWebhookOperationResult::failed( 'hook_absent', 'No webhook for this site is configured on the provider.', delivery: 'absent', observed_at: $this->now() );
+			return RepositoryWebhookOperationResult::absent( 'hook_absent', null, 'No webhook for this site is configured on the provider.', $this->now() );
 		}
 
 		[ $hook_id, $configuration, $state ] = $this->inspect_hook( $prepared, $callback_url );

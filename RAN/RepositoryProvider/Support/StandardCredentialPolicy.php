@@ -97,7 +97,7 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 	 * @throws InvalidCredentialInput When configuration or secret violates field/control-character rules.
 	 * @throws RuntimeException       When label, kind, or structure is invalid.
 	 */
-	public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+	public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array {
 		$label = $this->required_clean_string( $metadata['label'] ?? null, 'Credential label' );
 		$kind  = $this->required_clean_string( $metadata['kind'] ?? null, 'Credential kind' );
 		if ( ! isset( $this->kinds[ $kind ] ) ) {
@@ -175,7 +175,7 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 	 * @param array<string, mixed> $metadata
 	 * @throws InvalidCredentialInput When submitted credential material violates host rules.
 	 */
-	public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
+	public function validate_submitted_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
 		if ( null !== $this->submission_validator ) {
 			( $this->submission_validator )( $metadata, $secret );
 		}
@@ -221,7 +221,7 @@ final readonly class StandardCredentialPolicy implements ProviderCredentialPolic
 	 * @param array<string, true>     $allowed_keys
 	 * @return array<string, string>
 	 */
-	private static function validate_host_configuration( array $validated, array $allowed_keys ): array {
+	private static function validate_host_configuration( #[\SensitiveParameter] array $validated, array $allowed_keys ): array {
 		$clean = array();
 		foreach ( $validated as $key => $value ) {
 			if ( ! is_string( $key ) || ! isset( $allowed_keys[ $key ] ) || ! is_string( $value ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {

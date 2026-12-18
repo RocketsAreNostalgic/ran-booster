@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\Support\StandardWebhookPolicy;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
@@ -185,13 +186,37 @@ final class StandardWebhookPolicyTest extends TestCase {
 			array( 'X-Example-Event' ),
 			'X-Example-Signature',
 			static fn ( string $repo ): bool => '' !== $repo,
-			constant_names: array( 'RAN_BOOSTER_EXAMPLE_WEBHOOK_SECRET' ),
 			verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN
 		);
 
 		self::assertSame( WebhookVerificationSchemePolicy::SHARED_TOKEN, $auto_included->get_verification_scheme() );
 		self::assertSame( array( 'x-example-event', 'x-example-signature' ), $auto_included->get_retained_headers() );
-		self::assertSame( array( 'RAN_BOOSTER_EXAMPLE_WEBHOOK_SECRET' ), $auto_included->get_constant_names() );
+		self::assertFalse( ( new \ReflectionClass( ProviderWebhookPolicy::class ) )->hasMethod( 'webhook_from_constants' ) );
+		self::assertFalse( ( new \ReflectionClass( StandardWebhookPolicy::class ) )->hasMethod( 'webhook_from_constants' ) );
+
+		// Nested-group providers retain `$owner_from_repository` extraction.
+		$nested_policy = new StandardWebhookPolicy(
+			ProviderCode::parse( 'gitlab' ),
+			array( 'x-gitlab-event' ),
+			'x-gitlab-token',
+			static fn ( string $repo ): bool => substr_count( $repo, '/' ) >= 1,
+			static fn ( string $owner ): bool => '' !== $owner,
+			owner_from_repository: static fn ( string $repo ): ?string => str_contains( $repo, '/' ) ? dirname( $repo ) : null,
+			verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN
+		);
+		$nested_verify = new SignedWebhookVerification(
+			ProviderCode::parse( 'gitlab' ),
+			array(
+				array(
+					'id'           => 'wh-nested',
+					'scope'        => 'owner',
+					'target'       => 'org/subgroup',
+					'authority_id' => '',
+				),
+			)
+		);
+		self::assertTrue( $nested_policy->authorize_webhook( $nested_verify, 'repo-1', 'org/subgroup/plugin' ) );
+		self::assertFalse( $nested_policy->authorize_webhook( $nested_verify, 'repo-1', 'org/other/plugin' ) );
 
 		$standard_webhooks = new StandardWebhookPolicy(
 			ProviderCode::parse( 'example' ),
@@ -233,7 +258,6 @@ final class StandardWebhookPolicyTest extends TestCase {
 			'too many retained'   => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array_map( static fn ( int $i ): string => 'x-h-' . $i, range( 1, 16 ) ), 'x-sig', static fn (): bool => true ),
 			'min secret < 32'     => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, min_secret_bytes: 16 ),
 			'shared > 256'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, max_secret_bytes: 300, verification_scheme: WebhookVerificationSchemePolicy::SHARED_TOKEN ),
-			'bad constant'        => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, constant_names: array( 'NOT_PREFIXED' ) ),
 			'bad scheme'          => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-sig', static fn (): bool => true, verification_scheme: 'unknown-scheme' ),
 			'std webhooks header' => static fn () => new StandardWebhookPolicy( ProviderCode::parse( 'example' ), array(), 'x-custom-sig', static fn (): bool => true, verification_scheme: WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS ),
 		);

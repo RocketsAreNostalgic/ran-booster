@@ -232,7 +232,7 @@ class DeploymentCoordinator {
 		$admitted                           = true;
 		$this->last_manual_attempt_admitted = true;
 		$resolved_ref                       = null;
-		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
+		$outcome                            = $this->execute_running( $attempt, unattended: false, connect_ready: $connect_ready, resolved_ref: $resolved_ref );
 		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() ) {
 			$this->request_worker();
 		}
@@ -380,7 +380,7 @@ class DeploymentCoordinator {
 			throw new RuntimeException( 'The deployment worker is unavailable outside WordPress cron.' );
 		}
 		// The worker claims only queued rows: a push, or a manual row from the Reinstall queue.
-		return $this->execute_running( $attempt, 'reinstall' );
+		return $this->execute_running( $attempt, unattended: true );
 	}
 
 	/**
@@ -388,13 +388,13 @@ class DeploymentCoordinator {
 	 *
 	 * @param (\Closure(Package): bool)|null $connect_ready Only this request's own Connect attempt carries one.
 	 */
-	private function execute_running( DeploymentAttempt $attempt, string $trigger, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
+	private function execute_running( DeploymentAttempt $attempt, bool $unattended, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
 		if ( DeploymentState::RUNNING !== $attempt->get_state() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
 		$installed  = null;
-		$unattended = 'reinstall' === $trigger || 'webhook' === $attempt->safe_data()['source'];
+		$unattended = $unattended || 'webhook' === $attempt->safe_data()['source'];
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
 			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref, $unattended ): DeploymentOutcome {
@@ -419,8 +419,8 @@ class DeploymentCoordinator {
 			PackageInstalledAction::announce(
 				$data['package_type'],
 				$installed['identifier'],
-				'branch',
-				'webhook' === $data['source'] ? 'push' : $trigger,
+				PackageSource::BRANCH->value,
+				'webhook' === $data['source'] ? 'push' : 'manual',
 				$installed['version'],
 				$installed['previous_version'],
 				$attempt->get_request()->configured_branch,

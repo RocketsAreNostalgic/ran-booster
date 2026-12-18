@@ -206,7 +206,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 		$this->calls->reset();
 		self::assertCount( 2, $this->secrets->webhook_profiles( 'alpha' ) );
-		self::assertSame( array( 'alpha:webhook:constants' => 1 ), $this->calls->counts() );
+		self::assertSame( array(), $this->calls->counts() );
 		self::assertSame( 0, $this->calls->events_under_lock() );
 	}
 
@@ -413,7 +413,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertCount( 2, $this->secrets->webhook_materials( 'alpha' ) );
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
 				'alpha:webhook:normalize' => 2,
 			),
 			$this->calls->counts()
@@ -470,7 +469,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame(
 			array(
 				'alpha:credential:constants' => 1,
-				'alpha:webhook:constants'    => 1,
 			),
 			$this->calls->counts()
 		);
@@ -493,7 +491,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, count( $this->secrets->webhook_materials( 'alpha' ) ) );
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
 				'alpha:webhook:normalize' => SecretsFile::DEFAULT_WEBHOOK_PROFILES,
 			),
 			$this->calls->counts()
@@ -502,7 +499,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $this->calls->normalizations_outside_lock() );
 	}
 
-	public function test_ceiling_webhook_candidate_read_is_sixty_four_saved_records_plus_the_constant(): void {
+	public function test_ceiling_webhook_candidate_read_is_sixty_four_saved_records_without_constants(): void {
 		$constants     = array(
 			'RAN_BOOSTER_MAX_WEBHOOK_SECRETS'  => SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
 			'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ),
@@ -513,12 +510,11 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 		$materials = $this->secrets->webhook_materials( 'alpha' );
 
-		self::assertCount( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1, $materials, 'The worst case is 64 saved secrets plus the read-only constant: 65 HMAC checks.' );
-		self::assertArrayHasKey( SecretsFile::CONSTANT_PROFILE, $materials );
+		self::assertCount( SecretsFile::MAXIMUM_WEBHOOK_PROFILES, $materials, 'Webhook secrets are never read from wp-config constants; the ceiling is 64 saved records.' );
+		self::assertArrayNotHasKey( SecretsFile::CONSTANT_PROFILE, $materials );
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
-				'alpha:webhook:normalize' => SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1,
+				'alpha:webhook:normalize' => SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
 			),
 			$this->calls->counts()
 		);
@@ -562,11 +558,10 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		// Management readers are not intake: they still normalize and resolve every saved profile.
 		$this->calls->reset();
 		$management = $this->new_secrets( $constant, $this->policies )->webhook_materials( 'alpha' );
-		self::assertCount( 21, $management );
+		self::assertCount( 20, $management );
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
-				'alpha:webhook:normalize' => 21,
+				'alpha:webhook:normalize' => 20,
 			),
 			$this->calls->counts()
 		);
@@ -604,20 +599,15 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertTrue( $this->calls->all_events_ran_outside_lock() );
 
 		$this->calls->reset();
-		self::assertTrue(
+		self::assertFalse(
 			array_key_exists( SecretsFile::CONSTANT_PROFILE, $this->secrets->webhook_materials( 'alpha' ) ),
-			'The requested synthetic webhook overlay was not returned.'
+			'Webhook secrets are intentionally unsupported in wp-config constants.'
 		);
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
-				'alpha:webhook:normalize' => 3,
+				'alpha:webhook:normalize' => 2,
 			),
 			$this->calls->counts()
-		);
-		self::assertSame(
-			array( 'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' ),
-			$this->calls->constant_names( 'alpha', 'webhook' )
 		);
 		self::assertFalse( $this->calls->provider_was_called( 'beta', 'constants' ) );
 		self::assertSame( 0, $this->calls->events_under_lock() );
@@ -1170,13 +1160,12 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$drifted = $this->new_secrets( array(), $drift_policies );
 
 		self::assertArrayHasKey( 'alpha-owner-one', $drifted->webhook_profiles( 'alpha' ) );
-		self::assertSame( array( 'alpha:webhook:constants' => 1 ), $drift_calls->counts() );
+		self::assertSame( array(), $drift_calls->counts() );
 
 		$drift_calls->reset();
 		$this->expect_runtime_failure( fn (): array => $drifted->webhook_materials( 'alpha' ) );
 		self::assertSame(
 			array(
-				'alpha:webhook:constants' => 1,
 				'alpha:webhook:normalize' => 1,
 			),
 			$drift_calls->counts()
@@ -1737,30 +1726,9 @@ final readonly class RecordingWebhookPolicy implements ProviderWebhookPolicy {
 		);
 	}
 
-	public function get_constant_names(): array {
-		return array( 'RAN_BOOSTER_' . strtoupper( $this->provider ) . '_WEBHOOK_SECRET' );
-	}
-
 	public function repository_webhook_settings_url( string $locator ): ?string {
 		unset( $locator );
 		return null;
-	}
-
-	public function webhook_from_constants( array $constants ): ?array {
-		$this->calls->record( $this->provider, 'webhook', 'constants', false, array_keys( $constants ) );
-		$name   = 'RAN_BOOSTER_' . strtoupper( $this->provider ) . '_WEBHOOK_SECRET';
-		$secret = $constants[ $name ] ?? null;
-		if ( ! is_string( $secret ) || '' === trim( $secret ) ) {
-			return null;
-		}
-
-		return array(
-			'label'        => ucfirst( $this->provider ) . ' constant webhook',
-			'scope'        => 'owner',
-			'target'       => $this->provider . '-owner',
-			'authority_id' => '',
-			'secret'       => $secret,
-		);
 	}
 
 	public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {

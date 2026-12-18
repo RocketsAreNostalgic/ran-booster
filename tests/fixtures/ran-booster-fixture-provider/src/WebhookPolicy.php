@@ -41,16 +41,6 @@ final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 		);
 	}
 
-	public function get_constant_names(): array {
-		return array();
-	}
-
-	public function webhook_from_constants( array $constants ): ?array {
-		unset( $constants );
-
-		return null;
-	}
-
 	public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 		if ( ! $verification->get_provider()->equals( $this->get_provider() ) || '' === $repository_authority_id ) {
 			return false;

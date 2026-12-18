@@ -495,10 +495,10 @@ final class WebhookOperationCoordinator {
 
 		$projection  = $result->to_array();
 		$state       = $projection['state'];
-		$code        = $this->safe_code( $projection['code'], 'operation_failed' );
+		$code        = $result->confirms_absence() ? 'hook_absent' : $this->safe_code( $projection['code'], 'operation_failed' );
 		$remediation = '' === $projection['remediation'] ? null : $projection['remediation'];
-		// A ping response never proves an authenticated delivery reached Core.
-		$ping_ok = $result->succeeded() && 'ping_requested' === $code;
+		// A ping response never proves an authenticated delivery reached Core, and confirmed absence means no ping was sent.
+		$ping_ok = $result->succeeded() && ! $result->confirms_absence() && 'ping_requested' === $code;
 		$this->complete_activity(
 			$activity_id,
 			'ping',

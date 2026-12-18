@@ -1017,7 +1017,7 @@ class NativeProspectiveReleaseFacade {
 		}
 		// Success means the release is installed, adopted and cleaned up, and the updater lock is released.
 		if ( $result->successful() && in_array( $result->code(), array( 'installed', 'connected' ), true ) && is_string( $data['identifier'] ?? null ) ) {
-			PackageInstalledAction::announce( $type, $data['identifier'], 'releases', 'manual', is_string( $data['version'] ?? null ) ? $data['version'] : null, null, release_tag: $tag );
+			PackageInstalledAction::announce( $type, $data['identifier'], PackageSource::RELEASE_ASSET->value, 'manual', is_string( $data['version'] ?? null ) ? $data['version'] : null, null, release_tag: $tag );
 		}
 
 		return $result;

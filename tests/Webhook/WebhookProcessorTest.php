@@ -1677,14 +1677,6 @@ final class WebhookProcessorTest extends TestCase {
 					return $this->inner->normalize_webhook( $metadata, $secret );
 				}
 
-				public function get_constant_names(): array {
-					return $this->inner->get_constant_names();
-				}
-
-				public function webhook_from_constants( array $constants ): ?array {
-					return $this->inner->webhook_from_constants( $constants );
-				}
-
 				public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
 					unset( $repository_authority_id );
 					$this->seen_locators[] = $repository;
@@ -1758,14 +1750,6 @@ final class WebhookProcessorTest extends TestCase {
 
 				public function normalize_webhook( array $metadata, mixed $secret ): array {
 					return $this->inner->normalize_webhook( $metadata, $secret );
-				}
-
-				public function get_constant_names(): array {
-					return $this->inner->get_constant_names();
-				}
-
-				public function webhook_from_constants( array $constants ): ?array {
-					return $this->inner->webhook_from_constants( $constants );
 				}
 
 				public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
@@ -3086,16 +3070,6 @@ final class WebhookProcessorTest extends TestCase {
 					'authority_id' => '',
 					'secret'       => '',
 				);
-			}
-
-			public function get_constant_names(): array {
-				return array();
-			}
-
-			public function webhook_from_constants( array $constants ): ?array {
-				unset( $constants );
-
-				return null;
 			}
 
 			public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {

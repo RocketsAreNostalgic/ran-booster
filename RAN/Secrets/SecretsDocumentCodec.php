@@ -16,7 +16,6 @@ use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
-use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RuntimeException;
 
 /**
@@ -194,20 +193,6 @@ final class SecretsDocumentCodec {
 			'source'        => 'constant',
 			'immutable'     => true,
 		);
-	}
-
-	/** @return StoredWebhook|null */
-	public function constant_webhook( string $provider, ProviderWebhookPolicy $policy ): ?array {
-		try {
-			$record = $policy->webhook_from_constants( $this->declared_constants( $policy->get_constant_names() ) );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Provider webhook constants could not be validated.' );
-		}
-		if ( null === $record ) {
-			return null;
-		}
-
-		return $this->validate_webhook( $provider, $record, $record['secret'] ?? null );
 	}
 
 	/**

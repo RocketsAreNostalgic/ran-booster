@@ -114,7 +114,7 @@ final readonly class RepositoryWebhookOperationResult {
 	}
 
 	/**
-	 * Succeeded absence outcome for check (`hook_absent`) or delete (`absence_confirmed`).
+	 * Succeeded absence outcome for check/ping (`hook_absent`) or delete (`absence_confirmed`).
 	 *
 	 * @throws InvalidArgumentException When `$code` is not `hook_absent` or `absence_confirmed`.
 	 */

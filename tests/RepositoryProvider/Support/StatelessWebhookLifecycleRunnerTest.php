@@ -270,7 +270,8 @@ final class StatelessWebhookLifecycleRunnerTest extends TestCase {
 			list_hooks: static fn (): array => array(),
 			ping_hook: static fn (): bool => true
 		)->ping( 'repo-100', 'acme/plugin', self::CALLBACK, 'cred-1' );
-		self::assertSame( 'failed', $absent_ping->state() );
+		self::assertTrue( $absent_ping->confirms_absence() );
+		self::assertSame( 'succeeded', $absent_ping->state() );
 		self::assertSame( 'hook_absent', $absent_ping->code() );
 		self::assertSame( 'absent', $absent_ping->to_array()['delivery'] );
 

@@ -125,7 +125,6 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\RepositoryProvider\AuthenticatedPreparedArchive' => array( 'authenticate_request($arguments)', 'has_authorization($headers)' ),
 		'RAN\RepositoryProvider\Support\BoundedHttpClient' => array( 'response_header_values($header)' ),
 		'RAN\RepositoryProvider\Support\StandardCredentialPolicy' => array( '__construct($from_constants)' ),
-		'RAN\RepositoryProvider\Support\StandardWebhookPolicy' => array( '__construct($from_constants)' ),
 		'RAN\RepositoryProvider\WebhookRequest'            => array( 'validate_retained_headers($headers)' ),
 		'RAN\Secrets\SecretsStorageProvisioner'            => array( 'adopt_recovery($token)', 'reset_orphaned_storage($confirmation)' ),
 		'RAN\Settings\GeneralPreferenceStore'              => array( 'boolean_default($key)', 'boolean_projection($key)', 'integer_default($key)', 'integer_projection($key)', 'saved_integer($key)', 'saved_value($key)', 'source_override_projection($key)', 'valid_integer($key)' ),
@@ -203,10 +202,15 @@ final class CredentialParameterTraceTest extends TestCase {
 			SecretsDocumentCodec::class . '::credential_destroy_on($record)',
 			SecretsDocumentCodec::class . '::validate_credential($metadata)',
 			SecretsDocumentCodec::class . '::validate_webhook($metadata)',
+			ProviderCredentialPolicy::class . '::normalize_credential($metadata)',
 			ProviderCredentialPolicy::class . '::normalize_credential($secret)',
 			ProviderCredentialPolicy::class . '::credential_from_constants($constants)',
+			ProviderCredentialPolicy::class . '::validate_submitted_credential($metadata)',
+			ProviderCredentialPolicy::class . '::validate_submitted_credential($secret)',
+			'RAN\\RepositoryProvider\\Support\\StandardCredentialPolicy::normalize_credential($metadata)',
+			'RAN\\RepositoryProvider\\Support\\StandardCredentialPolicy::validate_submitted_credential($metadata)',
+			'RAN\\RepositoryProvider\\Support\\StandardCredentialPolicy::validate_host_configuration($validated)',
 			ProviderWebhookPolicy::class . '::normalize_webhook($secret)',
-			ProviderWebhookPolicy::class . '::webhook_from_constants($constants)',
 			WebhookRequest::class . '::__construct($headers)',
 			WebhookRequest::class . '::normalize_header_value($values)',
 			PortabilityController::class . '::export_password_error($password)',
@@ -452,6 +456,8 @@ final class CredentialParameterTraceTest extends TestCase {
 		}
 
 		return ( str_starts_with( $fqcn, 'RAN\\Secrets\\' ) && in_array( $name, array( 'record', 'records', 'document', 'metadata' ), true ) )
+			|| ( in_array( $fqcn, array( ProviderCredentialPolicy::class, 'RAN\\RepositoryProvider\\Support\\StandardCredentialPolicy' ), true )
+				&& in_array( $name, array( 'metadata', 'validated' ), true ) )
 			|| ( BlueprintArchive::class === $fqcn && 'json' === $name )
 			|| ( WpConfigSecretsPathWriter::class === $fqcn
 				&& ( in_array( $name, array( 'original', 'candidate', 'contents', 'tokens', 'literal' ), true )

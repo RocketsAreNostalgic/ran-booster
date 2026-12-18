@@ -299,14 +299,6 @@ final readonly class AuthorityWebhookPolicy implements ProviderWebhookPolicy {
 		throw new \LogicException( 'Webhook normalization is not used by this test.' );
 	}
 
-	public function get_constant_names(): array {
-		return array();
-	}
-
-	public function webhook_from_constants( array $constants ): ?array {
-		return null;
-	}
-
 	public function repository_webhook_settings_url( string $locator ): ?string {
 		unset( $locator );
 		return null;

@@ -17,10 +17,16 @@ interface ProviderCredentialPolicy {
 	public function get_provider(): ProviderCode;
 
 	/**
-	 * @param array<string, mixed> $metadata Non-secret credential metadata.
+	 * Normalize provider-owned credential metadata and secret material before storage.
+	 *
+	 * Interface parameter attributes are not inherited in PHP, so implementations must repeat
+	 * `#[\SensitiveParameter]` on both `$metadata` (whose `configuration` map may carry
+	 * sensitive provider fields such as account email) and `$secret`.
+	 *
+	 * @param array<string, mixed> $metadata Credential metadata and provider-defined configuration fields.
 	 * @return array{label: string, kind: string, configuration: array<string, mixed>, secret: string}
 	 */
-	public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array;
+	public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array;
 
 	/**
 	 * @return list<string>
@@ -40,11 +46,14 @@ interface ProviderCredentialPolicy {
 	 * check so provider format changes do not make historical material unreadable.
 	 * Providers without extra submission rules implement a no-op body.
 	 *
-	 * @param array<string, mixed> $metadata Canonical non-secret credential metadata.
+	 * Interface parameter attributes are not inherited in PHP, so implementations must repeat
+	 * `#[\SensitiveParameter]` on both `$metadata` and `$secret`.
+	 *
+	 * @param array<string, mixed> $metadata Canonical credential metadata and provider-defined configuration fields.
 	 * @throws InvalidCredentialInput When submitted credential material violates provider rules.
 	 */
 	public function validate_submitted_credential(
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] string $secret
 	): void;
 }

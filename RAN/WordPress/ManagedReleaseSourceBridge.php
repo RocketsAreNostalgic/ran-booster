@@ -160,9 +160,10 @@ final class ManagedReleaseSourceBridge {
 	/**
 	 * List bounded candidate releases through Protocol 13 custody and return Core's candidate projection.
 	 *
-	 * @throws InvalidArgumentException When repository identity or candidate asset names are malformed.
-	 * @throws ProviderRequestFailed    When filesystem, credentials, plan limits, rate limits, or host access fail.
-	 * @throws RuntimeException         When the operation guard aborts or the updater response is invalid.
+	 * @throws InvalidArgumentException  When repository identity or candidate asset names are malformed.
+	 * @throws ProviderRequestFailed     When filesystem, credentials, plan limits, rate limits, or host access fail.
+	 * @throws RepositoryReleaseRejected When the provider reports a closed release-level rejection during listing.
+	 * @throws RuntimeException          When the operation guard aborts or the updater response is invalid.
 	 */
 	public function list_release_candidates(
 		string $provider_code,
@@ -177,7 +178,8 @@ final class ManagedReleaseSourceBridge {
 		}
 
 		$provider_failure        = null;
-		[ $source, $web_origin ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, false, $provider_failure );
+		$release_rejection       = null;
+		[ $source, $web_origin ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, false, $provider_failure, $release_rejection );
 		if ( ! is_callable( array( $source, 'list' ) ) ) {
 			throw new RuntimeException( 'The public release source is incompatible.' );
 		}
@@ -186,7 +188,7 @@ final class ManagedReleaseSourceBridge {
 			'Release candidate listing is unavailable.'
 		);
 		$this->assert_operation_allowed();
-		$this->handle_listing_failure( $result, $provider_failure );
+		$this->handle_listing_failure( $result, $provider_failure, $release_rejection );
 		if ( ! $this->is_success_envelope( $result, 'releases_listed', 'not_applicable' )
 			|| ! is_array( $result['value']['candidates'] ?? null )
 			|| ! empty( $result['value']['not_modified'] ) ) {
@@ -433,12 +435,6 @@ final class ManagedReleaseSourceBridge {
 	 */
 	public static function translate_exception_to_envelope( Throwable $failure, bool $allow_resolve_codes ): array {
 		if ( $failure instanceof RepositoryReleaseRejected ) {
-			if ( ! $allow_resolve_codes ) {
-				return array(
-					'ok'   => false,
-					'code' => 'operation_failed',
-				);
-			}
 			$rejections = array();
 			foreach ( $failure->failures() as $item ) {
 				$rejections[] = array(
@@ -447,6 +443,19 @@ final class ManagedReleaseSourceBridge {
 				);
 			}
 			$primary = $failure->failure->reason;
+			if ( 1 === count( $rejections ) && 'cleanup_failed' === $primary ) {
+				return array(
+					'ok'   => false,
+					'code' => 'operation_failed',
+				);
+			}
+			if ( ! $allow_resolve_codes ) {
+				return array(
+					'ok'         => false,
+					'code'       => 'release_unavailable',
+					'rejections' => $rejections,
+				);
+			}
 			if ( 1 === count( $rejections ) && 'release_invalid' === $primary ) {
 				return array(
 					'ok'   => false,
@@ -457,12 +466,6 @@ final class ManagedReleaseSourceBridge {
 				return array(
 					'ok'   => false,
 					'code' => 'release_unavailable',
-				);
-			}
-			if ( 1 === count( $rejections ) && 'cleanup_failed' === $primary ) {
-				return array(
-					'ok'   => false,
-					'code' => 'operation_failed',
 				);
 			}
 
@@ -731,14 +734,15 @@ final class ManagedReleaseSourceBridge {
 		RepositoryReference $repository,
 		string $channel,
 		bool $rejection_reasons,
-		?ProviderFailure &$last_provider_failure
+		?ProviderFailure &$last_provider_failure,
+		?RepositoryReleaseRejected &$last_release_rejection = null
 	): array {
 		$repository_id = $repository->provider_repository_id;
 		if ( null === $repository_id || '' === trim( $repository_id ) ) {
 			throw new InvalidArgumentException( 'The release service repository identity is unavailable.' );
 		}
 		[ $runtime_provider, $web_origin, $canonical_update_uri ] = $this->resolve_source_binding( $provider_code, $provider, $repository );
-		[ $list_closure, $resolve_closure ]                       = $this->build_protocol_closures( $provider, $repository, $last_provider_failure );
+		[ $list_closure, $resolve_closure ]                       = $this->build_protocol_closures( $provider, $repository, $last_provider_failure, $last_release_rejection );
 
 		$registrar = $this->registrar;
 		if ( null !== $this->operation_allowed ) {
@@ -776,10 +780,12 @@ final class ManagedReleaseSourceBridge {
 	private function build_protocol_closures(
 		RepositoryReleaseSupport $provider,
 		RepositoryReference $repository,
-		?ProviderFailure &$last_provider_failure
+		?ProviderFailure &$last_provider_failure,
+		?RepositoryReleaseRejected &$last_release_rejection = null
 	): array {
-		$list_closure = function ( array $conditional, bool $asset_binding ) use ( $provider, $repository, &$last_provider_failure ): array {
-			$last_provider_failure = null;
+		$list_closure = function ( array $conditional, bool $asset_binding ) use ( $provider, $repository, &$last_provider_failure, &$last_release_rejection ): array {
+			$last_provider_failure  = null;
+			$last_release_rejection = null;
 			if ( ! $this->is_operation_allowed() ) {
 				return array(
 					'ok'   => false,
@@ -807,6 +813,9 @@ final class ManagedReleaseSourceBridge {
 				);
 			} catch ( ProviderRequestFailed $failure ) {
 				$last_provider_failure = $failure->failure;
+				return self::translate_exception_to_envelope( $failure, false );
+			} catch ( RepositoryReleaseRejected $failure ) {
+				$last_release_rejection = $failure;
 				return self::translate_exception_to_envelope( $failure, false );
 			} catch ( Throwable $failure ) {
 				return self::translate_exception_to_envelope( $failure, false );
@@ -899,7 +908,7 @@ final class ManagedReleaseSourceBridge {
 		}
 	}
 
-	private function handle_listing_failure( mixed $result, ?ProviderFailure $provider_failure ): void {
+	private function handle_listing_failure( mixed $result, ?ProviderFailure $provider_failure, ?RepositoryReleaseRejected $release_rejection = null ): void {
 		if ( ! is_array( $result ) ) {
 			return;
 		}
@@ -912,6 +921,10 @@ final class ManagedReleaseSourceBridge {
 		}
 		if ( 'repository_identity_changed' === $code ) {
 			$this->repository_identity_changed();
+		}
+		if ( null !== $release_rejection && ( 'release_unavailable' === $code || 'operation_failed' === $code ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal release rejection; callers render bounded messages.
+			throw $release_rejection;
 		}
 		if ( $this->is_read_unavailable( $result, 'list' ) || $this->is_failure_envelope( $result, 'list', 'release_unavailable' ) ) {
 			$this->throw_read_unavailable( $result, $provider_failure );

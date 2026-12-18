@@ -81,7 +81,23 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			RepositoryReleaseRejected::for_reason( 'release_invalid' ),
 			false
 		);
-		self::assertSame( 'operation_failed', $list_rejection['code'] );
+		self::assertSame( 'release_unavailable', $list_rejection['code'] );
+		self::assertSame(
+			array(
+				array(
+					'reason' => 'asset_metadata_invalid',
+					'detail' => null,
+				),
+			),
+			$list_rejection['rejections'] ?? null
+		);
+
+		$list_cleanup = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+			RepositoryReleaseRejected::for_reason( 'cleanup_failed' ),
+			false
+		);
+		self::assertSame( 'operation_failed', $list_cleanup['code'] );
+		self::assertArrayNotHasKey( 'rejections', $list_cleanup );
 
 		$release_changed = ManagedReleaseSourceBridge::translate_exception_to_envelope(
 			RepositoryReleaseRejected::for_reason( 'release_changed' ),
@@ -135,6 +151,106 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 		} catch ( ProviderRequestFailed $failed ) {
 			self::assertSame( 'ref_not_found', $failed->failure->reason );
 		}
+	}
+
+	public function test_list_release_candidates_preserves_closed_rejection_reasons_across_protocol_13(): void {
+		$reference = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$bridges   = array(
+			'fake'    => ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge(),
+			'custody' => $this->real_custody_bridge(),
+		);
+		$cases     = array(
+			array( RepositoryReleaseRejected::for_reason( 'no_releases' ), array( 'no_releases' ) ),
+			array(
+				RepositoryReleaseRejected::from_failures(
+					array(
+						new ProviderFailure( 'release_invalid' ),
+						new ProviderFailure( 'package_asset_missing' ),
+					)
+				),
+				array( 'release_invalid', 'package_asset_missing' ),
+			),
+			array( RepositoryReleaseRejected::for_reason( 'cleanup_failed' ), array( 'cleanup_failed' ) ),
+		);
+
+		$previous_fs = $this->install_direct_filesystem();
+		try {
+			foreach ( $bridges as $bridge ) {
+				foreach ( $cases as $case ) {
+					$thrown   = $case[0];
+					$provider = $this->release_provider(
+						'https://bitbucket.org/acme/plugin',
+						static function () use ( $thrown ): never {
+							throw $thrown;
+						}
+					);
+					try {
+						$bridge->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'stable' );
+						self::fail( 'Expected RepositoryReleaseRejected to preserve closed list rejection reasons.' );
+					} catch ( RepositoryReleaseRejected $rejected ) {
+						self::assertSame( $case[1], $rejected->reasons() );
+					}
+				}
+			}
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
+			$GLOBALS['wp_filesystem'] = $previous_fs;
+		}
+	}
+
+	public function test_list_release_candidates_matches_protocol_13_immutability_and_100_char_version_cap(): void {
+		$version_65  = '1.0.0-' . str_repeat( 'a', 59 );
+		$version_100 = '1.0.0-' . str_repeat( 'b', 94 );
+		$version_101 = '1.0.0-' . str_repeat( 'c', 95 );
+		$candidate   = static fn ( string $id, string $version, bool $prerelease, ?bool $immutable, string $published_at ): array => array(
+			'release_identity'      => $id,
+			'tag'                   => 'v' . $version,
+			'version'               => $version,
+			'draft'                 => false,
+			'prerelease'            => $prerelease,
+			'publication_immutable' => $immutable,
+			'published_at'          => $published_at,
+			'details_url'           => 'https://bitbucket.org/acme/plugin/releases/tag/v' . $version,
+			'expected_asset_names'  => array( 'plugin.zip' ),
+		);
+		$reference   = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$provider    = $this->release_provider(
+			'https://bitbucket.org/acme/plugin',
+			static fn (): array => array(
+				'candidates' => array(
+					$candidate( '65', $version_65, true, true, '2026-08-17T12:00:00Z' ),
+					$candidate( '100', $version_100, true, false, '2026-08-18T12:00:00Z' ),
+					$candidate( '101', $version_101, true, true, '2026-08-19T12:00:00Z' ),
+					$candidate( 'null-imm', '1.0.1', false, null, '2026-08-20T12:00:00Z' ),
+				),
+			)
+		);
+
+		$previous_fs = $this->install_direct_filesystem();
+		try {
+			$list = $this->real_custody_bridge()->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'prerelease' );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
+			$GLOBALS['wp_filesystem'] = $previous_fs;
+		}
+
+		self::assertCount( 2, $list->candidates );
+		self::assertSame( '100', $list->candidates[0]->provider_release_id );
+		self::assertSame( 'v' . $version_100, $list->candidates[0]->tag );
+		self::assertSame( $version_100, $list->candidates[0]->version );
+		self::assertFalse( $list->candidates[0]->publication_immutable );
+		self::assertNull( $list->candidates[0]->provenance_verified );
+		self::assertSame( '65', $list->candidates[1]->provider_release_id );
+		self::assertSame( $version_65, $list->candidates[1]->version );
+		self::assertTrue( $list->candidates[1]->publication_immutable );
+		self::assertNull( $list->candidates[1]->provenance_verified );
+		self::assertIsArray( $list->diagnostics );
+		self::assertSame( 4, $list->diagnostics['scanned_count'] );
+		self::assertSame( 2, $list->diagnostics['dropped_count'] );
+		self::assertSame(
+			array( 'tag_not_version', 'release_immutable_invalid' ),
+			array_column( $list->diagnostics['drops'], 'reason' )
+		);
 	}
 
 	public function test_non_github_native_target_reuses_closure_identity_and_propagates_mutable_auto_update_opt_in(): void {
@@ -376,12 +492,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			}
 		};
 
-		$previous_fs = $GLOBALS['wp_filesystem'] ?? null;
-		if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
-			require_once dirname( __DIR__ ) . '/RepositoryProvider/GitHubExternalExtensionWordPressFunctions.php';
-		}
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test-scoped direct filesystem marker.
-		$GLOBALS['wp_filesystem'] = new \WP_Filesystem_Direct( null );
+		$previous_fs = $this->install_direct_filesystem();
 
 		try {
 			$bridge    = new ManagedReleaseSourceBridge(
@@ -409,6 +520,114 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
 			$GLOBALS['wp_filesystem'] = $previous_fs;
 		}
+	}
+
+	private function install_direct_filesystem(): mixed {
+		$previous = $GLOBALS['wp_filesystem'] ?? null;
+		if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
+			require_once dirname( __DIR__ ) . '/RepositoryProvider/GitHubExternalExtensionWordPressFunctions.php';
+		}
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test-scoped direct filesystem marker.
+		$GLOBALS['wp_filesystem'] = new \WP_Filesystem_Direct( null );
+
+		return $previous;
+	}
+
+	private function real_custody_bridge(): ManagedReleaseSourceBridge {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+
+		$registrar = new class() {
+			/** @var array<string, array{web_origin: string, list: Closure, resolve: Closure, canonical_update_uri: ?string}> */
+			private array $sources = array();
+
+			public function with_operation_guard( callable $guard ): self {
+				unset( $guard );
+				return $this;
+			}
+
+			public function with_release_source(
+				string $source_identity,
+				string $web_origin,
+				callable $list_releases,
+				callable $resolve_release,
+				?string $canonical_update_uri = null
+			): self {
+				$clone                              = clone $this;
+				$clone->sources[ $source_identity ] = array(
+					'web_origin'           => $web_origin,
+					'list'                 => Closure::fromCallable( $list_releases ),
+					'resolve'              => Closure::fromCallable( $resolve_release ),
+					'canonical_update_uri' => $canonical_update_uri,
+				);
+
+				return $clone;
+			}
+
+			public function releases(
+				string $provider,
+				string $target_type,
+				string $locator,
+				string $repository_id,
+				string $channel,
+				mixed $conditional = null,
+				int $maximum_artifact_bytes = 52_428_800,
+				bool $rejection_reasons = false
+			): object {
+				unset( $conditional, $rejection_reasons );
+				$source  = $this->sources[ $provider ];
+				$service = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService(
+					array(
+						'canonical_repository_locator' => $locator,
+						'canonical_update_uri'         => $source['canonical_update_uri'] ?? ( $source['web_origin'] . '/' . $locator ),
+						'maximum_artifact_bytes'       => $maximum_artifact_bytes,
+						'php_runtime_version'          => '8.3.0',
+						'provider_code'                => $provider,
+						'release_channel'              => $channel,
+						'source_identity'              => 'custom:' . $provider,
+						'stable_repository_identity'   => $repository_id,
+						'target_type'                  => $target_type,
+						'web_origin'                   => $source['web_origin'],
+						'wordpress_runtime_version'    => '6.8.0',
+					),
+					$source['list'],
+					$source['resolve']
+				);
+
+				return new class( $service ) {
+					public function __construct( private \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService $service ) {}
+
+					/**
+					 * @param array{etag?: string, last_modified?: string} $conditional
+					 * @return array<string, mixed>
+					 */
+					public function list( array $conditional = array(), bool $asset_binding = false ): array {
+						try {
+							return array(
+								'ok'             => true,
+								'code'           => 'releases_listed',
+								'value'          => $this->service->list( $conditional, $asset_binding ),
+								'retry_after'    => null,
+								'cleanup_status' => 'not_applicable',
+							);
+						} catch ( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure $failure ) {
+							return array(
+								'ok'             => false,
+								'code'           => $failure->release_code,
+								'value'          => null,
+								'retry_after'    => $failure->retry_after,
+								'cleanup_status' => $failure->cleanup_status,
+							);
+						}
+					}
+				};
+			}
+		};
+
+		return new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $registrar ),
+			static fn (): int => 52_428_800,
+			static fn (): bool => true
+		);
 	}
 
 	private function release_provider(

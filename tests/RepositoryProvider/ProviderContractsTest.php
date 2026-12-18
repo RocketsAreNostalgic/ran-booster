@@ -623,6 +623,37 @@ final class ProviderContractsTest extends TestCase {
 		);
 	}
 
+	public function test_release_candidate_aligns_version_and_tag_length_caps_with_protocol_13(): void {
+		$version_65  = '1.0.0-' . str_repeat( 'a', 59 );
+		$version_100 = '1.0.0-' . str_repeat( 'b', 94 );
+		$version_101 = '1.0.0-' . str_repeat( 'c', 95 );
+
+		self::assertSame( 65, strlen( $version_65 ) );
+		self::assertSame( 100, strlen( $version_100 ) );
+		self::assertSame( 101, strlen( $version_101 ) );
+
+		$candidate_65  = new RepositoryReleaseCandidate( '65', 'v' . $version_65, $version_65, true, '2026-08-17T12:00:00Z', array( 'example.zip' ) );
+		$candidate_100 = new RepositoryReleaseCandidate( '100', 'v' . $version_100, $version_100, true, '2026-08-17T12:00:00Z', array( 'example.zip' ) );
+
+		self::assertSame( $version_65, $candidate_65->version );
+		self::assertSame( 'v' . $version_100, $candidate_100->tag );
+		self::assertSame( $version_100, $candidate_100->version );
+
+		foreach (
+			array(
+				array( $version_101, $version_101 ),
+				array( 'v' . $version_101, $version_100 ),
+			) as $pair
+		) {
+			try {
+				new RepositoryReleaseCandidate( '101', $pair[0], $pair[1], true, '2026-08-17T12:00:00Z', array( 'example.zip' ) );
+				self::fail( 'Expected InvalidArgumentException for oversized candidate version/tag.' );
+			} catch ( \InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+	}
+
 	public function test_release_list_and_resolve_method_contracts(): void {
 		$expected = new \ReflectionMethod( RepositoryReleaseSupport::class, 'expected_update_uri' );
 		self::assertSame( 'string', (string) $expected->getReturnType() );

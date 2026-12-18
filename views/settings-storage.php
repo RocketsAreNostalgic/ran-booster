@@ -257,7 +257,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							echo wp_kses(
 								sprintf(
 									/* translators: 1: directory constant name, 2: file constant name, 3: wp-config.php filename, 4: Reset database key button label. */
-									esc_html__( 'Remove the stale %1$s or %2$s line from %3$s and reload this screen to unlock %4$s and initialize fresh storage.', 'ran-booster' ),
+									esc_html__( 'Remove any %1$s and %2$s definitions from %3$s and reload this screen so it can offer %4$s (when a database key is present) or fresh storage setup.', 'ran-booster' ),
 									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
 									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_FILE</code>',
 									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
@@ -312,8 +312,6 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							<p><?php esc_html_e( 'If you are replacing a Booster-written setting, remove the existing definition and its “RAN Booster encrypted secrets storage.” comment before adding your own verified path.', 'ran-booster' ); ?></p>
 							<?php if ( $storage_is_key_reset ) { ?>
 								<p><?php esc_html_e( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching ran-booster-store.json and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ); ?></p>
-							<?php } elseif ( $storage_moved_site_recovery ) { ?>
-								<p><?php esc_html_e( 'If you want to keep existing credentials from a moved or copied site, restore both ran-booster-store.json and ran-booster-store.json.lock into the new 0700 directory before updating wp-config.php. To start fresh on the new server instead, remove the stale constant from wp-config.php to unlock Reset database key on this screen.', 'ran-booster' ); ?></p>
 							<?php } else { ?>
 								<p><?php esc_html_e( 'If credentials already exist, move the secrets file together with its matching database key; do not copy or reset only one half.', 'ran-booster' ); ?></p>
 							<?php } ?>

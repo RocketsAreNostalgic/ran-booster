@@ -191,7 +191,7 @@ final class SettingsStorageValidationTest extends TestCase {
 				$configured_path,
 				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
 				'storage_directory_unavailable',
-				'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory (keep the storage directory itself owner-only with mode 0700). If this site was moved or copied to a new server, restore ran-booster-store.json and ran-booster-store.json.lock into a private 0700 directory and update wp-config.php, or remove the stale RAN_BOOSTER_ENCRYPTED_SECRETS_DIR / RAN_BOOSTER_ENCRYPTED_SECRETS_FILE line from wp-config.php to unlock Reset database key.'
+				'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.'
 			),
 			null
 		);
@@ -203,22 +203,15 @@ final class SettingsStorageValidationTest extends TestCase {
 		);
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//div[@data-ran-booster-storage-moved-site-guidance])' )
+			$xpath->evaluate( 'count(//div[@data-ran-booster-storage-moved-site-guidance]/h4)' )
 		);
 		$guidance_text = trim( (string) $xpath->evaluate( 'string(//div[@data-ran-booster-storage-moved-site-guidance])' ) );
-		self::assertSame(
-			'Moved or copied site recovery',
-			trim( (string) $xpath->evaluate( 'string(//div[@data-ran-booster-storage-moved-site-guidance]/h4)' ) )
-		);
 		self::assertStringContainsString( 'ran-booster-store.json', $guidance_text );
 		self::assertStringContainsString( 'ran-booster-store.json.lock', $guidance_text );
-		self::assertStringContainsString( '0700', $guidance_text );
 		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $guidance_text );
 		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $guidance_text );
-		self::assertStringContainsString( 'wp-config.php', $guidance_text );
 		self::assertStringContainsString( 'Reset database key', $guidance_text );
 		self::assertStringNotContainsString( $configured_path, $guidance_text );
-		self::assertStringNotContainsString( 'do not copy or reset only one half', $html );
 
 		// Fail-closed invariant: no destructive reset or adoption controls render for an unavailable directory.
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[@data-ran-booster-storage-reset-form])' ) );

@@ -34,7 +34,7 @@ $report_generated = ! empty( $troubleshooting['report_generated'] );
 </details></div>
 	<div class="ran-booster-card-footer">
 		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Generating…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Generating the diagnostic report. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Generate diagnostic report', 'ran-booster' ); ?></button>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-support-report-download data-support-report-filename="<?php echo esc_attr( $report_generated ? ( $troubleshooting['report_filename'] ?? '' ) : '' ); ?>"<?php disabled( ! $report_generated ); ?>><?php esc_html_e( 'Download JSON report', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-support-report-download data-support-report-filename="<?php echo esc_attr( $report_generated ? ( $troubleshooting['report_filename'] ?? '' ) : '' ); ?>"<?php disabled( ! $report_generated ); ?>><?php \RAN\Admin\Component\AdminIcon::print( 'download', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'Download JSON report', 'ran-booster' ); ?></span></button>
 		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 	</div>
 </form>

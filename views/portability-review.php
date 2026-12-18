@@ -152,7 +152,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 <?php endif; ?>
 <?php if ( array() !== $portability_credential_rows || array() !== $portability_lookup_rows ) : ?>
 	<section class="ran-booster-portability__credential-review" aria-labelledby="ran-booster-portability-credentials-heading">
-		<h5 id="ran-booster-portability-credentials-heading" class="ran-booster-portability__subsection-title ran-booster-portability__credentials-title"><?php esc_html_e( 'Repository credentials', 'ran-booster' ); ?></h5>
+		<h5 id="ran-booster-portability-credentials-heading" class="ran-booster-portability__subsection-title ran-booster-portability__credentials-title"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'key', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'Repository credentials', 'ran-booster' ); ?></span></span></h5>
 		<?php if ( $has_credential_decisions ) : ?>
 			<p class="description"><strong><?php esc_html_e( 'Before you continue:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'For each repository, Booster checks access with the credential you choose only. Broader permissions are unassessed.', 'ran-booster' ); ?><?php if ( '' !== $portability_trust_clause ) : ?>
 				<span data-ran-booster-provider-trust-notice><?php echo esc_html( $portability_trust_clause ); ?></span>
@@ -509,7 +509,25 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							<span class="ran-booster-portability__status-detail"><?php echo esc_html( $source_summary ); ?></span>
 						<?php endif; ?>
 					</td>
-					<td data-label="<?php esc_attr_e( 'Type', 'ran-booster' ); ?>"><?php echo esc_html( $row['type'] ?? '' ); ?></td>
+					<td data-label="<?php esc_attr_e( 'Type', 'ran-booster' ); ?>">
+						<?php
+						$review_type_label = (string) ( $row['type'] ?? '' );
+						$review_type_code  = is_string( $row['package_type'] ?? null ) ? strtolower( trim( $row['package_type'] ) ) : '';
+						$review_type_icon  = match ( $review_type_code ) {
+							'plugin' => 'blocks',
+							'theme'  => 'site-frame',
+							default  => match ( trim( $review_type_label ) ) {
+								__( 'Plugin', 'ran-booster' ), 'Plugin', 'plugin' => 'blocks',
+								__( 'Theme', 'ran-booster' ), 'Theme', 'theme'    => 'site-frame',
+								default                                           => '',
+							},
+						};
+	?>
+						<span class="ran-booster-inline-label ran-booster-inline-label--tight">
+							<?php \RAN\Admin\Component\AdminIcon::print( $review_type_icon, 'ran-booster-icon--muted', 14 ); ?>
+							<span><?php echo esc_html( $review_type_label ); ?></span>
+						</span>
+					</td>
 					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $portability_action_labels[ $review_action ][0], $portability_action_pills[ $review_action ] ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
 					<?php if ( is_string( $row['storage_settings_url'] ?? null ) && '' !== $row['storage_settings_url'] ) : ?>
 						<p class="description"><a href="<?php echo esc_url( $row['storage_settings_url'] ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>

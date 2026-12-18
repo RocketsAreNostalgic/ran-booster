@@ -1656,13 +1656,14 @@ final readonly class PortabilityController {
 			}
 		}
 		$row = array(
-			'name'       => $item->package->display_name,
-			'identifier' => $item->package->identifier,
-			'type'       => 'plugin' === $item->package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
-			'action'     => $item->action->value,
-			'reason'     => $reason,
-			'provider'   => $item->package->provider,
-			'source'     => array(
+			'name'         => $item->package->display_name,
+			'identifier'   => $item->package->identifier,
+			'type'         => 'plugin' === $item->package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
+			'package_type' => $item->package->type,
+			'action'       => $item->action->value,
+			'reason'       => $reason,
+			'provider'     => $item->package->provider,
+			'source'       => array(
 				'provider_label' => $this->provider_label( $item->package->provider ),
 				'repository'     => $item->package->repository,
 				'kind'           => null === $item->package->release_configuration ? 'branch' : 'release_asset',

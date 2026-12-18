@@ -20,7 +20,7 @@ use RAN\Extension\ExtensionMetadata;
  * - 28 crisp 16x16 filled marks (monochrome Git diamond + Primer Octicons),
  * - validated path-list SVG construction from RAN\Extension\ExtensionMetadata
  *   (never accepting raw SVG XML), with automatic category fallbacks,
- * - the 40x40 entity identity mark with optional Overlay B corner badge, and
+ * - the 40x40 single-icon entity identity mark, and
  * - one per-page <template> for JS-toggled eye/eye-off and close chrome icons.
  */
 final class AdminIcon {
@@ -31,7 +31,8 @@ final class AdminIcon {
 	public const string FALLBACK_MIGRATOR = 'migrator';
 	public const string FALLBACK_ADDON    = 'extensions';
 
-	private const float MIN_NON_TEXT_CONTRAST = 3.0;
+	private const float MIN_NON_TEXT_CONTRAST     = 3.0;
+	private const float CANVAS_RELATIVE_LUMINANCE = 0.871963150;
 
 	/**
 	 * Icon keys emitted in the per-page toggle template for JS-managed controls.
@@ -191,7 +192,8 @@ final class AdminIcon {
 	 * falling back to a Core category glyph when metadata or icon_paths is absent.
 	 *
 	 * Renders in neutral currentColor by default; applies primary_color only when requested
-	 * and verified to hold >= 3:1 WCAG non-text contrast against white (#ffffff).
+	 * and verified to hold >= 3:1 WCAG non-text contrast against WordPress's #f0f0f1 canvas
+	 * (which also guarantees >= 3:1 against lighter #ffffff card/tile surfaces).
 	 */
 	public static function extension_markup(
 		?ExtensionMetadata $extension,
@@ -266,15 +268,13 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Returns the framed 40x40 entity identity mark, optionally with an Overlay B corner badge.
+	 * Returns the framed 40x40 entity identity mark.
 	 *
-	 * Pass a Core glyph key for fixed entities (blocks, site-frame, transporter) or
+	 * Pass a Core glyph key for fixed entities (repo, blocks, site-frame, transporter) or
 	 * ExtensionMetadata|null for provider-backed entities (falling back to git-host).
-	 * Pass $badge_icon = 'repo' for the composite Repository mark.
 	 */
 	public static function identity_mark(
 		string|ExtensionMetadata|null $subject,
-		?string $badge_icon = null,
 		string $class_name = '',
 		bool $use_brand_color = false
 	): string {
@@ -288,21 +288,12 @@ final class AdminIcon {
 		}
 
 		$classes = 'ran-booster-identity-mark';
-		$badge   = '';
-		if ( null !== $badge_icon && '' !== $badge_icon ) {
-			$badge_svg = self::markup( $badge_icon, 'ran-booster-identity-mark__badge-icon', 12 );
-			if ( '' !== $badge_svg ) {
-				$classes .= ' ran-booster-identity-mark--composite';
-				$badge    = '<span class="ran-booster-identity-mark__badge">' . $badge_svg . '</span>';
-			}
-		}
-
-		$extra = trim( $class_name );
+		$extra   = trim( $class_name );
 		if ( '' !== $extra ) {
 			$classes .= ' ' . $extra;
 		}
 
-		return '<span class="' . esc_attr( $classes ) . '" aria-hidden="true">' . $primary . $badge . '</span>';
+		return '<span class="' . esc_attr( $classes ) . '" aria-hidden="true">' . $primary . '</span>';
 	}
 
 	/**
@@ -310,11 +301,10 @@ final class AdminIcon {
 	 */
 	public static function print_identity_mark(
 		string|ExtensionMetadata|null $subject,
-		?string $badge_icon = null,
 		string $class_name = '',
 		bool $use_brand_color = false
 	): void {
-		echo self::identity_mark( $subject, $badge_icon, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
+		echo self::identity_mark( $subject, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
 	}
 
 	/**
@@ -331,7 +321,51 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Checks whether a strict 6-digit hex color achieves >= 3:1 WCAG non-text contrast against #ffffff.
+	 * Returns the canonical Core glyph key for a recorded Activity or deployment operation,
+	 * or an empty string when the operation has no mapped icon.
+	 */
+	public static function for_operation( string $operation, ?string $fallback_source = null ): string {
+		$icon = match ( trim( $operation ) ) {
+			'webhook.push',
+			'webhook.delivery',
+			'webhook.upsert',
+			'webhook.check',
+			'webhook.ping',
+			'webhook.remove',
+			'webhook.deploy'      => 'broadcast',
+			'branch.check',
+			'branch.deploy'       => 'git-branch',
+			'release.check',
+			'package.install',
+			'package.switch'      => 'tag',
+			'install',
+			'update',
+			'package.update',
+			'deploy'              => 'sync',
+			'package.adopt'       => 'layers',
+			'blueprint.export'    => 'blueprint-export',
+			'blueprint.apply'     => 'blueprint-import',
+			'credential.validate',
+			'credential.delete'   => 'key',
+			'storage.provision',
+			'storage.adopt',
+			'storage.reset'       => 'lock',
+			'diagnostics.run'     => 'pulse',
+			'workflow.assessment' => 'checklist',
+			'addon.report'        => 'extensions',
+			default               => '',
+		};
+
+		if ( '' !== $icon || null === $fallback_source ) {
+			return $icon;
+		}
+
+		return 'webhook' === $fallback_source ? 'broadcast' : 'sync';
+	}
+
+	/**
+	 * Checks whether a strict 6-digit hex color achieves >= 3:1 WCAG non-text contrast against
+	 * WordPress's #f0f0f1 admin canvas (and therefore also against lighter #ffffff surfaces).
 	 */
 	public static function meets_light_surface_contrast( string $hex_color ): bool {
 		if ( 1 !== preg_match( '/\A#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})\z/D', $hex_color, $matches ) ) {
@@ -342,7 +376,7 @@ final class AdminIcon {
 			+ ( 0.7152 * self::linearize_channel( (int) hexdec( $matches[2] ) ) )
 			+ ( 0.0722 * self::linearize_channel( (int) hexdec( $matches[3] ) ) );
 
-		return ( 1.05 / ( $luminance + 0.05 ) ) >= self::MIN_NON_TEXT_CONTRAST;
+		return ( ( self::CANVAS_RELATIVE_LUMINANCE + 0.05 ) / ( $luminance + 0.05 ) ) >= self::MIN_NON_TEXT_CONTRAST;
 	}
 
 	private static function linearize_channel( int $channel ): float {

@@ -131,7 +131,7 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 			libxml_use_internal_errors( $previous );
 			$xpath = new \DOMXPath( $document );
 
-			$heading = '//div[contains(@class, "ran-booster-package-settings__heading")]/h2[contains(@class, "ran-booster-page-heading__title")]';
+			$heading = '//div[contains(@class, "ran-booster-package-settings__heading")]/div[contains(@class, "ran-booster-identity-header__title-row")]/h2[contains(@class, "ran-booster-page-heading__title")]';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $heading . '[normalize-space()="Edit Working Plugin"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(' . $heading . '[contains(normalize-space(), "Working copy")])' ) );
 			self::assertSame(

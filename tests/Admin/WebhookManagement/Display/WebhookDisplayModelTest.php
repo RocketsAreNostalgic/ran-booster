@@ -388,6 +388,55 @@ final class WebhookDisplayModelTest extends TestCase {
 		}
 	}
 
+	public function test_panel_and_cleanup_panel_leave_management_credential_unselected_when_multiple_eligible_credentials_exist(): void {
+		$credentials = array(
+			'cred_download' => array(
+				'id'        => 'cred_download',
+				'label'     => 'Contents token',
+				'kind'      => 'fine_grained',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+			'cred_webhooks' => array(
+				'id'        => 'cred_webhooks',
+				'label'     => 'Webhooks token',
+				'kind'      => 'fine_grained',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+		);
+
+		$branch_model = $this->display_model(
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_download' ) ),
+			$credentials
+		);
+		$panel        = $branch_model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', null, true );
+		self::assertIsArray( $panel );
+		self::assertNull( $panel['management_credential_id'] );
+		self::assertSame( array( 'cred_download', 'cred_webhooks' ), array_column( $panel['credential_choices'], 'id' ) );
+
+		$release_model = $this->display_model(
+			array(),
+			array( $this->release_package( 'owner/one.php', 'owner/repo', '101', 'cred_download' ) ),
+			$credentials
+		);
+		$cleanup       = $release_model->cleanup_panel(
+			'gh',
+			'GitHub',
+			'101',
+			'owner/repo',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+			true,
+			true,
+			false,
+			''
+		);
+		self::assertNull( $cleanup['management_credential_id'] );
+		self::assertTrue( $cleanup['operations'][0]['disabled'] );
+		self::assertStringContainsString( 'Multiple saved credentials exist for GitHub.', $cleanup['operations'][0]['disabled_reason'] );
+	}
+
 	public function test_panel_listens_only_until_delivery_arrives_at_or_after_since(): void {
 		$since     = '2026-09-05T12:00:00Z';
 		$before    = $this->display_model(

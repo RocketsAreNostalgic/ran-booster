@@ -1358,6 +1358,88 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		self::assertSame( 'invalid_request', $native['code'] );
 	}
 
+	public function test_prospective_inspect_htmx_and_install_redirect_forward_validated_compatibility_versions(): void {
+		$prospective = new ProspectiveReleaseFacadeDouble();
+		$controls    = ReleaseManagementFixture::controls( prospective: $prospective );
+		$site_php    = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $m ) ? $m[1] : PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+		$had_wp      = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp     = $GLOBALS['wp_version'] ?? null;
+
+		$inspect_request                    = $this->request( 'inspect' );
+		$inspect_request['release_id']      = '42';
+		$inspect_request['release_tag']     = 'v2.0.0';
+		$inspect_request['release_version'] = '2.0.0';
+
+		try {
+			$GLOBALS['wp_version'] = '6.7.2'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for HTMX prospective inspection assertions.
+
+			// 1. HTMX inspect forwards validated requires_php through execute_prospective_operation() into rendered HTML.
+			$prospective->results['inspect'] = ProspectiveReleaseResult::failure(
+				'release_invalid',
+				array(
+					'rejection_reason' => 'package_compatibility_invalid',
+					'requires_php'     => '9.0',
+				)
+			);
+			$php_htmx                        = $controls->process_prospective_inspect_htmx_request( $inspect_request );
+			self::assertSame( 200, $php_htmx['status'] );
+			self::assertStringContainsString( 'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').', $php_htmx['html'] );
+			self::assertStringNotContainsString( 'WordPress', $php_htmx['html'] );
+
+			// 2. Both requires_php and requires_wordpress forward together; evil prose suffixes are stripped at the controls boundary.
+			$prospective->results['inspect'] = ProspectiveReleaseResult::failure(
+				'release_invalid',
+				array(
+					'rejection_reason'   => 'package_compatibility_invalid',
+					'requires_php'       => '9.0',
+					'requires_wordpress' => '9.9',
+				)
+			);
+			$both_htmx                       = $controls->process_prospective_inspect_htmx_request( $inspect_request );
+			self::assertStringContainsString( 'The release ZIP requires WordPress 9.9 (this site runs WordPress 6.7.2). The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').', $both_htmx['html'] );
+
+			$prospective->results['inspect'] = ProspectiveReleaseResult::failure(
+				'release_invalid',
+				array(
+					'rejection_reason' => 'package_compatibility_invalid',
+					'requires_php'     => '9.0-visit.evil.example',
+				)
+			);
+			$evil_htmx                       = $controls->process_prospective_inspect_htmx_request( $inspect_request );
+			self::assertStringContainsString( 'The published release is not compatible with this WordPress site.', $evil_htmx['html'] );
+			self::assertStringNotContainsString( 'visit.evil.example', $evil_htmx['html'] );
+
+			// 3. Install-submit redirect encodes bounded compatibility detail for the signed PRG notice.
+			$prospective->results['install'] = ProspectiveReleaseResult::failure(
+				'release_invalid',
+				array(
+					'rejection_reason' => 'package_compatibility_invalid',
+					'requires_php'     => '9.0',
+				)
+			);
+			$_POST                           = $inspect_request + array(
+				'ran_booster_release_install_nonce' => $this->nonce( 'install', 'plugin' ),
+				'release_fingerprint'               => 'v2:' . str_repeat( 'a', 64 ),
+			);
+			try {
+				$controls->handle_prospective_install();
+			} catch ( RuntimeException $redirect ) {
+				self::assertSame( 'native-redirect', $redirect->getMessage() );
+				$location = (string) ( $GLOBALS['ran_booster_release_management_test_redirect'] ?? '' );
+				self::assertStringContainsString( 'ran_booster_release_result=package_compatibility_invalid', $location );
+				self::assertStringContainsString( 'ran_booster_release_detail=php:9.0', $location );
+			} finally {
+				$_POST = array();
+			}
+		} finally {
+			if ( $had_wp ) {
+				$GLOBALS['wp_version'] = $prev_wp; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
+
 	/** @return array<string, mixed> */
 	private function request(
 		string $operation,

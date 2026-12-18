@@ -68,14 +68,19 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 					array( 'code' => array() )
 				)
 				: esc_html( $source_choice['description'] );
-			?>
+			$source_choice_icon = match ( $source_key ) {
+				'branch'        => 'git-branch',
+				'release_asset' => 'tag',
+				default         => '',
+			};
+	?>
 			<?php if ( 'create' === $source_choice_mode ) { ?>
 				<div class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-card="<?php echo esc_attr( $source_key ); ?>">
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
 					<span class="ran-booster-source-choice__content">
 						<span class="ran-booster-source-choice__header">
 							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
-								<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+								<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 15 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 							</button>
 							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge<?php echo $show_selected_pill ? '' : ' hidden'; ?>><?php echo $show_selected_pill ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Selected', 'ran-booster' ), 'informational' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
 						</span>
@@ -93,7 +98,7 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 					<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php echo '' !== $disabled_explanation ? ' title="' . esc_attr( $disabled_explanation ) . '"' : ''; ?> type="button" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 				<?php } ?>
 					<span class="ran-booster-source-choice__content">
-						<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+						<span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $source_choice_icon, 'ran-booster-icon--muted', 14 ); ?><strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong></span>
 					</span>
 					<?php if ( $is_current ) { ?>
 						<?php \RAN\Admin\Component\SectionTabs::print_in_use_marker(); ?>

@@ -869,6 +869,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( 'package_update_uri_invalid', $result['failure_reason'] );
 		self::assertSame( $expected, $result['failure_reasons'] );
+		self::assertSame( '99.0', $result['requires_php'] ?? null );
+		self::assertSame( '99.0', $result['requires_wordpress'] ?? null );
 
 		$status    = $facade->status( 'plugin', 'example/example.php' );
 		$readiness = PackageStatusProjection::release_readiness(
@@ -880,9 +882,11 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			DeploymentPolicy::MANUAL,
 			null,
 			array(
-				'checked'         => true,
-				'failure_reason'  => $result['failure_reason'],
-				'failure_reasons' => $result['failure_reasons'],
+				'checked'            => true,
+				'failure_reason'     => $result['failure_reason'],
+				'failure_reasons'    => $result['failure_reasons'],
+				'requires_php'       => $result['requires_php'] ?? '',
+				'requires_wordpress' => $result['requires_wordpress'] ?? '',
 			)
 		);
 		$record    = SwitchToReleasesCheckStore::normalize_record(
@@ -928,6 +932,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="update_uri_header"', $html );
 		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="version_header"', $html );
 		self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="site_compatibility"', $html );
+		self::assertStringContainsString( 'The release ZIP requires WordPress 99.0 (this site runs WordPress 6.8.0). The release ZIP requires PHP 99.0 (this site runs PHP ', $html );
 		self::assertStringContainsString( 'Fix the 3 failed items, then Recheck.', $html );
 	}
 

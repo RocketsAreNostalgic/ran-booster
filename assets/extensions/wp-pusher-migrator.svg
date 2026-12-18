@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img">
-	<rect width="128" height="128" rx="8" fill="#3858e9"/>
-	<text x="64" y="76" fill="#fff" font-family="system-ui,sans-serif" font-size="36" font-weight="700" text-anchor="middle">WP</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-hidden="true">
+  <rect width="128" height="128" rx="8" fill="#f4f6fa"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="7" fill="none" stroke="#dcdcde" stroke-width="3"/>
+  <g transform="translate(16, 16) scale(4)" color="#10364e">
+    <rect x="3" y="14" width="6.5" height="6.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.4 2"/>
+    <rect x="14.5" y="14" width="6.5" height="6.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M6.25 11 V7.5 A2.75 2.75 0 0 1 9 4.75 H15 A2.75 2.75 0 0 1 17.75 7.5 V11" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+    <path d="M15 8.2 L17.75 11 L20.5 8.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 </svg>

@@ -846,7 +846,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
-		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Credentials</h2>', $html );
+		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">.*?<span>Credentials<\/span>.*?<\/h2>/s', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="validate-access-profile"', $html );
 		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $html );
 		self::assertStringContainsString( 'hx-target="#ran-booster-credential-validation-error-profile_one"', $html );
@@ -995,7 +995,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( 'Back to Bitbucket overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
-		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', $html );
+		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">.*?<span>Webhook secrets<\/span>.*?<\/h2>/s', $html );
 		self::assertStringContainsString( 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', $html );
 		self::assertStringContainsString( '>Add webhook secret</a>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );

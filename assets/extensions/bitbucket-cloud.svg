@@ -1,4 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img">
-	<rect width="128" height="128" rx="8" fill="#0a4b78"/>
-	<text x="64" y="76" fill="#fff" font-family="system-ui,sans-serif" font-size="40" font-weight="700" text-anchor="middle">BC</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-hidden="true">
+  <rect width="128" height="128" rx="8" fill="#f4f6fa"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="7" fill="none" stroke="#dcdcde" stroke-width="3"/>
+  <g transform="translate(16, 16) scale(4)" color="#10364e">
+    <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.75"/>
+    <ellipse cx="12" cy="12" rx="3.8" ry="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M4 9.2h16M4 14.8h16" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  </g>
 </svg>

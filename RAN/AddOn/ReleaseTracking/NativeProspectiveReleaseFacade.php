@@ -483,6 +483,7 @@ class NativeProspectiveReleaseFacade {
 				) + $connect_data
 			);
 		} catch ( RepositoryReleaseRejected $rejection ) {
+			$compat  = $this->release_bridge->last_compatibility_requirements();
 			$primary = $rejection->primary_reason();
 			if ( 'no_releases' === $primary ) {
 				return ProspectiveReleaseResult::failure( 'no_releases' );
@@ -502,10 +503,7 @@ class NativeProspectiveReleaseFacade {
 					)
 				);
 			}
-			$data = null === $detail ? array() : array( 'rejection_reason' => $detail );
-			if ( count( $reasons ) > 1 ) {
-				$data['rejection_reasons'] = $reasons;
-			}
+			$data = self::prospective_rejection_data( $detail, $reasons, $rejection, $compat );
 			return ProspectiveReleaseResult::failure( 'release_invalid', $data );
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
@@ -926,6 +924,7 @@ class NativeProspectiveReleaseFacade {
 		string $channel,
 		RepositoryReleaseRejected $rejection
 	): ProspectiveReleaseResult {
+		$compat  = $this->release_bridge?->last_compatibility_requirements() ?? array();
 		$primary = $rejection->primary_reason();
 		if ( 'cleanup_failed' === $primary ) {
 			return $this->refused( $type, 'installation_cleanup_failed' );
@@ -946,10 +945,7 @@ class NativeProspectiveReleaseFacade {
 			$reasons[0] = 'package_type_mismatch';
 		}
 
-		$data = null === $detail ? array() : array( 'rejection_reason' => $detail );
-		if ( count( $reasons ) > 1 ) {
-			$data['rejection_reasons'] = $reasons;
-		}
+		$data = self::prospective_rejection_data( $detail, $reasons, $rejection, $compat );
 
 		return $this->refused(
 			$type,
@@ -957,6 +953,25 @@ class NativeProspectiveReleaseFacade {
 			$detail ?? 'release_invalid',
 			$data
 		);
+	}
+
+	/**
+	 * @param list<string>                                              $reasons
+	 * @param array{requires_php?: string, requires_wordpress?: string} $compat
+	 * @return array<string, mixed>
+	 */
+	private static function prospective_rejection_data( ?string $detail, array $reasons, RepositoryReleaseRejected $rejection, array $compat ): array {
+		$data = null === $detail ? array() : array( 'rejection_reason' => $detail );
+		if ( count( $reasons ) > 1 ) {
+			$data['rejection_reasons'] = $reasons;
+		}
+		if ( in_array( 'archive_php_requirement_incompatible', $rejection->reasons(), true ) && '' !== ( $compat['requires_php'] ?? '' ) ) {
+			$data['requires_php'] = $compat['requires_php'];
+		}
+		if ( in_array( 'archive_wordpress_requirement_incompatible', $rejection->reasons(), true ) && '' !== ( $compat['requires_wordpress'] ?? '' ) ) {
+			$data['requires_wordpress'] = $compat['requires_wordpress'];
+		}
+		return $data;
 	}
 
 	/**

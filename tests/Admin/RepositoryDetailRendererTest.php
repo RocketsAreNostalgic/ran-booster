@@ -114,10 +114,15 @@ final class RepositoryDetailRendererTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
-		// Page heading uses package heading style with neutral provider StatusBadge.
-		self::assertStringContainsString( '<div class="ran-booster-package-settings__heading">', $html );
+		// Page heading uses single-icon Git repo identity mark and unobstructed provider mark + orientation metadata in Row 2.
+		self::assertStringContainsString( '<header class="ran-booster-package-settings__heading ran-booster-identity-header">', $html );
+		self::assertStringContainsString( 'class="ran-booster-identity-mark" aria-hidden="true"', $html );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark--composite', $html );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark__badge', $html );
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">owner/shared</h2>', $html );
-		self::assertStringContainsString( 'data-ran-booster-badge-intent="none">GitHub</span>', $html );
+		self::assertStringContainsString( '<span>GitHub</span>', $html );
+		self::assertStringContainsString( '<span>Packages (2)</span>', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-badge-intent="none">GitHub</span>', $html );
 
 		// Conflicting sources warning notice uses static Notice title and description parts.
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Conflicting sources.</div>', $html );
@@ -165,7 +170,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'href="https://github.com/owner/shared"', $html );
 		self::assertStringContainsString( 'Open repository', $html );
 		self::assertStringContainsString( '(opens in a new tab)', $html );
-		self::assertStringContainsString( 'href="https://example.test/activity">View activity</a>', $html );
+		self::assertMatchesRegularExpression( '/href="https:\/\/example\.test\/activity"[^>]*>.*?<span>View activity<\/span><\/a>/s', $html );
 
 		// Repository details card renders provider-supplied rows and excludes core:webhook-* rows.
 		self::assertStringContainsString( '<h3 id="ran-booster-repository-details-heading">Repository details</h3>', $html );
@@ -633,7 +638,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 			null
 		);
 		$releases_only = (string) ob_get_clean();
-		self::assertStringContainsString( '<p class="ran-booster-package-summary__value">1 package</p>', $releases_only );
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">.*?<span>1 package<\/span>.*?<\/p>/s', $releases_only );
 		self::assertStringNotContainsString( 'set to Automatic', $releases_only );
 		self::assertStringNotContainsString( 'Last verified', $releases_only );
 		self::assertStringNotContainsString( 'Review webhook cleanup', $releases_only );

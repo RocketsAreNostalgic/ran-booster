@@ -92,7 +92,7 @@ final class PackageIndexFilterControlsTest extends TestCase {
 		);
 		$this->assert_collection_structure( $html, $type, true );
 
-		self::assertStringContainsString( '<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row">', $html );
+		self::assertStringContainsString( '<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row ran-booster-identity-header">', $html );
 		self::assertStringContainsString(
 			'<h2 class="wp-heading-inline ran-booster-package-heading ran-booster-page-heading__title">Managed ' . ucfirst( $plural ) . '</h2>',
 			$html

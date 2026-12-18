@@ -17,6 +17,7 @@ namespace RAN\Admin\Component;
  *     title_html?: string,
  *     title_tag?: 'div'|'h2'|'h3'|'h4',
  *     title_id?: string,
+ *     icon_html?: string,
  *     actions?: string,
  *     actions_hidden?: bool,
  *     inline?: bool,
@@ -114,7 +115,9 @@ final class AdminNotice {
 			$parts .= '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">' . esc_html__( 'Dismiss this notice.', 'ran-booster' ) . '</span></button>';
 		}
 
-		$parts .= NoticeIcon::markup( $intent );
+		$parts .= isset( $args['icon_html'] ) && '' !== $args['icon_html']
+			? $args['icon_html']
+			: NoticeIcon::markup( $intent );
 
 		return wp_get_admin_notice(
 			$parts,

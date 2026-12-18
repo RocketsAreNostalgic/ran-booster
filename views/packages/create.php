@@ -34,6 +34,7 @@ $can_connect           = current_user_can( 'manage_options' )
 	&& current_user_can( 'theme' === $package_view->get_type() ? 'update_themes' : 'update_plugins' );
 $connect_identifier    = $can_connect && isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
 $connect_data          = $can_connect && isset( $connect_choices ) && is_array( $connect_choices ) ? $connect_choices : null;
+$package_type_icon     = 'theme' === $package_view->get_type() ? 'site-frame' : 'blocks';
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
@@ -41,7 +42,12 @@ if ( array() === $provider_options ) {
 		? (bool) $package_provider_settings['bundled_github_failed']
 		: \RAN\Admin\GitHubSupplierNotice::bundled_failure_active();
 	?>
-<h2 id="ran-booster-package-create-heading" class="ran-booster-package-settings__heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">
+	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
+	<div class="ran-booster-identity-header__title-row">
+		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+	</div>
+</header>
 	<?php
 	if ( $bundled_github_failed ) {
 		$troubleshooting_url   = current_user_can( 'manage_options' )
@@ -355,7 +361,12 @@ $managed_package_url        = '' === $managed_package_identifier
 	);
 
 ?>
-<h2 id="ran-booster-package-create-heading" class="ran-booster-package-settings__heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">
+	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
+	<div class="ran-booster-identity-header__title-row">
+		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+	</div>
+</header>
 
 <div class="ran-booster-package-settings ran-booster-package-settings--create">
 	<div class="ran-booster-package-settings__main">
@@ -574,10 +585,27 @@ $managed_package_url        = '' === $managed_package_identifier
 		<div hidden data-ran-booster-connect-release-dialog-host></div>
 	</div>
 
+	<?php
+	$single_provider_extension = 1 === count( $provider_options )
+		&& isset( $provider_extensions )
+		&& is_array( $provider_extensions )
+		&& ( $provider_extensions[ $provider_code ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
+		? $provider_extensions[ $provider_code ]
+		: null;
+	?>
 	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Install summary', 'ran-booster' ); ?>" data-ran-booster-install-summary>
 		<div data-ran-booster-install-summary-repository<?php echo $repository_found ? '' : ' hidden'; ?>>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Repository', 'ran-booster' ); ?></p>
-			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-repository-value><?php echo esc_html( $repository_found && '' !== trim( $repository_value ) ? trim( $repository_value ) : '—' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline">
+				<?php
+				if ( null !== $single_provider_extension ) {
+					\RAN\Admin\Component\AdminIcon::print_provider( $single_provider_extension, 'ran-booster-icon--muted', 14, true );
+				} else {
+					\RAN\Admin\Component\AdminIcon::print( 'repo', 'ran-booster-icon--muted', 14 );
+				}
+				?>
+				<span data-ran-booster-install-summary-repository-value><?php echo esc_html( $repository_found && '' !== trim( $repository_value ) ? trim( $repository_value ) : '—' ); ?></span>
+			</p>
 			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-repository-meta><?php echo esc_html( $summary_repository_meta ); ?></p>
 		</div>
 		<div data-ran-booster-install-summary-source<?php echo $repository_found ? '' : ' hidden'; ?>>
@@ -591,6 +619,7 @@ $managed_package_url        = '' === $managed_package_identifier
 		<div data-ran-booster-install-summary-updates>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></p>
 			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-updates-value>
+				<?php \RAN\Admin\Component\AdminIcon::print( 'sync', 'ran-booster-icon--muted', 14 ); ?>
 				<span data-ran-booster-install-summary-updates-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $summary_updates_label, \RAN\Admin\PackageStatusProjection::policy_intent( $deployment_policy ) ); ?></span>
 				<?php if ( true === ( $package_branch_paused ?? false ) ) { ?>
 					<span data-ran-booster-install-summary-paused><?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Paused', 'ran-booster' ), 'warning' ); ?></span>
@@ -600,6 +629,7 @@ $managed_package_url        = '' === $managed_package_identifier
 		<div data-ran-booster-install-summary-wordpress>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></p>
 			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-wordpress-value>
+				<?php \RAN\Admin\Component\AdminIcon::print( $package_type_icon, 'ran-booster-icon--muted', 14 ); ?>
 				<span><?php echo esc_html( $package_view->get_singular_label() ); ?></span>
 				<span data-ran-booster-install-summary-wordpress-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $is_linking ? __( 'Unchanged', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ), 'none' ); ?></span>
 			</p>

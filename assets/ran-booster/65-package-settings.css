@@ -752,11 +752,22 @@
 .ran-booster-admin
 	.ran-booster-package-summary__meta
 	> .ran-booster-repository-link {
-	display: block;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
 	max-inline-size: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.ran-booster-admin
+	.ran-booster-package-summary__meta
+	> .ran-booster-repository-link
+	> span {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .ran-booster-admin

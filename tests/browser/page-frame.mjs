@@ -13,6 +13,8 @@ export async function measurePageFrame(tab) {
 		if (!wrap || !shell || !title) {
 			return null;
 		}
+		const identityHeader = title.closest('.ran-booster-identity-header');
+		const headerFrame = identityHeader ?? title;
 		const description = wrap.querySelector(
 			'.ran-booster-page-heading__description'
 		);
@@ -30,12 +32,16 @@ export async function measurePageFrame(tab) {
 		].filter(
 			(element) =>
 				element.offsetParent &&
-				rect(element).top >= rect(title).bottom - 1
+				rect(element).top >= rect(headerFrame).bottom - 1
 		);
 		const first = frames[0];
-		const after = description
-			? rect(description).bottom
-			: rect(title).bottom;
+		let afterElement = title;
+		if (identityHeader) {
+			afterElement = identityHeader;
+		} else if (description) {
+			afterElement = description;
+		}
+		const after = rect(afterElement).bottom;
 		const cards = [
 			...wrap.querySelectorAll('.ran-booster-card__surface'),
 		].filter(
@@ -45,9 +51,12 @@ export async function measurePageFrame(tab) {
 		);
 		return {
 			shellToTitle: Math.round(
-				rect(title).top - rect(shell).bottom - notices
+				rect(headerFrame).top - rect(shell).bottom - notices
 			),
+			headerLeft: left(headerFrame),
 			titleLeft: left(title),
+			hasIdentityHeader: Boolean(identityHeader),
+			viewportWidth: window.innerWidth,
 			descriptionLeft: left(description),
 			firstFrameLeft: left(first),
 			tabsLeft: left(
@@ -83,10 +92,22 @@ export async function assertPageFrame(tab) {
 	if (frame.shellToTitle !== 24) {
 		problems.push(`Shell to title is ${frame.shellToTitle}px, not 24px.`);
 	}
-	for (const key of ['descriptionLeft', 'firstFrameLeft', 'tabsLeft']) {
-		if (frame[key] !== null && frame[key] !== frame.titleLeft) {
+	const expectedDescriptionLeft =
+		frame.hasIdentityHeader && frame.viewportWidth <= 600
+			? frame.headerLeft
+			: frame.titleLeft;
+	if (
+		frame.descriptionLeft !== null &&
+		frame.descriptionLeft !== expectedDescriptionLeft
+	) {
+		problems.push(
+			`descriptionLeft is ${frame.descriptionLeft}px but expected ${expectedDescriptionLeft}px.`
+		);
+	}
+	for (const key of ['firstFrameLeft', 'tabsLeft']) {
+		if (frame[key] !== null && frame[key] !== frame.headerLeft) {
 			problems.push(
-				`${key} is ${frame[key]}px but the title is at ${frame.titleLeft}px.`
+				`${key} is ${frame[key]}px but the header is at ${frame.headerLeft}px.`
 			);
 		}
 	}

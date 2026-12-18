@@ -149,6 +149,47 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="repository-webhook-setup"', $html );
 	}
 
+	public function test_panel_leaves_management_credential_unselected_when_multiple_eligible_credentials_exist(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls(
+			$registry,
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_download' ) ),
+			array(
+				'cred_download' => array(
+					'id'        => 'cred_download',
+					'label'     => 'Contents token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+				'cred_webhooks' => array(
+					'id'        => 'cred_webhooks',
+					'label'     => 'Webhooks token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			)
+		);
+		$controls->register();
+
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			true,
+			'owner/repo'
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<option value="cred_download">Contents token (fine_grained)</option>', $html );
+		self::assertStringContainsString( '<option value="cred_webhooks">Webhooks token (fine_grained)</option>', $html );
+		self::assertDoesNotMatchRegularExpression( '/<option value="cred_download"[^>]*\bselected\b/', $html );
+		self::assertDoesNotMatchRegularExpression( '/<option value="cred_webhooks"[^>]*\bselected\b/', $html );
+	}
+
 	public function test_push_to_deploy_card_shows_verified_state_line_and_active_badge_and_handles_inactive_or_incomplete_provider(): void {
 		$secret_id = 'wh_' . str_repeat( 'b', 24 );
 		$registry  = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );

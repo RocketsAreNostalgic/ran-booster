@@ -73,6 +73,8 @@ use Throwable;
  *   failure_reason: string,
  *   failure_reasons: list<string>,
  *   failure_detail: string,
+ *   requires_php?: string,
+ *   requires_wordpress?: string,
  *   provider_access_reason: ?string,
  *   provider_code: string,
  *   branch?: string,
@@ -469,11 +471,12 @@ final readonly class ReleaseTrackingReadService {
 					$inspection = $this->require_release_bridge()->inspect_release( $provider, $releases, $type, $repository, $release_id, $tag, $channel );
 					break;
 				} catch ( RepositoryReleaseRejected $rejection ) {
+					$compat  = $this->require_release_bridge()->last_compatibility_requirements();
 					$primary = $rejection->primary_reason();
 					if ( in_array( $primary, array( 'no_releases', 'release_invalid', 'release_changed', 'cleanup_failed' ), true ) ) {
 						return array( null, $failure );
 					}
-					$allowed = ReleaseTrackingPreflight::filter_rejection_reasons(
+					$allowed       = ReleaseTrackingPreflight::filter_rejection_reasons(
 						$rejection->reasons(),
 						allowed: array_values(
 							array_intersect(
@@ -482,9 +485,13 @@ final readonly class ReleaseTrackingReadService {
 							)
 						)
 					);
+					$compat_detail = ManagedReleaseSourceBridge::encode_compatibility_requirements(
+						in_array( 'archive_php_requirement_incompatible', $allowed, true ) ? ( $compat['requires_php'] ?? '' ) : '',
+						in_array( 'archive_wordpress_requirement_incompatible', $allowed, true ) ? ( $compat['requires_wordpress'] ?? '' ) : ''
+					);
 
 					return array(
-						array() !== $allowed ? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $expected_root, reason_code: $allowed[0], rejection_reasons: $allowed ) : null,
+						array() !== $allowed ? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $expected_root, reason_code: $allowed[0], detail: $compat_detail, rejection_reasons: $allowed ) : null,
 						$failure,
 					);
 				} catch ( Throwable $exception ) {
@@ -766,6 +773,13 @@ final readonly class ReleaseTrackingReadService {
 						'failure_reason'  => $primary_reason,
 						'failure_reasons' => $all_reasons,
 						'failure_detail'  => $preflight->detail_text(),
+					),
+					array_filter(
+						array(
+							'requires_php'       => $inspected['requires_php'],
+							'requires_wordpress' => $inspected['requires_wordpress'],
+						),
+						static fn ( string $value ): bool => '' !== $value
 					)
 				),
 				$failure,
@@ -1482,7 +1496,9 @@ final readonly class ReleaseTrackingReadService {
 	 *   release_version: string,
 	 *   raw_rejection_reason: string,
 	 *   raw_rejection_reasons: list<string>,
-	 *   release_url_missing: bool
+	 *   release_url_missing: bool,
+	 *   requires_php: string,
+	 *   requires_wordpress: string
 	 * }
 	 */
 	private function inspect_release_candidates(
@@ -1503,11 +1519,13 @@ final readonly class ReleaseTrackingReadService {
 			);
 		}
 
-		$inspected   = 0;
-		$newest      = null;
-		$detail      = null;
-		$raw_reason  = '';
-		$raw_reasons = array();
+		$inspected                 = 0;
+		$newest                    = null;
+		$detail                    = null;
+		$raw_reason                = '';
+		$raw_reasons               = array();
+		$newest_requires_php       = '';
+		$newest_requires_wordpress = '';
 		// The newest release's layout rejection, kept apart from its display text, which is empty when too long to show.
 		$layout = null;
 		foreach ( $candidates as $candidate ) {
@@ -1568,10 +1586,13 @@ final readonly class ReleaseTrackingReadService {
 				// Look past the newest release once, then stop. The newest release is the one named,
 				// even when the older one failed differently: it is the release the maintainer last published.
 				if ( null === $newest ) {
-					$newest      = $candidate;
-					$raw_reasons = $collected;
-					$raw_reason  = $collected[0] ?? $primary;
-					$detail      = $collected[0] ?? null;
+					$compat                    = $this->require_release_bridge()->last_compatibility_requirements();
+					$newest                    = $candidate;
+					$raw_reasons               = $collected;
+					$raw_reason                = $collected[0] ?? $primary;
+					$detail                    = $collected[0] ?? null;
+					$newest_requires_php       = in_array( 'archive_php_requirement_incompatible', $collected, true ) ? ( $compat['requires_php'] ?? '' ) : '';
+					$newest_requires_wordpress = in_array( 'archive_wordpress_requirement_incompatible', $collected, true ) ? ( $compat['requires_wordpress'] ?? '' ) : '';
 				}
 				if ( 2 === $inspected ) {
 					break;
@@ -1661,7 +1682,9 @@ final readonly class ReleaseTrackingReadService {
 			null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->tag ),
 			null === $newest ? '' : ReleaseTrackingPreflight::detail( $newest->version ),
 			'' !== $raw_reason ? $raw_reason : $rejected->reason_code(),
-			array() !== $raw_reasons ? $raw_reasons : $rejected->rejection_reasons()
+			array() !== $raw_reasons ? $raw_reasons : $rejected->rejection_reasons(),
+			requires_php: $newest_requires_php,
+			requires_wordpress: $newest_requires_wordpress
 		);
 	}
 
@@ -1673,7 +1696,9 @@ final readonly class ReleaseTrackingReadService {
 	 *   release_version: string,
 	 *   raw_rejection_reason: string,
 	 *   raw_rejection_reasons: list<string>,
-	 *   release_url_missing: bool
+	 *   release_url_missing: bool,
+	 *   requires_php: string,
+	 *   requires_wordpress: string
 	 * }
 	 */
 	private static function inspected_candidate_result(
@@ -1682,7 +1707,9 @@ final readonly class ReleaseTrackingReadService {
 		string $release_version = '',
 		string $raw_rejection_reason = '',
 		array $raw_rejection_reasons = array(),
-		bool $release_url_missing = false
+		bool $release_url_missing = false,
+		string $requires_php = '',
+		string $requires_wordpress = ''
 	): array {
 		return array(
 			'preflight'             => $preflight,
@@ -1693,6 +1720,8 @@ final readonly class ReleaseTrackingReadService {
 				? $raw_rejection_reasons
 				: ( '' !== $raw_rejection_reason ? array( $raw_rejection_reason ) : array() ),
 			'release_url_missing'   => $release_url_missing,
+			'requires_php'          => $requires_php,
+			'requires_wordpress'    => $requires_wordpress,
 		);
 	}
 

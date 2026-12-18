@@ -450,6 +450,8 @@ final class ReleaseSwitchWorkflowController {
 				'failure_reason'         => $failure_reason,
 				'failure_reasons'        => $failure_reasons,
 				'failure_detail'         => $failure_detail,
+				'requires_php'           => is_string( $check['requires_php'] ?? null ) ? $check['requires_php'] : '',
+				'requires_wordpress'     => is_string( $check['requires_wordpress'] ?? null ) ? $check['requires_wordpress'] : '',
 				'provider_access_reason' => is_string( $check['provider_access_reason'] ?? null ) ? $check['provider_access_reason'] : null,
 			)
 		);
@@ -909,7 +911,7 @@ final class ReleaseSwitchWorkflowController {
 				'error' => $this->preflight_error_payload(
 					null !== $preflight && '' !== $preflight->reason_code() ? 'release_unavailable' : 'unable_to_check',
 					$reason,
-					'',
+					null !== $preflight ? $preflight->detail_text() : '',
 					$type,
 					$identifier
 				),

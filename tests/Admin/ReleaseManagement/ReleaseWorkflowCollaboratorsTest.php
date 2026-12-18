@@ -164,4 +164,102 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 		self::assertStringContainsString( 'The release ZIP has an invalid digest or is missing a required digest.', $help );
 		self::assertStringContainsString( 'Publish a new release version with a valid ZIP digest, then use Check releases.', $help );
 	}
+
+	public function test_switch_check_controller_and_status_notice_forward_validated_compatibility_versions(): void {
+		$status   = ReleaseManagementFixture::status( source: 'branch', revision: 3, installed_version: '1.0.0' );
+		$tracking = new ReleaseTrackingFacadeDouble( $status );
+		$site_php = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $m ) ? $m[1] : PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+		$display  = new ReleaseManagementDisplay();
+		$had_wp   = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp  = $GLOBALS['wp_version'] ?? null;
+
+		$controller = new ReleaseSwitchWorkflowController(
+			$tracking,
+			new ReleaseTrackingOperations( $tracking ),
+			new ManagedReleaseBrowserOperations( $tracking ),
+			$display,
+			null,
+			static fn (): bool => false,
+			null,
+			null,
+			null
+		);
+		$nonce      = \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' ) );
+		$run_check  = static function ( array $override ) use ( $tracking, $controller, $nonce ): string {
+			$tracking->switch_check_result = array_merge(
+				array(
+					'successful'             => true,
+					'code'                   => 'checked',
+					'checked'                => true,
+					'checked_at'             => 1796212800,
+					'channel'                => 'stable',
+					'cooldown_active'        => false,
+					'release_tag'            => 'v2.0.0',
+					'release_version'        => '2.0.0',
+					'failure_code'           => '',
+					'failure_reason'         => 'archive_php_requirement_incompatible',
+					'failure_reasons'        => array( 'archive_php_requirement_incompatible' ),
+					'failure_detail'         => 'v2.0.0',
+					'provider_access_reason' => null,
+					'provider_code'          => 'gh',
+				),
+				$override
+			);
+			$response                      = $controller->process_switch_check_request(
+				array(
+					'expected_type'            => 'plugin',
+					'expected_identifier'      => 'example/example.php',
+					'expected_source_revision' => '3',
+					'release_channel'          => 'stable',
+					'_wpnonce'                 => $nonce,
+				)
+			);
+			$gates                         = is_array( $response['data']['record']['gates'] ?? null ) ? $response['data']['record']['gates'] : array();
+			foreach ( $gates as $gate ) {
+				if ( 'site_compatibility' === ( $gate['key'] ?? null ) ) {
+					return (string) ( $gate['message'] ?? '' );
+				}
+			}
+			return '';
+		};
+
+		try {
+			$GLOBALS['wp_version'] = '6.7.2'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for switch readiness assertions.
+
+			self::assertSame(
+				'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').',
+				$run_check( array( 'requires_php' => '9.0' ) )
+			);
+			self::assertSame(
+				'The release ZIP requires WordPress 9.9 (this site runs WordPress 6.7.2).',
+				$run_check(
+					array(
+						'failure_reason'     => 'archive_wordpress_requirement_incompatible',
+						'failure_reasons'    => array( 'archive_wordpress_requirement_incompatible' ),
+						'requires_wordpress' => '9.9',
+					)
+				)
+			);
+			self::assertSame(
+				'The release ZIP requires a different PHP version.',
+				$run_check( array( 'requires_php' => '9.0-visit.evil.example' ) )
+			);
+
+			$presenter = new ReleaseDiagnosticPresenter();
+			self::assertSame(
+				'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').',
+				$presenter->diagnostic_message( 'release_unavailable', 'archive_php_requirement_incompatible', 'php:9.0' )
+			);
+			self::assertSame(
+				'The release ZIP requires a different PHP version.',
+				$presenter->diagnostic_message( 'archive_php_requirement_incompatible', '', 'v2.0.0' )
+			);
+		} finally {
+			if ( $had_wp ) {
+				$GLOBALS['wp_version'] = $prev_wp; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
 }

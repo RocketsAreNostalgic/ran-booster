@@ -43,6 +43,9 @@ final class ManagedReleaseSourceBridge {
 	/** @var (Closure(): bool)|null */
 	private ?Closure $operation_allowed;
 
+	/** @var array{requires_php?: string, requires_wordpress?: string} */
+	private array $last_compatibility_requirements = array();
+
 	/** @var (Closure(): bool)|null */
 	private ?Closure $allow_mutable_auto_updates;
 
@@ -263,6 +266,7 @@ final class ManagedReleaseSourceBridge {
 		string $tag,
 		string $channel
 	): RepositoryReleaseInspection {
+		$this->last_compatibility_requirements = array();
 		if ( ! self::bounded_opaque_value( $provider_release_id, 191 )
 			|| ! self::bounded_opaque_value( $tag, 100 ) ) {
 			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
@@ -538,6 +542,7 @@ final class ManagedReleaseSourceBridge {
 		string $channel,
 		?string $expected_fingerprint
 	): RepositoryReleaseOneShotAcquisition {
+		$this->last_compatibility_requirements = array();
 		$this->assert_operation_allowed();
 		if ( ! $this->ensure_direct_filesystem() ) {
 			$this->filesystem_unsupported();
@@ -997,8 +1002,46 @@ final class ManagedReleaseSourceBridge {
 		return array( $result, $rejections );
 	}
 
+	/** @internal Validated required PHP/WP versions from the latest release rejection.
+	 * @return array{requires_php?: string, requires_wordpress?: string} */
+	public function last_compatibility_requirements(): array {
+		return $this->last_compatibility_requirements;
+	}
+
+	/** @internal Strict numeric PHP/WordPress version allow-list (rejects prose suffixes and tags). */
+	public static function valid_compatibility_version( mixed $value ): string {
+		$trimmed = is_string( $value ) ? trim( $value ) : '';
+		return '' !== $trimmed && strlen( $trimmed ) <= 24 && 1 === preg_match( '/\A\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?\z/iD', $trimmed ) ? $trimmed : '';
+	}
+
+	/** @internal Encode validated required PHP/WP versions into a bounded preflight detail token. */
+	public static function encode_compatibility_requirements( string $requires_php, string $requires_wordpress ): string {
+		$php = self::valid_compatibility_version( $requires_php );
+		$wp  = self::valid_compatibility_version( $requires_wordpress );
+		return implode( ',', array_filter( array( '' !== $php ? 'php:' . $php : '', '' !== $wp ? 'wp:' . $wp : '' ) ) );
+	}
+
+	/** @internal Decode validated `php:<ver>` / `wp:<ver>` tokens from a bounded detail string.
+	 * @return array{requires_php: string, requires_wordpress: string} */
+	public static function decode_compatibility_requirements( string $detail ): array {
+		$php = '';
+		$wp  = '';
+		foreach ( '' === $detail ? array() : explode( ',', $detail ) as $segment ) {
+			if ( str_starts_with( $segment, 'php:' ) && '' === $php ) {
+				$php = self::valid_compatibility_version( substr( $segment, 4 ) );
+			} elseif ( str_starts_with( $segment, 'wp:' ) && '' === $wp ) {
+				$wp = self::valid_compatibility_version( substr( $segment, 3 ) );
+			}
+		}
+		return array(
+			'requires_php'       => $php,
+			'requires_wordpress' => $wp,
+		);
+	}
+
 	private function incompatible_release_rejection( mixed $rejections ): RepositoryReleaseRejected {
-		$failures = array();
+		$failures     = array();
+		$requirements = array();
 		if ( is_array( $rejections ) && array_is_list( $rejections ) ) {
 			foreach ( $rejections as $entry ) {
 				if ( ! is_array( $entry ) || 2 !== count( $entry ) || ! is_string( $entry['reason'] ?? null )
@@ -1007,12 +1050,19 @@ final class ManagedReleaseSourceBridge {
 					|| ( null !== $entry['detail'] && ( ! is_string( $entry['detail'] ) || 1 !== preg_match( '/\A[\x20-\x7E]{1,120}\z/D', $entry['detail'] ) ) ) ) {
 					continue;
 				}
+				$version = self::valid_compatibility_version( $entry['detail'] );
+				if ( '' !== $version && 'header_requires_php_unmet' === $entry['reason'] ) {
+					$requirements['requires_php'] = $version;
+				} elseif ( '' !== $version && 'header_requires_wp_unmet' === $entry['reason'] ) {
+					$requirements['requires_wordpress'] = $version;
+				}
 				$failures[] = new ProviderFailure(
 					self::map_rejection_reason( $entry['reason'] ),
 					source_code: 'release_updater.' . $entry['reason']
 				);
 			}
 		}
+		$this->last_compatibility_requirements = $requirements;
 
 		return array() === $failures
 			? RepositoryReleaseRejected::for_reason( 'release_incompatible' )

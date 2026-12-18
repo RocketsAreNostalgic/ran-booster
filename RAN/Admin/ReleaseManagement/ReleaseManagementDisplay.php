@@ -1911,7 +1911,8 @@ final class ReleaseManagementDisplay {
 				);
 				$body_html = (string) ob_get_clean();
 			} else {
-				$rejection        = $this->diagnostics->managed_inspection_rejection_message( $reason, $outcome['code'] );
+				$reasons          = is_array( $data['rejection_reasons'] ?? null ) ? array_values( array_filter( $data['rejection_reasons'], 'is_string' ) ) : array();
+				$rejection        = $this->diagnostics->managed_inspection_rejection_message( $reason, $outcome['code'], is_string( $data['requires_php'] ?? null ) ? $data['requires_php'] : '', is_string( $data['requires_wordpress'] ?? null ) ? $data['requires_wordpress'] : '', $reasons );
 				$provider_failure = 'unable_to_check' === $outcome['code'] && is_string( $data['provider_failure'] ?? null )
 					? $this->diagnostics->provider_failure_message( $data['provider_failure'] )
 					: '';
@@ -3388,7 +3389,7 @@ final class ReleaseManagementDisplay {
 		$reason = is_string( $data['rejection_reason'] ?? null ) ? $data['rejection_reason'] : '';
 		if ( 'release_invalid' === $code ) {
 			$type_mismatch = 'package_type_mismatch' === $reason;
-			$error_html    = esc_html( $this->diagnostics->prospective_field_error_message( $reason, $type, $version_label, $branch_paused ) );
+			$error_html    = esc_html( $this->diagnostics->prospective_field_error_message( $reason, $type, $version_label, $branch_paused, is_string( $data['requires_php'] ?? null ) ? $data['requires_php'] : '', is_string( $data['requires_wordpress'] ?? null ) ? $data['requires_wordpress'] : '' ) );
 			if ( $type_mismatch && '' !== $other_install_url ) {
 				$other_label = 'theme' === $type ? __( 'Install a plugin', 'ran-booster' ) : __( 'Install a theme', 'ran-booster' );
 				$other_link  = '<a href="' . esc_url( $other_install_url ) . '">' . esc_html( $other_label ) . '</a>';

@@ -599,20 +599,6 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			if ( isset( $profiles[ SecretsFile::CONSTANT_PROFILE ] ) && true === ( $profiles[ SecretsFile::CONSTANT_PROFILE ]['configured'] ?? false ) ) {
 				return SecretsFile::CONSTANT_PROFILE;
 			}
-			$configured = array();
-			foreach ( $profiles as $id => $profile ) {
-				if ( is_array( $profile ) && true === ( $profile['configured'] ?? false ) ) {
-					$profile_id = is_string( $profile['id'] ?? null ) && '' !== trim( $profile['id'] )
-						? trim( $profile['id'] )
-						: ( is_string( $id ) ? trim( $id ) : '' );
-					if ( '' !== $profile_id ) {
-						$configured[] = $profile_id;
-					}
-				}
-			}
-			if ( 1 === count( $configured ) ) {
-				return $configured[0];
-			}
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fallback to null leaves unresolvable private hosts omitted rather than failing inventory display.
 		} catch ( Throwable ) {
 			// Unavailable secret storage leaves default credential unresolved.

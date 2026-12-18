@@ -667,6 +667,8 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
+	 * Resolve the implicit default credential ID for packages with no saved selection (deployment constant only).
+	 *
 	 * @param list<PackageCredential> $credentials Display-safe credential profiles.
 	 */
 	private function default_credential_id( array $credentials ): string {
@@ -676,7 +678,7 @@ final readonly class ProviderSettingsPresenter {
 			}
 		}
 
-		return 1 === count( $credentials ) ? (string) $credentials[0]['id'] : '';
+		return '';
 	}
 
 	/**
@@ -848,15 +850,12 @@ final readonly class ProviderSettingsPresenter {
 			return array();
 		}
 
-		$inventory        = $this->inventory();
-		$raw_profiles     = $this->secrets->credential_profiles( $provider );
-		$sole_fallback_id = ! isset( $raw_profiles[ SecretsFile::CONSTANT_PROFILE ] ) && 1 === count( $raw_profiles )
-			? (string) array_key_first( $raw_profiles )
-			: null;
-		$display_names    = $include_details && array() !== $raw_profiles
+		$inventory     = $this->inventory();
+		$raw_profiles  = $this->secrets->credential_profiles( $provider );
+		$display_names = $include_details && array() !== $raw_profiles
 			? $inventory->package_display_names( $provider, $packages )
 			: array();
-		$profiles         = array();
+		$profiles      = array();
 
 		foreach ( $raw_profiles as $profile ) {
 			$kind          = $admin->get_credential_kind( (string) ( $profile['kind'] ?? '' ) );
@@ -882,7 +881,7 @@ final readonly class ProviderSettingsPresenter {
 			);
 			if ( $include_details ) {
 				try {
-					$usage = array( 'available' => true ) + $this->credential_usage->read( $provider, $id, $id === $sole_fallback_id );
+					$usage = array( 'available' => true ) + $this->credential_usage->read( $provider, $id );
 				} catch ( RuntimeException ) {
 					$usage['available'] = false;
 				}

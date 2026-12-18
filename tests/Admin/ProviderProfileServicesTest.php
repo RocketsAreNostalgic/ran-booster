@@ -614,7 +614,7 @@ final class ProviderProfileServicesTest extends TestCase {
 		self::assertSame( array( 'cred_saved', $expected_message, $self_destruct ? $submitted_date : null ), array( $saved['id'], $saved['message'], $saved_profiles['cred_saved']['destroy_on'] ) );
 	}
 
-	public function test_saving_second_credential_and_deleting_sole_credential_warn_about_implicit_private_fallback(): void {
+	public function test_saving_second_credential_has_no_fallback_warning_and_deleting_one_of_two_to_default_warns_private_packages(): void {
 		$provider       = ProviderCode::parse( 'fixture' );
 		$registry       = $this->email_field_provider_registry( $provider, false );
 		$make_profile   = static fn ( string $id, string $label ): array => array(
@@ -628,7 +628,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			'self_destruct' => false,
 			'destroy_on'    => null,
 		);
-		$saved_profiles = array( 'cred_sole' => $make_profile( 'cred_sole', 'Sole token' ) );
+		$saved_profiles = array( 'cred_first' => $make_profile( 'cred_first', 'First token' ) );
 		$secrets        = $this->createMock( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturnCallback(
 			static function () use ( &$saved_profiles ): array {
@@ -650,11 +650,10 @@ final class ProviderProfileServicesTest extends TestCase {
 			}
 		);
 
-		$usage_db                         = new \RAN\Tests\Support\CredentialUsageDatabase();
-		$usage_db->implicit_private_count = '2';
-		$usage_db->count                  = '2';
-		$usage_db->private_count          = '2';
-		$usage_db->rows                   = array(
+		$usage_db                    = new \RAN\Tests\Support\CredentialUsageDatabase();
+		$usage_db->count             = '2';
+		$usage_db->private_count     = '2';
+		$usage_db->rows              = array(
 			(object) array(
 				'type'    => '1',
 				'package' => 'private-one/plugin.php',
@@ -664,15 +663,15 @@ final class ProviderProfileServicesTest extends TestCase {
 				'package' => 'private-two/plugin.php',
 			),
 		);
-		$usage_db->update_result          = 0;
-		$usage_db->post_update_count      = '0';
+		$usage_db->update_result     = 2;
+		$usage_db->post_update_count = '0';
 
 		$lock = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willReturn( 'lock-token' );
 		$lock->method( 'release' )->willReturn( true );
 		$evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
-		$evidence->expects( self::once() )->method( 'bump_provider_generation' )->with( 'fixture' );
-		$evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'cred_sole' );
+		$evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$evidence->expects( self::exactly( 2 ) )->method( 'bump_profile_generation' );
 		$service = new CredentialProfileService(
 			$registry,
 			$secrets,
@@ -683,21 +682,25 @@ final class ProviderProfileServicesTest extends TestCase {
 			$evidence
 		);
 
+		// Saving a second credential emits no retired implicit-fallback warning.
 		$second = $service->save( $provider, null, 'Second token', 'api-token', array(), 'second-secret' );
-		self::assertTrue( $second['warning'] );
-		self::assertStringContainsString( '2 private packages using Default / public repository lost their implicit credential fallback', $second['message'] );
+		self::assertFalse( $second['warning'] );
+		self::assertSame( 'Repository credential saved.', $second['message'] );
 
-		unset( $saved_profiles['cred_second'] );
-		try {
-			$service->delete( $provider, 'cred_sole', null );
-			self::fail( 'Deleting a sole credential with implicit private fallback packages must require a replacement.' );
-		} catch ( CredentialRequestException $exception ) {
-			self::assertSame( 'replacement_id', $exception->field );
-		}
-
-		$deleted = $service->delete( $provider, 'cred_sole', CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT );
+		// Deleting 1 of 2 saved credentials (no constant) with Default / public repository replacement must warn about auth loss.
+		$deleted = $service->delete( $provider, 'cred_first', CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT );
 		self::assertTrue( $deleted['warning'] );
-		self::assertStringContainsString( '2 private packages using Default / public repository no longer have an implicit credential fallback.', $deleted['message'] );
+		self::assertStringContainsString( '2 connected packages now use default or public access.', $deleted['message'] );
+		self::assertStringContainsString( 'Private packages will not authenticate until assigned a saved credential.', $deleted['message'] );
+
+		// Deleting the remaining sole saved credential when no package explicitly references it requires no replacement and emits no warning.
+		$usage_db->count         = '0';
+		$usage_db->private_count = '0';
+		$usage_db->rows          = array();
+		$usage_db->update_result = 0;
+		$sole_deleted            = $service->delete( $provider, 'cred_second', null );
+		self::assertFalse( $sole_deleted['warning'] );
+		self::assertSame( 'Repository credential removed.', $sole_deleted['message'] );
 	}
 
 	public function test_pre_validation_rejects_invalid_secret_before_first_time_storage_is_provisioned(): void {

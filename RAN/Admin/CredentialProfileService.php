@@ -202,8 +202,7 @@ final readonly class CredentialProfileService {
 		$warning  = false;
 		$message  = $this->updater_lock->run(
 			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
-				$profiles_before  = $this->secrets->credential_profiles( $provider );
-				$existing_profile = null === $id ? null : ( $profiles_before[ $id ] ?? null );
+				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
@@ -276,18 +275,6 @@ final readonly class CredentialProfileService {
 					}
 					$this->record_valid_expiry( $provider, $saved_id, $pre_check['result']->expiry, $material_tag );
 				}
-				$implicit_fallback_changed = null === $id && ! isset( $profiles_before[ SecretsFile::CONSTANT_PROFILE ] ) && count( $profiles_before ) <= 1;
-				if ( $implicit_fallback_changed ) {
-					$this->invalidate_branch_evidence( $provider, 'save-access-profile', 'repository branch evidence invalidation failed after credential save' );
-				}
-				$implicit_private_broken = 0;
-				if ( $implicit_fallback_changed && 1 === count( $profiles_before ) ) {
-					try {
-						$implicit_private_broken = $this->credential_usage->count_implicit_private_fallback( $provider );
-					} catch ( \RuntimeException ) {
-						$implicit_private_broken = 0;
-					}
-				}
 				$base_message = match ( true ) {
 					$self_destruct  => __( 'Repository credential saved with automatic removal enabled.', 'ran-booster' ),
 					$is_replacement => __( 'Repository credential replaced.', 'ran-booster' ),
@@ -301,14 +288,6 @@ final readonly class CredentialProfileService {
 					$full_message .= ' ' . $check_sentence;
 				}
 				$warning = $check_warning;
-				if ( $implicit_private_broken > 0 ) {
-					$warning       = true;
-					$full_message .= ' ' . sprintf(
-						/* translators: %d is the number of private managed packages relying on implicit credential fallback. */
-						_n( '%d private package using Default / public repository lost its implicit credential fallback; assign it a saved credential.', '%d private packages using Default / public repository lost their implicit credential fallback; assign them a saved credential.', $implicit_private_broken, 'ran-booster' ),
-						$implicit_private_broken
-					);
-				}
 
 				return $full_message;
 			},
@@ -562,8 +541,7 @@ final readonly class CredentialProfileService {
 					$this->assert_removable_profile( $profiles[ $id ] ?? null );
 
 					$has_constant        = isset( $profiles[ SecretsFile::CONSTANT_PROFILE ] );
-					$is_sole_fallback    = ! $has_constant && 1 === count( $profiles ) && array_key_first( $profiles ) === $id;
-					$usage_count         = $this->credential_usage->read( $provider, $id, $is_sole_fallback )['total'];
+					$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
 					$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
 					$reassigned_count    = 0;
 					$reassigned_public   = false;
@@ -585,10 +563,10 @@ final readonly class CredentialProfileService {
 						if ( ! $reassigned_public ) {
 							$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
 						} else {
-							$private_affected = $this->credential_usage->count_private( $provider, $id, $is_sole_fallback );
+							$private_affected = $this->credential_usage->count_private( $provider, $id );
 						}
 						$this->secrets->assert_managed_storage_ready();
-						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id, $is_sole_fallback );
+						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $reassigned_public ? null : $replacement_id );
 						if ( $reassigned_count > 0 ) {
 							BoosterLogger::log(
 								sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
@@ -616,9 +594,8 @@ final readonly class CredentialProfileService {
 
 					$this->expiry_observations->reset_for_replacement( $provider->value, $id );
 					$this->invalidate_branch_evidence( $provider, 'delete-access-profile', 'repository branch evidence invalidation failed after credential removal', $id );
-					$lookup_suffix        = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
-					$remaining_file_count = count( $profiles ) - 1 - ( $has_constant ? 1 : 0 );
-					$private_loses_auth   = $reassigned_public && $private_affected > 0 && ! $has_constant && 1 !== $remaining_file_count;
+					$lookup_suffix      = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
+					$private_loses_auth = $reassigned_public && $reassigned_count > 0 && $private_affected > 0 && ! $has_constant;
 					if ( $reassigned_count > 0 ) {
 						$message = $reassigned_public
 							? sprintf(
@@ -637,13 +614,6 @@ final readonly class CredentialProfileService {
 						}
 					} else {
 						$message = __( 'Repository credential removed.', 'ran-booster' );
-						if ( $private_loses_auth ) {
-							$message .= ' ' . sprintf(
-								/* translators: %d is the number of private managed packages that relied on implicit credential fallback. */
-								_n( '%d private package using Default / public repository no longer has an implicit credential fallback.', '%d private packages using Default / public repository no longer have an implicit credential fallback.', $private_affected, 'ran-booster' ),
-								$private_affected
-							);
-						}
 					}
 
 					return array(

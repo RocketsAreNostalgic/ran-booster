@@ -1316,23 +1316,26 @@ final class BulkPackageActionServiceTest extends TestCase {
 				'synthetic-expired-one'
 			);
 
-			// Sole live stored credential satisfies both explicit ID and default credential.
+			// Sole live stored credential satisfies explicit ID only; default/null never falls back to stored credentials.
 			$single_result = $make_service( $plugins )->execute(
 				self::action(
 					'plugin',
 					array(
 						'bulk_action' => 'policy-manual',
-						'identifiers' => array( 'stored/stored.php', 'default/default.php' ),
+						'identifiers' => array( 'stored/stored.php' ),
 					)
 				)
 			);
-			self::assertSame( 2, $single_result->changed );
+			self::assertSame( 1, $single_result->changed );
+			$key_loads = 0;
+			$this->expect_unavailable_credential( $make_service( $plugins ), 'default/default.php' );
+			self::assertSame( 0, $key_loads );
 
 			// Missing and expired credentials refuse with credential_unavailable.
 			$this->expect_unavailable_credential( $make_service( $plugins ), 'missing/missing.php' );
 			$this->expect_unavailable_credential( $make_service( $plugins ), 'expired/expired.php' );
 
-			// Adding a second live stored credential makes default ambiguous without a constant, while constant still wins with zero key loads.
+			// Adding a second live stored credential keeps default unavailable without a constant, while explicit ID and constant still succeed (constant with zero key loads).
 			$seed_secrets->save_credential(
 				'fixture',
 				'stored-two',
@@ -1344,6 +1347,16 @@ final class BulkPackageActionServiceTest extends TestCase {
 				'synthetic-stored-two'
 			);
 			$this->expect_unavailable_credential( $make_service( $plugins ), 'default/default.php' );
+			$multi_explicit_result = $make_service( $plugins )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( 'stored/stored.php' ),
+					)
+				)
+			);
+			self::assertSame( 1, $multi_explicit_result->changed );
 
 			$key_loads                = 0;
 			$constant_override_result = $make_service( $plugins, array( 'RAN_BOOSTER_FIXTURE_TOKEN' => 'synthetic-constant-token' ) )->execute(

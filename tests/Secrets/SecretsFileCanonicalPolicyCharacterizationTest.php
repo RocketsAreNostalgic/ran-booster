@@ -238,14 +238,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( array(), $this->calls->counts() );
 
 		$this->calls->reset();
-		self::assertTrue( $this->secrets->has_available_credential( 'alpha' ) );
-		self::assertSame(
-			array(
-				'alpha:credential:constants' => 1,
-				'alpha:credential:normalize' => 1,
-			),
-			$this->calls->counts()
-		);
+		self::assertFalse( $this->secrets->has_available_credential( 'alpha' ) );
+		self::assertSame( array( 'alpha:credential:constants' => 1 ), $this->calls->counts() );
 		self::assertSame( 0, $this->calls->events_under_lock() );
 
 		$this->secrets->save_credential(
@@ -271,6 +265,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertFalse( $this->secrets->has_available_credential( 'alpha' ) );
 		self::assertSame( array( 'alpha:credential:constants' => 1 ), $this->calls->counts() );
 		self::assertSame( 0, $this->calls->events_under_lock() );
+		self::assertTrue( $this->secrets->has_available_credential( 'alpha', 'alpha-credential' ) );
+		self::assertTrue( $this->secrets->has_available_credential( 'alpha', 'another-credential' ) );
 
 		$key_loads        = 0;
 		$spy_store        = new class( $this->key_store, $key_loads ) extends \RAN\Secrets\SiteKeyStore {
@@ -328,30 +324,42 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$profiles = $store->credential_profiles();
 
 		self::assertSame( 'alpha', $material['provider'] ?? null );
-		self::assertSame( 'alpha-credential', $store->credential_material()['id'] ?? null );
+		self::assertNull( $store->credential_material() );
 		self::assertNull( $store->credential_material( 'beta-credential' ) );
 		self::assertSame( array( 'alpha-credential' ), array_keys( $profiles ) );
 		self::assertArrayNotHasKey( 'secret', $profiles['alpha-credential'] );
 	}
 
-	public function test_default_credential_revalidates_only_one_structurally_selected_stored_record(): void {
+	public function test_default_credential_does_not_fall_back_to_sole_stored_or_temporary_credential(): void {
 		$this->seed_representative_document();
 		$this->calls->reset();
 
-		$material = $this->secrets->credential_material( 'alpha' );
-		self::assertNotNull( $material );
-		self::assertSame( 'alpha-credential', $material['id'] );
-		self::assertSame(
-			array(
-				'alpha:credential:constants' => 1,
-				'alpha:credential:normalize' => 1,
-			),
-			$this->calls->counts()
-		);
+		self::assertNull( $this->secrets->credential_material( 'alpha' ) );
+		self::assertNull( $this->secrets->credential_material( 'alpha', '' ) );
+		self::assertNull( $this->secrets->credential_material( 'alpha', '   ' ) );
+		self::assertSame( array( 'alpha:credential:constants' => 3 ), $this->calls->counts() );
 		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$this->secrets->with_temporary_credential(
+			'alpha',
+			$this->credential_metadata( 'Temporary credential' ),
+			'synthetic-temporary-value',
+			function ( string $temporary_id ): void {
+				self::assertNull( $this->secrets->credential_material( 'alpha' ) );
+				$temporary = $this->secrets->credential_material( 'alpha', $temporary_id );
+				self::assertNotNull( $temporary );
+				self::assertSame( $temporary_id, $temporary['id'] );
+				self::assertSame( 'temporary', $temporary['source'] );
+			}
+		);
+
+		$sole_explicit = $this->secrets->credential_material( 'alpha', 'alpha-credential' );
+		self::assertNotNull( $sole_explicit );
+		self::assertSame( 'alpha-credential', $sole_explicit['id'] );
+		self::assertSame( 'synthetic-alpha-value', $sole_explicit['secret'] );
 	}
 
-	public function test_ambiguous_default_credential_returns_null_without_stored_policy_callbacks(): void {
+	public function test_explicit_credentials_still_resolve_with_multiple_stored_records_while_null_returns_null(): void {
 		$this->seed_representative_document();
 		$this->secrets->save_credential(
 			'alpha',
@@ -364,6 +372,13 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertNull( $this->secrets->credential_material( 'alpha' ) );
 		self::assertSame( array( 'alpha:credential:constants' => 1 ), $this->calls->counts() );
 		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$first  = $this->secrets->credential_material( 'alpha', 'alpha-credential' );
+		$second = $this->secrets->credential_material( 'alpha', 'another-credential' );
+		self::assertSame( 'alpha-credential', $first['id'] ?? null );
+		self::assertSame( 'synthetic-alpha-value', $first['secret'] ?? null );
+		self::assertSame( 'another-credential', $second['id'] ?? null );
+		self::assertSame( 'synthetic-another-value', $second['secret'] ?? null );
 	}
 
 	public function test_default_constant_credential_precedes_stored_material_without_stored_policy_callbacks(): void {
@@ -377,7 +392,9 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 		$material = $this->secrets->credential_material( 'alpha' );
 		self::assertNotNull( $material );
+		self::assertSame( SecretsFile::CONSTANT_PROFILE, $material['id'] );
 		self::assertSame( 'constant', $material['source'] );
+		self::assertSame( 'synthetic-alpha-overlay-value', $material['secret'] );
 		self::assertSame(
 			array(
 				'alpha:credential:constants' => 1,

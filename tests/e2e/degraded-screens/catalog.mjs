@@ -41,7 +41,7 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Expiring-soon and expired credential banners & summary cards, missing credential profile notice on a managed package, pre-save provider-invalid rejection, Credential type-change re-validation failure, Validate failure alignment, and delete confirmation with explicit + implicit-fallback private dependents.',
+			'Expiring-soon and expired credential banners & summary cards, missing credential profile notice on a managed package, pre-save provider-invalid rejection, Credential type-change re-validation failure, Validate failure alignment, and delete confirmation with explicit private dependents (excluding Default/null packages).',
 		remaining: Object.freeze([
 			'Public lookup error state',
 			'Credential replacement dialog with active dependents',
@@ -324,13 +324,13 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat3-credential-delete-modal-with-dependents',
 		categoryId: 3,
-		title: 'Credential delete modal listing explicit and implicit-fallback private dependents',
+		title: 'Credential delete modal listing explicit private dependents only',
 		screen: 'GitHub -> Credentials (Delete confirmation dialog)',
 		description:
-			'Saves a sole GitHub credential with two private managed plugins: one explicitly referencing the credential ID and one relying on implicit fallback. Opens Delete confirmation and verifies both dependents and the provider revocation note appear.',
+			'Saves a sole GitHub credential with two private managed plugins: one explicitly referencing the credential ID and one left on Default / public repository (credential_id = null). Opens Delete confirmation and verifies only the explicit dependent and the provider revocation note appear.',
 		expectedSignals: Object.freeze([
 			'Delete confirmation dialog lists explicit private dependent plugin',
-			'Delete confirmation dialog includes implicit-fallback private dependent plugin',
+			'Delete confirmation dialog excludes private plugin left on Default / public repository',
 			'Provider revocation guidance note is visible inside the confirmation dialog',
 		]),
 	}),

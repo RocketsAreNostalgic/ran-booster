@@ -19,6 +19,7 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	public string $php_version              = '8.3.0';
 	public string $wordpress_version        = '7.0.1';
 	public string $filesystem_method        = 'direct';
+	public ?bool $plugin_ownership_mismatch = null;
 	public string $temporary_directory;
 	public string $plugin_directory;
 	public string $theme_directory;
@@ -108,6 +109,10 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		++$this->filesystem_reads;
 
 		return $this->file_modifications_allowed;
+	}
+
+	protected function plugin_directory_ownership_mismatch(): ?bool {
+		return $this->plugin_ownership_mismatch;
 	}
 
 	protected function filesystem_method(): string {

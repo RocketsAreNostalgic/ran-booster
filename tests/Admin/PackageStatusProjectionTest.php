@@ -1578,6 +1578,130 @@ final class PackageStatusProjectionTest extends TestCase {
 		}
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_release_readiness_surfaces_non_direct_fs_method_constant_warning_on_package_page_only(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
+		define( 'FS_METHOD', 'ftpext' );
+
+		$status  = $this->release_status( 'plugin', 'example/example.php' );
+		$checked = array(
+			'id'         => 9,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+
+		$readiness = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$checked,
+			DeploymentPolicy::MANUAL
+		);
+		self::assertSame( 8, $readiness['passed_count'] );
+		self::assertSame( 8, $readiness['total_count'] );
+		self::assertFalse( $readiness['is_ready'] );
+		self::assertSame( 'medium', $readiness['badge_intent'] );
+		self::assertCount( 1, $readiness['warnings'] );
+		self::assertSame( 'direct_filesystem_unavailable', $readiness['warnings'][0]['key'] );
+		self::assertSame( 'Direct filesystem writes unavailable', $readiness['warnings'][0]['label'] );
+		self::assertSame( 'is-warning', $readiness['warnings'][0]['state'] );
+		self::assertStringContainsString( 'FS_METHOD is set to ftpext in wp-config.php', $readiness['warnings'][0]['message'] );
+		self::assertStringContainsString( 'tab=troubleshooting', (string) $readiness['warnings'][0]['fix_url'] );
+		self::assertSame( 'Open Diagnostics', $readiness['warnings'][0]['fix_label'] );
+
+		// switch_panel only renders gates, so warnings stay empty there.
+		$switch_panel = PackageStatusProjection::release_readiness(
+			'switch_panel',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$checked,
+			DeploymentPolicy::MANUAL
+		);
+		self::assertSame( array(), $switch_panel['warnings'] );
+		self::assertTrue( $switch_panel['is_ready'] );
+
+		// Without manage_options, the Diagnostics link is omitted.
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$no_cap = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertCount( 1, $no_cap['warnings'] );
+			self::assertNull( $no_cap['warnings'][0]['fix_url'] );
+			self::assertNull( $no_cap['warnings'][0]['fix_label'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_release_readiness_and_edit_never_trigger_passive_get_filesystem_method_disk_writes(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_test_fs_method_calls'] = 0;
+		$stub_file                                   = sys_get_temp_dir() . '/ran-booster-fs-method-canary-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable canary double proving passive GET projections never invoke get_filesystem_method().
+		file_put_contents( $stub_file, "<?php\nfunction get_filesystem_method(): string { ++\$GLOBALS['ran_booster_test_fs_method_calls']; return 'ftpext'; }\n" );
+
+		try {
+			require_once $stub_file;
+
+			$status  = $this->release_status( 'plugin', 'example/example.php' );
+			$checked = array(
+				'id'         => 9,
+				'status'     => 'succeeded',
+				'reason'     => 'no_newer_candidate',
+				'checked_at' => 1795000000,
+			);
+
+			$readiness = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertSame( array(), $readiness['warnings'] );
+			self::assertTrue( $readiness['is_ready'] );
+
+			$provider   = array(
+				'default_provider' => 'gh',
+				'providers'        => array(
+					$this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() ),
+				),
+			);
+			$package    = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 2, version: '1.0.0' );
+			$projection = PackageStatusProjection::edit(
+				$package,
+				PackagePagePresenter::plugin(),
+				$provider,
+				null,
+				array(
+					'current'     => 'release_asset',
+					'selected'    => 'release_asset',
+					'unavailable' => false,
+				),
+				false
+			);
+			self::assertArrayNotHasKey( 'direct_filesystem_warning', $projection );
+			self::assertSame( 0, $GLOBALS['ran_booster_test_fs_method_calls'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable canary stub file.
+			unlink( $stub_file );
+		}
+	}
+
 	public function test_release_readiness_fails_closed_on_unrecognised_and_installed_header_failure_codes(): void {
 		$checked = array(
 			'id'         => 11,

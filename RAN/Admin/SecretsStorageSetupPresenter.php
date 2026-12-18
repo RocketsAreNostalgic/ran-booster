@@ -6,6 +6,7 @@ namespace RAN\Admin;
 
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Troubleshooting\InstallationFacts;
 
 /**
  * Builds the privileged Settings payload without exposing private paths to
@@ -25,6 +26,7 @@ final readonly class SecretsStorageSetupPresenter {
 	 *     discarded_candidates: list<array{directory:string,code:string,reason:string,component:string|null}>,
 	 *     can_provision: bool,
 	 *     file_mods_disabled: bool,
+	 *     file_mods_disabled_cause: string|null,
 	 *     action_url: string,
 	 *     recovery: array{
 	 *         state: string,
@@ -50,11 +52,14 @@ final readonly class SecretsStorageSetupPresenter {
 		?array $recovery = null
 	): array {
 
-		$file_mods_disabled  = PackageMutationGuard::file_mods_disabled();
-		$candidate           = $include_sensitive_details ? $result->candidate_path() : null;
-		$directory_commands  = array();
-		$config_alternatives = null;
-		$manual_preflight    = null;
+		$file_mods_disabled       = PackageMutationGuard::file_mods_disabled();
+		$file_mods_disabled_cause = $file_mods_disabled
+			? $this->file_mods_disabled_cause( $include_sensitive_details )
+			: null;
+		$candidate                = $include_sensitive_details ? $result->candidate_path() : null;
+		$directory_commands       = array();
+		$config_alternatives      = null;
+		$manual_preflight         = null;
 		if ( null !== $candidate
 			&& ! $result->has_configured_path()
 			&& ! $result->requires_next_request_verification()
@@ -117,23 +122,49 @@ final readonly class SecretsStorageSetupPresenter {
 			: array();
 
 		return array(
-			'status'               => $result->status(),
-			'reason_code'          => $result->code(),
-			'message'              => $result->message(),
-			'candidate_path'       => $candidate,
-			'candidate_directory'  => null === $candidate ? null : dirname( $candidate ),
+			'status'                   => $result->status(),
+			'reason_code'              => $result->code(),
+			'message'                  => $result->message(),
+			'candidate_path'           => $candidate,
+			'candidate_directory'      => null === $candidate ? null : dirname( $candidate ),
 
-			'path_source'          => $include_sensitive_details ? $result->path_source() : null,
-			'discarded_candidates' => $discarded_candidates,
+			'path_source'              => $include_sensitive_details ? $result->path_source() : null,
+			'discarded_candidates'     => $discarded_candidates,
 
-			'can_provision'        => ! $file_mods_disabled && $include_sensitive_details && $result->can_provision_automatically(),
-			'file_mods_disabled'   => $file_mods_disabled,
+			'can_provision'            => ! $file_mods_disabled && $include_sensitive_details && $result->can_provision_automatically(),
+			'file_mods_disabled'       => $file_mods_disabled,
+			'file_mods_disabled_cause' => $file_mods_disabled_cause,
 
-			'action_url'           => $action_url,
-			'recovery'             => $recovery_payload,
-			'manual_preflight'     => $manual_preflight,
-			'directory_commands'   => $directory_commands,
-			'config_alternatives'  => $config_alternatives,
+			'action_url'               => $action_url,
+			'recovery'                 => $recovery_payload,
+			'manual_preflight'         => $manual_preflight,
+			'directory_commands'       => $directory_commands,
+			'config_alternatives'      => $config_alternatives,
+		);
+	}
+
+	/** Concise constant-vs-filter explanation shown alongside the disabled storage-action notice. */
+	private function file_mods_disabled_cause( bool $include_sensitive_details ): string {
+		list( $source, $attributions ) = InstallationFacts::file_mod_restriction_cause();
+		if ( 'constant' === $source ) {
+			return __( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', 'ran-booster' );
+		}
+		if ( ! $include_sensitive_details || array() === $attributions ) {
+			return __( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', 'ran-booster' );
+		}
+		$labels = array_map(
+			static fn ( array $entry ): string => 'mu_plugin' === $entry[0]
+				/* translators: %s: must-use plugin filename basename. */
+				? sprintf( __( 'must-use plugin %s', 'ran-booster' ), $entry[1] )
+				/* translators: %s: plugin directory slug or filename basename. */
+				: sprintf( __( 'plugin %s', 'ran-booster' ), $entry[1] ),
+			$attributions
+		);
+
+		return sprintf(
+			/* translators: %s: attributed plugin or must-use plugin label(s). */
+			__( 'Cause: a file_mod_allowed filter (registered by %s).', 'ran-booster' ),
+			implode( function_exists( 'wp_get_list_item_separator' ) ? wp_get_list_item_separator() : ', ', $labels )
 		);
 	}
 

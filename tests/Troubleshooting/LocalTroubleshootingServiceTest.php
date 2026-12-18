@@ -13,6 +13,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Webhook\WebhookStateStore;
 use RecursiveDirectoryIterator;
@@ -339,7 +340,141 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$payload = $service->diagnose();
 
 		self::assertSame( 'local.filesystem.direct_unavailable', $payload['results'][1]->code );
+		self::assertStringContainsString( 'WordPress resolved ftpext instead of direct', $payload['results'][1]->message );
 		self::assertSame( 2, $service->marker_opens, 'Only the plugin and theme destination probes should run.' );
+	}
+
+	public function test_direct_filesystem_diagnostic_distinguishes_ownership_mismatch_fallback_and_unsafe_values(): void {
+		$ownership_service                            = $this->service();
+		$ownership_service->filesystem_method         = 'ftpext';
+		$ownership_service->plugin_ownership_mismatch = true;
+		$ownership_result                             = $ownership_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $ownership_result->code );
+		self::assertStringContainsString( 'detected ftpext; the PHP process user does not own WP_PLUGIN_DIR', $ownership_result->message );
+		self::assertStringContainsString( 'Align WordPress file and WP_PLUGIN_DIR ownership with the PHP process user', $ownership_result->remediation );
+
+		// Windows / no-posix safe fallback (ownership_mismatch = null) never claims an ownership mismatch.
+		$fallback_service                            = $this->service();
+		$fallback_service->filesystem_method         = 'ftpsockets';
+		$fallback_service->plugin_ownership_mismatch = null;
+		$fallback_result                             = $fallback_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $fallback_result->code );
+		self::assertStringContainsString( 'WordPress resolved ftpsockets instead of direct', $fallback_result->message );
+		self::assertStringNotContainsString( 'does not own WP_PLUGIN_DIR', $fallback_result->message );
+
+		// Unsafe/secret-like method values are never echoed into diagnostic prose.
+		$unsafe_service                    = $this->service();
+		$unsafe_service->filesystem_method = 'ghp_secret_method_canary';
+		$unsafe_result                     = $unsafe_service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.direct_unavailable', $unsafe_result->code );
+		self::assertStringNotContainsString( 'ghp_secret_method_canary', $unsafe_result->message );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_direct_filesystem_diagnostic_reports_matching_fs_method_constant_without_conflating_filter_overrides(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
+		define( 'FS_METHOD', 'ssh2' );
+
+		$matching                    = $this->service();
+		$matching->filesystem_method = 'ssh2';
+		$matching_result             = $matching->diagnose()['results'][1];
+		self::assertSame( 'local.filesystem.direct_unavailable', $matching_result->code );
+		self::assertStringContainsString( 'detected ssh2 via explicit FS_METHOD constant', $matching_result->message );
+		self::assertStringContainsString( 'FS_METHOD constant in wp-config.php', $matching_result->remediation );
+
+		// If a filesystem_method filter resolved a different method than FS_METHOD, never misattribute it to FS_METHOD.
+		$overridden                    = $this->service();
+		$overridden->filesystem_method = 'ftpext';
+		$overridden_result             = $overridden->diagnose()['results'][1];
+		self::assertSame( 'local.filesystem.direct_unavailable', $overridden_result->code );
+		self::assertStringContainsString( 'WordPress resolved ftpext instead of direct', $overridden_result->message );
+		self::assertStringNotContainsString( 'via explicit FS_METHOD constant', $overridden_result->message );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_file_mod_disabled_diagnostic_reports_disallow_file_mods_constant(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
+		define( 'DISALLOW_FILE_MODS', true );
+
+		$service                             = $this->service();
+		$service->file_modifications_allowed = false;
+		$result                              = $service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $result->code );
+		self::assertStringContainsString( 'DISALLOW_FILE_MODS constant in wp-config.php', $result->message );
+		self::assertStringContainsString( 'wp-config.php', $result->remediation );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_file_mod_disabled_diagnostic_attributes_only_when_every_callback_is_attributable(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$mu_dir     = $this->directory . '/secret-host-root/mu-plugins';
+		$plugin_dir = $this->directory . '/secret-host-root/plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable reflection fixture directories.
+		mkdir( $mu_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable reflection fixture directories.
+		mkdir( $plugin_dir . '/audit-logger/includes', 0700, true );
+
+		$mu_file     = $mu_dir . '/host-lockdown.php';
+		$plugin_file = $plugin_dir . '/audit-logger/includes/policy.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures for reflection attribution tests.
+		file_put_contents( $mu_file, "<?php\nreturn static fn (): bool => false;\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures for reflection attribution tests.
+		file_put_contents( $plugin_file, "<?php\nreturn new class() { public function pass_through( bool \$allowed ): bool { return \$allowed; } };\n" );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress mu-plugin directory constant.
+		define( 'WPMU_PLUGIN_DIR', $mu_dir );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
+		define( 'WP_PLUGIN_DIR', $plugin_dir );
+
+		$mu_closure   = require $mu_file;
+		$audit_logger = require $plugin_file;
+
+		// Single attributable mu-plugin callback uses honest "registered by" phrasing and never leaks server paths.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
+		$GLOBALS['wp_filter']                = array(
+			'file_mod_allowed' => (object) array(
+				'callbacks' => array(
+					10 => array(
+						'mu' => array( 'function' => $mu_closure ),
+					),
+				),
+			),
+		);
+		$service                             = $this->service();
+		$service->file_modifications_allowed = false;
+		$mu_result                           = $service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $mu_result->code );
+		self::assertStringContainsString( 'file_mod_allowed filter (registered by must-use plugin host-lockdown.php)', $mu_result->message );
+		self::assertStringNotContainsString( 'secret-host-root', $mu_result->message );
+		self::assertStringNotContainsString( $this->directory, $mu_result->message );
+
+		// Co-registered unattributable callback (e.g. outside plugin roots or internal function) must NEVER blame audit-logger.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate mixed hook table to prove innocent plugins are never blamed.
+		$GLOBALS['wp_filter'] = array(
+			'file_mod_allowed' => (object) array(
+				'callbacks' => array(
+					10 => array(
+						'core_false' => array( 'function' => static fn (): bool => false ),
+						'innocent'   => array( 'function' => array( $audit_logger, 'pass_through' ) ),
+					),
+				),
+			),
+		);
+		$mixed_result         = $service->diagnose()['results'][1];
+
+		self::assertSame( 'local.filesystem.modifications_disabled', $mixed_result->code );
+		self::assertSame( 'WordPress file modifications are disabled by a file_mod_allowed filter.', $mixed_result->message );
+		self::assertStringNotContainsString( 'audit-logger', $mixed_result->message );
 	}
 
 	public function test_rejects_a_symbolic_link_at_the_credential_sidecar_path(): void {

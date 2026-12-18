@@ -25,6 +25,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
@@ -183,14 +184,18 @@ final class PackageStatusProjection {
 	}
 
 	private static function mutable_release_auto_updates_settings_url(): string {
+		return self::admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
+	}
+
+	private static function admin_page_url( string $relative_path ): string {
 		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
-			return network_admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
+			return network_admin_url( $relative_path );
 		}
 		if ( function_exists( 'admin_url' ) ) {
-			return admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
+			return admin_url( $relative_path );
 		}
 
-		return 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates';
+		return $relative_path;
 	}
 
 	/** Display label for a deployment policy. */
@@ -2340,8 +2345,7 @@ final class PackageStatusProjection {
 		}
 
 		// Warnings sit in a separate list underneath and are never counted (#965).
-		// Only Release not immutable is supported, only for Automatic policy when #1434 supplies
-		// explicit false facts, and never in the switch panel (switching resets Automatic to Manual).
+		// Rendered on package_page (and install_form for immutability); switch_panel only renders gates.
 		$warnings              = array();
 		$publication_immutable = array_key_exists( 'publication_immutable', $context )
 			? ( is_bool( $context['publication_immutable'] ) ? $context['publication_immutable'] : null )
@@ -2372,6 +2376,23 @@ final class PackageStatusProjection {
 				'message'   => $immutability_warning['message'],
 				'fix_url'   => $immutability_warning['docs_url'],
 				'fix_label' => $immutability_warning['docs_label'],
+			);
+		}
+		// Passive constant-only check so opening package Edit settings never triggers filesystem write probes.
+		$configured_fs_method = 'package_page' === $surface ? LocalTroubleshootingService::configured_non_direct_filesystem_method() : null;
+		if ( null !== $configured_fs_method ) {
+			$can_open_diagnostics = function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+			$warnings[]           = array(
+				'key'       => 'direct_filesystem_unavailable',
+				'label'     => __( 'Direct filesystem writes unavailable', 'ran-booster' ),
+				'state'     => 'is-warning',
+				'message'   => sprintf(
+					/* translators: %s: WordPress filesystem method configured via FS_METHOD, such as ftpext or ssh2. */
+					__( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended release updates.', 'ran-booster' ),
+					$configured_fs_method
+				),
+				'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting' ) : null,
+				'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
 			);
 		}
 

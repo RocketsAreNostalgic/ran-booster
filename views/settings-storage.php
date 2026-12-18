@@ -47,6 +47,9 @@ $storage_recovery             = null === $secrets_storage || ! is_array( $secret
 	: $secrets_storage['recovery'];
 $storage_can_reset            = null !== $storage_recovery && true === ( $storage_recovery['can_reset'] ?? false );
 $storage_file_mods_disabled   = null !== $secrets_storage && true === ( $secrets_storage['file_mods_disabled'] ?? false );
+$storage_file_mods_cause      = null !== $secrets_storage && is_string( $secrets_storage['file_mods_disabled_cause'] ?? null )
+	? trim( $secrets_storage['file_mods_disabled_cause'] )
+	: '';
 $storage_setup_unavailable    = $storage_file_mods_disabled && 'setup_available' === $storage_status && empty( $secrets_storage['can_provision'] );
 $storage_recovery_state       = null !== $storage_recovery && is_string( $storage_recovery['state'] ?? null )
 	? $storage_recovery['state']
@@ -106,7 +109,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 			<?php } ?>
 
 			<?php if ( $storage_setup_unavailable || $storage_adopt_unavailable || $storage_reset_unavailable ) { ?>
-				<p id="ran-booster-storage-file-mods-reason" class="description" data-ran-booster-storage-file-mods-reason><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ); ?></p>
+				<p id="ran-booster-storage-file-mods-reason" class="description" data-ran-booster-storage-file-mods-reason><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ); ?><?php echo '' !== $storage_file_mods_cause ? ' ' . esc_html( $storage_file_mods_cause ) : ''; ?></p>
 			<?php } ?>
 
 			<?php if ( $secrets_storage['can_provision'] ) { ?>

@@ -16,8 +16,8 @@ use JsonException;
 /**
  * Verifies signed advisory documents against Core's pinned Ed25519 public keys and closed schema.
  *
- * Pure PHP with zero WordPress hooks, database access, or HTTP transport so both runtime and CLI
- * signing tools share the exact same canonicalization, URL pinning, and version matching rules.
+ * Pure PHP with zero WordPress hooks, database access, or HTTP transport so canonicalization,
+ * URL pinning, and version matching stay deterministic and independently testable.
  *
  * @phpstan-type AdvisoryTargets array{booster?: string, php?: string, wp?: string}
  * @phpstan-type VerifiedAdvisory array{
@@ -47,7 +47,7 @@ final class AdvisoryVerifier {
 	public const int MAX_DOCUMENT_BYTES = 65536;
 	public const int MAX_ADVISORIES     = 25;
 
-	/** Signed documents must carry a 60-to-90-day validity window (refreshed weekly in CI). */
+	/** Signed documents must carry a 60-to-90-day validity window. */
 	public const int MIN_VALIDITY_SECONDS           = 5184000;
 	public const int MAX_VALIDITY_SECONDS           = 7776000;
 	public const int MAX_FUTURE_ISSUED_SKEW_SECONDS = 300;
@@ -343,7 +343,7 @@ final class AdvisoryVerifier {
 			'advisories' => $canonical_advisories,
 		);
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure PHP deterministic signing boundary shared with CLI tooling outside WordPress.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure PHP deterministic Ed25519 signing boundary independent of wp_json_encode filters.
 		return self::SIGNING_DOMAIN . json_encode( $canonical, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR );
 	}
 
@@ -363,7 +363,7 @@ final class AdvisoryVerifier {
 			return false;
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Pure PHP boundary shared with CLI signing outside WordPress.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Pure PHP URL-pinning boundary independent of WordPress runtime.
 		$parts = parse_url( $url );
 		if ( ! is_array( $parts )
 			|| 'https' !== ( $parts['scheme'] ?? null )
@@ -649,17 +649,18 @@ final class AdvisoryVerifier {
 
 	/**
 	 * Normalize versions for PHP `version_compare()`: pad 1-2 part versions (`7.2` -> `7.2.0`),
-	 * normalize PHP/SemVer pre-release tags (`8.5.0RC1` -> `8.5.0-rc.1`), and optionally strip
-	 * runtime build/distro suffixes (`8.4.1~deb1`, `8.3.6-0ubuntu0.24.04.1`, `8.3.12+ubuntu`).
+	 * normalize PHP/SemVer/Debian pre-release tags (`8.5.0RC1`, `8.5.0~rc1-1` -> `8.5.0-rc.1`),
+	 * and optionally strip runtime build/distro suffixes (`7.2-src`, `7.0-RC2-src`, `8.4.1~deb1`,
+	 * `8.3.30-cloudlinux`, `8.3.12-nmm1`, `8.3.6-0ubuntu0.24.04.1`, `8.3.12+ubuntu`).
 	 */
 	private static function normalize_comparable_version( string $version, bool $strip_distro_metadata ): string {
 		$cleaned = trim( $version );
 		if ( $strip_distro_metadata ) {
-			$cleaned = trim( (string) preg_replace( '/[+~].*\z/', '', $cleaned ) );
+			$cleaned = trim( (string) preg_replace( '/\+.*\z/', '', $cleaned ) );
 		}
 
 		$pattern = $strip_distro_metadata
-			? '/\A([0-9]+(?:\.[0-9]+){0,3})(?:[-.]?(dev|alpha|a|beta|b|rc|pl|p)(?:[.-]?([0-9]+))?)?(?:-[0-9][0-9A-Za-z.-]*)?\z/iD'
+			? '/\A([0-9]+(?:\.[0-9]+){0,3})(?:[-.~]?(dev|alpha|a|beta|b|rc|pl|p)(?:[.-]?([0-9]+))?(?=$|[-.~+]))?(?:[-~][0-9A-Za-z._-]+)*\z/iD'
 			: '/\A([0-9]+(?:\.[0-9]+){0,3})(?:[-.]?(dev|alpha|a|beta|b|rc|pl|p)(?:[.-]?([0-9]+))?)?\z/iD';
 		if ( 1 !== preg_match( $pattern, $cleaned, $matches ) ) {
 			return '';

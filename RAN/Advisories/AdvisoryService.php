@@ -12,6 +12,7 @@ namespace RAN\Advisories;
 use Closure;
 use RAN\Logging\BoosterLogger;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\Storage\AtomicStorage;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
 /**
@@ -83,7 +84,7 @@ final class AdvisoryService {
 		$this->verifier        = $verifier ?? new AdvisoryVerifier();
 		$this->transport       = null !== $transport
 			? Closure::fromCallable( $transport )
-			: static function ( string $url, #[\SensitiveParameter] array $args ): mixed {
+			: static function ( #[\SensitiveParameter] string $url, #[\SensitiveParameter] array $args ): mixed {
 				return function_exists( 'wp_remote_get' ) ? wp_remote_get( $url, $args ) : null;
 			};
 		$this->clock           = null !== $clock
@@ -174,7 +175,7 @@ final class AdvisoryService {
 		}
 
 		$now   = ( $this->clock )();
-		$state = $this->read_state();
+		$state = $this->read_state( true );
 		if ( ! $force && $now < $state['next_fetch_at'] ) {
 			return 'cached';
 		}
@@ -192,7 +193,7 @@ final class AdvisoryService {
 		}
 
 		$payload      = $verified['payload'];
-		$latest_state = $this->read_state();
+		$latest_state = $this->read_state( true );
 		$floor        = max( $state['min_sequence'], $latest_state['min_sequence'] );
 		if ( $payload['sequence'] < $floor ) {
 			$this->record_quiet_failure( $latest_state, $now, 'sequence_rollback' );
@@ -376,7 +377,8 @@ final class AdvisoryService {
 	}
 
 	/**
-	 * Build strictly allowlisted, anonymous, non-redirecting request arguments for one advisory hop.
+	 * Build strictly allowlisted, anonymous, non-redirecting request arguments covering every
+	 * `WP_Http::request()` default key (since `http_request_args` runs after `wp_parse_args()`).
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -386,14 +388,28 @@ final class AdvisoryService {
 			'timeout'             => self::HTTP_TIMEOUT_SECONDS,
 			'redirection'         => 0,
 			'httpversion'         => '1.1',
-			'sslverify'           => true,
-			'limit_response_size' => AdvisoryVerifier::MAX_DOCUMENT_BYTES + 1,
-			'reject_unsafe_urls'  => true,
 			'user-agent'          => $user_agent,
+			'reject_unsafe_urls'  => true,
+			'blocking'            => true,
 			'headers'             => array(),
 			'cookies'             => array(),
 			'body'                => null,
+			'compress'            => false,
+			'decompress'          => true,
+			'sslverify'           => true,
+			'sslcertificates'     => self::default_sslcertificates(),
+			'stream'              => false,
+			'filename'            => null,
+			'limit_response_size' => AdvisoryVerifier::MAX_DOCUMENT_BYTES + 1,
 		);
+	}
+
+	private static function default_sslcertificates(): string {
+		if ( defined( 'ABSPATH' ) && defined( 'WPINC' ) ) {
+			return ABSPATH . WPINC . '/certificates/ca-bundle.crt';
+		}
+
+		return '';
 	}
 
 	private function user_agent(): string {
@@ -499,7 +515,7 @@ final class AdvisoryService {
 			)
 		);
 
-		$latest_state      = $this->read_state();
+		$latest_state      = $this->read_state( true );
 		$min_sequence      = max( $state['min_sequence'], $latest_state['min_sequence'] );
 		$retained_document = $latest_state['min_sequence'] > $state['min_sequence']
 			? $latest_state['document']
@@ -525,7 +541,7 @@ final class AdvisoryService {
 	/**
 	 * @return array{min_sequence: int, fetched_at: int, next_fetch_at: int, document: ?array<string, mixed>}
 	 */
-	private function read_state(): array {
+	private function read_state( bool $fresh = false ): array {
 		$empty = array(
 			'min_sequence'  => 0,
 			'fetched_at'    => 0,
@@ -534,6 +550,9 @@ final class AdvisoryService {
 		);
 		if ( ! self::has_function( 'get_option' ) ) {
 			return $empty;
+		}
+		if ( $fresh ) {
+			AtomicStorage::invalidate_option_cache( self::OPTION_NAME );
 		}
 
 		$stored = get_option( self::OPTION_NAME, null );

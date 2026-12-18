@@ -88,6 +88,12 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 				// Simulate a hostile third-party http_request_args filter attempting to smuggle credentials, headers, and transport downgrades.
 				$args['method']                         = 'POST';
 				$args['sslverify']                      = false;
+				$args['sslcertificates']                = '/tmp/evil.pem';
+				$args['blocking']                       = false;
+				$args['stream']                         = true;
+				$args['filename']                       = '/tmp/evil';
+				$args['compress']                       = true;
+				$args['decompress']                     = false;
 				$args['limit_response_size']            = null;
 				$args['redirection']                    = 5;
 				$args['reject_unsafe_urls']             = false;
@@ -132,21 +138,29 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		self::assertSame( AdvisoryService::FEED_URL, $captured_hops[0]['url'] );
 		self::assertSame( $redirect_url, $captured_hops[1]['url'] );
 
+		$expected_args = array(
+			'method'              => 'GET',
+			'timeout'             => 5.0,
+			'redirection'         => 0,
+			'httpversion'         => '1.1',
+			'user-agent'          => 'RAN-Booster/1.0.0-beta.60',
+			'reject_unsafe_urls'  => true,
+			'blocking'            => true,
+			'headers'             => array(),
+			'cookies'             => array(),
+			'body'                => null,
+			'compress'            => false,
+			'decompress'          => true,
+			'sslverify'           => true,
+			'sslcertificates'     => defined( 'ABSPATH' ) && defined( 'WPINC' ) ? ABSPATH . WPINC . '/certificates/ca-bundle.crt' : '',
+			'stream'              => false,
+			'filename'            => null,
+			'limit_response_size' => AdvisoryVerifier::MAX_DOCUMENT_BYTES + 1,
+		);
 		foreach ( $captured_hops as $hop ) {
-			$args = $hop['args'];
-			self::assertSame( 'GET', $args['method'] );
-			self::assertSame( 0, $args['redirection'] );
-			self::assertSame( '1.1', $args['httpversion'] );
-			self::assertTrue( $args['sslverify'] );
-			self::assertTrue( $args['reject_unsafe_urls'] );
-			self::assertSame( AdvisoryVerifier::MAX_DOCUMENT_BYTES + 1, $args['limit_response_size'] );
-			self::assertSame( 'RAN-Booster/1.0.0-beta.60', $args['user-agent'] );
-			self::assertSame( array(), $args['headers'] );
-			self::assertSame( array(), $args['cookies'] );
-			self::assertNull( $args['body'] );
-
-			$serialized = (string) wp_json_encode( $args );
-			foreach ( array( 'private-site.example.test', 'ghp_leaked_pat', 'glpat-leaked', 'Proxy-Authorization', 'PRIVATE-TOKEN', 'X-Site-Url', 'Origin', 'WordPress/' ) as $forbidden ) {
+			self::assertSame( $expected_args, $hop['args'] );
+			$serialized = (string) wp_json_encode( $hop['args'] );
+			foreach ( array( 'private-site.example.test', 'ghp_leaked_pat', 'glpat-leaked', 'Proxy-Authorization', 'PRIVATE-TOKEN', 'X-Site-Url', 'Origin', 'WordPress/', '/tmp/evil' ) as $forbidden ) {
 				self::assertStringNotContainsString( $forbidden, $serialized );
 			}
 		}

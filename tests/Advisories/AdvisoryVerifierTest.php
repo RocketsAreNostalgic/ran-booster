@@ -264,7 +264,12 @@ final class AdvisoryVerifierTest extends TestCase {
 	public static function version_target_provider(): array {
 		return array(
 			'two-part WP matches 3-part bound'      => array( array( 'wp' => '>=7.2.0' ), '1.0.0-beta.60', '8.3.0', '7.2', true ),
+			'wp src checkout matches major.minor'   => array( array( 'wp' => '>=7.2.0' ), '1.0.0-beta.60', '8.3.0', '7.2-src', true ),
+			'wp RC src checkout stays pre-release'  => array( array( 'wp' => '<7.0.0 >=7.0.0-rc.1' ), '1.0.0-beta.60', '8.3.0', '7.0-RC2-src', true ),
 			'debian tilde suffix stripped'          => array( array( 'php' => '>=8.4.1 <8.5.0' ), '1.0.0-beta.60', '8.4.1~deb12u1', '7.0', true ),
+			'debian tilde rc preserves pre-release' => array( array( 'php' => '<8.5.0 >=8.5.0-rc.1' ), '1.0.0-beta.60', '8.5.0~rc1-1', '7.0', true ),
+			'cloudlinux vendor suffix stripped'     => array( array( 'php' => '>=8.3.30' ), '1.0.0-beta.60', '8.3.30-cloudlinux', '7.0', true ),
+			'nmm vendor suffix stripped'            => array( array( 'php' => '>=8.3.12' ), '1.0.0-beta.60', '8.3.12-nmm1', '7.0', true ),
 			'ubuntu revision suffix stripped'       => array( array( 'php' => '>=8.3.6' ), '1.0.0-beta.60', '8.3.6-0ubuntu0.24.04.1', '7.0', true ),
 			'php RC tag compares below stable'      => array( array( 'php' => '<8.5.0 >=8.5.0-beta.1' ), '1.0.0-beta.60', '8.5.0RC1', '7.0', true ),
 			'php RC tag excluded by stable floor'   => array( array( 'php' => '>=8.5.0' ), '1.0.0-beta.60', '8.5.0RC1', '7.0', false ),

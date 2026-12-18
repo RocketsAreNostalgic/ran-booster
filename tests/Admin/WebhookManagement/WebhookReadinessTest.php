@@ -82,17 +82,11 @@ final class WebhookReadinessTest extends TestCase {
 		);
 	}
 
-	public function test_target_preselects_credential_only_when_packages_share_one_stored_mutable_credential(): void {
-		$credentials = array(
+	public function test_target_preselects_credential_only_when_provider_has_one_eligible_matching_credential(): void {
+		$single_eligible = array(
 			'cred_file_one' => array(
 				'label'     => 'Primary token',
 				'kind'      => 'fine_grained',
-				'source'    => 'file',
-				'immutable' => false,
-			),
-			'cred_file_two' => array(
-				'label'     => 'Secondary token',
-				'kind'      => 'classic',
 				'source'    => 'file',
 				'immutable' => false,
 			),
@@ -103,33 +97,68 @@ final class WebhookReadinessTest extends TestCase {
 				'immutable' => true,
 			),
 		);
+		$multi_eligible  = $single_eligible + array(
+			'cred_file_two' => array(
+				'label'     => 'Webhooks token',
+				'kind'      => 'fine_grained',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+		);
 
-		// Single stored mutable credential -> preselected.
+		// Multiple eligible credentials on provider -> never preselect the package's download credential (#2122).
+		$multi_single_pkg = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
+			array(),
+			$multi_eligible
+		)->target( 'gh', '101' );
+		self::assertIsArray( $multi_single_pkg );
+		self::assertNull( $multi_single_pkg['preselected_credential_id'] );
+
+		$multi_shared_pkg = $this->readiness(
+			array(
+				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
+				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_one' ),
+			),
+			array(),
+			$multi_eligible
+		)->target( 'gh', '101' );
+		self::assertIsArray( $multi_shared_pkg );
+		self::assertNull( $multi_shared_pkg['preselected_credential_id'] );
+
+		$multi_release_only = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one', PackageSource::RELEASE_ASSET ) ),
+			array(),
+			$multi_eligible
+		)->target( 'gh', '101', true );
+		self::assertIsArray( $multi_release_only );
+		self::assertNull( $multi_release_only['preselected_credential_id'] );
+
+		// Single eligible stored mutable credential matching package(s) -> preselected.
 		$single = $this->readiness(
 			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
 			array(),
-			$credentials
+			$single_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $single );
 		self::assertSame( 'cred_file_one', $single['preselected_credential_id'] );
 
-		// Two packages on the same repository referencing the exact same stored credential -> preselected.
 		$shared = $this->readiness(
 			array(
 				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
 				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_one' ),
 			),
 			array(),
-			$credentials
+			$single_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $shared );
 		self::assertSame( 'cred_file_one', $shared['preselected_credential_id'] );
 
-		// Public repository (no package credential) -> null.
+		// Public repository (no package credential) -> null even with one eligible provider credential.
 		$public = $this->readiness(
 			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
 			array(),
-			$credentials
+			$single_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $public );
 		self::assertNull( $public['preselected_credential_id'] );
@@ -141,7 +170,7 @@ final class WebhookReadinessTest extends TestCase {
 				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_two' ),
 			),
 			array(),
-			$credentials
+			$multi_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $conflict );
 		self::assertNull( $conflict['preselected_credential_id'] );
@@ -150,7 +179,7 @@ final class WebhookReadinessTest extends TestCase {
 		$config = $this->readiness(
 			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_config' ) ),
 			array(),
-			$credentials
+			$single_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $config );
 		self::assertNull( $config['preselected_credential_id'] );
@@ -159,10 +188,27 @@ final class WebhookReadinessTest extends TestCase {
 		$missing = $this->readiness(
 			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_deleted' ) ),
 			array(),
-			$credentials
+			$single_eligible
 		)->target( 'gh', '101' );
 		self::assertIsArray( $missing );
 		self::assertNull( $missing['preselected_credential_id'] );
+
+		// Zero eligible credentials on provider -> null.
+		$zero_empty = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
+			array(),
+			array()
+		)->target( 'gh', '101' );
+		self::assertIsArray( $zero_empty );
+		self::assertNull( $zero_empty['preselected_credential_id'] );
+
+		$zero_ineligible = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_config' ) ),
+			array(),
+			array( 'cred_config' => $single_eligible['cred_config'] )
+		)->target( 'gh', '101' );
+		self::assertIsArray( $zero_ineligible );
+		self::assertNull( $zero_ineligible['preselected_credential_id'] );
 	}
 
 	public function test_evaluate_reports_site_and_repository_readiness_with_plain_permalink_callback(): void {
@@ -967,7 +1013,19 @@ final class WebhookReadinessTest extends TestCase {
 
 			$target = $ready->target( 'gh', '101' );
 			self::assertIsArray( $target );
-			self::assertSame( SecretsFile::CONSTANT_PROFILE, $target['preselected_credential_id'] );
+			// Multiple eligible credentials exist (constant + file), so preselection stays null (#2122).
+			self::assertNull( $target['preselected_credential_id'] );
+
+			// When constant is the sole eligible credential under STORAGE_READY, it still preselects.
+			$constant_only = $this->readiness(
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: array(
+					SecretsFile::CONSTANT_PROFILE => $credentials[ SecretsFile::CONSTANT_PROFILE ],
+					'cred_config'                 => $credentials['cred_config'],
+				)
+			)->target( 'gh', '101' );
+			self::assertIsArray( $constant_only );
+			self::assertSame( SecretsFile::CONSTANT_PROFILE, $constant_only['preselected_credential_id'] );
 
 			// Without CredentialAuthority::held(), constant and file credentials remain hidden.
 			$GLOBALS['ran_booster_test_capabilities'] = array(

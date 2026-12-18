@@ -56,7 +56,12 @@ class DeploymentCoordinator {
 
 	private bool $last_webhook_admission_committed = false;
 
+	/** Emergency headroom reserved while a deployment runs and freed first on fatal shutdown for OOM settlement. */
+	private const int SHUTDOWN_MEMORY_RESERVE_BYTES = 524288;
+
 	private static bool $shutdown_handler_registered = false;
+
+	private static ?string $shutdown_memory_reserve = null;
 
 	/**
 	 * Active execution frame armed for PHP fatal-exit settlement; cleared in `finally` to avoid retaining references.
@@ -391,6 +396,9 @@ class DeploymentCoordinator {
 					return $this->settle_after_throw( $attempt, $failure, $unattended );
 				} finally {
 					self::$active_shutdown_guard = $previous_guard;
+					if ( null === $previous_guard ) {
+						self::$shutdown_memory_reserve = null;
+					}
 				}
 			}
 		);
@@ -413,8 +421,9 @@ class DeploymentCoordinator {
 	}
 
 	/**
-	 * Arm the process-local shutdown guard for one claimed running attempt, registering the PHP shutdown
-	 * callback lazily once per process so repeated runs neither stack closures nor retain object graphs.
+	 * Arm the process-local shutdown guard and emergency memory reserve for one claimed running attempt,
+	 * registering the PHP shutdown callback lazily once per process so repeated runs neither stack closures
+	 * nor retain object graphs or memory after disarming.
 	 *
 	 * @return array{coordinator: self, attempt: DeploymentAttempt, unattended: bool}|null Previous guard frame.
 	 */
@@ -423,9 +432,14 @@ class DeploymentCoordinator {
 			self::$shutdown_handler_registered = true;
 			register_shutdown_function(
 				static function (): void {
+					self::$shutdown_memory_reserve = null;
 					self::handle_fatal_shutdown( error_get_last() );
 				}
 			);
+		}
+
+		if ( null === self::$shutdown_memory_reserve ) {
+			self::$shutdown_memory_reserve = str_repeat( "\0", self::SHUTDOWN_MEMORY_RESERVE_BYTES );
 		}
 
 		$previous                    = self::$active_shutdown_guard;
@@ -441,11 +455,14 @@ class DeploymentCoordinator {
 	/**
 	 * Settle the active deployment attempt when PHP enters shutdown with the guard still armed.
 	 *
+	 * Releases the emergency memory reserve first so incremental-OOM shutdowns retain headroom for settlement.
+	 *
 	 * @param array{type: int, message: string, file: string, line: int}|null $last_error Fatal error payload from `error_get_last()`.
 	 */
 	private static function handle_fatal_shutdown( #[\SensitiveParameter] ?array $last_error = null ): void {
-		$guard                       = self::$active_shutdown_guard;
-		self::$active_shutdown_guard = null;
+		self::$shutdown_memory_reserve = null;
+		$guard                         = self::$active_shutdown_guard;
+		self::$active_shutdown_guard   = null;
 		if ( null === $guard ) {
 			return;
 		}
@@ -479,6 +496,12 @@ class DeploymentCoordinator {
 		}
 		if ( null !== $settled ) {
 			$this->finished_outcome( $settled, $unattended );
+		}
+		try {
+			ActivityStore::announce_at_shutdown();
+		} catch ( Throwable ) {
+			// Listener failures must never disrupt fatal shutdown cleanup.
+			return;
 		}
 	}
 

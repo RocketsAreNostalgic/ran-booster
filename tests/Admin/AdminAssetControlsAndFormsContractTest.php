@@ -309,7 +309,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( 'data-access-secret-visibility', $modals );
 		self::assertStringContainsString( 'aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"', $modals );
 		self::assertStringContainsString( 'class="description ran-booster-secret-help"', $modals );
-		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon', $modals );
+		self::assertStringContainsString( 'hidden disabled><span class="ran-booster-secret-visibility-icon" data-access-secret-visibility-icon data-icon-state="eye"', $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'autocomplete="new-password"', substr( $modals, 0, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
 		self::assertStringContainsString( "secretInput.dataset.saved === 'true'", $script );
@@ -358,7 +358,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( 'autocomplete="off" autocapitalize="none" spellcheck="false"', $modals );
 		self::assertStringContainsString( 'data-add-placeholder="<?php echo esc_attr( $secret_add_placeholder ); ?>"', $secret_field );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $secret_field );
-		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $secret_field );
+		self::assertStringContainsString( 'hidden disabled><span class="ran-booster-secret-visibility-icon" data-webhook-secret-visibility-icon data-icon-state="eye"', $secret_field );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'value="••••', $secret_field );
 		self::assertStringContainsString( 'Booster will not reveal a saved secret again', $modals );

@@ -234,5 +234,6 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 	</div>
 </div>
 <?php
-// The feedback host and intent-changing notices share this one icon template.
+// The feedback host, intent-changing notices, and JS-toggled chrome icons share these templates.
 \RAN\Admin\Component\NoticeIcon::print_template();
+\RAN\Admin\Component\AdminIcon::print_toggle_template();

@@ -67,6 +67,29 @@
 		}
 	}
 
+	function findAdminIcon(doc, name) {
+		return (
+			doc
+				?.getElementById?.('ran-booster-admin-icons')
+				?.content?.querySelector?.(
+					`[data-ran-booster-admin-icon="${name}"]`
+				) || null
+		);
+	}
+
+	function mountIcon(source) {
+		return function (node) {
+			if (!node) {
+				return;
+			}
+			if (source && typeof source.cloneNode === 'function') {
+				const clone = source.cloneNode(true);
+				clone.removeAttribute?.('data-ran-booster-admin-icon');
+				node.replaceChildren?.(clone);
+			}
+		};
+	}
+
 	function mount(details, available) {
 		const summary = details.querySelector(':scope > summary');
 		const content = details.querySelector(
@@ -122,6 +145,9 @@
 			}
 		}
 
+		const triggerIconSource = summary.querySelector?.('svg');
+		const closeIconSource = findAdminIcon(details.ownerDocument, 'close');
+
 		try {
 			flushSync(() => {
 				root.render(
@@ -135,8 +161,9 @@
 								className: 'ran-booster-popover__trigger',
 							},
 							createElement('span', {
-								className: 'dashicons dashicons-info-outline',
+								className: 'ran-booster-popover__icon-slot',
 								'aria-hidden': 'true',
+								ref: mountIcon(triggerIconSource),
 							}),
 							createElement(
 								'span',
@@ -163,8 +190,10 @@
 										'aria-label': closeLabel,
 									},
 									createElement('span', {
-										className: 'dashicons dashicons-no-alt',
+										className:
+											'ran-booster-popover__close-icon',
 										'aria-hidden': 'true',
+										ref: mountIcon(closeIconSource),
 									})
 								)
 							),

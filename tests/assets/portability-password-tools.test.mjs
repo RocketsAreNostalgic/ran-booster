@@ -154,7 +154,8 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 		hideLabel: 'Hide password',
 		showLabel: 'Show password',
 	};
-	const visibilityIcon = { classList: classes('dashicons-visibility') };
+	const visibilityIcon = control();
+	visibilityIcon.setAttribute('data-icon-state', 'eye');
 	const generate = control();
 	const copy = control();
 	copy.setAttribute('aria-label', 'Copy password');
@@ -416,8 +417,8 @@ test('the visibility control reveals and re-masks only the primary field', () =>
 		);
 		assert.equal(state.visibility.getAttribute('title'), 'Hide password');
 		assert.equal(
-			state.visibilityIcon.classList.contains('dashicons-hidden'),
-			true
+			state.visibilityIcon.getAttribute('data-icon-state'),
+			'eye-off'
 		);
 		assert.equal(state.password.focusCount, 0);
 
@@ -430,8 +431,8 @@ test('the visibility control reveals and re-masks only the primary field', () =>
 		);
 		assert.equal(state.visibility.getAttribute('title'), 'Show password');
 		assert.equal(
-			state.visibilityIcon.classList.contains('dashicons-visibility'),
-			true
+			state.visibilityIcon.getAttribute('data-icon-state'),
+			'eye'
 		);
 		assert.equal(state.password.focusCount, 0);
 	} finally {

@@ -325,7 +325,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		foreach ( array( 'ran-booster-access-secret', 'ran-booster-webhook-secret' ) as $id ) {
 			$field = '//span[contains(@class, "wp-pwd") and contains(@class, "ran-booster-secret-field")][input[@id="' . $id . '" and @type="password" and not(@value)]]';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button)' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button[@type="button" and contains(@class, "wp-hide-pw") and @aria-controls="' . $id . '" and @hidden and @disabled and @aria-pressed="false" and @aria-label=@data-show-label]/span[contains(@class, "dashicons-visibility") and @aria-hidden="true"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button[@type="button" and contains(@class, "wp-hide-pw") and @aria-controls="' . $id . '" and @hidden and @disabled and @aria-pressed="false" and @aria-label=@data-show-label]/span[contains(@class, "ran-booster-secret-visibility-icon") and @data-icon-state="eye" and @aria-hidden="true"]/svg[@aria-hidden="true" and @focusable="false"])' ) );
 		}
 	}
 

@@ -459,8 +459,6 @@
 	justify-content: center;
 	inline-size: 32px;
 	block-size: 32px;
-	font-size: 32px;
-	line-height: 1;
 	color: var(--ran-booster-text-subtle);
 }
 
@@ -782,12 +780,17 @@ label + .ran-booster-secret-field {
 	white-space: normal;
 }
 
-.ran-booster-secret-field .wp-hide-pw .dashicons {
-	inline-size: 20px;
-	block-size: 20px;
-	flex: 0 0 20px;
-	font-size: 20px;
-	line-height: 1;
+.ran-booster-secret-field .wp-hide-pw .ran-booster-secret-visibility-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	line-height: 0;
+}
+
+.ran-booster-secret-field .wp-hide-pw .ran-booster-icon {
+	inline-size: 18px;
+	block-size: 18px;
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
@@ -2209,6 +2212,14 @@ label + .ran-booster-secret-field {
 	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */
 	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
 		border-width: 2px;
+		border-color: Highlight;
+	}
+
+	.ran-booster-secret-field > button.wp-hide-pw {
+		color: ButtonText;
+	}
+
+	.ran-booster-secret-field > button.wp-hide-pw[aria-pressed="true"] {
 		border-color: Highlight;
 	}
 }

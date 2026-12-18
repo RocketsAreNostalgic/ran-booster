@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Component\Popover;
 
 final class PopoverTest extends TestCase {
@@ -14,7 +15,7 @@ final class PopoverTest extends TestCase {
 
 		self::assertSame(
 			'<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="Close">'
-			. '<summary class="ran-booster-popover__toggle"><span class="dashicons dashicons-info-outline" aria-hidden="true"></span><span class="screen-reader-text">About captured events</span></summary>'
+			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 18 ) . '<span class="screen-reader-text">About captured events</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content><p>Background.</p></div>'
 			. '</details>',
 			$html

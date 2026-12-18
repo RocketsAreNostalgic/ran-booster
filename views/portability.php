@@ -261,28 +261,28 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
 			<div class="ran-booster-portability__mode-group">
 				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
-					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 24 ); ?></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
 				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export">
-					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', '', 24 ); ?></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</a>
 				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
-					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 24 ); ?></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
 				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import">
-					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', '', 24 ); ?></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
@@ -293,7 +293,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 				<div class="ran-booster-portability__mode-group ran-booster-portability__mode-group--migration"><?php echo implode( '', $portability_migration['modes'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded, paired extension markup. ?></div>
 			<?php else : ?>
 				<a class="ran-booster-portability__mode ran-booster-portability__mode--extensions" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions' ); ?>">
-					<span class="ran-booster-portability__mode-icon dashicons dashicons-admin-plugins" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-icon" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', '', 24 ); ?></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Extensions add migration from other tools.', 'ran-booster' ); ?></span>
@@ -442,7 +442,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 							<span class="ran-booster-portability__password-control">
 								<span class="wp-pwd ran-booster-secret-field">
 									<input id="ran-booster-portability-export-password" name="password" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-guidance" data-error-target="ran-booster-portability-password-validation" data-portability-password data-copy-value>
-									<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="dashicons dashicons-visibility" data-portability-password-visibility-icon aria-hidden="true"></span></button>
+									<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="ran-booster-secret-visibility-icon" data-portability-password-visibility-icon data-icon-state="eye" aria-hidden="true"><?php \RAN\Admin\Component\AdminIcon::print( 'eye', '', 16 ); ?></span></button>
 								</span>
 								<span class="ran-booster-portability__password-actions">
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-portability-password-generate><?php esc_html_e( 'Generate password', 'ran-booster' ); ?></button>

@@ -5551,6 +5551,181 @@ PHP;
 		}
 	}
 
+	/** @param array<string, bool> $capabilities */
+	#[DataProvider( 'adopt_review_capability_cases' )]
+	public function test_review_gates_adopt_controls_on_install_and_update_capabilities_per_package_type(
+		array $capabilities,
+		bool $plugin_adopt_selectable,
+		bool $theme_adopt_selectable
+	): void {
+		$secrets = new PortabilityReadinessSpySecretsFile( true );
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt-plugin/plugin.php' === $id );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt-theme' === $id );
+		$themes->method( 'has_management_record' )->willReturn( false );
+		$catalog = new ProviderSecretPolicyCatalog();
+		$store   = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialStore::class );
+		$store->method( 'credential_material' )->willReturn( array( 'secret' => 'sentinel-portability-token' ) );
+		$provider   = new TemporaryCredentialProvider( $store, 0, 'repository-id' );
+		$registry   = new ProviderRegistry( array( $provider ), $catalog );
+		$lock       = new WordPressUpdaterLock();
+		$operations = new PackageOperationService(
+			$plugins,
+			$themes,
+			$this->createStub( \RAN\Deployment\DeploymentCoordinator::class ),
+			new \RAN\PackageRemoval\PackageRemovalService(
+				$plugins,
+				$themes,
+				$this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ),
+				null,
+				$lock
+			),
+			$lock
+		);
+		$controller = new PortabilityController(
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				$operations,
+				$secrets
+			),
+			new ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader() )
+		);
+		$blueprint  = new PackageBlueprint(
+			array(
+				new BlueprintPackage( 'plugin', 'adopt-plugin/plugin.php', 'Adopt Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/adopt-plugin' ),
+				new BlueprintPackage( 'plugin', 'install-plugin/plugin.php', 'Install Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/install-plugin' ),
+				new BlueprintPackage( 'theme', 'adopt-theme', 'Adopt Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/adopt-theme' ),
+				new BlueprintPackage( 'theme', 'install-theme', 'Install Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/install-theme' ),
+			),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Adopt Plugin Credential',
+					'classic',
+					array(),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'adopt-plugin/plugin.php',
+						),
+					)
+				),
+			)
+		);
+		$password   = 'adopt-capability-test-password-0123456789';
+		$file       = $this->blueprint_archive( $blueprint, $password );
+		$_POST      = array(
+			'password'             => $password,
+			'credential_decisions' => array(
+				0 => array( 'action' => 'import' ),
+			),
+		);
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = $capabilities;
+		$this->set_uploaded_blueprint( $file );
+
+		try {
+			$result = $controller->handle_preview();
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertTrue( $result['success'] );
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $result['data']['html'], LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		// Install rows (1 and 3 after canonical sort) stay selectable regardless of update_* capabilities.
+		foreach ( array( 1, 3 ) as $install_row ) {
+			self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and @checked and not(@disabled)])', $install_row ) ) );
+		}
+
+		foreach ( array(
+			array( 0, $plugin_adopt_selectable, 'Adopting an existing plugin requires permission to install and update plugins on this site.' ),
+			array( 2, $theme_adopt_selectable, 'Adopting an existing theme requires permission to install and update themes on this site.' ),
+		) as [ $row_index, $selectable, $expected_reason ] ) {
+			$reason_id  = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
+			$state_cell = trim( (string) $xpath->evaluate( sprintf( 'string(//tr[@data-portability-row="%d"]/td[3])', $row_index ) ) );
+			if ( $selectable ) {
+				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)])', $row_index ) ) );
+				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//*[@id="%s"])', $reason_id ) ) );
+				self::assertStringContainsString( 'Available to adopt', $state_cell );
+				self::assertStringContainsString( 'ready to adopt', $state_cell );
+			} else {
+				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
+				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
+				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
+				self::assertStringContainsString( 'Adoption unavailable', $state_cell );
+				self::assertStringContainsString( 'Repository owner/repository verified; existing files and activation remain unchanged.', $state_cell );
+				self::assertStringNotContainsString( 'Available to adopt', $state_cell );
+				self::assertStringNotContainsString( 'ready to adopt', $state_cell );
+			}
+		}
+
+		// Credential card attached only to Adopt Plugin must not count it as "may change" when adoption is unavailable.
+		$credential_card = trim( (string) $xpath->evaluate( 'string(//fieldset[@data-portability-credential-ordinal="0"])' ) );
+		if ( $plugin_adopt_selectable ) {
+			self::assertStringContainsString( '1 package may change', $credential_card );
+		} else {
+			self::assertStringContainsString( 'all unchanged', $credential_card );
+			self::assertStringNotContainsString( 'may change', $credential_card );
+		}
+	}
+
+	/** @return iterable<string, array{array<string, bool>, bool, bool}> */
+	public static function adopt_review_capability_cases(): iterable {
+		yield 'plugin install without update, full theme capabilities' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => false,
+				'install_themes'  => true,
+				'update_themes'   => true,
+			),
+			false,
+			true,
+		);
+		yield 'theme install without update, full plugin capabilities' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => true,
+				'install_themes'  => true,
+				'update_themes'   => false,
+			),
+			true,
+			false,
+		);
+		yield 'update without install for both types' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => false,
+				'update_plugins'  => true,
+				'install_themes'  => false,
+				'update_themes'   => true,
+			),
+			false,
+			false,
+		);
+		yield 'install and update for both types' => array(
+			array(
+				'manage_options'  => true,
+				'install_plugins' => true,
+				'update_plugins'  => true,
+				'install_themes'  => true,
+				'update_themes'   => true,
+			),
+			true,
+			true,
+		);
+	}
+
 	#[DataProvider( 'repository_privacy_and_presence' )]
 	public function test_package_only_saved_choice_survives_preview_and_public_apply( bool $is_private, bool $installed ): void {
 		$profiles                                  = array(

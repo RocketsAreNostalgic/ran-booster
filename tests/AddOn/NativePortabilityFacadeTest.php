@@ -120,6 +120,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 
 		self::assertSame( $allowed ? PortabilityApplyResult::BLOCKED : PortabilityApplyResult::FAILED, $result->status );
 		self::assertSame( $allowed ? 'review_changed' : 'forbidden', $result->reason );
+		self::assertFalse( $result->target_verified );
+		if ( ! $allowed ) {
+			self::assertSame( 'You do not have permission to adopt or update this package.', $result->message );
+		}
 		self::assertCount( $allowed ? 2 : 1, $this->provider->credential_ids ?? array() );
 	}
 

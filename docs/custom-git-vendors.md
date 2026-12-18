@@ -29,6 +29,10 @@ If the provider needs credentials, register it from the main plugin file during
 normal plugin loading so Booster can seal the registry after all callbacks have
 had a chance to run.
 
+Name third-party provider plugins after your own brand (for example,
+`"<Your Name> ... for RAN Booster"`), reserving `RAN` and
+`Rockets Are Nostalgic` prefixes for first-party packages.
+
 ## Registration pattern
 
 A provider attaches its callback on `plugins_loaded` before Booster seals the

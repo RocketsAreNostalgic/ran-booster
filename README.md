@@ -304,7 +304,10 @@ provider add-ons may have their own service dependencies and policies.
 
 Git provider authors should start with the
 [custom Git provider guide](docs/custom-git-vendors.md) and the
-[provider extension contract](docs/provider-extension-contract.md).
+[provider extension contract](docs/provider-extension-contract.md). Name
+third-party extensions after your own brand (for example, `"<Your Name> ... for
+RAN Booster"`), reserving `RAN` and `Rockets Are Nostalgic` prefixes for
+first-party packages.
 
 ## Development
 
@@ -338,6 +341,11 @@ bash scripts/verify-release.sh "build/ran-booster-${version}.zip" "$version" HEA
 
 The authoritative build and release process is in [RELEASE.md](RELEASE.md).
 
+Modified redistributions of RAN Booster must rename the plugin, remove RAN logos
+and brand names, and change the `Update URI` header plus the self-update
+repository name and ID in `ran-booster.php`; keep `RAN\` and `ran_booster` in
+code intact because add-ons and saved data rely on them.
+
 ## Project history and license
 
 RAN Booster began as a GPL fork of WP Pusher 3.0.13, created by the legendary
@@ -348,8 +356,11 @@ repository-picker dependencies with site-controlled connections. RAN Booster
 is independent and is not affiliated with or endorsed by Peter Suhm, WP Pusher,
 or its current owners.
 
-The project is distributed under GPL-2.0-only, the conservative interpretation
-of the upstream package's `GPLv2` declaration. Source provenance is recorded in
+The project is distributed under [GPL-2.0-only](license.txt), the conservative
+interpretation of the upstream package's `GPLv2` declaration. That license does
+not cover the Rockets Are Nostalgic™ and RAN Booster™ names and logos, which are
+trademarks of Rockets Are Nostalgic. Trademark notices, third-party icon and
+runtime attributions, and source provenance are recorded in
 [NOTICE.md](NOTICE.md) and [license.txt](license.txt); released changes are in
 [CHANGELOG.md](CHANGELOG.md).
 

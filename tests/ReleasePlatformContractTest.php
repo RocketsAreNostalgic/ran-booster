@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminIcon;
 
 // CLI-only release contract tests intentionally use direct local file/process primitives.
 
@@ -395,6 +396,103 @@ final class ReleasePlatformContractTest extends TestCase {
 		self::assertTrue( $verify < $move );
 	}
 
+	public function test_release_archive_ships_notice_and_readme_with_third_party_attributions(): void {
+		$root     = dirname( __DIR__ );
+		$manifest = array_values(
+			array_filter(
+				array_map( 'trim', explode( "\n", $this->read_text( $root . '/release-files.txt' ) ) ),
+				static fn( string $line ): bool => '' !== $line && ! str_starts_with( $line, '#' )
+			)
+		);
+		self::assertContains( 'NOTICE.md', $manifest );
+		self::assertContains( 'readme.txt', $manifest );
+
+		$verifier = $this->read_text( $root . '/scripts/verify-release.sh' );
+		self::assertStringContainsString( "'NOTICE.md'", $verifier );
+		self::assertStringContainsString( "'readme.txt'", $verifier );
+		self::assertStringContainsString( "'ran-booster/NOTICE.md'", $verifier );
+
+		$filled_16_keys = array_values(
+			array_filter(
+				AdminIcon::glyph_keys(),
+				static fn( string $key ): bool => str_contains( AdminIcon::markup( $key ), 'viewBox="0 0 16 16"' )
+			)
+		);
+		self::assertContains( 'repo', $filled_16_keys );
+		$octicons_keys  = array_values( array_diff( $filled_16_keys, array( 'repo' ) ) );
+		$octicons_count = count( $octicons_keys );
+		self::assertSame( 27, $octicons_count );
+
+		$notice = $this->normalize_prose_whitespace( $this->read_text( $root . '/NOTICE.md' ) );
+		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );
+
+		$shared_required = array(
+			'Rockets Are Nostalgic™',
+			'RAN Booster™',
+			'WordPress, GitHub, Bitbucket, Atlassian, GitLab, Codeberg, and WP Pusher are trademarks of their respective owners. Rockets Are Nostalgic is independent and is not affiliated with or endorsed by any of them.',
+			'Third-party trademarks and brand icons remain the property of their respective owners and are excluded from the GPL license; they are used solely to identify compatible services.',
+			'Git Logo',
+			'Jason Long',
+			'https://git-scm.com/downloads/logos',
+			'https://creativecommons.org/licenses/by/3.0/',
+			'CC BY 3.0',
+			'@gitlab/svgs',
+			'Copyright (c) 2011-present GitLab Inc.',
+			'monochrome',
+			'@primer/octicons',
+			$octicons_count . ' UI and domain glyphs',
+			'mark-github',
+			'ran/booster-github-provider',
+			'Copyright (c) 2026 GitHub Inc.',
+			'MIT License',
+			'WP Pusher 3.0.13',
+			'ran/admin-shell',
+			'HTMX 2.0.10',
+			'@wordpress/ui',
+		);
+
+		foreach ( array(
+			'NOTICE.md'  => $notice,
+			'readme.txt' => $readme,
+		) as $file_name => $document ) {
+			foreach ( $shared_required as $expected ) {
+				self::assertStringContainsString( $expected, $document, $file_name . ' must retain required attribution/notice text: ' . $expected );
+			}
+		}
+
+		foreach ( $octicons_keys as $glyph_key ) {
+			self::assertStringContainsString( '`' . $glyph_key . '`', $notice );
+		}
+		foreach ( self::RUNTIME_PACKAGING_POLICY as $record ) {
+			self::assertStringContainsString( $record['archive_root'] . '/LICENSE', $notice );
+		}
+		self::assertStringContainsString( 'assets/lib/ran-booster-wp-ui-static.css', $notice );
+		self::assertStringContainsString( 'assets/lib/ran-booster-wpds-tokens.css', $notice );
+		self::assertStringContainsString( 'Permission is hereby granted, free of charge', $notice );
+	}
+
+	public function test_public_notice_and_guide_docs_enforce_trademark_and_readme_guardrails(): void {
+		$root   = dirname( __DIR__ );
+		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );
+
+		self::assertStringContainsString( 'RAN Booster by Rockets Are Nostalgic', $readme );
+		self::assertStringContainsString( 'Notices & trademarks:', $readme );
+		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md', $readme );
+		self::assertStringContainsString( 'Booster ignores the retired exact-file constant', $readme );
+
+		foreach ( array(
+			'NOTICE.md',
+			'readme.txt',
+			'README.md',
+			'CONTRIBUTING.md',
+			'docs/custom-git-vendors.md',
+		) as $doc_path ) {
+			$doc_text = $this->read_text( $root . '/' . $doc_path );
+			self::assertStringNotContainsString( 'TRADEMARKS.md', $doc_text, $doc_path . ' must not link to unpublished TRADEMARKS.md.' );
+			self::assertStringNotContainsString( '®', $doc_text, $doc_path . ' must use ™ only and never ®.' );
+		}
+	}
+
 	/**
 	 * @return array<string, mixed>
 	 */
@@ -450,6 +548,12 @@ final class ReleasePlatformContractTest extends TestCase {
 		$text = file_get_contents( $path );
 		self::assertIsString( $text );
 		return $text;
+	}
+
+	private function normalize_prose_whitespace( string $text ): string {
+		$normalized = preg_replace( '/\s+/', ' ', $text );
+		self::assertIsString( $normalized );
+		return trim( $normalized );
 	}
 
 	private function neutral_updater_archive_root(): string {

@@ -47,6 +47,8 @@ Follow [SUPPORT.md](SUPPORT.md) for ordinary support, non-sensitive defects, and
 
 RAN Booster is distributed through verified GitHub release artifacts rather than WordPress.org. Do not add WordPress.org/SVN publication, a hosted licence service, telemetry, or a second update authority without a separate decision.
 
+Modified redistributions of RAN Booster must rename the plugin, remove RAN logos and brand names, and change the `Update URI` header plus the self-update repository name and ID in `ran-booster.php`; leave `RAN\` and `ran_booster` in code intact because add-ons and saved data rely on them.
+
 ## PHPStan result cache
 
 Production analysis uses PHPStan's native result cache in

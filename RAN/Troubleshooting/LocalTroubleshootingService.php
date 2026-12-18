@@ -56,7 +56,7 @@ class LocalTroubleshootingService {
 		'timestamp_expired'               => array( 'webhook delivery timestamp fell outside the allowed window', 'Verify server clock synchronization and retry delivery from the Git provider.' ),
 		'delivery_replayed'               => array( 'duplicate webhook delivery ID was rejected by replay protection', 'Trigger a fresh webhook delivery rather than replaying an already-processed delivery ID.' ),
 		'verification_scheme_unsupported' => array( 'provider webhook verification scheme is unsupported', 'Update the Git provider integration plugin to a version compatible with this Booster release.' ),
-		'request_too_large'               => array( 'incoming webhook payload exceeded the size limit', 'Reduce webhook payload size or inspect the delivery payload in the Git provider webhook history.' ),
+		'request_too_large'               => array( 'incoming webhook payload exceeded the 512 KiB size limit', 'Very large pushes can exceed the 512 KiB webhook limit; use Reinstall on the affected package to pull the latest commit, and inspect the delivery in the Git provider webhook history.' ),
 		'payload_invalid'                 => array( 'incoming webhook payload could not be parsed', 'Confirm the Git provider webhook content type is set to JSON and inspect recent deliveries.' ),
 		'event_fanout_exceeded'           => array( 'incoming webhook exceeded the maximum events per delivery', 'Avoid oversized multi-event webhook payloads and inspect recent deliveries in the Git provider.' ),
 	);

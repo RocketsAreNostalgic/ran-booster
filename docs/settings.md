@@ -287,7 +287,7 @@ define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
 
 A read-only deployment-constant secret, where a Git provider declares one, does
 not count toward the limit but is still checked. Each delivery therefore costs
-at most the limit plus one HMAC-SHA256 pass over the 256 KiB body limit: 17 at
+at most the limit plus one HMAC-SHA256 pass over the 512 KiB body limit: 17 at
 the default and 65 at the ceiling of 64. Any other value, including a
 non-integer or an out-of-range integer, fails closed to 16, because a lower
 limit can only reduce verification work. Troubleshooting → Installation reports

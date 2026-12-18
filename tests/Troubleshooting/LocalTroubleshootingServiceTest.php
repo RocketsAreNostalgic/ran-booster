@@ -792,6 +792,15 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringContainsString( 'missing webhook signature header', $missing_row->message );
 		self::assertStringContainsString( 'stripping the signature header', $missing_row->remediation );
 
+		$store->record_rejected( 'gh', 'request_too_large', '2026-09-03T10:02:00Z' );
+		$too_large_row = $service->webhook_intake_rejection_result( 'gh' );
+		self::assertInstanceOf( ProviderDiagnosticResult::class, $too_large_row );
+		self::assertStringContainsString( '512 KiB', $too_large_row->message );
+		self::assertStringContainsString( '512 KiB', $too_large_row->remediation );
+		self::assertStringContainsString( 'Reinstall', $too_large_row->remediation );
+		self::assertStringContainsString( 'Git provider webhook history', $too_large_row->remediation );
+		self::assertStringNotContainsString( 'Reduce webhook payload size', $too_large_row->remediation );
+
 		$store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:05:00Z' );
 		$mismatch_row = $service->webhook_intake_rejection_result( 'gh' );
 		self::assertInstanceOf( ProviderDiagnosticResult::class, $mismatch_row );

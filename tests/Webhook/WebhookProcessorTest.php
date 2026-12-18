@@ -263,7 +263,7 @@ final class WebhookProcessorTest extends TestCase {
 				'Invalid webhook request.',
 			),
 			'bad signature'     => array( fn () => $processor->handle( 'gh', $this->request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) ), 401, 'Webhook authentication failed.' ),
-			'oversized body'    => array( fn () => $processor->handle( 'gh', $this->request( $body . str_repeat( 'x', 262145 ), array() ) ), 413, 'Webhook request is too large.' ),
+			'oversized body'    => array( fn () => $processor->handle( 'gh', $this->request( $body . str_repeat( 'x', 524289 ), array() ) ), 413, 'Webhook request is too large.' ),
 			'ambiguous headers' => array( fn () => $processor->handle( 'gh', $this->request( $body, array( 'X-GitHub-Event' => array( 'push', 'ping' ) ) ) ), 400, 'Invalid webhook request.' ),
 		);
 		$event                         = new PushEvent( ProviderCode::parse( 'gh' ), 'other/repository', 'other-id', 'main', str_repeat( 'a', 40 ), 'delivery-one' );
@@ -883,23 +883,45 @@ final class WebhookProcessorTest extends TestCase {
 		$normalizer  = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
 		$spy         = new WebhookProcessorCoordinatorSpy();
 		$coordinator = new WebhookProcessorCoordinator( null, $spy );
-		$processor   = $this->processor(
-			new ProviderRegistry(
-				array(
-					new WebhookProcessorProvider(
-						static fn ( WebhookRequest $request ): WebhookEnvelope => $normalizer->normalize_webhook( $request )
-					),
-				)
-			),
-			$coordinator
+		$state_store = $this->state_store();
+		$registry    = new ProviderRegistry(
+			array(
+				new WebhookProcessorProvider(
+					static fn ( WebhookRequest $request ): WebhookEnvelope => $normalizer->normalize_webhook( $request )
+				),
+			)
+		);
+		$processor   = new WebhookProcessor(
+			$registry,
+			$coordinator,
+			new SignedWebhookVerifier( $secrets ),
+			$state_store['store']
 		);
 
-		$response = $processor->handle( 'gh', $this->request( str_repeat( 'x', 262145 ), array() ) );
+		$response = $processor->handle( 'gh', $this->request( str_repeat( 'x', 524289 ), array() ) );
 
 		self::assertSame( 413, $response->get_status() );
 		self::assertSame( 'Webhook request is too large.', $response->get_data()['message'] );
 		self::assertSame( 0, $secrets->calls );
 		self::assertSame( 0, $spy->calls );
+		self::assertSame( array(), $spy->rejected );
+		self::assertSame( 1, ( $state_store['writes'] )() );
+		self::assertSame( 'request_too_large', $state_store['store']->find_rejection( 'gh' )['reason'] ?? null );
+
+		// A signed delivery at the exact 512 KiB (524288-byte) cap is accepted without triggering 413.
+		$at_limit_body      = str_repeat( 'a', 524288 );
+		$at_limit_processor = $this->processor(
+			new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe() ),
+				)
+			),
+			new WebhookProcessorCoordinator( null, $spy )
+		);
+		$at_limit_response  = $at_limit_processor->handle( 'gh', $this->request( $at_limit_body, $this->signed_headers( $at_limit_body ) ) );
+
+		self::assertSame( 200, $at_limit_response->get_status() );
+		self::assertSame( 'Webhook verified.', $at_limit_response->get_data()['message'] );
 	}
 
 	public function test_normalized_event_fan_out_is_bounded_before_intake(): void {

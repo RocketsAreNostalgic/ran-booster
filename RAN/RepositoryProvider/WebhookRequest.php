@@ -15,7 +15,7 @@ use InvalidArgumentException;
 final class WebhookRequest {
 
 	private const MAX_RETAINED_HEADERS       = 16;
-	private const MAX_BODY_BYTES             = 262144;
+	private const MAX_BODY_BYTES             = 524288;
 	private const MAX_HEADER_BYTES           = 256;
 	private const MAX_SIGNATURE_HEADER_BYTES = 1024;
 	private const MAX_RETAINED_BYTES         = 2048;

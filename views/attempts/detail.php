@@ -171,6 +171,41 @@ $package_settings_label = 'theme' === $package_type
 				</button>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 			</form>
+		<?php } elseif ( null === $attempt && 'needs_attention' === ( $item['state'] ?? null ) ) { ?>
+			<section aria-labelledby="ran-booster-activity-incident-guidance-heading">
+				<?php
+				$is_multisite     = is_multisite();
+				$incident_actions = '';
+				if ( 'plugin' === $package_type && current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' ) ) {
+					$wp_plugins_url    = $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
+					$incident_actions .= '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $wp_plugins_url ) . '">' . esc_html__( 'Open WordPress Plugins', 'ran-booster' ) . '</a>';
+				} elseif ( 'theme' === $package_type && current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ) {
+					$wp_themes_url     = $is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' );
+					$incident_actions .= '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $wp_themes_url ) . '">' . esc_html__( 'Open WordPress Themes', 'ran-booster' ) . '</a>';
+				}
+				if ( '' !== $package_settings_url ) {
+					$incident_actions .= '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $package_settings_url ) . '">' . esc_html( $package_settings_label ) . '</a>';
+				}
+				$incident_next_step = match ( $package_type ) {
+					'plugin' => esc_html__( 'Check the installed plugin state on WordPress\'s Plugins screen or review its plugin settings.', 'ran-booster' ),
+					'theme'  => esc_html__( 'Check the installed theme state on WordPress\'s Themes screen or review its theme settings.', 'ran-booster' ),
+					default  => esc_html__( 'Check the installed package state on WordPress\'s Plugins or Themes screen, or review its package settings.', 'ran-booster' ),
+				};
+				\RAN\Admin\Component\AdminNotice::print(
+					'info',
+					'<p>' . esc_html__( 'This entry is a recorded incident. No Booster retry hold is blocking future checks or updates.', 'ran-booster' ) . '</p><p>' . $incident_next_step . '</p>',
+					array(
+						'title'      => __( 'Next steps', 'ran-booster' ),
+						'title_tag'  => 'h4',
+						'title_id'   => 'ran-booster-activity-incident-guidance-heading',
+						'actions'    => $incident_actions,
+						'attributes' => array(
+							'data-ran-booster-activity-incident-guidance' => true,
+						),
+					)
+				);
+				?>
+			</section>
 		<?php } ?>
 		<?php if ( $attempt instanceof DeploymentAttempt && 'running' === $item['state'] ) { ?>
 			<?php

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Deployment\DeploymentAttempt;
 
 /** Security and contract proofs for Activity forms, retained-detail lookup, pagination encoding, and Diagnostics escaping. */
@@ -220,6 +221,216 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[attempt_id]" value="7"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail_html );
+	}
+
+	/**
+	 * @return iterable<string, array{activity: array<string, mixed>, expect_guidance: bool, expect_retry_form: bool, expected_strings: list<string>, forbidden_strings: list<string>}>
+	 */
+	public static function activity_detail_needs_attention_guidance_provider(): iterable {
+		$reference   = str_repeat( 'd', 32 );
+		$base_record = array(
+			'id'                  => 91,
+			'correlation_id'      => $reference,
+			'state'               => 'needs_attention',
+			'source'              => 'manual',
+			'delivery_id'         => null,
+			'package_type'        => 'plugin',
+			'package_slug'        => 'release-plugin',
+			'provider'            => 'gh',
+			'requested_ref'       => 'v1.2.0',
+			'resolved_ref'        => 'v1.2.0',
+			'mutation_started_at' => '2026-10-12 17:00:00',
+			'finished_at'         => '2026-10-12 17:00:05',
+			'outcome_code'        => 'release_update.unconfirmed',
+			'resolved_at'         => null,
+			'resolved_by'         => null,
+		);
+
+		yield 'releases plugin needs attention shows incident guidance and links without allow retry' => array(
+			'activity'          => array(
+				'detail'                => null,
+				'detail_record'         => $base_record,
+				'unavailable'           => false,
+				'package_settings_urls' => array(
+					'plugin' => array(
+						'release-plugin' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=release-plugin',
+					),
+				),
+			),
+			'expect_guidance'   => true,
+			'expect_retry_form' => false,
+			'expected_strings'  => array(
+				'<section aria-labelledby="ran-booster-activity-incident-guidance-heading">',
+				'<h4 id="ran-booster-activity-incident-guidance-heading" class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Next steps</h4>',
+				'data-ran-booster-ui-notice-intent="info"',
+				'This entry is a recorded incident. No Booster retry hold is blocking future checks or updates.',
+				'Check the installed plugin state on WordPress&#039;s Plugins screen or review its plugin settings.',
+				'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>',
+				'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-plugin">Open plugin settings</a>',
+			),
+			'forbidden_strings' => array(
+				'ran-booster-resolve-needs-attention',
+				'Allow retry',
+			),
+		);
+
+		yield 'releases theme needs attention shows themes link and omits missing settings link' => array(
+			'activity'          => array(
+				'detail'                => null,
+				'detail_record'         => array_merge(
+					$base_record,
+					array(
+						'package_type' => 'theme',
+						'package_slug' => 'release-theme',
+					)
+				),
+				'unavailable'           => false,
+				'package_settings_urls' => array(),
+			),
+			'expect_guidance'   => true,
+			'expect_retry_form' => false,
+			'expected_strings'  => array(
+				'This entry is a recorded incident. No Booster retry hold is blocking future checks or updates.',
+				'Check the installed theme state on WordPress&#039;s Themes screen or review its theme settings.',
+				'href="https://example.test/wp-admin/themes.php">Open WordPress Themes</a>',
+			),
+			'forbidden_strings' => array(
+				'Open theme settings',
+				'ran-booster-resolve-needs-attention',
+			),
+		);
+
+		yield 'non-package needs attention omits action links container' => array(
+			'activity'          => array(
+				'detail'                => null,
+				'detail_record'         => array_merge(
+					$base_record,
+					array(
+						'package_type' => 'site',
+						'package_slug' => 'site',
+					)
+				),
+				'unavailable'           => false,
+				'package_settings_urls' => array(),
+			),
+			'expect_guidance'   => true,
+			'expect_retry_form' => false,
+			'expected_strings'  => array(
+				'Check the installed package state on WordPress&#039;s Plugins or Themes screen, or review its package settings.',
+			),
+			'forbidden_strings' => array(
+				'ran-wp-ui-notice__actions',
+				'ran-booster-resolve-needs-attention',
+			),
+		);
+
+		yield 'branch deployment attempt needs attention keeps allow retry and omits incident guidance' => array(
+			'activity'          => array(
+				'detail'                => DeploymentAttempt::from_database(
+					array(
+						'id'                      => 92,
+						'correlation_id'          => $reference,
+						'source'                  => 'manual',
+						'operation'               => 'update',
+						'package_type'            => 'plugin',
+						'package_slug'            => 'branch-plugin',
+						'package_source'          => 'branch',
+						'package_source_revision' => 1,
+						'provider'                => 'gh',
+						'provider_repository_id'  => 'repository-92',
+						'requested_ref'           => 'main',
+						'resolved_ref'            => 'deadbeef',
+						'delivery_id'             => null,
+						'delivery_digest'         => null,
+						'state'                   => 'needs_attention',
+						'mutation_started_at'     => '2026-10-12 17:00:00',
+						'outcome_code'            => 'interrupted',
+						'request_json'            => '{"repository":"org/branch-plugin","credential_id":null,"private":false,"configured_branch":"main","package_slug":"branch-plugin","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+						'created_at'              => '2026-10-12 17:00:00',
+						'finished_at'             => '2026-10-12 17:00:05',
+						'resolved_at'             => null,
+						'resolved_by'             => null,
+					)
+				),
+				'unavailable'           => false,
+				'package_settings_urls' => array(),
+			),
+			'expect_guidance'   => false,
+			'expect_retry_form' => true,
+			'expected_strings'  => array(
+				'name="ran_booster[action]" value="resolve-needs-attention"',
+				'Allow retry',
+			),
+			'forbidden_strings' => array(
+				'No Booster retry hold is blocking future checks or updates.',
+			),
+		);
+
+		foreach ( array( 'succeeded', 'failed' ) as $state ) {
+			yield 'non-needs-attention activity record (' . $state . ') omits incident guidance' => array(
+				'activity'          => array(
+					'detail'                => null,
+					'detail_record'         => array_merge(
+						$base_record,
+						array(
+							'state'        => $state,
+							'outcome_code' => 'succeeded' === $state ? 'release_updated' : 'install_failed',
+						)
+					),
+					'unavailable'           => false,
+					'package_settings_urls' => array(),
+				),
+				'expect_guidance'   => false,
+				'expect_retry_form' => false,
+				'expected_strings'  => array(
+					'Deployment activity details',
+				),
+				'forbidden_strings' => array(
+					'No Booster retry hold is blocking future checks or updates.',
+					'ran-booster-resolve-needs-attention',
+				),
+			);
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 * @param list<string>         $expected_strings
+	 * @param list<string>         $forbidden_strings
+	 */
+	#[DataProvider( 'activity_detail_needs_attention_guidance_provider' )]
+	public function test_activity_detail_needs_attention_guidance_contract(
+		array $activity,
+		bool $expect_guidance,
+		bool $expect_retry_form,
+		array $expected_strings,
+		array $forbidden_strings
+	): void {
+		$deployment_activity  = $activity;
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+		$html = (string) ob_get_clean();
+
+		if ( $expect_guidance ) {
+			self::assertStringContainsString( 'data-ran-booster-activity-incident-guidance', $html );
+		} else {
+			self::assertStringNotContainsString( 'data-ran-booster-activity-incident-guidance', $html );
+		}
+
+		if ( $expect_retry_form ) {
+			self::assertStringContainsString( 'name="ran_booster[action]" value="resolve-needs-attention"', $html );
+		} else {
+			self::assertStringNotContainsString( 'name="ran_booster[action]" value="resolve-needs-attention"', $html );
+		}
+
+		foreach ( $expected_strings as $expected ) {
+			self::assertStringContainsString( $expected, $html );
+		}
+		foreach ( $forbidden_strings as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $html );
+		}
 	}
 
 	public function test_activity_detail_renders_retained_activity_after_attempt_journal_pruning_and_refuses_mismatch(): void {

@@ -250,7 +250,7 @@ final class ProviderManagementTableRenderer {
 			<?php
 		}
 		?>
-			<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="<?php echo $previous ? 'M12 4l-6 6 6 6' : 'M8 4l6 6-6 6'; ?>"/></svg>
+			<?php AdminIcon::print( $previous ? 'chevron-left' : 'chevron-right', '', 16 ); ?>
 			<span class="screen-reader-text"><?php echo $previous ? esc_html__( 'Previous page', 'ran-booster' ) : esc_html__( 'Next page', 'ran-booster' ); ?></span>
 		<?php
 		echo null === $url ? '</span>' : '</a>';

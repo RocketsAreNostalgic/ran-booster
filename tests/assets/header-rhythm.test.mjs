@@ -199,6 +199,7 @@ test('wide Settings keeps the configured_path_unsafe message and Storage needs a
 		[
 			'-r',
 			`require 'tests/Support/WordPressTestStubs.php';
+			require 'RAN/Admin/Component/AdminIcon.php';
 			require 'RAN/Admin/Component/StatusBadge.php';
 			$secrets_storage = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
 			$credential_storage_documentation_url = '/documentation';

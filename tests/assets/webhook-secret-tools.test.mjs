@@ -135,7 +135,8 @@ function fixture({
 		hideLabel: 'Hide secret',
 		showLabel: 'Show secret',
 	};
-	const visibilityIcon = { classList: classes('dashicons-visibility') };
+	const visibilityIcon = control();
+	visibilityIcon.setAttribute('data-icon-state', 'eye');
 	const generate = control();
 	if (buttonFormat) {
 		generate.dataset.ranBoosterSecretFormat = buttonFormat;
@@ -424,8 +425,8 @@ test('visibility and modal reset restore the masked empty state', async () => {
 		);
 		assert.equal(state.visibility.getAttribute('title'), 'Hide secret');
 		assert.equal(
-			state.visibilityIcon.classList.contains('dashicons-hidden'),
-			true
+			state.visibilityIcon.getAttribute('data-icon-state'),
+			'eye-off'
 		);
 		assert.equal(state.secret.focusCount, 0);
 
@@ -441,8 +442,8 @@ test('visibility and modal reset restore the masked empty state', async () => {
 			'Show secret'
 		);
 		assert.equal(
-			state.visibilityIcon.classList.contains('dashicons-visibility'),
-			true
+			state.visibilityIcon.getAttribute('data-icon-state'),
+			'eye'
 		);
 		assert.equal(state.copy.disabled, true);
 		assert.equal(state.visibility.disabled, true);

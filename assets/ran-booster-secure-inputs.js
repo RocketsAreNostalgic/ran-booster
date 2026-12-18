@@ -420,13 +420,33 @@
 			visibility.dataset.showLabel ||
 			visibility.getAttribute?.('aria-label') ||
 			'';
+		function setIcon(showing) {
+			const iconName = showing ? 'eye-off' : 'eye';
+			icon.setAttribute?.('data-icon-state', iconName);
+			const doc =
+				icon.ownerDocument ||
+				(typeof document !== 'undefined' ? document : null);
+			const source = doc
+				?.getElementById?.('ran-booster-admin-icons')
+				?.content?.querySelector?.(
+					`[data-ran-booster-admin-icon="${iconName}"]`
+				);
+			if (
+				source &&
+				typeof source.cloneNode === 'function' &&
+				typeof icon.replaceChildren === 'function'
+			) {
+				const clone = source.cloneNode(true);
+				clone.removeAttribute?.('data-ran-booster-admin-icon');
+				icon.replaceChildren(clone);
+			}
+		}
 		function reset() {
 			input.type = 'password';
 			visibility.setAttribute('aria-pressed', 'false');
 			visibility.setAttribute('aria-label', toggleLabel);
 			visibility.setAttribute('title', toggleLabel);
-			icon.classList.add('dashicons-visibility');
-			icon.classList.remove('dashicons-hidden');
+			setIcon(false);
 		}
 
 		visibility.addEventListener('click', function () {
@@ -439,8 +459,7 @@
 			visibility.setAttribute('aria-pressed', showing ? 'true' : 'false');
 			visibility.setAttribute('aria-label', toggleLabel);
 			visibility.setAttribute('title', tooltip);
-			icon.classList.toggle('dashicons-visibility', !showing);
-			icon.classList.toggle('dashicons-hidden', showing);
+			setIcon(showing);
 			if (onToggle) {
 				onToggle(showing);
 			}

@@ -472,7 +472,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		$xpath = new \DOMXPath( $dom );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-manual-webhook-secret" and @required])' ) );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $html );
-		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $html );
+		self::assertStringContainsString( 'hidden disabled><span class="ran-booster-secret-visibility-icon" data-webhook-secret-visibility-icon data-icon-state="eye"', $html );
 		self::assertStringContainsString( 'aria-label="Copy secret" title="Copy secret" disabled', $html );
 		self::assertStringContainsString( '<strong>Copy the secret before saving.</strong> Booster won’t show it again.', $html );
 		self::assertStringNotContainsString( 'Booster will not reveal a saved secret again.', $html );

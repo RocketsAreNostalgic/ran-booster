@@ -1660,6 +1660,14 @@ div:has(> .ran-booster-popover__popup) {
 	margin-inline-end: calc(-1 * var(--ran-booster-space-4));
 }
 
+.ran-booster-popover__icon-slot,
+.ran-booster-popover__close-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 0;
+}
+
 .ran-booster-popover__body > .ran-booster-popover__content {
 	margin: 0;
 	padding: 0;
@@ -1824,4 +1832,79 @@ div:has(> .ran-booster-popover__popup) {
 
 .ran-booster-status-icon.is-not-applicable {
 	color: var(--ran-booster-text-muted);
+}
+
+/*
+ * Static admin icons and 40x40 entity identity marks rendered by
+ * RAN\Admin\Component\AdminIcon. Unscoped to .ran-booster-admin so dialog and
+ * popover portals share identical sizing, contrast-guarded brand accents, and
+ * forced-colors fallbacks.
+ */
+
+.ran-booster-icon {
+	display: inline-block;
+	flex: 0 0 auto;
+	vertical-align: middle;
+}
+
+.ran-booster-icon--branded {
+	color: var(--ran-booster-icon-brand-color, currentColor);
+}
+
+.ran-booster-identity-mark {
+	position: relative;
+	box-sizing: border-box;
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	inline-size: 40px;
+	block-size: 40px;
+	border: 1px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-card);
+	background: var(--ran-booster-surface);
+	color: var(--ran-booster-text);
+	box-shadow: var(--ran-booster-shadow-surface);
+}
+
+.ran-booster-identity-mark__badge {
+	position: absolute;
+	inset-block-end: -5px;
+	inset-inline-end: -5px;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 21px;
+	block-size: 21px;
+	border: 1px solid transparent;
+	border-radius: var(--ran-booster-radius-circle);
+	background: var(--ran-booster-shell-gradient-start);
+	color: var(--ran-booster-color-neutral-0);
+	box-shadow: 0 0 0 2px
+		var(--ran-booster-identity-mark-halo, var(--ran-booster-surface-subtle));
+}
+
+:is(.ran-booster-card, .ran-booster-panel) .ran-booster-identity-mark__badge {
+	--ran-booster-identity-mark-halo: var(--ran-booster-surface);
+}
+
+@media (forced-colors: active) {
+	.ran-booster-icon--branded {
+		color: CanvasText;
+	}
+
+	.ran-booster-identity-mark {
+		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+		box-shadow: none;
+	}
+
+	.ran-booster-identity-mark__badge {
+		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+		box-shadow: none;
+	}
 }

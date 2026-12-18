@@ -27,7 +27,7 @@ final class Popover {
 	 */
 	public static function markup( string $label, string $content_html ): string {
 		return '<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="' . esc_attr( __( 'Close', 'ran-booster' ) ) . '">'
-			. '<summary class="ran-booster-popover__toggle"><span class="dashicons dashicons-info-outline" aria-hidden="true"></span><span class="screen-reader-text">' . esc_html( $label ) . '</span></summary>'
+			. '<summary class="ran-booster-popover__toggle">' . NoticeIcon::status_markup( 'info', 'ran-booster-popover__icon', 18 ) . '<span class="screen-reader-text">' . esc_html( $label ) . '</span></summary>'
 			. '<div class="ran-booster-popover__content" data-ran-booster-popover-content>' . $content_html . '</div>'
 			. '</details>';
 	}

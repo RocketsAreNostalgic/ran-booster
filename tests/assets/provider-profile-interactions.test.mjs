@@ -92,7 +92,8 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 
 test('credential secret visibility reveals only entered text and resets to masked', () => {
 	const listeners = new Map();
-	const classes = new Set(['dashicons-visibility']);
+	const iconAttributes = new Map([['data-icon-state', 'eye']]);
+	const iconChildren = [];
 	const attributes = new Map();
 	const expiryInput = {
 		dataset: {
@@ -129,20 +130,50 @@ test('credential secret visibility reveals only entered text and resets to maske
 		},
 	};
 	const icon = {
-		classList: {
-			add(name) {
-				classes.add(name);
-			},
-			remove(name) {
-				classes.delete(name);
-			},
-			toggle(name, force) {
-				if (force) {
-					classes.add(name);
-				} else {
-					classes.delete(name);
+		ownerDocument: {
+			getElementById(id) {
+				if (id !== 'ran-booster-admin-icons') {
+					return null;
 				}
+				return {
+					content: {
+						querySelector(selector) {
+							const match = selector.match(
+								/data-ran-booster-admin-icon="([^"]+)"/
+							);
+							if (!match) {
+								return null;
+							}
+							const iconName = match[1];
+							return {
+								cloneNode() {
+									const cloneAttrs = new Map([
+										[
+											'data-ran-booster-admin-icon',
+											iconName,
+										],
+									]);
+									return {
+										iconName,
+										removeAttribute(name) {
+											cloneAttrs.delete(name);
+										},
+										hasAttribute(name) {
+											return cloneAttrs.has(name);
+										},
+									};
+								},
+							};
+						},
+					},
+				};
 			},
+		},
+		setAttribute(name, value) {
+			iconAttributes.set(name, String(value));
+		},
+		replaceChildren(...nodes) {
+			iconChildren.splice(0, iconChildren.length, ...nodes);
 		},
 	};
 	const tools = {
@@ -218,8 +249,13 @@ test('credential secret visibility reveals only entered text and resets to maske
 	assert.equal(visibility.hidden, true);
 	assert.equal(attributes.get('aria-pressed'), 'false');
 	assert.equal(attributes.get('aria-label'), 'Show token');
-	assert.equal(classes.has('dashicons-visibility'), true);
-	assert.equal(classes.has('dashicons-hidden'), false);
+	assert.equal(iconAttributes.get('data-icon-state'), 'eye');
+	assert.equal(iconChildren.length, 1);
+	assert.equal(iconChildren[0].iconName, 'eye');
+	assert.equal(
+		iconChildren[0].hasAttribute('data-ran-booster-admin-icon'),
+		false
+	);
 });
 
 test('the lifecycle handlers are registered on the post-swap event', () => {

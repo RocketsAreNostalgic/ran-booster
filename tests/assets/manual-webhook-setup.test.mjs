@@ -181,7 +181,8 @@ function setupManualSetupFixture({
 	visibility.hidden = true;
 	visibility.disabled = true;
 	const visibilityIcon = createElement('span', {
-		classes: ['dashicons', 'dashicons-visibility'],
+		classes: ['ran-booster-secret-visibility-icon'],
+		attributes: { 'data-icon-state': 'eye' },
 	});
 	const copyButton = createElement('button', {
 		attributes: { 'aria-label': 'Copy secret', title: 'Copy secret' },

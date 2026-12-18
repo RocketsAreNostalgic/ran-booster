@@ -203,8 +203,6 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	 */
 	public function test_headings_take_their_size_from_the_shared_type_scale(): void {
 		$allowed = array(
-			'dashicons'                          => 'Icon glyph size, not text.',
-			'ran-booster-portability__mode-icon' => 'Icon glyph size.',
 			'ran-booster-overview-package-count' => 'Stat numeral, not a heading.',
 		);
 
@@ -396,6 +394,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			'ran-booster-source-choice__radio'     => 'Native-looking radio control inside a source choice.',
 			'ran-booster-settings__switch-control' => 'Fallback for the public Switch control.',
 			'ran-booster-provider-task-tab__source-indicator' => 'Decoration on a navigation tab; the link carries screen-reader text.',
+			'ran-booster-identity-mark__badge'     => 'Composite repository identity mark corner glyph badge, not a status or label pill.',
 			'ran-admin-shell__version'             => 'Vendored admin shell, generated from its own package; change it upstream.',
 		);
 		$pill_radius = '/(?:^|[;\s])border(?:-[a-z]+)*-radius:\s*(?:[^;]*\b(?:999|9999|100)px|[^;]*\b50rem|50%|100%|var\(--ran-booster-radius-(?:pill|circle|badge)\))/';
@@ -433,6 +432,34 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		}
 
 		self::assertSame( array(), $offenders, 'Status and label pills are the public Badge only. Use StatusBadge, or allow a non-label shape here with a reason.' );
+	}
+
+	/**
+	 * Booster Core retires Dashicons across its views and admin PHP components in favor of AdminIcon and NoticeIcon.
+	 */
+	public function test_dashicons_are_retired_from_admin_php_and_views(): void {
+		$root      = dirname( __DIR__, 2 );
+		$offenders = array();
+		$scanned   = 0;
+
+		foreach ( array( 'views', 'RAN/Admin' ) as $directory ) {
+			$iterator = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( $root . '/' . $directory, \FilesystemIterator::SKIP_DOTS )
+			);
+			foreach ( $iterator as $file ) {
+				if ( ! $file instanceof \SplFileInfo || 'php' !== $file->getExtension() ) {
+					continue;
+				}
+				++$scanned;
+				$relative = substr( $file->getPathname(), strlen( $root ) + 1 );
+				if ( 1 === preg_match( '/dashicons-[a-z0-9-]+/i', $this->read_path( $file->getPathname() ) ) ) {
+					$offenders[] = $relative;
+				}
+			}
+		}
+
+		self::assertGreaterThan( 50, $scanned );
+		self::assertSame( array(), $offenders, 'Dashicon classes must not remain in views/ or RAN/Admin/; use AdminIcon or NoticeIcon.' );
 	}
 
 	public function test_page_and_card_heading_gaps_use_the_shared_spacing_tokens(): void {

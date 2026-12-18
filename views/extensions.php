@@ -135,7 +135,7 @@ foreach ( $extensions as $candidate ) {
 								<li>
 									<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension['name'] ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>"><?php esc_html_e( 'More details', 'ran-booster' ); ?></a>
 								<?php if ( $extension['installed'] ) : ?>
-									<br><a href="<?php echo esc_url( add_query_arg( 's', $extension['installed_name'], $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?></a>
+									<br><a href="<?php echo esc_url( add_query_arg( 's', $extension['installed_name'], $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension['name'] ); ?></span></a>
 								<?php endif; ?>
 								</li>
 						</ul>
@@ -147,7 +147,7 @@ foreach ( $extensions as $candidate ) {
 								<?php esc_html_e( 'By', 'ran-booster' ); ?>
 								<a href="https://github.com/RocketsAreNostalgic">Rockets Are Nostalgic</a>
 								<span aria-hidden="true"> · </span>
-								<a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?></a>
+								<a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension['name'] ); ?></span></a>
 							</cite>
 						</p>
 						<?php if ( $extension['active'] && ! $extension['compatible'] ) : ?>

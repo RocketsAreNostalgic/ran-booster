@@ -13,6 +13,7 @@ const tables = readCss('../../assets/ran-booster/40-tables-and-pills.css');
 const packages = readCss('../../assets/ran-booster/60-packages.css');
 const settings = readCss('../../assets/ran-booster/65-package-settings.css');
 const responsive = readCss('../../assets/ran-booster/80-responsive.css');
+const onboarding = readCss('../../assets/ran-booster-onboarding.css');
 
 function parseHex(hex) {
 	const clean = hex.replace('#', '');
@@ -164,6 +165,10 @@ test('forced-colors active rules preserve state indicators across buttons, tabs,
 		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-provider-receiver__tablist[\s\S]*\[role="presentation"\][\s\S]*border-block-end:\s*2px solid Highlight;/
 	);
 	assert.match(
+		provider,
+		/@media\s*\(forced-colors:\s*active\)\s+and\s+\(hover:\s*hover\)[\s\S]*\.ran-booster-provider-receiver__tablist\s*>\s*\[role="tab"\]:not\(\[aria-selected="true"\],\s*\[data-disabled\]\):hover\s*\{\s*border-block-end-color:\s*Highlight;/
+	);
+	assert.match(
 		tables,
 		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-repository-record--release[\s\S]*border-inline-start:\s*4px solid Highlight;/
 	);
@@ -236,5 +241,52 @@ test('icon brand color outranks muted/subtle, button icon gap uses :where(), and
 		settings,
 		/\.ran-booster-admin\s+\.ran-booster-package-summary__meta\s+>\s+\.ran-booster-repository-link\s*\{[^}]*display:\s*inline-flex;[^}]*gap:\s*var\(--ran-booster-space-6\);/,
 		'.ran-booster-repository-link must use inline-flex layout with --ran-booster-space-6 icon gap.'
+	);
+});
+
+test('Transporter and onboarding forced-colors and no-JS contracts preserve borders, focus rings, and fallback visibility', () => {
+	const forcedColorsBlocks = [
+		...onboarding.matchAll(
+			/@media\s*\(\s*forced-colors:\s*active\s*\)\s*\{([\s\S]*?)\n\}/g
+		),
+	]
+		.map((match) => match[1])
+		.join('\n');
+	assert.ok(
+		forcedColorsBlocks.length > 0,
+		'Expected a @media (forced-colors: active) block in ran-booster-onboarding.css.'
+	);
+
+	const expandedRule = forcedColorsBlocks.match(
+		/\.ran-booster-admin\s+\.ran-booster-portability__mode\[aria-expanded="true"\]\s*\{([^}]*)\}/
+	);
+	assert.ok(
+		expandedRule,
+		'Expected forced-colors rule for .ran-booster-portability__mode[aria-expanded="true"].'
+	);
+	assert.match(expandedRule[1], /\bborder-width:\s*2px;/);
+	assert.match(expandedRule[1], /\bborder-color:\s*Highlight;/);
+	assert.doesNotMatch(expandedRule[1], /\boutline\s*:/);
+	assert.match(
+		onboarding,
+		/\.ran-booster-portability__mode[\s\S]*?:focus-visible[^{]*\{[^}]*\boutline:/
+	);
+
+	assert.match(
+		forcedColorsBlocks,
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/
+	);
+	assert.match(
+		forcedColorsBlocks,
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/
+	);
+
+	assert.match(
+		onboarding,
+		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/
+	);
+	assert.match(
+		onboarding,
+		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/
 	);
 });

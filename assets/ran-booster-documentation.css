@@ -103,7 +103,13 @@
 	background: var(--ran-booster-surface-subtle);
 }
 
-.ran-booster-admin .ran-booster-documentation__index-link:focus-visible {
+.ran-booster-admin .ran-booster-documentation__index-link:focus-visible,
+.ran-booster-admin
+	.ran-booster-documentation__section[tabindex="-1"]:focus-visible,
+.ran-booster-admin
+	.ran-booster-documentation__content
+	[id][tabindex="-1"]:focus-visible {
+	border-radius: var(--ran-booster-radius-control);
 	outline: 2px solid var(--ran-booster-color-blue-300);
 	outline-offset: 2px;
 }
@@ -141,16 +147,6 @@
 .ran-booster-admin .ran-booster-documentation__section {
 	margin: 0;
 	scroll-margin-block-start: var(--ran-admin-shell-scroll-margin, 192px);
-}
-
-.ran-booster-admin
-	.ran-booster-documentation__section[tabindex="-1"]:focus-visible,
-.ran-booster-admin
-	.ran-booster-documentation__content
-	[id][tabindex="-1"]:focus-visible {
-	border-radius: var(--ran-booster-radius-control);
-	outline: 2px solid var(--ran-booster-color-blue-300);
-	outline-offset: 2px;
 }
 
 .ran-booster-admin .ran-booster-documentation__section summary {
@@ -317,6 +313,28 @@
 	}
 }
 
+/*
+ * Each article sits inside a Documentation Card, so the Card surface is the
+ * only frame. The native details and the mounted disclosure drop their own
+ * border and fill (add-on articles are wrapped the same way).
+ */
+
+.ran-booster-admin
+	[data-ran-booster-card="documentation"]
+	.ran-booster-documentation__section.ran-booster-disclosure,
+.ran-booster-admin
+	[data-ran-booster-card="documentation"]
+	.ran-booster-ui-disclosure {
+	border: 0;
+	box-shadow: none;
+	background: transparent;
+}
+
+/* Only the article toggled by its header uses the package transition. */
+.ran-booster-documentation [data-documentation-motion="false"] {
+	transition: none;
+}
+
 @media print {
 	:root {
 		color-scheme: only light;
@@ -360,7 +378,8 @@
 		margin: 0;
 	}
 
-	.ran-booster-admin .ran-booster-footer a {
+	.ran-booster-admin .ran-booster-footer a,
+	.ran-booster-documentation__content a {
 		color: CanvasText;
 		text-decoration: underline;
 	}
@@ -372,7 +391,11 @@
 		color: CanvasText !important;
 	}
 
-	.ran-admin-shell__background {
+	.ran-admin-shell__background,
+	.ran-booster-admin
+		.ran-booster-documentation
+		.ran-booster-ui-disclosure__header
+		svg {
 		display: none;
 	}
 
@@ -416,7 +439,8 @@
 
 	.ran-booster-admin
 		[data-ran-booster-card="documentation"]
-		.ran-booster-card__surface {
+		.ran-booster-card__surface,
+	.ran-booster-admin .ran-booster-documentation .ran-booster-ui-disclosure {
 		border: 0;
 		box-shadow: none;
 		background: transparent;
@@ -501,49 +525,14 @@
 		page-break-after: avoid;
 	}
 
-	.ran-booster-documentation__content a {
-		color: CanvasText;
-		text-decoration: underline;
-	}
-
 	.ran-booster-documentation__content code {
 		border: 1pt solid CanvasText;
 		background: transparent;
 		white-space: pre-wrap;
 	}
-}
 
-/*
- * Each article sits inside a Documentation Card, so the Card surface is the
- * only frame. The native details and the mounted disclosure drop their own
- * border and fill (add-on articles are wrapped the same way).
- */
-
-.ran-booster-admin
-	[data-ran-booster-card="documentation"]
-	.ran-booster-documentation__section.ran-booster-disclosure,
-.ran-booster-admin
-	[data-ran-booster-card="documentation"]
-	.ran-booster-ui-disclosure {
-	border: 0;
-	box-shadow: none;
-	background: transparent;
-}
-
-/* Only the article toggled by its header uses the package transition. */
-.ran-booster-documentation [data-documentation-motion="false"] {
-	transition: none;
-}
-
-@media print {
 	.ran-booster-documentation [data-documentation-motion] {
 		transition: none;
-	}
-
-	.ran-booster-admin .ran-booster-documentation .ran-booster-ui-disclosure {
-		border: 0;
-		box-shadow: none;
-		background: transparent;
 	}
 
 	.ran-booster-admin
@@ -555,12 +544,5 @@
 		color: CanvasText;
 		cursor: default;
 		break-after: avoid-page;
-	}
-
-	.ran-booster-admin
-		.ran-booster-documentation
-		.ran-booster-ui-disclosure__header
-		svg {
-		display: none;
 	}
 }

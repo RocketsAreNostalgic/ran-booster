@@ -296,6 +296,12 @@
 	margin-block: 0 var(--ran-booster-card-gap);
 }
 
+.ran-booster-admin
+	.ran-booster-troubleshooting__tabs
+	.ran-section-navigation__link:has(> .ran-booster-icon) {
+	gap: var(--ran-booster-space-6);
+}
+
 .ran-booster-admin .ran-booster-troubleshooting__form {
 	background: var(--ran-booster-surface);
 	border: 1px solid var(--wpds-color-stroke-surface-neutral);
@@ -484,21 +490,6 @@
 	flex: 0 0 auto;
 }
 
-@media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-activity .ran-booster-package-list-filters {
-		flex-direction: row;
-		flex-wrap: wrap;
-		align-items: center;
-	}
-
-	.ran-booster-admin
-		.ran-booster-activity
-		.ran-booster-package-list-filters
-		#ran-booster-activity-package {
-		flex: 1 1 100%;
-	}
-}
-
 .ran-booster-admin .ran-booster-activity__details {
 	display: grid;
 	max-inline-size: 1000px;
@@ -615,10 +606,6 @@
 	box-sizing: border-box;
 }
 
-.ran-booster-admin .ran-booster-onboarding__storage-facts {
-	grid-template-columns: minmax(0, 1fr);
-}
-
 .ran-booster-admin .ran-booster-copy-value {
 	display: inline-flex;
 	flex-wrap: wrap;
@@ -635,19 +622,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-release-workflow-yaml"]
-	.ran-booster-copy-value
-	> code[data-copy-value] {
-	display: block;
-	margin-inline: 0;
-	padding-block: var(--ran-booster-space-6);
-	padding-inline: var(--ran-booster-space-8);
-	border: 1px solid var(--ran-booster-divider);
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface);
 }
 
 .no-js .ran-booster-admin .ran-booster-copy-value > code[data-copy-value] {
@@ -682,7 +656,8 @@
 	[data-ran-booster-card="troubleshooting"].ran-booster-card
 	.ran-booster-card__content {
 	padding: var(--ran-booster-card-inset-block-start)
-		var(--ran-booster-space-24) var(--ran-booster-card-inset-block-end);
+		var(--ran-booster-card-inset-inline)
+		var(--ran-booster-card-inset-block-end);
 }
 
 /*
@@ -820,19 +795,22 @@
 }
 
 @media screen and (max-width: 782px) {
-	.ran-booster-admin
-		[data-ran-booster-card="troubleshooting"].ran-booster-card
-		.ran-booster-card__content {
-		--ran-booster-card-inset-inline: var(--ran-booster-space-18);
+	.ran-booster-admin .ran-booster-activity .ran-booster-package-list-filters {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: center;
+	}
 
-		padding-block: var(--ran-booster-card-inset-block-start)
-			var(--ran-booster-card-inset-block-end);
-		padding-inline: var(--ran-booster-space-18);
+	.ran-booster-admin
+		.ran-booster-activity
+		.ran-booster-package-list-filters
+		#ran-booster-activity-package {
+		flex: 1 1 100%;
 	}
 
 	.ran-booster-admin
 		[data-ran-booster-card="troubleshooting"].ran-booster-card
-		.ran-booster-card__content.ran-booster-card__content--footed {
-		padding-block-end: 0;
+		.ran-booster-card__content {
+		--ran-booster-card-inset-inline: var(--ran-booster-space-18);
 	}
 }

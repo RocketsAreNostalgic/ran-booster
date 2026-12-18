@@ -109,15 +109,11 @@ test('static notices hand their frame to the layer and no fallback or React moun
 	}
 	assert.match(
 		primitives,
-		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t\.ran-wp-ui-notice\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\[hidden\] \{\n\tdisplay: none;\n\}/
-	);
-	assert.match(
-		primitives,
-		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t\.ran-wp-ui-notice__actions\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t\.ran-wp-ui-notice__actions\[hidden\] \{\n\tdisplay: none;\n\}/
+		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t:is\(\.ran-wp-ui-notice, \.ran-wp-ui-notice__actions\)\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t\.ran-wp-ui-notice__actions\[hidden\] \{\n\tdisplay: none;\n\}/
 	);
 	// Core's dismiss button sits in the Notice's close-icon grid slot.
 	const dismiss = primitives.match(
-		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t\.notice\.ran-wp-ui-notice\n\t> \.notice-dismiss,\n\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t> \.notice-dismiss \{([^}]*)\}/
+		/:is\(\s*\.ran-booster-admin \.notice\.ran-wp-ui-notice,\s*\.ran-booster-ui-dialog-portal \.notice\.ran-wp-ui-notice,\s*\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.notice-dismiss \{([^}]*)\}/
 	);
 	assert.ok(dismiss, 'dismiss button placement');
 	for (const declaration of [
@@ -129,7 +125,7 @@ test('static notices hand their frame to the layer and no fallback or React moun
 		assert.ok(dismiss[1].includes(`\n\t${declaration}`), declaration);
 	}
 	const title = primitives.match(
-		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t\.ran-wp-ui-notice\n\t> \.ran-wp-ui-notice__title,\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t> \.ran-wp-ui-notice__title \{([^}]*)\}/
+		/:is\(\s*\.ran-booster-admin \.ran-wp-ui-notice,\s*\.ran-booster-ui-dialog-portal \.ran-wp-ui-notice,\s*\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.ran-wp-ui-notice__title \{([^}]*)\}/
 	);
 	assert.ok(title, 'static notice title reset');
 	for (const declaration of [
@@ -141,7 +137,7 @@ test('static notices hand their frame to the layer and no fallback or React moun
 	}
 	assert.match(
 		primitives,
-		/\.ran-booster-admin\n\t\.ran-wp-ui-notice\n\t\.ran-wp-ui-notice__actions\n\t> \[data-ran-booster-notice-preference-mode="snooze"\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t\.ran-wp-ui-notice__actions\n\t> \[data-ran-booster-notice-preference-mode="snooze"\] \{\n\tmargin-inline-start: auto;\n\}/
+		/:is\(\s*\.ran-booster-admin \.ran-wp-ui-notice,\s*\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*\.ran-wp-ui-notice__actions\s*>\s*\[data-ran-booster-notice-preference-mode="snooze"\] \{\n\tmargin-inline-start: auto;\n\}/
 	);
 	assert.match(
 		primitives,
@@ -158,7 +154,7 @@ test('static notices hand their frame to the layer and no fallback or React moun
 	);
 	assert.match(
 		primitives,
-		/\.notice\.ran-wp-ui-notice\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
+		/\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
 	);
 
 	const cardsJs = fs.readFileSync('assets/ran-booster-cards.js', 'utf8');

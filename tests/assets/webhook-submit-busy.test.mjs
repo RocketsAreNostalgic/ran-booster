@@ -347,7 +347,7 @@ test('the shared busy styling covers the opt-in form and its busy label', () => 
 	assert.match(mutationCss, /cursor: progress;\s*pointer-events: none;/);
 	assert.match(
 		buttonCss,
-		/\.ran-booster-update-is-active\s*\[data-ran-booster-submit-busy-label\]\s*\{\s*position: relative;\s*z-index: 1;/
+		/\.ran-booster-update-is-active[\s\S]*?\[data-ran-booster-submit-busy-label\][\s\S]*?\{\s*position: relative;\s*z-index: 1;/
 	);
 });
 

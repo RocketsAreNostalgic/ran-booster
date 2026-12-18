@@ -146,15 +146,13 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	white-space: nowrap;
 }
 
-.wp-core-ui .ran-booster-admin .ran-booster-portability__progress-button::after,
 .wp-core-ui
 	.ran-booster-admin
 	.ran-booster-portability__progress-button
-	[data-portability-preview-label],
+	:is([data-portability-preview-label], [data-portability-apply-label]),
 .wp-core-ui
 	.ran-booster-admin
-	.ran-booster-portability__progress-button
-	[data-portability-apply-label] {
+	.ran-booster-portability__progress-button::after {
 	grid-area: label;
 }
 
@@ -173,13 +171,11 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 
 .wp-core-ui
 	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.button-update-package.ran-booster-update-is-active,
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active,
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__progress-button.ran-booster-update-is-active {
+	:is(
+		.button-update-package,
+		.ran-booster-enhanced-mutation__submitter--busy,
+		.ran-booster-portability__progress-button
+	).ran-booster-update-is-active {
 	--ran-booster-progress-stripe: color-mix(
 		in srgb,
 		currentcolor 12%,
@@ -202,13 +198,11 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 
 .wp-core-ui
 	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.button-update-package.ran-booster-update-is-active::before,
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active::before,
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__progress-button.ran-booster-update-is-active::before {
+	:is(
+		.button-update-package,
+		.ran-booster-enhanced-mutation__submitter--busy,
+		.ran-booster-portability__progress-button
+	).ran-booster-update-is-active::before {
 	animation: ran-booster-update-stripes 0.8s linear infinite;
 	background-image: repeating-linear-gradient(
 		-45deg,
@@ -227,24 +221,17 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 
 .wp-core-ui
 	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.button-update-package.ran-booster-update-is-active
-	[data-ran-booster-update-label],
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__progress-button.ran-booster-update-is-active
-	[data-portability-preview-label],
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__progress-button.ran-booster-update-is-active
-	[data-portability-apply-label] {
-	position: relative;
-	z-index: 1;
-}
-
-.wp-core-ui
-	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active
-	[data-ran-booster-submit-busy-label] {
+	:is(
+		.button-update-package,
+		.ran-booster-enhanced-mutation__submitter--busy,
+		.ran-booster-portability__progress-button
+	).ran-booster-update-is-active
+	:is(
+		[data-ran-booster-update-label],
+		[data-portability-preview-label],
+		[data-portability-apply-label],
+		[data-ran-booster-submit-busy-label]
+	) {
 	position: relative;
 	z-index: 1;
 }
@@ -258,13 +245,11 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 @media (prefers-reduced-motion: reduce) {
 	.wp-core-ui
 		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-		.button-update-package.ran-booster-update-is-active::before,
-	.wp-core-ui
-		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-		.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active::before,
-	.wp-core-ui
-		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-		.ran-booster-portability__progress-button.ran-booster-update-is-active::before {
+		:is(
+			.button-update-package,
+			.ran-booster-enhanced-mutation__submitter--busy,
+			.ran-booster-portability__progress-button
+		).ran-booster-update-is-active::before {
 		animation: none;
 	}
 }

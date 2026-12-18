@@ -108,7 +108,11 @@
 	margin-block: var(--ran-booster-space-8) 0;
 }
 
-.ran-booster-admin .ran-booster-repository-webhook-management__action-help {
+.ran-booster-admin .ran-booster-repository-webhook-management__action-help,
+.ran-booster-admin .ran-booster-repository-webhook-management__notices .notice,
+.ran-booster-admin .ran-booster-repository-webhook-management__result .notice,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__saved-hint {
 	margin: 0;
 }
 
@@ -131,7 +135,9 @@
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__cleanup-actions,
-.ran-booster-admin .ran-booster-repository-webhook-management__actions-start {
+.ran-booster-admin .ran-booster-repository-webhook-management__actions-start,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -163,11 +169,6 @@
 	display: grid;
 	gap: var(--ran-booster-space-12);
 	margin-block: 0 var(--ran-booster-space-16);
-}
-
-.ran-booster-admin .ran-booster-repository-webhook-management__notices .notice,
-.ran-booster-admin .ran-booster-repository-webhook-management__result .notice {
-	margin: 0;
 }
 
 /*
@@ -247,7 +248,8 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__secret-form {
+	.ran-booster-manual-setup__secret-form,
+.ran-booster-admin .ran-booster-repository-webhook-management__result {
 	display: grid;
 	gap: var(--ran-booster-space-12);
 }
@@ -259,21 +261,12 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__saved-hint {
-	margin: 0;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-manual-setup__closing {
 	margin: var(--ran-booster-space-16) 0 0;
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-manual-setup__secret-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-12);
 	margin-block-start: var(--ran-booster-space-12);
 }
 
@@ -302,8 +295,6 @@
 
 /* The operation result sits one section gap under the Webhook button group. */
 .ran-booster-admin .ran-booster-repository-webhook-management__result {
-	display: grid;
-	gap: var(--ran-booster-space-12);
 	margin-block: var(--ran-booster-space-16) 0;
 }
 

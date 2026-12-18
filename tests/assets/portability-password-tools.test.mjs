@@ -372,7 +372,10 @@ test('copy preserves the exact manual password and tracks empty input', async ()
 
 test('the inset secret field also works outside the admin shell in the credential dialog portal', () => {
 	const css = fs.readFileSync(
-		new URL('../../assets/ran-booster-onboarding.css', import.meta.url),
+		new URL(
+			'../../assets/ran-booster/25-admin-primitives.css',
+			import.meta.url
+		),
 		'utf8'
 	);
 	assert.match(css, /^\.ran-booster-secret-field \{\s*position: relative;/m);
@@ -388,13 +391,10 @@ test('the inset secret field also works outside the admin shell in the credentia
 		css,
 		/^\.ran-booster-secret-field:dir\(rtl\) > input \{\s*padding-inline: 44px /m
 	);
-	for (const selector of ['::-ms-reveal', '::-ms-clear']) {
-		assert.ok(
-			css.includes(
-				`\n.ran-booster-secret-field > input${selector} {\n\tdisplay: none;`
-			)
-		);
-	}
+	assert.match(
+		css,
+		/^\.ran-booster-secret-field > input::-ms-reveal,\s*\.ran-booster-secret-field > input::-ms-clear \{\s*display: none;/m
+	);
 });
 
 test('the visibility control reveals and re-masks only the primary field', () => {

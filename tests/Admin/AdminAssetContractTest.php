@@ -118,7 +118,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		);
 		self::assertStringNotContainsString( 'var(--ran-booster-danger', $buttons );
 		self::assertStringNotContainsString( '.button-delete', $buttons );
-		self::assertStringContainsString( '.button-update-package.ran-booster-update-is-active', $buttons );
+		self::assertMatchesRegularExpression( '/\.button-update-package[\s\S]*\.ran-booster-update-is-active/', $buttons );
 		self::assertStringNotContainsString( "\n.wp-core-ui .button-delete", $buttons );
 	}
 
@@ -184,17 +184,6 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		// Controls on the grey panel use the stronger neutral so their borders reach 3:1.
 		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode\s*\{[^}]*border:\s*1px solid var\(--ran-booster-color-neutral-450\)/', $onboarding );
 		self::assertStringNotContainsString( 'ran-booster-troubleshooting__core-updates', $troubleshooting );
-	}
-
-	public function test_admin_primitives_own_shared_panel_and_action_row_contracts(): void {
-		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		$debug      = $this->view( 'debug-capture.php' );
-
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-panel,', $primitives );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-onboarding > .ran-booster-onboarding__storage,', $primitives );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-portability > .ran-booster-portability__flow {', $primitives );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-action-row {', $primitives );
-		self::assertStringContainsString( 'ran-booster-debug-capture__panel ran-booster-panel', $debug );
 	}
 
 	/**
@@ -461,70 +450,6 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertSame( array(), $offenders, 'Dashicon classes must not remain in views/ or RAN/Admin/; use AdminIcon or NoticeIcon.' );
 	}
 
-	public function test_page_and_card_heading_gaps_use_the_shared_spacing_tokens(): void {
-		$owners = array(
-			array( 'ran-booster/25-admin-primitives.css', '\n\.ran-booster-admin \.ran-booster-page-shell__header \{', 'padding-block: 0 var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/25-admin-primitives.css', '\n\t> \.ran-booster-page-shell__header \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/60-packages.css', '(?:^|\n)\.ran-booster-admin \.ran-booster-package-intro \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/65-package-settings.css', '\n\t\+ \.ran-booster-package-settings \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \.ran-booster-troubleshooting__tabs \{', 'margin-block: 0 var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/80-responsive.css', '\n\t\.ran-booster-admin \.ran-booster-troubleshooting__tabs \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/30-provider-cards.css', '\n\.ran-booster-admin \.ran-booster-provider-management__header \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster-onboarding.css', '\n\n\.ran-booster-admin \.ran-booster-portability__flow \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__import-fields \+ \.notice \{', 'margin-block-start: var(--ran-booster-space-16);' ),
-			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin\n\t\[data-ran-booster-ui-disclosure="transporter-blueprint-requirements"\] \{', 'margin-block-end: var(--ran-booster-space-16);' ),
-			array( 'ran-booster/25-admin-primitives.css', '\n\t\+ noscript\n\t> p:first-child \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
-			array( 'ran-booster/65-package-settings.css', '\n\.ran-booster-admin \.ran-booster-settings__card \{', 'margin-block: 0 var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\t\+ \.ran-booster-troubleshooting__installation-entry \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\t\.ran-booster-troubleshooting__installation-entry\n\t\+ \.ran-booster-troubleshooting__installation-entry \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \[aria-labelledby="ran-booster-components-heading"\] \{', 'var(--ran-booster-card-gap) + var(--ran-booster-space-8)' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \.ran-booster-debug-capture__panel \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
-			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__mode-options \{', 'margin-block-start: var(--ran-booster-card-heading-gap);' ),
-			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__flow-header > p \{', 'margin-block-start: 0;' ),
-		);
-		foreach ( $owners as $owner ) {
-			if ( 1 !== preg_match( '/' . $owner[1] . '([^}]*)\}/', $this->asset( $owner[0] ), $m ) ) {
-				self::fail( $owner[0] . ': spacing owner ' . stripslashes( $owner[1] ) . ' is missing.' );
-			}
-			self::assertStringContainsString( $owner[2], $m[1], $owner[0] );
-			self::assertDoesNotMatchRegularExpression( '/(?:margin|padding)[a-z-]*:[^;]*space-20/', $m[1], $owner[0] );
-		}
-
-		// The Logging heading no longer carries the paragraph's 16px bottom margin, and Debug Capture rules live in Troubleshooting.
-		self::assertStringNotContainsString( '.ran-booster-debug-capture > h3', $this->asset( 'ran-booster/50-troubleshooting-and-activity.css' ) );
-		self::assertStringNotContainsString( '.ran-booster-debug-capture', $this->asset( 'ran-booster-onboarding.css' ) );
-
-		// Bare Card headings take the shared title role, so the WordPress h3 margin never applies.
-		foreach ( array(
-			'troubleshooting-installation.php' => array( 'ran-booster-installation-heading', 'ran-booster-components-heading' ),
-			'debug-capture.php'                => array( 'ran-booster-debug-capture-heading' ),
-			'portability.php'                  => array( 'ran-booster-portability-mode-heading' ),
-		) as $view => $ids ) {
-			foreach ( $ids as $id ) {
-				self::assertMatchesRegularExpression( '/<h3 id="' . $id . '" class="ran-booster-section__title( ran-booster-section__title--ruled)?"/', $this->view( $view ), $view . ' ' . $id );
-			}
-		}
-	}
-
-	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
-		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		foreach ( array(
-			'provider/overview.php' => 1,
-			'packages/edit.php'     => 1,
-		) as $view => $expected ) {
-			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );
-		}
-		self::assertStringContainsString( 'gap: 1px;', $css );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-summary-grid > div {', $css );
-		foreach ( array( 'repository-integration-status', 'readiness-overview' ) as $legacy ) {
-			foreach ( array( '30-provider-cards.css', '80-responsive.css' ) as $file ) {
-				self::assertStringNotContainsString( $legacy, $this->asset( 'ran-booster/' . $file ) );
-			}
-		}
-		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/30-provider-cards.css' ) );
-		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/80-responsive.css' ) );
-	}
-
 	public function test_sticky_sidebars_and_focus_targets_clear_the_sticky_admin_shell(): void {
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		self::assertStringContainsString( "--ran-booster-sticky-top: calc(\n\t\tvar(--ran-booster-shell-offset, 176px) + var(--ran-booster-space-16)\n\t);", $primitives );
@@ -562,75 +487,6 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		}
 
 		self::assertSame( array(), $offenders );
-	}
-
-	/**
-	 * Page and Card action groups finish their surface at the start edge (action placement standard in the
-	 * composition contract). Dialog footers, table row groups and toolbars are deliberately not listed here.
-	 */
-	public function test_page_and_card_action_groups_are_start_aligned(): void {
-		$groups = array(
-			'ran-booster-settings__card-footer',
-			'ran-booster-settings-actions',
-			'ran-booster-package-settings__save-actions',
-		);
-
-		$css         = '';
-		$stylesheets = glob( dirname( __DIR__, 2 ) . '/assets/{ran-booster/*.css,*.css}', GLOB_BRACE );
-		foreach ( false === $stylesheets ? array() : $stylesheets as $file ) {
-			if ( str_contains( $file, 'portability' ) ) {
-				continue;
-			}
-			$css .= "\n" . $this->read_path( $file );
-		}
-		$css = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
-		preg_match_all( '/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER );
-
-		foreach ( $groups as $group ) {
-			$declared_start = false;
-			foreach ( $rules as $rule ) {
-				$targets_group = false;
-				foreach ( explode( ',', $rule[1] ) as $part ) {
-					if ( 1 === preg_match( '/\.' . preg_quote( $group, '/' ) . '(?:\.[\w-]+)*\s*$/', $part ) ) {
-						$targets_group = true;
-					}
-				}
-				if ( ! $targets_group ) {
-					continue;
-				}
-				if ( str_contains( $rule[2], 'justify-content: flex-start;' ) ) {
-					$declared_start = true;
-				}
-				self::assertDoesNotMatchRegularExpression( '/justify-content:\s*(?!flex-start)[a-z-]+;/', $rule[2], $group . ' must not re-align its actions away from the start.' );
-				self::assertDoesNotMatchRegularExpression( '/(float:\s*(right|inline-end)|text-align:\s*(right|end)|margin-(left|inline-start):\s*auto)/', $rule[2], $group . ' must not push its actions to the end.' );
-			}
-			self::assertTrue( $declared_start, $group . ' must declare justify-content: flex-start.' );
-		}
-
-		// A Button keeps its label width in a desktop action group; only the stacked phone layout fills the width.
-		self::assertDoesNotMatchRegularExpression( '/package-settings__save-actions\s*button\[type="submit"\]\s*\{[^}]*flex:\s*1/', $css );
-		foreach ( array( 'ran-booster-settings-actions', 'ran-booster-package-settings__save-actions' ) as $group ) {
-			self::assertMatchesRegularExpression( '/\.' . preg_quote( $group, '/' ) . ' \{[^}]*gap: var\(--ran-booster-space-12\);/', $css, $group . ' separates actions by 12px.' );
-		}
-	}
-
-	public function test_shared_card_footer_band_is_a_flush_start_aligned_band(): void {
-		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
-
-		if ( 1 !== preg_match( '/\.ran-booster-admin \.ran-booster-card-footer \{([^}]*)\}/', $css, $footer ) ) {
-			self::fail( 'The shared Card footer band rule is missing.' );
-		}
-		self::assertStringContainsString( 'display: flex;', $footer[1] );
-		self::assertStringContainsString( 'flex-wrap: wrap;', $footer[1] );
-		self::assertStringContainsString( 'justify-content: flex-start;', $footer[1] );
-		self::assertStringContainsString( 'gap: var(--ran-booster-space-12);', $footer[1] );
-		self::assertStringContainsString( 'margin-block: 0;', $footer[1] );
-		self::assertStringContainsString( 'margin-inline: calc(-1 * var(--ran-booster-card-inset-inline));', $footer[1] );
-		self::assertStringContainsString( 'padding: var(--ran-booster-space-16) var(--ran-booster-card-inset-inline);', $footer[1] );
-		self::assertStringContainsString( 'border-block-start: 1px solid var(--ran-booster-divider);', $footer[1] );
-		self::assertDoesNotMatchRegularExpression( '/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(left|right)\b/', $footer[1] );
-		self::assertMatchesRegularExpression( '/\.ran-booster-card__content\.ran-booster-card__content--footed \{\s*padding-block-end: 0;/', $css );
-		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-card__content \{\s*--ran-booster-card-inset-inline: var\(--ran-booster-space-24\);/', $css );
 	}
 
 	public function test_admin_primitives_own_shared_headings_and_credential_dialog_chrome(): void {

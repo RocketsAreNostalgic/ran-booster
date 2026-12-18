@@ -277,13 +277,7 @@
 
 .ran-booster-admin
 	.ran-booster-provider-task-panel
-	> .ran-booster-settings-section {
-	margin-block: var(--ran-booster-space-16) 0;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-task-panel
-	> .ran-booster-standalone-link-row {
+	> :is(.ran-booster-settings-section, .ran-booster-standalone-link-row) {
 	margin-block: var(--ran-booster-space-16) 0;
 }
 
@@ -328,16 +322,6 @@
 	position: sticky;
 	inset-block-start: var(--ran-booster-sticky-top);
 	min-inline-size: 0;
-}
-
-/* While it sticks, a sidebar taller than the window scrolls inside itself. */
-@media screen and (min-width: 961px) {
-	.ran-booster-admin .ran-booster-repository-detail__sidebar {
-		max-block-size: calc(
-			100vh - var(--ran-booster-sticky-top) - var(--ran-booster-space-16)
-		);
-		overflow-y: auto;
-	}
 }
 
 .ran-booster-admin
@@ -404,7 +388,10 @@
 @container (max-width: 40rem) {
 	.ran-booster-admin
 		.ran-booster-data-table.ran-booster-repository-detail__packages
-		thead {
+		thead,
+	.ran-booster-admin
+		.ran-booster-data-table.ran-booster-repository-detail__packages
+		td:first-child[data-label]::before {
 		display: none;
 	}
 
@@ -412,10 +399,7 @@
 		.ran-booster-data-table.ran-booster-repository-detail__packages,
 	.ran-booster-admin
 		.ran-booster-data-table.ran-booster-repository-detail__packages
-		tbody,
-	.ran-booster-admin
-		.ran-booster-data-table.ran-booster-repository-detail__packages
-		tr {
+		:is(tbody, tr) {
 		display: block;
 	}
 
@@ -444,12 +428,6 @@
 		display: block;
 		min-inline-size: 0;
 		overflow-wrap: anywhere;
-	}
-
-	.ran-booster-admin
-		.ran-booster-data-table.ran-booster-repository-detail__packages
-		td:first-child[data-label]::before {
-		display: none;
 	}
 
 	.ran-booster-admin
@@ -535,7 +513,15 @@
 	white-space: normal;
 }
 
+/* While it sticks, a sidebar taller than the window scrolls inside itself. */
 @media screen and (min-width: 961px) {
+	.ran-booster-admin .ran-booster-repository-detail__sidebar {
+		max-block-size: calc(
+			100vh - var(--ran-booster-sticky-top) - var(--ran-booster-space-16)
+		);
+		overflow-y: auto;
+	}
+
 	.ran-booster-admin
 		.ran-booster-repository-detail__sidebar
 		.ran-booster-repository-detail__facts
@@ -1149,18 +1135,24 @@
  */
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	> :is(p, .ran-booster-credential-modal__field),
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__field-row
-	> :is(p, .ran-booster-credential-modal__field) {
+	:is(
+		.ran-booster-credential-modal__form
+			> :is(p, .ran-booster-credential-modal__field),
+		.ran-booster-credential-modal__field-row
+			> :is(p, .ran-booster-credential-modal__field),
+		.ran-booster-delete-credential-packages
+	) {
 	margin-block: 0 var(--ran-booster-space-18);
 	margin-inline: 0;
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	.ran-booster-credential-modal__field[hidden] {
+	:is(
+		.ran-booster-credential-modal__form
+			.ran-booster-credential-modal__field,
+		.ran-booster-webhook-target-field,
+		.ran-booster-credential-modal__form [data-credential-native-help]
+	)[hidden] {
 	display: none;
 }
 
@@ -1172,10 +1164,7 @@
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
-	input.regular-text,
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	select {
+	:is(input.regular-text, select) {
 	display: block;
 	inline-size: 100%;
 	max-inline-size: none;
@@ -1201,12 +1190,6 @@
 	.ran-booster-credential-modal__field-row
 	> * {
 	min-inline-size: 0;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-delete-credential-packages {
-	margin-block: 0 var(--ran-booster-space-18);
-	margin-inline: 0;
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
@@ -1245,11 +1228,6 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-webhook-target-field[hidden] {
-	display: none;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -1273,12 +1251,6 @@
 	justify-content: flex-start;
 	gap: var(--ran-booster-space-8);
 	margin-block-start: var(--ran-booster-space-20);
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-credential-modal__form
-	[data-credential-native-help][hidden] {
-	display: none;
 }
 
 @media screen and (max-width: 600px) {

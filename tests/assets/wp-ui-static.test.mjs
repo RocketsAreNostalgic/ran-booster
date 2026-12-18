@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { extract } from '../../tools/wp-ui-static/extract.mjs';
+import { extract } from '@rocketsarenostalgic/wp-ui-static';
 
 const uiRoot = 'node_modules/@wordpress/ui';
 const css = fs.readFileSync('assets/lib/ran-booster-wp-ui-static.css', 'utf8');

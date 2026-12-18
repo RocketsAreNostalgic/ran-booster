@@ -13,12 +13,12 @@ Deploy WordPress themes and plugins directly from supported Git providers.
 
 == Description ==
 
-RAN Booster is a self-hosted repository deployment plugin for WordPress. GitHub
-is the bundled provider for repository discovery, immutable installs and
-updates, and signed Push-to-Deploy. Compatible Git provider add-ons use the same
-public provider contract and retain their own credential and webhook guidance.
-It does not use a licence service, vendor updater, cloud OAuth flow, or external
-repository picker service.
+RAN Booster by Rockets Are Nostalgic is a self-hosted repository deployment
+plugin for WordPress. GitHub is the bundled provider for repository discovery,
+immutable installs and updates, and signed Push-to-Deploy. Compatible Git
+provider add-ons use the same public provider contract and retain their own
+credential and webhook guidance. It does not use a licence service, vendor
+updater, cloud OAuth flow, or external repository picker service.
 
 The Core-owned Extensions page lists RAN-maintained beta extensions using only
 local WordPress plugin state and release-bundled artwork. Free extensions are
@@ -229,9 +229,9 @@ automatic location. Containers and uncommon layouts can define
 the public web root on durable local storage. The directory must be owned by
 PHP, readable and writable by PHP, and mode 0700; Booster manages
 `ran-booster-store.json` inside it. If an earlier prerelease configuration still defines
-`RAN_BOOSTER_ENCRYPTED_SECRETS_FILE`, remove that definition before configuring
-the directory constant; Booster rejects the retired exact-file constant. Its
-independent key is stored in the non-autoloaded
+`RAN_BOOSTER_ENCRYPTED_SECRETS_FILE`, remove that definition and configure
+`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR` instead; Booster ignores the retired
+exact-file constant. Its independent key is stored in the non-autoloaded
 `ran_booster_secrets_key_v1` WordPress option. Within this filename generation,
 deactivation, updates and reinstalling over Booster preserve the encrypted file,
 lock and key. Restore the matching encrypted file and database key from the same backup; neither half
@@ -297,3 +297,35 @@ updates for managed packages.
 RAN Booster is in Beta. It began as a GPL fork of WP Pusher. Its PHP namespace is
 `RAN`, so its runtime classes are isolated from the upstream plugin. Source
 attribution and licensing are recorded in `NOTICE.md` and `license.txt`.
+
+== Notices and attributions ==
+
+Rockets Are Nostalgic™ and RAN Booster™ are trademarks of Rockets Are
+Nostalgic. The GPL-2.0-only license covers this plugin's code and documentation,
+not those names or RAN logos.
+
+WordPress, GitHub, Bitbucket, Atlassian, GitLab, Codeberg, and WP Pusher are
+trademarks of their respective owners. Rockets Are Nostalgic is independent and
+is not affiliated with or endorsed by any of them. Third-party trademarks and
+brand icons remain the property of their respective owners and are excluded from
+the GPL license; they are used solely to identify compatible services.
+
+Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
+
+* Git Logo (`repo` glyph): Monochrome adaptation of the "Git Logo" by Jason
+  Long (`https://git-scm.com/downloads/logos`), licensed under Creative Commons
+  Attribution 3.0 Unported (CC BY 3.0)
+  (`https://creativecommons.org/licenses/by/3.0/`), adapted for monochrome UI
+  use.
+* GitHub Primer Octicons (`@primer/octicons`): 27 UI and domain glyphs adapted
+  and bundled under the MIT License (Copyright GitHub, Inc.).
+
+Bundled runtime notices: RAN Booster is a GPLv2 derivative of WP Pusher 3.0.13
+and ships four bundled RAN libraries plus synced `ran/admin-shell` runtime
+files (GPL-2.0-or-later), HTMX 2.0.10 (0BSD), `@wordpress/ui` / Gutenberg
+runtime and static CSS (GPL-2.0-or-later), and MIT-licensed UI runtime
+dependencies (`@base-ui/*`, `clsx`, `@floating-ui/*`, `colorjs.io`, `memize`,
+`tabbable`, and `use-sync-external-store`).
+
+Notices & trademarks: [NOTICE.md](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md)
+(also bundled as `NOTICE.md` alongside `license.txt` in every release archive).

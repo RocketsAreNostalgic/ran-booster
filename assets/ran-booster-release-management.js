@@ -6186,9 +6186,6 @@ function initializeCreateReleaseWorkflow() {
 		const allowMutableReleaseAutoUpdates =
 			createNotImmutableWarning.getAttribute?.(
 				'data-ran-booster-allow-mutable-release-auto-updates'
-			) === '1' ||
-			form.getAttribute?.(
-				'data-ran-booster-allow-mutable-release-auto-updates'
 			) === '1';
 		const policyField = policySelectField();
 		const isNotImmutable = Boolean(

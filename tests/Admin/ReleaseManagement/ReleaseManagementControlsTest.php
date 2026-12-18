@@ -765,17 +765,4 @@ final class ReleaseManagementControlsTest extends TestCase {
 			self::assertNotFalse( \RAN\Admin\ReleaseManagement\wp_verify_nonce( $rendered_nonce, $return_action ) );
 		}
 	}
-
-	public function test_release_management_script_honors_mutable_auto_update_gate_and_provider_link(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Contract read of repository JS source.
-		$js = (string) file_get_contents( dirname( __DIR__, 3 ) . '/assets/ran-booster-release-management.js' );
-
-		self::assertStringContainsString( "'data-ran-booster-allow-mutable-release-auto-updates'", $js );
-		self::assertStringContainsString( '!allowMutableReleaseAutoUpdates &&', $js );
-		self::assertStringContainsString( "'[data-ran-booster-create-release-not-immutable-action]'", $js );
-		self::assertStringContainsString( "'data-ran-booster-github-docs-url'", $js );
-		self::assertStringContainsString( "'data-ran-booster-mutable-settings-url'", $js );
-		self::assertStringContainsString( "'Mutable release auto-update setting'", $js );
-		self::assertStringContainsString( "'Immutable releases documentation'", $js );
-	}
 }

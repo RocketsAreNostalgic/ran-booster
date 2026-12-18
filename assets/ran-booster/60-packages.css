@@ -483,14 +483,15 @@
 		gap: var(--ran-booster-space-8);
 	}
 
+	/* Keep .ran-booster-package-list-filters at (0,2,0) so 50-troubleshooting-and-activity.css's (0,3,0) Activity filter rule still wins. */
 	.ran-booster-admin
 		:is(
 			.ran-booster-package-list-controls,
 			.ran-booster-package-list-filters,
-			.ran-booster-package-list-search .search-box,
 			.ran-booster-bulk-actions,
 			.ran-booster-package-row__action-group
-		) {
+		),
+	.ran-booster-admin .ran-booster-package-list-search .search-box {
 		align-items: stretch;
 		flex-direction: column;
 	}
@@ -505,11 +506,8 @@
 		margin-inline-start: 0;
 	}
 
-	.ran-booster-admin
-		:is(
-			.ran-booster-package-list-filters select,
-			.ran-booster-package-list-search input[type="search"]
-		) {
+	.ran-booster-admin .ran-booster-package-list-filters select,
+	.ran-booster-admin .ran-booster-package-list-search input[type="search"] {
 		flex: 0 1 auto;
 		inline-size: 100%;
 		max-inline-size: none;
@@ -564,12 +562,10 @@
 		display: block;
 	}
 
+	/* Keep details rows full-width block at <= 782px; only primary rows reserve the 56px checkbox track. */
 	.ran-booster-admin
 		.ran-booster-package-table
-		:is(
-			.ran-booster-package-row--primary,
-			.ran-booster-package-row--details
-		) {
+		.ran-booster-package-row--primary {
 		display: grid;
 		grid-template-columns: 56px minmax(0, 1fr);
 	}

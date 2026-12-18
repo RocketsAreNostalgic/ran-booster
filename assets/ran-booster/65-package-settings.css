@@ -906,10 +906,14 @@
 		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
 		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
 	)[data-ran-booster-disclosure-disabled="true"]
+	> details
+	> summary[aria-disabled="true"],
+.ran-booster-admin
 	:is(
-		> details > summary[aria-disabled="true"],
-		[aria-expanded][aria-disabled="true"]
-	) {
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	)[data-ran-booster-disclosure-disabled="true"]
+	[aria-expanded][aria-disabled="true"] {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-muted);
 	cursor: not-allowed;

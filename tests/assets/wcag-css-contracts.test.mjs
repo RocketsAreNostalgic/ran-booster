@@ -290,3 +290,83 @@ test('Transporter and onboarding forced-colors and no-JS contracts preserve bord
 		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/
 	);
 });
+
+test('receiver setup tabs preserve 2px inset focus ring and hide ::after when not focus-visible', () => {
+	const shellCss = readCss('../../assets/ran-admin-shell.css');
+	const body = (source, selector) => {
+		const start = source.indexOf(`${selector} {`);
+		assert.notEqual(start, -1, selector);
+		return source.slice(
+			start + selector.length + 2,
+			source.indexOf('}', start)
+		);
+	};
+	const declarations = (block) =>
+		Object.fromEntries(
+			Array.from(block.matchAll(/([\w-]+):\s*([^;]+);/g), (match) => [
+				match[1],
+				match[2].trim(),
+			])
+		);
+	const resolve = (value) =>
+		value.replace(/var\(--ran-booster-([\w-]+)\)/g, (_, name) =>
+			extractTokenValue(foundations, `--ran-booster-${name}`)
+		);
+
+	const thin = declarations(body(shellCss, '.ran-section-navigation--thin'));
+	const frame = declarations(
+		body(
+			provider,
+			'.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]::before,\n.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]::after'
+		)
+	);
+	const nonFocusAfter = declarations(
+		body(
+			provider,
+			'.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]:not(:focus-visible)::after'
+		)
+	);
+
+	assert.equal(
+		resolve(frame['inset-block']),
+		thin['--ran-section-focus-inset']
+	);
+	assert.equal(resolve(frame['inset-inline']), '2px');
+	assert.equal(frame['outline-width'], '2px');
+	assert.equal(frame['outline-offset'], '-2px');
+	assert.equal(frame['background-color'], 'transparent');
+	assert.equal(frame['box-shadow'], 'none');
+	assert.equal(nonFocusAfter.opacity, '0');
+});
+
+test('no Booster stylesheet uses invalid relative combinators inside :is() or :where()', () => {
+	const assetsDir = new URL('../../assets/', import.meta.url);
+	const stylesheets = [
+		...fs
+			.readdirSync(assetsDir)
+			.filter((name) => name.endsWith('.css'))
+			.map((name) => new URL(name, assetsDir)),
+		...fs
+			.readdirSync(new URL('ran-booster/', assetsDir))
+			.filter((name) => name.endsWith('.css'))
+			.map((name) => new URL(`ran-booster/${name}`, assetsDir)),
+	];
+	assert.ok(stylesheets.length > 0, 'Expected Booster CSS files');
+
+	for (const fileUrl of stylesheets) {
+		const css = fs
+			.readFileSync(fileUrl, 'utf8')
+			.replace(/\/\*[\s\S]*?\*\//g, '');
+		assert.doesNotMatch(
+			css,
+			/:(?:is|where)\((?:\s*|[^()]*,\s*)[>+~]/,
+			`${fileUrl.pathname} must not start a :is() or :where() branch with a relative combinator`
+		);
+	}
+
+	assert.match(
+		settings,
+		/\[data-ran-booster-disclosure-disabled="true"\]\s*>\s*details\s*>\s*summary\[aria-disabled="true"\]/,
+		'Disabled native switch-disclosure <summary> must keep its explicit child combinator outside :is().'
+	);
+});

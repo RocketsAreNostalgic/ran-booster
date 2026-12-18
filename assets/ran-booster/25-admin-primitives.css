@@ -427,13 +427,14 @@
 	inline-size: fit-content;
 }
 
-/* Legacy panel frame applies only when the host is not already a static Card. */
+/* Legacy panel frame applies only when the host is not already a static Card; keep (0,2,0) specificity on .ran-booster-panel so feature resets like .ran-booster-debug-capture__panel win. */
+.ran-booster-admin .ran-booster-panel:where(:not([data-ran-booster-card])),
 .ran-booster-admin
-	:is(
-		.ran-booster-panel,
-		.ran-booster-onboarding > .ran-booster-onboarding__storage,
-		.ran-booster-portability > .ran-booster-portability__flow
-	):not([data-ran-booster-card]) {
+	.ran-booster-onboarding
+	> .ran-booster-onboarding__storage:where(:not([data-ran-booster-card])),
+.ran-booster-admin
+	.ran-booster-portability
+	> .ran-booster-portability__flow:where(:not([data-ran-booster-card])) {
 	overflow: hidden;
 	border: 1px solid var(--ran-booster-border);
 	border-radius: var(--ran-booster-radius-card);

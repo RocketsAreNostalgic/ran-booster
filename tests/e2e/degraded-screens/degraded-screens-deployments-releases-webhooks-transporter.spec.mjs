@@ -12,7 +12,7 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { VIEWPORTS } from '../helpers/geometry.mjs';
+import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
 	fillSecretInput,
@@ -22,6 +22,7 @@ import {
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
+	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
 	assertNoPhpErrors,
@@ -823,17 +824,59 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 				.first()
 		).toBeVisible({ timeout: 20_000 });
 
-		// Verify desktop Switch-to-Releases failure state passes Axe cleanly.
-		// (Mobile 390x844 on the expanded Switch-to-Releases disclosure currently
-		// triggers a pre-existing WCAG 2.2 AA target-size defect on
-		// #ran-booster-release-channel-ui; capture desktop+mobile cleanly via
-		// a release_asset package inspecting the same invalid release ZIP.)
+		// Verify expanded Switch-to-Releases failure state passes Axe and
+		// zero-overflow checks cleanly on desktop (1280x800), mobile (390x844),
+		// and 320px reflow, with #ran-booster-release-channel-ui meeting WCAG
+		// 2.2 AA SC 2.5.8 target size (>= 24x24 CSS px) on narrow viewports.
+		await assertNoHorizontalOverflow(
+			page,
+			'cat6-invalid-release-zip-switch (desktop)'
+		);
 		const desktopSwitchAxe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
 			state: 'cat6-invalid-release-zip-switch-desktop',
 			media: 'default',
 		});
 		expect(desktopSwitchAxe.violationCount).toBe(0);
+
+		const releaseChannelSwitch = page.locator(
+			'#ran-booster-release-channel-ui'
+		);
+		await expect(releaseChannelSwitch).toBeVisible();
+
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await waitForPaintSettle(page);
+		await assertNoHorizontalOverflow(
+			page,
+			'cat6-invalid-release-zip-switch (mobile)'
+		);
+		const mobileSwitchBox = await releaseChannelSwitch.boundingBox();
+		expect(mobileSwitchBox).not.toBeNull();
+		expect(mobileSwitchBox.width).toBeGreaterThanOrEqual(24);
+		expect(mobileSwitchBox.height).toBeGreaterThanOrEqual(24);
+		const mobileSwitchAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat6-invalid-release-zip-switch-mobile',
+			media: 'default',
+		});
+		expect(mobileSwitchAxe.violationCount).toBe(0);
+
+		await page.setViewportSize({
+			width: 320,
+			height: VIEWPORTS.mobile.height,
+		});
+		await waitForPaintSettle(page);
+		await assertNoHorizontalOverflow(
+			page,
+			'cat6-invalid-release-zip-switch (320px)'
+		);
+		const compactSwitchBox = await releaseChannelSwitch.boundingBox();
+		expect(compactSwitchBox).not.toBeNull();
+		expect(compactSwitchBox.width).toBeGreaterThanOrEqual(24);
+		expect(compactSwitchBox.height).toBeGreaterThanOrEqual(24);
+
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await waitForPaintSettle(page);
 
 		// Clean up the branch plugin first so the release_asset plugin has exclusive repository ownership.
 		cleanupPluginFixtures(runtime, [slug]);

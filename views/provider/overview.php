@@ -51,6 +51,7 @@
  * @var array<string, mixed>|null $webhook_setup
  * @var list<string> $webhook_site_reasons
  * @var array{tone: string, status: string, heading: string, description: string} $webhook_summary
+ * @var array{reason: string, label: string, description: string, rejected_at: string, time_label: string}|null $webhook_last_rejected
  */
 
 // If this file is called directly, abort.
@@ -233,6 +234,35 @@ if ( ! $repository_integration_available ) {
 						<p class="ran-booster-section__description"><?php echo esc_html( sprintf( /* translators: %s is the repository provider name. */ __( 'Updates a Branch package on this site when you push to its branch on %s, via a webhook trigger.', 'ran-booster' ), $push_to_deploy_provider_label ) ); ?></p>
 					</div>
 				</div>
+					<?php
+					if ( is_array( $webhook_last_rejected ?? null )
+						&& is_string( $webhook_last_rejected['reason'] ?? null )
+						&& '' !== $webhook_last_rejected['reason']
+						&& is_string( $webhook_last_rejected['rejected_at'] ?? null )
+						&& '' !== $webhook_last_rejected['rejected_at']
+					) {
+						$rejected_body = '<p>' . esc_html( (string) ( $webhook_last_rejected['description'] ?? '' ) ) . '</p><p>'
+							. sprintf(
+								/* translators: 1: closed webhook rejection reason code HTML element, 2: UTC timestamp HTML element. */
+								esc_html__( 'Reason code: %1$s · Recorded %2$s', 'ran-booster' ),
+								'<code>' . esc_html( $webhook_last_rejected['reason'] ) . '</code>',
+								'<time datetime="' . esc_attr( $webhook_last_rejected['rejected_at'] ) . '">' . esc_html( (string) ( $webhook_last_rejected['time_label'] ?? $webhook_last_rejected['rejected_at'] ) ) . '</time>'
+							) . '</p>';
+						\RAN\Admin\Component\AdminNotice::print(
+							'warning',
+							$rejected_body,
+							array(
+								'title'      => sprintf(
+									/* translators: %s: human-readable webhook intake rejection summary. */
+									__( 'Last rejected webhook intake: %s', 'ran-booster' ),
+									(string) ( $webhook_last_rejected['label'] ?? '' )
+								),
+								'classes'    => array( 'ran-booster-push-deploy__notice' ),
+								'attributes' => array( 'data-ran-booster-webhook-last-rejected' => $webhook_last_rejected['reason'] ),
+							)
+						);
+					}
+					?>
 					<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
 						<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
 							<summary>

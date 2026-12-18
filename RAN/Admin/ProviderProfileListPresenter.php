@@ -15,6 +15,8 @@ use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsFile;
+use RAN\Webhook\WebhookStateStore;
+use Throwable;
 
 /**
  * Pure presentation projection for provider Credentials and Signing Secrets views.
@@ -23,7 +25,8 @@ use RAN\Secrets\SecretsFile;
  */
 final readonly class ProviderProfileListPresenter {
 	public function __construct(
-		private ?CoreAdminInteractionFacade $interaction = null
+		private ?CoreAdminInteractionFacade $interaction = null,
+		private ?WebhookStateStore $webhook_state = null
 	) {}
 
 	/**
@@ -180,6 +183,9 @@ final readonly class ProviderProfileListPresenter {
 			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
 			'webhook_summary'                   => $summaries['webhook'],
+			'webhook_last_rejected'             => ! empty( $provider['capabilities']['webhooks'] ) && '' !== $provider_code
+				? $this->webhook_last_rejected( $provider_code )
+				: null,
 			'credential_list'                   => $credential_list,
 			'webhook_list'                      => $webhook_list,
 			'webhook_rotation_notice'           => $credential_authority_held && in_array( $provider_view, array( 'signing-secrets', 'overview' ), true ) ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
@@ -1113,5 +1119,63 @@ final readonly class ProviderProfileListPresenter {
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Project the latest bounded webhook intake rejection for this provider, if recorded.
+	 *
+	 * @return array{reason:string,label:string,description:string,rejected_at:string,time_label:string}|null
+	 */
+	private function webhook_last_rejected( string $provider_code ): ?array {
+		$store = $this->webhook_state ?? ( function_exists( 'get_option' ) ? new WebhookStateStore() : null );
+		if ( null === $store ) {
+			return null;
+		}
+		try {
+			$record = $store->find_rejection( $provider_code );
+			if ( null === $record || WebhookStateStore::rejection_superseded( $store->all(), $provider_code, $record['rejected_at'] ) ) {
+				return null;
+			}
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		$reason                      = $record['reason'];
+		list( $label, $description ) = self::describe_webhook_rejection( $reason );
+		$iso_utc                     = WebhookStateStore::utc_seconds( $record['rejected_at'] );
+
+		return array(
+			'reason'      => $reason,
+			'label'       => $label,
+			'description' => $description,
+			'rejected_at' => $iso_utc,
+			'time_label'  => str_replace( array( 'T', 'Z' ), array( ' ', ' UTC' ), $iso_utc ),
+		);
+	}
+
+	/**
+	 * Map a closed WebhookRejected reason code to localized Push-to-Deploy `[label, description]` copy.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	private static function describe_webhook_rejection( string $reason ): array {
+		return match ( $reason ) {
+			'signature_missing'               => array( __( 'Signature header missing', 'ran-booster' ), __( 'An incoming webhook arrived without a signature header. Confirm a webhook secret is configured at the Git provider, or check whether a proxy, CDN, or firewall is stripping the header.', 'ran-booster' ) ),
+			'signature_malformed'             => array( __( 'Signature header malformed', 'ran-booster' ), __( 'An incoming webhook carried a malformed or duplicated signature header. Confirm the Git provider uses the expected webhook signature format and that no proxy modifies the header.', 'ran-booster' ) ),
+			'signature_mismatch'              => array( __( 'Signing secret mismatch', 'ran-booster' ), __( 'An incoming webhook signature did not match any saved signing secret for this provider. Confirm the secret configured at the Git provider matches a saved Booster signing secret.', 'ran-booster' ) ),
+			'scope_mismatch'                  => array( __( 'Signing secret scope mismatch', 'ran-booster' ), __( 'An incoming webhook matched a saved secret whose repository or owner scope does not authorize the target repository.', 'ran-booster' ) ),
+			'profiles_missing'                => array( __( 'No webhook signing secrets saved', 'ran-booster' ), __( 'An incoming webhook arrived, but no webhook signing secrets are saved for this provider. Add a signing secret and configure the matching secret at the Git provider.', 'ran-booster' ) ),
+			'profile_invalid'                 => array( __( 'Saved signing secret profile invalid', 'ran-booster' ), __( 'A saved webhook signing secret profile for this provider is invalid or incomplete. Review and re-save the secret.', 'ran-booster' ) ),
+			'profiles_over_limit'             => array( __( 'Signing secrets over limit', 'ran-booster' ), __( 'Saved webhook signing secrets exceed the provider limit, so incoming deliveries are refused until unused secrets are removed.', 'ran-booster' ) ),
+			'secret_invalid'                  => array( __( 'Saved signing secret invalid', 'ran-booster' ), __( 'A saved webhook signing secret does not meet the provider verification requirements. Replace it with a valid generated secret.', 'ran-booster' ) ),
+			'secret_store_unavailable'        => array( __( 'Credential storage unavailable', 'ran-booster' ), __( 'Booster could not read its credentials sidecar while verifying an incoming webhook. Review Secure credential storage in Settings.', 'ran-booster' ) ),
+			'timestamp_expired'               => array( __( 'Webhook timestamp expired', 'ran-booster' ), __( 'An incoming webhook delivery timestamp fell outside the allowed verification window. Check server clock synchronization and retry delivery.', 'ran-booster' ) ),
+			'delivery_replayed'               => array( __( 'Duplicate delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery ID was already processed and was rejected by replay protection. Trigger a fresh delivery instead of replaying an old one.', 'ran-booster' ) ),
+			'verification_scheme_unsupported' => array( __( 'Verification scheme unsupported', 'ran-booster' ), __( 'This provider declared a webhook verification scheme that Booster does not support. Update the provider integration plugin.', 'ran-booster' ) ),
+			'request_too_large'               => array( __( 'Webhook payload too large', 'ran-booster' ), __( 'An incoming webhook delivery exceeded the maximum allowed payload size.', 'ran-booster' ) ),
+			'payload_invalid'                 => array( __( 'Webhook payload invalid', 'ran-booster' ), __( 'An incoming webhook payload could not be parsed. Confirm the Git provider webhook content type is set to application/json.', 'ran-booster' ) ),
+			'event_fanout_exceeded'           => array( __( 'Too many events in one delivery', 'ran-booster' ), __( 'An incoming webhook delivery contained more events than Booster allows in a single request.', 'ran-booster' ) ),
+			default                           => array( __( 'Webhook delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery was rejected by Booster. Enable temporary capture in Troubleshooting → Logging if you need to trace a fresh delivery.', 'ran-booster' ) ),
+		};
 	}
 }

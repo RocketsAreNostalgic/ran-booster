@@ -584,6 +584,12 @@ final class TroubleshootingService {
 			$partial = $this->higher_priority( $partial, 'deadline_exhausted' );
 		}
 
+		// Surface any active local rejection for this provider outside MAX_RESULTS so it never crowds out diagnose_webhook_readiness().
+		$webhook_rejection = $this->local->webhook_intake_rejection_result( $provider_code->value );
+		if ( null !== $webhook_rejection ) {
+			$results[] = $webhook_rejection;
+		}
+
 		return $this->payload(
 			$provider_code->value,
 			$credential_id,

@@ -18,6 +18,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Webhook\WebhookStateStore;
 
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
@@ -1591,10 +1592,66 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 	}
 
+	public function test_push_to_deploy_overview_surfaces_last_rejected_intake_reason_and_utc_time(): void {
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$store   = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+
+		// Absent when no rejection has been recorded for this provider.
+		$empty_html = $this->render_provider_view( array(), $store );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $empty_html );
+
+		// Recording a rejection for another provider does not bleed onto GitHub.
+		$store->record_rejected( 'bb', 'signature_mismatch', '2026-09-03T10:00:00Z' );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
+
+		// Recording signature_missing for GitHub renders a warning notice with reason code, explanation, and <time datetime>.
+		$store->record_rejected( 'gh', 'signature_missing', '2026-09-03T10:00:00.654321Z' );
+		$missing_html = $this->render_provider_view( array(), $store );
+		self::assertStringContainsString( 'data-ran-booster-webhook-last-rejected="signature_missing"', $missing_html );
+		self::assertStringContainsString( 'Last rejected webhook intake: Signature header missing', $missing_html );
+		self::assertStringContainsString( 'stripping the header', $missing_html );
+		self::assertStringContainsString( '<code>signature_missing</code>', $missing_html );
+		self::assertStringContainsString( '<time datetime="2026-09-03T10:00:00Z">2026-09-03 10:00:00 UTC</time>', $missing_html );
+
+		// Distinct explanation for signature_mismatch after throttle window elapses.
+		$store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:02:00Z' );
+		$mismatch_html = $this->render_provider_view( array(), $store );
+		self::assertStringContainsString( 'data-ran-booster-webhook-last-rejected="signature_mismatch"', $mismatch_html );
+		self::assertStringContainsString( 'Last rejected webhook intake: Signing secret mismatch', $mismatch_html );
+		self::assertStringContainsString( '<code>signature_mismatch</code>', $mismatch_html );
+		self::assertStringContainsString( '<time datetime="2026-09-03T10:02:00Z">2026-09-03 10:02:00 UTC</time>', $mismatch_html );
+
+		// A subsequent verified delivery clears the rejection warning on Push-to-Deploy.
+		$store->record_verified( 'gh', '4001', '2026-09-03T10:03:00Z', 'owner_hook' );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
+
+		// Belt-and-suspenders: a stale stored rejection older than or equal to last_verified_at is suppressed at read time.
+		$storage['value']['@rejected:gh'] = array(
+			'schema_version' => WebhookStateStore::SCHEMA_VERSION,
+			'reason'         => 'signature_mismatch',
+			'rejected_at'    => '2026-09-03T10:03:00Z',
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
+	}
+
 	/**
 	 * @param array<string, mixed> $overrides
 	 */
-	private function render_provider_view( array $overrides ): string {
+	private function render_provider_view( array $overrides, ?WebhookStateStore $webhook_state = null ): string {
 		$data = array_merge(
 			array(
 				'provider'                     => $this->provider(),
@@ -1632,7 +1689,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 		$projected = array_merge(
 			$data,
-			( new ProviderProfileListPresenter() )->project( $data ),
+			( new ProviderProfileListPresenter( null, $webhook_state ) )->project( $data ),
 			array(
 				'webhook_management'                 => $overrides['webhook_management'] ?? null,
 				'status_summary_renderer'            => new AdminStatusSummaryRenderer(),

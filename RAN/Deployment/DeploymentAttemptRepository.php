@@ -20,6 +20,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\Database;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\Webhook\WebhookStateStore;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
 
 /**
@@ -220,17 +221,20 @@ final class DeploymentAttemptRepository {
 	/**
 	 * Admit one authenticated webhook delivery atomically under SERIALIZABLE isolation.
 	 *
-	 * Skips targets halted in unresolved needs_attention while still queueing targets
-	 * behind a running attempt for sequential execution. Replays insert zero rows and
-	 * never prune or exhaust capacity; a fresh delivery whose targets are empty or all
-	 * skipped inserts one DELIVERY_ACK_TYPE row (reserving capacity for that single row)
-	 * so later replays remain idempotent even after operator resolution.
+	 * Skips targets halted in unresolved needs_attention and targets within an active
+	 * per-target webhook push cooldown while still queueing eligible targets behind a
+	 * running attempt for sequential execution. Replays insert zero rows and never prune
+	 * or exhaust capacity; a fresh delivery whose targets are empty or held by
+	 * needs_attention inserts one DELIVERY_ACK_TYPE row (reserving capacity for that
+	 * single row) so later replays remain idempotent even after operator resolution.
+	 * Deliveries skipped solely by cooldown insert zero rows so repeated bursts never
+	 * churn attempt history or Activity.
 	 *
 	 * @param list<array{operation: string, package_type: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest}> $targets
 	 * @return list<DeploymentAttempt>
 	 * @throws DeploymentStorageFailure When input validation, delivery integrity, capacity, or storage fails.
 	 */
-	public function admit_webhook_batch( string $provider, string $delivery_id, string $delivery_digest, array $targets ): array {
+	public function admit_webhook_batch( string $provider, string $delivery_id, string $delivery_digest, array $targets, int $cooldown_seconds = 0 ): array {
 		$this->last_webhook_admission_commit_attempted = false;
 		$this->last_webhook_admission_replayed         = false;
 		RuntimeSupport::assert_managed_operations_allowed();
@@ -238,13 +242,13 @@ final class DeploymentAttemptRepository {
 		$this->assert_provider( $provider );
 		$this->assert_safe_text( $delivery_id, 191 );
 		$this->assert_hex( $delivery_digest, 64 );
-		if ( count( $targets ) > self::MAX_WEBHOOK_TARGETS ) {
+		if ( count( $targets ) > self::MAX_WEBHOOK_TARGETS || $cooldown_seconds < 0 ) {
 			throw DeploymentStorageFailure::invalid_record();
 		}
 		$normalized = $this->normalize_batch_targets( $targets, $provider );
 
 		$result = $this->session->transaction(
-			function () use ( $provider, $delivery_id, $delivery_digest, $normalized ): array {
+			function () use ( $provider, $delivery_id, $delivery_digest, $normalized, $cooldown_seconds ): array {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( $target['operation'], $target['package_type'], $provider, $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
 				}
@@ -273,9 +277,10 @@ final class DeploymentAttemptRepository {
 				}
 				if ( array() !== $rows ) {
 					return array(
-						'attempts' => array_values( $existing ),
-						'skipped'  => array(),
-						'replayed' => true,
+						'attempts'    => array_values( $existing ),
+						'skipped'     => array(),
+						'cooled_down' => array(),
+						'replayed'    => true,
 					);
 				}
 
@@ -284,33 +289,61 @@ final class DeploymentAttemptRepository {
 					$locked_keys,
 					static fn ( array $a, array $b ): int => array( $a['package_type'], $a['request']->package_slug ) <=> array( $b['package_type'], $b['request']->package_slug )
 				);
-				$blocked_packages = array();
+				$now_utc              = $this->session->now()->format( 'Y-m-d\TH:i:s\Z' );
+				$blocked_packages     = array();
+				$cooled_down_packages = array();
 				foreach ( $locked_keys as $target ) {
+					$package_key        = $target['package_type'] . "\0" . $target['request']->package_slug;
+					$newest_webhook_row = null;
 					foreach ( $this->lock_package_history( $target['package_type'], $target['request']->package_slug ) as $history_row ) {
 						if ( self::row_is_unresolved_needs_attention( $history_row ) ) {
-							$blocked_packages[ $target['package_type'] . "\0" . $target['request']->package_slug ] = true;
+							$blocked_packages[ $package_key ] = true;
 							break;
 						}
+						if ( 'webhook' === ( $history_row->source ?? null ) ) {
+							$newest_webhook_row = $history_row;
+						}
+					}
+					if ( ! isset( $blocked_packages[ $package_key ] )
+						&& $cooldown_seconds > 0
+						&& null !== $newest_webhook_row
+						&& self::row_within_webhook_cooldown( $newest_webhook_row, $target['requested_ref'], $now_utc, $cooldown_seconds )
+					) {
+						$cooled_down_packages[ $package_key ] = true;
 					}
 				}
 
-				$admissible = array();
-				$skipped    = array();
+				$admissible  = array();
+				$skipped     = array();
+				$cooled_down = array();
 				foreach ( $normalized as $key => $target ) {
 					if ( isset( $blocked_packages[ $key ] ) ) {
 						$skipped[] = $target;
 						continue;
 					}
+					if ( isset( $cooled_down_packages[ $key ] ) ) {
+						$cooled_down[] = $target;
+						continue;
+					}
 					$admissible[] = $target;
 				}
 				if ( array() === $admissible ) {
+					if ( array() === $skipped && array() !== $cooled_down ) {
+						return array(
+							'attempts'    => array(),
+							'skipped'     => array(),
+							'cooled_down' => $cooled_down,
+							'replayed'    => false,
+						);
+					}
 					$this->prune_attempt_capacity( $current_rows, 1 );
 					$this->insert_delivery_acknowledgement( $provider, $delivery_id, $delivery_digest );
 
 					return array(
-						'attempts' => array(),
-						'skipped'  => $skipped,
-						'replayed' => false,
+						'attempts'    => array(),
+						'skipped'     => $skipped,
+						'cooled_down' => $cooled_down,
+						'replayed'    => false,
 					);
 				}
 
@@ -337,9 +370,10 @@ final class DeploymentAttemptRepository {
 				}
 
 				return array(
-					'attempts' => $attempts,
-					'skipped'  => $skipped,
-					'replayed' => false,
+					'attempts'    => $attempts,
+					'skipped'     => $skipped,
+					'cooled_down' => $cooled_down,
+					'replayed'    => false,
 				);
 			},
 			DeploymentAttemptSqlSession::ISOLATION_SERIALIZABLE,
@@ -369,6 +403,17 @@ final class DeploymentAttemptRepository {
 					)
 				);
 				$this->activity_journal->record_held_push( $provider, $target );
+			}
+			foreach ( $result['cooled_down'] as $target ) {
+				BoosterLogger::log(
+					'webhook target skipped (cooldown)',
+					array(
+						'operation'    => $target['operation'],
+						'package_slug' => $target['request']->package_slug,
+						'provider'     => $provider,
+						'source'       => 'webhook',
+					)
+				);
 			}
 		}
 
@@ -834,6 +879,29 @@ final class DeploymentAttemptRepository {
 		}
 
 		return $summary;
+	}
+
+	/**
+	 * Report whether any attempt for this package newer than `$after_attempt_id` crossed the
+	 * filesystem mutation fence (`mutation_started_at IS NOT NULL`).
+	 *
+	 * @internal Shared with DeploymentCoordinator for no-op webhook HEAD verification.
+	 */
+	public function has_later_mutating_attempt( string $package_type, string $package_slug, int $after_attempt_id ): bool {
+		$this->assert_package_type( $package_type );
+		$this->assert_package_slug( $package_slug );
+		$id   = $this->positive_id( $after_attempt_id );
+		$rows = $this->session->read_rows(
+			$this->session->prepare(
+				'SELECT id FROM %i WHERE package_type = %s AND package_slug = %s AND id > %d AND mutation_started_at IS NOT NULL LIMIT 1',
+				$this->table_name,
+				$package_type,
+				$package_slug,
+				$id
+			)
+		);
+
+		return array() !== $rows;
 	}
 
 	/**
@@ -1492,6 +1560,22 @@ final class DeploymentAttemptRepository {
 	private static function row_is_unresolved_needs_attention( object $row ): bool {
 		return DeploymentState::NEEDS_ATTENTION->value === ( $row->state ?? null )
 			&& ( null === ( $row->resolved_at ?? null ) || null === ( $row->resolved_by ?? null ) );
+	}
+
+	private static function row_within_webhook_cooldown( object $row, string $incoming_ref, string $now_utc, int $cooldown_seconds ): bool {
+		if ( 'webhook' !== ( $row->source ?? null ) ) {
+			return false;
+		}
+		$existing_ref = $row->requested_ref ?? null;
+		if ( ! is_string( $existing_ref ) || '' === $existing_ref || ! hash_equals( strtolower( $existing_ref ), strtolower( $incoming_ref ) ) ) {
+			return false;
+		}
+		$created_at = $row->created_at ?? null;
+		if ( ! is_string( $created_at ) || 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $created_at ) ) {
+			return false;
+		}
+
+		return WebhookStateStore::within_window( str_replace( ' ', 'T', $created_at ) . 'Z', $now_utc, $cooldown_seconds );
 	}
 
 	private static function row_blocks_claim( object $row ): bool {

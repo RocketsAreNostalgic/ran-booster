@@ -539,7 +539,15 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							<span><?php echo esc_html( $review_type_label ); ?></span>
 						</span>
 					</td>
-					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $portability_action_labels[ $review_action ][0], $portability_action_pills[ $review_action ] ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
+					<?php
+					$row_state_label = '' !== $adopt_unavailable_reason
+						? __( 'Adoption unavailable', 'ran-booster' )
+						: $portability_action_labels[ $review_action ][0];
+					$row_state_tone  = '' !== $adopt_unavailable_reason
+						? 'warning'
+						: $portability_action_pills[ $review_action ];
+					?>
+					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $row_state_label, $row_state_tone ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
 					<?php if ( is_string( $row['storage_settings_url'] ?? null ) && '' !== $row['storage_settings_url'] ) : ?>
 						<p class="description"><a href="<?php echo esc_url( $row['storage_settings_url'] ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>
 					<?php endif; ?>

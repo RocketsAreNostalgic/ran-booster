@@ -34,7 +34,12 @@ $portability_native_apply_ready             = $portability_has_native_review && 
 	array() !== $portability_native_review_lookups
 	|| array() !== array_filter(
 		$portability_native_review_rows,
-		static fn ( mixed $row ): bool => is_array( $row ) && ( in_array( $row['action'] ?? null, array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false ) )
+		static fn ( mixed $row ): bool => is_array( $row )
+			&& (
+				true === ( $row['credential_recovery'] ?? false )
+				|| 'install' === ( $row['action'] ?? null )
+				|| ( 'adopt' === ( $row['action'] ?? null ) && '' === ( is_string( $row['adopt_unavailable_reason'] ?? null ) ? $row['adopt_unavailable_reason'] : '' ) )
+			)
 	)
 );
 $portability_import_url                     = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-transporter#ran-booster-portability-import';

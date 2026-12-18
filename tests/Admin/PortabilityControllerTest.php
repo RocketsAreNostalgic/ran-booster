@@ -5565,19 +5565,35 @@ PHP;
 		$plugins->method( 'has_management_record' )->willReturn( false );
 		$themes->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt-theme' === $id );
 		$themes->method( 'has_management_record' )->willReturn( false );
-		$catalog    = new ProviderSecretPolicyCatalog();
-		$provider   = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' );
+		$catalog = new ProviderSecretPolicyCatalog();
+		$store   = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialStore::class );
+		$store->method( 'credential_material' )->willReturn( array( 'secret' => 'sentinel-portability-token' ) );
+		$provider   = new TemporaryCredentialProvider( $store, 0, 'repository-id' );
 		$registry   = new ProviderRegistry( array( $provider ), $catalog );
+		$lock       = new WordPressUpdaterLock();
+		$operations = new PackageOperationService(
+			$plugins,
+			$themes,
+			$this->createStub( \RAN\Deployment\DeploymentCoordinator::class ),
+			new \RAN\PackageRemoval\PackageRemovalService(
+				$plugins,
+				$themes,
+				$this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ),
+				null,
+				$lock
+			),
+			$lock
+		);
 		$controller = new PortabilityController(
-			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
 			new BlueprintArchive(),
 			new PortabilityApplicationService(
 				new BlueprintReviewer( $plugins, $themes ),
 				new BlueprintRepositoryVerifier( $registry, $secrets ),
-				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$operations,
 				$secrets
 			),
-			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+			new ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader() )
 		);
 		$blueprint  = new PackageBlueprint(
 			array(
@@ -5585,9 +5601,31 @@ PHP;
 				new BlueprintPackage( 'plugin', 'install-plugin/plugin.php', 'Install Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/install-plugin' ),
 				new BlueprintPackage( 'theme', 'adopt-theme', 'Adopt Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/adopt-theme' ),
 				new BlueprintPackage( 'theme', 'install-theme', 'Install Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/install-theme' ),
+			),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Adopt Plugin Credential',
+					'classic',
+					array(),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'adopt-plugin/plugin.php',
+						),
+					)
+				),
 			)
 		);
-		$file       = $this->blueprint_archive( $blueprint );
+		$password   = 'adopt-capability-test-password-0123456789';
+		$file       = $this->blueprint_archive( $blueprint, $password );
+		$_POST      = array(
+			'password'             => $password,
+			'credential_decisions' => array(
+				0 => array( 'action' => 'import' ),
+			),
+		);
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = $capabilities;
 		$this->set_uploaded_blueprint( $file );
 
@@ -5612,15 +5650,31 @@ PHP;
 			array( 0, $plugin_adopt_selectable, 'Adopting an existing plugin requires permission to install and update plugins on this site.' ),
 			array( 2, $theme_adopt_selectable, 'Adopting an existing theme requires permission to install and update themes on this site.' ),
 		) as [ $row_index, $selectable, $expected_reason ] ) {
-			$reason_id = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
+			$reason_id  = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
+			$state_cell = trim( (string) $xpath->evaluate( sprintf( 'string(//tr[@data-portability-row="%d"]/td[3])', $row_index ) ) );
 			if ( $selectable ) {
 				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)])', $row_index ) ) );
 				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//*[@id="%s"])', $reason_id ) ) );
+				self::assertStringContainsString( 'Available to adopt', $state_cell );
+				self::assertStringContainsString( 'ready to adopt', $state_cell );
 			} else {
 				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
 				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
 				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
+				self::assertStringContainsString( 'Adoption unavailable', $state_cell );
+				self::assertStringContainsString( 'Repository owner/repository verified; existing files and activation remain unchanged.', $state_cell );
+				self::assertStringNotContainsString( 'Available to adopt', $state_cell );
+				self::assertStringNotContainsString( 'ready to adopt', $state_cell );
 			}
+		}
+
+		// Credential card attached only to Adopt Plugin must not count it as "may change" when adoption is unavailable.
+		$credential_card = trim( (string) $xpath->evaluate( 'string(//fieldset[@data-portability-credential-ordinal="0"])' ) );
+		if ( $plugin_adopt_selectable ) {
+			self::assertStringContainsString( '1 package may change', $credential_card );
+		} else {
+			self::assertStringContainsString( 'all unchanged', $credential_card );
+			self::assertStringNotContainsString( 'may change', $credential_card );
 		}
 	}
 

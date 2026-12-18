@@ -271,18 +271,29 @@ final class PortabilityViewTest extends TestCase {
 		$portability_selected_rows = array( 0 );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
-		$html = (string) ob_get_clean();
+		$review_html = (string) ob_get_clean();
+
+		$page_html = $this->render_view(
+			native_state: array(
+				'portability_native_review_html'     => $review_html,
+				'portability_native_review_rows'     => $portability_review_rows,
+				'portability_native_preview_message' => 'Blueprint reviewed.',
+			)
+		);
 
 		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $page_html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@data-portability-select or @name="selected_rows[]"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@type="checkbox" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-review-adopt-unavailable-0"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@data-portability-select-all and @disabled])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-portability-native-apply-submit and @disabled])' ) );
 		self::assertSame( '0 selected', trim( (string) $xpath->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringContainsString( 'Missing &lt;script&gt;update&lt;/script&gt; permission.', $html );
+		self::assertStringContainsString( 'Adoption unavailable', $review_html );
+		self::assertStringNotContainsString( 'Available to adopt', $review_html );
+		self::assertStringNotContainsString( '<script>', $review_html );
+		self::assertStringContainsString( 'Missing &lt;script&gt;update&lt;/script&gt; permission.', $review_html );
 	}
 
 	/**

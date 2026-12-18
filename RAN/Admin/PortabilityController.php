@@ -1646,10 +1646,14 @@ final readonly class PortabilityController {
 	 * @return array<string, mixed>
 	 */
 	private function row( BlueprintPlanItem $item, ?int $credential_ordinal = null, ?string $selected_credential_id = null, bool $credential_recovery = false, ?array &$provider_list = null ): array {
-		$reason = $item->reason->message();
+		$can_adopt_row = TargetPackageAction::ADOPT !== $item->action || $this->can_adopt_package_type( $item->package->type );
+		$reason        = $item->reason->message();
 		if ( TargetPackageAction::ADOPT === $item->action && TargetPackageReason::NONE === $item->reason ) {
 			$verified_repository = $item->verified_repository ?? $item->package->repository;
-			if ( null !== $item->package->release_configuration && null === $item->package->selection ) {
+			if ( ! $can_adopt_row ) {
+				/* translators: %s: verified repository reference. */
+				$reason = sprintf( __( 'Repository %s verified; existing files and activation remain unchanged.', 'ran-booster' ), $verified_repository );
+			} elseif ( null !== $item->package->release_configuration && null === $item->package->selection ) {
 				/* translators: %s: verified repository reference. */
 				$reason = sprintf( __( 'Repository %s verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			} else {
@@ -1675,7 +1679,7 @@ final readonly class PortabilityController {
 			),
 		);
 		if ( TargetPackageAction::ADOPT === $item->action ) {
-			if ( ! $this->can_adopt_package_type( $item->package->type ) ) {
+			if ( ! $can_adopt_row ) {
 				$row['adopt_unavailable_reason'] = 'plugin' === $item->package->type
 					? __( 'Adopting an existing plugin requires permission to install and update plugins on this site.', 'ran-booster' )
 					: __( 'Adopting an existing theme requires permission to install and update themes on this site.', 'ran-booster' );
@@ -2048,9 +2052,12 @@ final readonly class PortabilityController {
 					$packages[] = $projected;
 					$item       = $items[ $package_row ] ?? null;
 					$action     = $item?->action->value;
+					$can_adopt  = ! $item instanceof BlueprintPlanItem
+						|| TargetPackageAction::ADOPT !== $item->action
+						|| $this->can_adopt_package_type( $item->package->type );
 					if ( 'managed' === $action ) {
 						++$recovery_count;
-					} elseif ( null === $item || self::credential_actionable_item( $item ) ) {
+					} elseif ( $can_adopt && ( null === $item || self::credential_actionable_item( $item ) ) ) {
 						++$proposed_count;
 					}
 				}

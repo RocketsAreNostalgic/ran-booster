@@ -80,7 +80,7 @@ Both package types ran every row.
 | `prerelease` | Chosen 2.1.0-rc.1 installed on the pre-release channel |
 | `repository-race`, `revision-race` | `ran_booster_native_update_authority_changed`; files unchanged (sequential change, not concurrent requests) |
 | `mutable` | `ran_wp_release_updater_remote_release_changed`; files unchanged |
-| `assurance` (digest lost) | `ran_wp_release_updater_acquisition_failed`; files unchanged |
+| `assurance` (corrupt digest) | `ran_wp_release_updater_acquisition_failed`; files unchanged |
 | `restore` (current 3.0.0 fails after replacement) | Native `WP_Error`; restored to 1.0.0 by the end of the request |
 | `restore-newer` (chosen 2.0.0 fails after replacement) | Native `WP_Error`; restored to 1.0.0 by the end of the request |
 | `restore-fail` (chosen 2.0.0 fails, restore forced to fail) | Native `WP_Error`; the failed 2.0.0 files remain and the 1.0.0 backup is deleted |
@@ -243,7 +243,7 @@ first case does. Every `run` asserts that its seeded offer is still stored.
 | `pre-install-throw` | Interrupted after taking the updater lock, before custody and with no WordPress completion event; files unchanged | Branch | Lock cleared by shutdown |
 | `stale` | Preflight confirms A (1.0.0), then B (2.0.0) appears; exactly one mutation ZIP for A is installed | Releases, revision 2 | Cleared before reply |
 | `fallback-repaired` | B (2.0.0) lacks a digest at preflight, so A (1.0.0) is confirmed; B is repaired before POST, which installs only A in one mutation ZIP | Releases, revision 2 | Cleared before reply |
-| `missing` | A loses its digest after preflight while B appears; no mutation ZIP body is delivered and no switch occurs | Branch | None |
+| `missing` | A's digest becomes corrupt after preflight while B appears; no mutation ZIP body is delivered and no switch occurs | Branch | None |
 | `conflict` | Another package from the same repository is added after the install; the synchronous commit refuses it, so the updater records an uncertain outcome. The reply is uncertain | Branch, with the release files installed | Lock released when the request ends |
 | `failed-install` | `switch_uncertain` while WordPress rolls back to 1.0.0 at shutdown | Branch | Lock released |
 | `kill` | SIGKILL after the install result: 2.0.0 files, 1.0.0 backup left | Branch | The killed request still owns the updater lock |

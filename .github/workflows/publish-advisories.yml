@@ -1,0 +1,180 @@
+name: Publish Signed Security Advisories
+
+on:
+  schedule:
+    # Weekly re-sign to keep the 60-90 day validity window continuously fresh.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      key_id:
+        description: 'Pinned Ed25519 signing key identifier'
+        required: false
+        default: 'advisory-primary-2026'
+        type: choice
+        options:
+          - advisory-primary-2026
+          - advisory-backup-2026
+      validity_days:
+        description: 'Signature validity window in days (60-90)'
+        required: false
+        default: '75'
+        type: string
+      dry_run:
+        description: 'Sign and verify without replacing the rolling GitHub Release asset'
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: publish-advisories
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Sign and publish advisories.json
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up PHP 8.3 with Sodium
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: sodium
+
+      - name: Query outgoing advisories asset download count and monotonic sequence
+        id: outgoing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          now_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          release_json="$(mktemp)"
+          trap 'rm -f "$release_json"' EXIT
+
+          release_exists=false
+          asset_id=''
+          asset_downloads=0
+          asset_created_at=''
+          asset_updated_at=''
+          current_sequence=0
+
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/advisories" > "$release_json" 2>/dev/null; then
+            release_exists=true
+            asset_json="$(jq -c '[.assets[] | select(.name == "advisories.json")] | .[0] // empty' "$release_json")"
+            if [[ -n "$asset_json" ]]; then
+              asset_id="$(jq -er '.id' <<< "$asset_json")"
+              asset_downloads="$(jq -er '.download_count' <<< "$asset_json")"
+              asset_created_at="$(jq -er '.created_at' <<< "$asset_json")"
+              asset_updated_at="$(jq -er '.updated_at' <<< "$asset_json")"
+
+              outgoing_file="$(mktemp)"
+              gh api -H 'Accept: application/octet-stream' "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > "$outgoing_file"
+              current_sequence="$(jq -er '.payload.sequence | select(type == "number" and . >= 1)' "$outgoing_file")"
+              rm -f "$outgoing_file"
+            fi
+          fi
+
+          next_sequence=$(( current_sequence + 1 ))
+
+          # Record aggregate download_count and timestamp window BEFORE replacing the rolling asset.
+          printf 'Outgoing advisories.json asset: id=%s download_count=%s created_at=%s updated_at=%s window_end=%s current_sequence=%s next_sequence=%s\n' \
+            "${asset_id:-none}" "$asset_downloads" "${asset_created_at:-none}" "${asset_updated_at:-none}" "$now_utc" "$current_sequence" "$next_sequence"
+
+          {
+            printf '## Outgoing `advisories.json` Asset Snapshot (Pre-Replacement)\n\n'
+            printf '| Field | Value |\n'
+            printf '|---|---|\n'
+            printf '| Release tag | `advisories` (%s) |\n' "$release_exists"
+            printf '| Outgoing asset ID | `%s` |\n' "${asset_id:-none}"
+            printf '| Aggregate `download_count` | `%s` |\n' "$asset_downloads"
+            printf '| Asset `created_at` | `%s` |\n' "${asset_created_at:-none}"
+            printf '| Asset `updated_at` | `%s` |\n' "${asset_updated_at:-none}"
+            printf '| Window end (UTC) | `%s` |\n' "$now_utc"
+            printf '| Previous `sequence` | `%s` |\n' "$current_sequence"
+            printf '| Next `sequence` | `%s` |\n\n' "$next_sequence"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            printf 'release-exists=%s\n' "$release_exists"
+            printf 'asset-id=%s\n' "$asset_id"
+            printf 'next-sequence=%s\n' "$next_sequence"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify advisories.json
+        shell: bash
+        env:
+          RAN_BOOSTER_ADVISORIES_SIGNING_KEY: ${{ secrets.RAN_BOOSTER_ADVISORIES_SIGNING_KEY }}
+          RAN_KEY_ID: ${{ inputs.key_id || 'advisory-primary-2026' }}
+          RAN_NEXT_SEQUENCE: ${{ steps.outgoing.outputs.next-sequence }}
+          RAN_VALIDITY_DAYS: ${{ inputs.validity_days || '75' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RAN_BOOSTER_ADVISORIES_SIGNING_KEY:-}" ]]; then
+            echo 'RAN_BOOSTER_ADVISORIES_SIGNING_KEY secret is not configured.' >&2
+            exit 1
+          fi
+          [[ "$RAN_NEXT_SEQUENCE" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RAN_VALIDITY_DAYS" =~ ^[0-9]+$ ]]
+
+          php scripts/sign-advisories.php \
+            --sign \
+            --input=advisories/source.json \
+            --output=advisories.json \
+            --sequence="$RAN_NEXT_SEQUENCE" \
+            --key-id="$RAN_KEY_ID" \
+            --validity-days="$RAN_VALIDITY_DAYS"
+
+          php scripts/sign-advisories.php \
+            --verify \
+            --input=advisories.json \
+            --min-sequence="$RAN_NEXT_SEQUENCE"
+
+          issued_at="$(jq -er '.payload.issued_at' advisories.json)"
+          expires_at="$(jq -er '.payload.expires_at' advisories.json)"
+          advisory_count="$(jq -er '.payload.advisories | length' advisories.json)"
+
+          {
+            printf '## Signed `advisories.json` Verification\n\n'
+            printf '| Field | Value |\n'
+            printf '|---|---|\n'
+            printf '| `key_id` | `%s` |\n' "$RAN_KEY_ID"
+            printf '| `sequence` | `%s` |\n' "$RAN_NEXT_SEQUENCE"
+            printf '| `issued_at` | `%s` |\n' "$issued_at"
+            printf '| `expires_at` | `%s` |\n' "$expires_at"
+            printf '| Advisories count | `%s` |\n\n' "$advisory_count"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish signed advisories.json to rolling advisories release
+        if: ${{ inputs.dry_run != true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RAN_OUTGOING_ASSET_ID: ${{ steps.outgoing.outputs.asset-id }}
+          RAN_RELEASE_EXISTS: ${{ steps.outgoing.outputs.release-exists }}
+        run: |
+          set -euo pipefail
+          if [[ "$RAN_RELEASE_EXISTS" != 'true' ]]; then
+            gh release create advisories \
+              --target main \
+              --title 'RAN Booster Security Advisories' \
+              --notes 'Rolling Ed25519-signed static security and compatibility advisories feed for RAN Booster.' \
+              advisories.json
+            exit 0
+          fi
+
+          if [[ -n "$RAN_OUTGOING_ASSET_ID" ]]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${RAN_OUTGOING_ASSET_ID}"
+          fi
+          gh release upload advisories advisories.json --clobber

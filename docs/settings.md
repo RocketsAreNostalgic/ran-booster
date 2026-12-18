@@ -3,7 +3,7 @@
 Open **Booster → Settings** after Extensions. It remains available with skipped
 onboarding or unavailable credential storage. It is not a horizontal shell tab.
 
-Settings groups Appearance, Core updates, Branch sources and Notifications under General
+Settings groups Appearance, Core updates, Security advisories, Branch sources and Notifications under General
 preferences, and keeps History and Download limits together. With JavaScript,
 each switch saves only its own preference automatically. History and Download
 limits retain explicit **Save changes**. One bottom action area keeps a
@@ -161,6 +161,17 @@ setting; any non-boolean value locks the setting with an invalid-configuration e
 and falls back to the on (`true`) default. Troubleshooting → Installation reports the
 constant state (`Not set`, active code override, or invalid), and the support report
 includes the effective preference state and source.
+
+Security advisories governs **Check for RAN Booster security advisories** in its own
+scope, without site-address binding. It is on by default when Core update checks are
+admitted, fetching the static Ed25519-signed `advisories.json` release asset from
+`RocketsAreNostalgic/ran-booster` every 12–24 hours without credentials, cookies,
+referer, or site URLs, and filtering targets locally in PHP. `RAN_BOOSTER_ADVISORIES`
+in `wp-config.php`, set to `true` or `false`, overrides the saved value and locks the
+setting (`true` forces checks on even when Core self-update discovery is not admitted;
+`false` or any non-boolean value fails closed to off). Booster sends no usage
+statistics today. If optional usage statistics are offered in a future release, they
+will always be off by default and require explicit opt-in.
 
 Secure credential storage is the sole setup/adoption/reset/manual-instruction
 home. Operations keep their existing stronger capabilities, purpose nonces,

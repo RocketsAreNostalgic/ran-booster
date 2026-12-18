@@ -390,7 +390,8 @@ $ran_booster_core_development_notice->register();
 					$container->make( \RAN\Admin\RepositoryPickerController::class ),
 					$container->make( \RAN\Admin\DeploymentAdminPresenter::class ),
 					$container->make( \RAN\Admin\PackageAdminController::class ),
-					$container->make( \RAN\Admin\PortabilityController::class )
+					$container->make( \RAN\Admin\PortabilityController::class ),
+					$container->make( \RAN\Advisories\AdvisoryService::class )
 				);
 				$dashboard->set_plugin_headers( $ran_booster_headers );
 

@@ -78,6 +78,7 @@ class Booster {
 	private ?array $theme_row_state = null;
 
 	private bool $coexistence_notice_rendered = false;
+	private bool $advisory_notices_rendered   = false;
 
 	/** @internal Core constructs the live runtime with its request-local container. */
 	public function __construct( ?CoreContainer $container = null ) {
@@ -110,6 +111,7 @@ class Booster {
 			add_action( 'admin_init', array( $this, 'maybe_upgrade_database' ) );
 		}
 		add_action( 'wp_scheduled_delete', array( $this, 'prune_activity' ) );
+		add_action( 'wp_update_plugins', array( $this, 'refresh_advisories' ), 20, 0 );
 		if ( $is_admin_request ) {
 			add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
 			add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
@@ -234,6 +236,11 @@ class Booster {
 				add_action( 'network_admin_notices', $notice );
 			}
 		}
+		$advisory_notices = function (): void {
+			\RAN\Admin\BoosterNoticeScope::render( array( $this, 'render_advisory_notices' ) );
+		};
+		add_action( 'admin_notices', $advisory_notices );
+		add_action( 'network_admin_notices', $advisory_notices );
 		$coexistence_notice = function (): void {
 			\RAN\Admin\BoosterNoticeScope::render( array( $this, 'render_coexistence_notice' ) );
 		};
@@ -322,6 +329,101 @@ class Booster {
 
 	public function register_webhook_routes(): void {
 		$this->service( 'RAN\Webhook\WebhookController' )->register_routes();
+	}
+
+	/** Refresh signed security advisories during background WordPress update cron without throwing. */
+	public function refresh_advisories(): void {
+		$service = $this->optional_service( \RAN\Advisories\AdvisoryService::class );
+		if ( ! $service instanceof \RAN\Advisories\AdvisoryService ) {
+			return;
+		}
+		try {
+			$service->refresh_if_due();
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Advisory refresh degrades silently on background cron runs.
+		} catch ( \Throwable ) {
+			// Advisory refresh degrades silently and never disrupts WordPress cron.
+		}
+	}
+
+	/** Render critical and warning security advisories across Booster admin screens outside Overview. */
+	public function render_advisory_notices( ?string $screen_id = null ): void {
+		if ( $this->advisory_notices_rendered
+			|| ! current_user_can( 'manage_options' )
+			|| ! \RAN\Admin\BoosterNoticeScope::is_booster_screen( $screen_id )
+			|| $this->is_overview_screen( $screen_id )
+		) {
+			return;
+		}
+		$service = $this->optional_service( \RAN\Advisories\AdvisoryService::class );
+		if ( ! $service instanceof \RAN\Advisories\AdvisoryService ) {
+			return;
+		}
+		$this->advisory_notices_rendered = true;
+		try {
+			$advisories = $service->active_advisories( 'booster_wide' );
+		} catch ( \Throwable ) {
+			return;
+		}
+		foreach ( $advisories as $advisory ) {
+			self::render_advisory_notice( $advisory );
+		}
+	}
+
+	/**
+	 * Render one verified security or compatibility advisory using Core's shared AdminNotice markup.
+	 *
+	 * @param array{id: string, severity: 'critical'|'warning'|'notice', title: string, summary: string, action_label: ?string, action_url: ?string, targets: array{booster?: string, php?: string, wp?: string}} $advisory
+	 */
+	public static function render_advisory_notice( array $advisory ): void {
+		$severity = \RAN\Advisories\AdvisorySeverity::tryFrom( $advisory['severity'] );
+		if ( null === $severity ) {
+			return;
+		}
+		$actions    = '';
+		$action_url = is_string( $advisory['action_url'] ) && \RAN\Advisories\AdvisoryVerifier::is_valid_action_url( $advisory['action_url'] )
+			? $advisory['action_url']
+			: null;
+		if ( null !== $action_url ) {
+			$label   = is_string( $advisory['action_label'] ) && '' !== trim( $advisory['action_label'] )
+				? $advisory['action_label']
+				: __( 'Read advisory', 'ran-booster' );
+			$actions = '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $action_url ) . '" target="_blank" rel="noopener noreferrer">'
+				. esc_html( $label ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup()
+				. '</a>';
+		}
+
+		\RAN\Admin\Component\AdminNotice::print(
+			$severity->notice_intent(),
+			'<p>' . esc_html( $advisory['summary'] ) . '</p>',
+			array(
+				'title'      => $advisory['title'],
+				'actions'    => $actions,
+				'attributes' => array(
+					'data-ran-booster-advisory-notice'   => true,
+					'data-ran-booster-advisory-id'       => $advisory['id'],
+					'data-ran-booster-advisory-severity' => $severity->value,
+					'role'                               => \RAN\Advisories\AdvisorySeverity::Critical === $severity ? 'alert' : 'status',
+				),
+			)
+		);
+	}
+
+	private function is_overview_screen( ?string $screen_id = null ): bool {
+		if ( null === $screen_id ) {
+			$screen    = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+			$screen_id = $screen instanceof \WP_Screen ? $screen->id : '';
+		}
+		if ( 'toplevel_page_ran-booster' !== $screen_id && 'toplevel_page_ran-booster-network' !== $screen_id ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen selection suppresses duplicate Overview banners.
+		$raw_tab = $_GET['tab'] ?? null;
+		if ( ! is_string( $raw_tab ) ) {
+			return true;
+		}
+		$tab = strtolower( trim( wp_unslash( $raw_tab ) ) );
+
+		return '' === $tab || 'overview' === $tab;
 	}
 
 	/** Render one persistent warning on Booster screens while a conflicting deployment plugin is active. */
@@ -552,17 +654,38 @@ class Booster {
 		$webhook_state = $this->optional_service( \RAN\Webhook\WebhookStateStore::class );
 		$presenter     = new \RAN\Admin\OnboardingPresenter();
 
-		$presenter->render_dashboard_widget(
-			$presenter->build_dashboard_widget(
-				$plugins instanceof \RAN\Storage\PluginRepository ? $plugins : null,
-				$themes instanceof \RAN\Storage\ThemeRepository ? $themes : null,
-				$activity instanceof \RAN\Activity\ActivityStore ? $activity : null,
-				$this->dashboard_widget_storage_summary(),
-				$this->dashboard_widget_credential_expiry(),
-				$webhook_state instanceof \RAN\Webhook\WebhookStateStore ? $webhook_state : null,
-				$this->dashboard_widget_version()
-			)
+		$payload    = $presenter->build_dashboard_widget(
+			$plugins instanceof \RAN\Storage\PluginRepository ? $plugins : null,
+			$themes instanceof \RAN\Storage\ThemeRepository ? $themes : null,
+			$activity instanceof \RAN\Activity\ActivityStore ? $activity : null,
+			$this->dashboard_widget_storage_summary(),
+			$this->dashboard_widget_credential_expiry(),
+			$webhook_state instanceof \RAN\Webhook\WebhookStateStore ? $webhook_state : null,
+			$this->dashboard_widget_version()
 		);
+		$advisories = $this->dashboard_widget_advisories();
+		if ( array() !== $advisories ) {
+			foreach ( $advisories as $advisory ) {
+				$severity            = \RAN\Advisories\AdvisorySeverity::from( $advisory['severity'] );
+				$action_url          = is_string( $advisory['action_url'] ) && \RAN\Advisories\AdvisoryVerifier::is_valid_action_url( $advisory['action_url'] )
+					? $advisory['action_url']
+					: null;
+				$action_label        = is_string( $advisory['action_label'] ) && '' !== trim( $advisory['action_label'] )
+					? $advisory['action_label']
+					: __( 'Read advisory', 'ran-booster' );
+				$payload['alerts'][] = array(
+					'id'             => 'advisory_' . $severity->value . '_' . $advisory['id'],
+					'severity'       => \RAN\Advisories\AdvisorySeverity::Critical === $severity ? 'error' : 'warning',
+					'message'        => $advisory['title'],
+					'action_label'   => null !== $action_url ? $action_label : __( 'Review', 'ran-booster' ),
+					'action_context' => null !== $action_url ? '' : __( 'security advisory in Booster Overview', 'ran-booster' ),
+					'url'            => $action_url ?? $payload['overview_url'],
+				);
+			}
+			$payload['alert_tone'] = in_array( 'error', array_column( $payload['alerts'], 'severity' ), true ) ? 'error' : 'warning';
+		}
+
+		$presenter->render_dashboard_widget( $payload );
 	}
 
 	/**
@@ -633,6 +756,23 @@ class Booster {
 			return $summary;
 		} catch ( \Throwable ) {
 			return null;
+		}
+	}
+
+	/**
+	 * Read cached local security advisories for the Dashboard status widget without network calls.
+	 *
+	 * @return list<array{id: string, severity: 'critical'|'warning'|'notice', title: string, summary: string, action_label: ?string, action_url: ?string, targets: array{booster?: string, php?: string, wp?: string}}>
+	 */
+	private function dashboard_widget_advisories(): array {
+		$service = $this->optional_service( \RAN\Advisories\AdvisoryService::class );
+		if ( ! $service instanceof \RAN\Advisories\AdvisoryService ) {
+			return array();
+		}
+		try {
+			return $service->active_advisories( 'dashboard_widget' );
+		} catch ( \Throwable ) {
+			return array();
 		}
 	}
 

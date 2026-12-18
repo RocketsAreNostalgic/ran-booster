@@ -142,6 +142,7 @@ final class BoosterServiceCallbackTest extends TestCase {
 		self::assertSame(
 			array(
 				'wp_scheduled_delete',
+				'wp_update_plugins',
 				'activate_plugin',
 				'rest_api_init',
 				\RAN\Deployment\WordPressWorkerWakeup::HOOK,

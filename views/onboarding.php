@@ -4,6 +4,7 @@
  * View locals supplied by Dashboard::render().
  *
  * @var array<string, mixed> $onboarding
+ * @var list<array{id: string, severity: 'critical'|'warning'|'notice', title: string, summary: string, action_label: ?string, action_url: ?string, targets: array{booster?: string, php?: string, wp?: string}}>|null $security_advisories
  */
 
 // If this file is called directly, abort.
@@ -76,6 +77,15 @@ $has_overview_attention        = $overview_inventory_incomplete
 	|| array() !== $overview_attention['items']
 	|| ! $overview_attention['updates_available'];
 
+$overview_security_advisories = isset( $security_advisories ) && is_array( $security_advisories ) ? $security_advisories : array();
+$render_security_advisories   = static function () use ( $overview_security_advisories ): void {
+	foreach ( $overview_security_advisories as $overview_advisory ) {
+		if ( is_array( $overview_advisory ) ) {
+			\RAN\Booster::render_advisory_notice( $overview_advisory );
+		}
+	}
+};
+
 ?>
 <section class="ran-booster-page-shell ran-booster-onboarding<?php echo 'onboarding' === $overview_view ? ' ran-booster-onboarding--setup' : ''; ?>" aria-labelledby="ran-booster-onboarding-heading">
 	<?php if ( 'dashboard' === $overview_view ) { ?>
@@ -96,6 +106,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 				</form>
 			<?php } ?>
 		</header>
+		<?php $render_security_advisories(); ?>
 	<?php } ?>
 
 	<?php if ( 'onboarding' === $overview_view ) { ?>
@@ -146,6 +157,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 				<p class="ran-booster-onboarding__welcome-body"><?php esc_html_e( 'Booster installs and updates your plugins and themes from GitHub, and from more Git providers through extensions. Free and open source, with no middleman between your site and repos.', 'ran-booster' ); ?></p>
 			</div>
 		</section>
+		<?php $render_security_advisories(); ?>
 
 		<?php if ( ! empty( $onboarding_local_development_notice ) ) { ?>
 			<?php

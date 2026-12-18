@@ -84,6 +84,7 @@ $value               = static function ( string $key ) use ( $general_attempted,
 $group_icons         = array(
 	'hide_github'                  => 'sliders',
 	'self_update_discovery'        => 'sync',
+	'security_advisories'          => 'checklist',
 	'branch_sources'               => 'git-branch',
 	'mutable_release_auto_updates' => 'tag',
 	'deployment_failure_emails'    => 'broadcast',
@@ -93,6 +94,7 @@ $group_icons         = array(
 $group_titles        = array(
 	'hide_github'                  => __( 'Appearance', 'ran-booster' ),
 	'self_update_discovery'        => __( 'Core updates', 'ran-booster' ),
+	'security_advisories'          => __( 'Security advisories', 'ran-booster' ),
 	'branch_sources'               => __( 'Branch sources', 'ran-booster' ),
 	'mutable_release_auto_updates' => __( 'Mutable release auto-updates', 'ran-booster' ),
 	'deployment_failure_emails'    => __( 'Notifications', 'ran-booster' ),
@@ -212,6 +214,7 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 	$fields     = match ( $scope ) {
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
 		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
+		'security_advisories' => array( 'security_advisories' => array( 'ran-booster-security-advisories-error', __( 'Check for RAN Booster security advisories', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
 		'mutable_release_auto_updates' => array( 'mutable_release_auto_updates' => array( 'ran-booster-mutable-release-auto-updates-error', __( 'Allow automatic updates from mutable releases', 'ran-booster' ) ) ),
 		'deployment_failure_emails' => array( 'deployment_failure_emails' => array( 'ran-booster-deployment-failure-emails-error', __( 'Deployment failure email notifications', 'ran-booster' ) ) ),
@@ -486,6 +489,58 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 </form></div>
 <?php } ?>
 <?php
+if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
+	$advisories           = $field( 'security_advisories' );
+	$advisories_waiting   = 'code' !== $advisories['source'] && true === $advisories['value'] && 'enabled' !== $status_mode;
+	$advisories_described = implode(
+		' ',
+		array_filter(
+			array(
+				$advisories_waiting ? 'ran-booster-security-advisories-status' : '',
+				'ran-booster-security-advisories-help',
+				'ran-booster-security-advisories-transparency',
+				null === $field_error( 'security_advisories' ) ? '' : 'ran-booster-security-advisories-error',
+			)
+		)
+	);
+	$open_scope( 'security_advisories' );
+	?>
+	<fieldset class="ran-booster-settings__group">
+		<legend><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( $group_icons['security_advisories'], 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $group_titles['security_advisories'] ); ?></span></span></legend>
+		<?php
+		if ( ! $advisories['locked'] ) {
+			?>
+			<input type="hidden" name="ran_booster[preferences][security_advisories]" value="0"><?php } ?>
+		<label id="ran-booster-security-advisories-label" class="ran-booster-settings__switch-label" for="ran-booster-security-advisories"><?php esc_html_e( 'Check for RAN Booster security advisories', 'ran-booster' ); ?></label>
+		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><span class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback><input id="ran-booster-security-advisories" type="checkbox" role="switch" aria-labelledby="ran-booster-security-advisories-label" aria-describedby="<?php echo esc_attr( $advisories_described ); ?>" name="ran_booster[preferences][security_advisories]" value="1"<?php checked( '1', $general_attempted['security_advisories'] ?? ( $advisories['value'] ? '1' : '0' ) ); ?><?php disabled( $advisories['locked'] ); ?><?php echo null === $field_error( 'security_advisories' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></span><span data-ran-booster-ui-switch-mount></span></span>
+		<?php
+		\RAN\Admin\Component\StatusBadge::print_intent(
+			$advisories['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
+			$advisories['value'] ? 'stable' : 'none',
+			array(
+				'data-ran-booster-toggle-status' => '',
+				'role'                           => 'status',
+			)
+		);
+		?>
+		</div>
+		<?php
+		if ( $advisories_waiting ) {
+			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Core update checks are active on this installation.', 'ran-booster' ) );
+		}
+		?>
+		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( "When Core update checks are active, Booster fetches a static, Ed25519-signed advisories.json file from RocketsAreNostalgic/ran-booster on GitHub every 12–24 hours (sending only User-Agent: RAN-Booster/<version>, with no site URL, installation ID, credentials, or usage statistics; GitHub processes the HTTPS request under GitHub's privacy policy and provides no IP or access logs to Rockets Are Nostalgic). Advisory checks carry security and compatibility notices only, are a best-effort informational convenience provided AS-IS under GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace testing updates or subscribing to GitHub Security Advisories. Disable anytime in Booster → Settings or with define( 'RAN_BOOSTER_ADVISORIES', false ); in wp-config.php.", 'ran-booster' ); ?></p>
+		<p id="ran-booster-security-advisories-transparency" class="description"><?php esc_html_e( 'Booster sends no usage statistics today. If optional usage statistics are offered in a future release, they will always be off by default and require explicit opt-in.', 'ran-booster' ); ?></p>
+		<?php $render_configuration( array( 'security_advisories' => 'RAN_BOOSTER_ADVISORIES' ) ); ?>
+	</fieldset>
+	<div class="ran-booster-settings__toggle-actions">
+		<button id="ran-booster-save-security_advisories" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $advisories['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+	</div>
+	</form></div>
+	<?php
+}
+?>
+<?php
 $source_scopes = array_filter(
 	array(
 		'branch_sources'               => array(
@@ -616,7 +671,7 @@ if ( 'all' === $general_scope ) {
 	$card_id          = 'ran-booster-general-heading';
 	$card_modifier    = 'ran-booster-settings__preferences';
 	$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'sliders', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'General preferences', 'ran-booster' ) . '</span></span>';
-	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) );
+	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['security_advisories'], $group_titles['branch_sources'], $group_titles['mutable_release_auto_updates'], $group_titles['deployment_failure_emails'] ) ) );
 	$card_badge       = '';
 	$card_open        = true;
 	$card_body_class  = '';

@@ -1206,6 +1206,57 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
 	}
 
+	public function test_security_advisories_defaults_on_saves_in_own_scope_and_invalid_constant_fails_closed(): void {
+		$store    = new GeneralPreferenceStore();
+		$lock     = static fn ( callable $operation ): string => $operation();
+		$eligible = static fn (): bool => true;
+
+		self::assertTrue( $store->security_advisories() );
+		self::assertSame(
+			array(
+				'value'  => true,
+				'source' => 'default',
+				'locked' => false,
+				'error'  => null,
+			),
+			$store->view_snapshot()['fields']['security_advisories']
+		);
+
+		self::assertSame(
+			'saved',
+			$store->save(
+				$store->view_snapshot()['tokens']['security_advisories'],
+				array( 'security_advisories' => '0' ),
+				$lock,
+				$eligible,
+				'security_advisories'
+			)
+		);
+		self::assertFalse( $store->security_advisories( true ) );
+		self::assertSame(
+			array(
+				'value'  => false,
+				'source' => 'saved',
+				'locked' => false,
+				'error'  => null,
+			),
+			$store->view_snapshot()['fields']['security_advisories']
+		);
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise invalid constant fail-closed behavior.
+		define( 'RAN_BOOSTER_ADVISORIES', 'off' );
+		self::assertFalse( $store->security_advisories( true ) );
+		self::assertSame(
+			array(
+				'value'  => false,
+				'source' => 'code',
+				'locked' => true,
+				'error'  => 'invalid_code',
+			),
+			$store->view_snapshot()['fields']['security_advisories']
+		);
+	}
+
 	/** @param array<string,mixed> $value */
 	private function seed( array $value ): void {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $value );

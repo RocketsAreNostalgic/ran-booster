@@ -191,6 +191,7 @@
 						'branch_sources',
 						'mutable_release_auto_updates',
 						'deployment_failure_emails',
+						'security_advisories',
 					].includes(scope) &&
 					input?.name === `ran_booster[preferences][${scope}]`
 				: kind === 'release-channel' &&

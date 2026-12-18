@@ -28,6 +28,7 @@ final class GeneralPreferenceStore {
 		'branch_sources'               => array( 'branch_sources' ),
 		'mutable_release_auto_updates' => array( 'mutable_release_auto_updates' ),
 		'deployment_failure_emails'    => array( 'deployment_failure_emails' ),
+		'security_advisories'          => array( 'security_advisories' ),
 	);
 
 	/**
@@ -35,7 +36,7 @@ final class GeneralPreferenceStore {
 	 * saved only on its own, never by an all-fields save. A document without its counter is still
 	 * valid: the counter starts at zero.
 	 */
-	private const LATER_SCOPES         = array( 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails' );
+	private const LATER_SCOPES         = array( 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails', 'security_advisories' );
 	private const ADDRESS_BOUND_SCOPES = array( 'branch_sources', 'mutable_release_auto_updates' );
 
 	private const DEFAULTS = array(
@@ -47,6 +48,7 @@ final class GeneralPreferenceStore {
 		'branch_sources'               => false,
 		'mutable_release_auto_updates' => false,
 		'deployment_failure_emails'    => true,
+		'security_advisories'          => true,
 	);
 
 	/** @return array{exists:bool,token:string,malformed:bool} */
@@ -55,8 +57,8 @@ final class GeneralPreferenceStore {
 	}
 
 	/** @return array<string,array{value:bool|int,source:'default'|'saved'|'code',locked:bool,error:?string}> */
-	public function projection( bool $fresh = false ): array {
-		return $this->projection_for_state( $this->read_option( $fresh ) );
+	public function projection( bool $fresh = false, bool $include_advisories = false ): array {
+		return $this->projection_for_state( $this->read_option( $fresh ), $include_advisories );
 	}
 
 	/** @return array{fields:array<string,array{value:bool|int,source:'default'|'saved'|'code',locked:bool,error:?string}>,token:string,tokens:array<string,string>,malformed:bool} */
@@ -65,7 +67,7 @@ final class GeneralPreferenceStore {
 		$snapshot = $this->snapshot_for_state( $state );
 
 		return array(
-			'fields'    => $this->projection_for_state( $state ),
+			'fields'    => $this->projection_for_state( $state, true ),
 			'token'     => $snapshot['token'],
 			'tokens'    => $this->scope_tokens( $state ),
 			'malformed' => $snapshot['malformed'],
@@ -76,8 +78,8 @@ final class GeneralPreferenceStore {
 	 * @param array{exists:bool,value:mixed,token:string} $state
 	 * @return array<string,array{value:bool|int,source:'default'|'saved'|'code',locked:bool,error:?string}>
 	 */
-	private function projection_for_state( array $state ): array {
-		$projection = $this->project( is_array( $state['value'] ) ? $state['value'] : array() );
+	private function projection_for_state( array $state, bool $include_advisories = false ): array {
+		$projection = $this->project( is_array( $state['value'] ) ? $state['value'] : array(), $include_advisories );
 		if ( $state['exists'] && ! is_array( $state['value'] ) ) {
 			foreach ( $projection as &$field ) {
 				if ( 'code' !== $field['source'] ) {
@@ -179,6 +181,15 @@ final class GeneralPreferenceStore {
 		return is_bool( $value ) ? $value : $this->boolean_default( 'deployment_failure_emails' );
 	}
 
+	/** Whether security advisory checks are enabled (On by default when Core updates are admitted; overridable via RAN_BOOSTER_ADVISORIES). */
+	public function security_advisories( bool $fresh = false ): bool {
+		if ( defined( 'RAN_BOOSTER_ADVISORIES' ) ) {
+			return true === constant( 'RAN_BOOSTER_ADVISORIES' );
+		}
+		$value = $this->saved_value( 'security_advisories', $fresh );
+		return is_bool( $value ) ? $value : $this->boolean_default( 'security_advisories' );
+	}
+
 	/**
 	 * The management lock wrapper runs before the option lock. Its callback must run
 	 * under the existing GitHub package range lock. The eligibility callback is a
@@ -232,7 +243,7 @@ final class GeneralPreferenceStore {
 		if ( null === $revisions ) {
 			return $this->finish( $wpdb, false, 'failed' );
 		}
-		$projection     = $this->project( is_array( $state['value'] ) ? $state['value'] : array() );
+		$projection     = $this->project( is_array( $state['value'] ) ? $state['value'] : array(), true );
 		$hide_eligible  = $github_hide_eligible();
 		$editable       = array_keys( array_filter( $projection, static fn ( array $field ): bool => ! $field['locked'] ) );
 		$hide_submitted = array_key_exists( 'hide_github', $submitted );
@@ -340,7 +351,7 @@ final class GeneralPreferenceStore {
 		$parsed = array();
 		foreach ( $editable as $key ) {
 			$value = $submitted[ $key ];
-			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails' ), true ) ) {
+			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'mutable_release_auto_updates', 'deployment_failure_emails', 'security_advisories' ), true ) ) {
 				if ( ! is_string( $value ) || ! in_array( $value, array( '0', '1' ), true ) ) {
 					return null;
 				}
@@ -410,8 +421,8 @@ final class GeneralPreferenceStore {
 	 * @param array<string,mixed> $document
 	 * @return array<string,array{value:bool|int,source:'default'|'saved'|'code',locked:bool,error:?string}>
 	 */
-	private function project( array $document ): array {
-		return array(
+	private function project( array $document, bool $include_advisories = false ): array {
+		$fields = array(
 			'hide_github'                  => $this->boolean_projection( $document, 'hide_github', 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
 			'self_update_discovery'        => $this->self_update_projection( $document ),
 			'history_rows'                 => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
@@ -421,6 +432,31 @@ final class GeneralPreferenceStore {
 			'mutable_release_auto_updates' => $this->address_bound_override_projection( $document, 'mutable_release_auto_updates', 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES' ),
 			'deployment_failure_emails'    => $this->boolean_projection( $document, 'deployment_failure_emails', 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 		);
+		if ( $include_advisories ) {
+			$fields['security_advisories'] = $this->security_advisories_projection( $document );
+		}
+
+		return $fields;
+	}
+
+	/**
+	 * Fail closed when RAN_BOOSTER_ADVISORIES is defined to a non-boolean value.
+	 *
+	 * @param array<string,mixed> $document
+	 * @return array{value:bool,source:'default'|'saved'|'code',locked:bool,error:?string}
+	 */
+	private function security_advisories_projection( array $document ): array {
+		if ( defined( 'RAN_BOOSTER_ADVISORIES' ) ) {
+			$value = constant( 'RAN_BOOSTER_ADVISORIES' );
+			return array(
+				'value'  => true === $value,
+				'source' => 'code',
+				'locked' => true,
+				'error'  => is_bool( $value ) ? null : 'invalid_code',
+			);
+		}
+
+		return $this->boolean_projection( $document, 'security_advisories' );
 	}
 
 	/**
@@ -602,6 +638,7 @@ final class GeneralPreferenceStore {
 			'branch_sources' => false,
 			'mutable_release_auto_updates' => false,
 			'deployment_failure_emails' => true,
+			'security_advisories' => true,
 			default => throw new \LogicException( 'Unknown boolean preference.' ),
 		};
 	}

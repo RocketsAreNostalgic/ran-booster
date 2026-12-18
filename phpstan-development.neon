@@ -15,6 +15,7 @@ parameters:
 	scanFiles:
 		- vendor/ran/wp-release-updater/src/Contract/IdentityDescriptor.php
 		- scripts/verify-listed-extensions.php
+		- scripts/sign-advisories.php
 	excludePaths:
 		analyseAndScan:
 			# Deliberately unloadable historical contracts: exact identities are pinned by the coverage test.

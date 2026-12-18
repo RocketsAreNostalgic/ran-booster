@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Deployment\DeploymentAttempt;
 
 /** Security and contract proofs for Activity forms, retained-detail lookup, pagination encoding, and Diagnostics escaping. */
@@ -220,6 +221,124 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[attempt_id]" value="7"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail_html );
+	}
+
+	/**
+	 * @return iterable<string, array{string, array<string, array<string, string>>, bool, ?array<string, bool>, bool, list<string>, list<string>}>
+	 */
+	public static function activity_inline_incident_guidance_provider(): iterable {
+		yield 'real releases needs_attention plugin row shows guidance and links' => array(
+			'releases_plugin',
+			array( 'plugin' => array( 'release-plugin/release-plugin.php' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=release-plugin%2Frelease-plugin.php' ) ),
+			false,
+			null,
+			true,
+			array( 'Next steps', 'No Booster retry hold is blocking future checks or updates.', 'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>', 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-plugin%2Frelease-plugin.php">Open plugin settings</a>' ),
+			array( 'resolve-needs-attention', 'Allow retry' ),
+		);
+		yield 'multisite theme needs_attention links network themes screen without missing settings link' => array(
+			'multisite_theme',
+			array(),
+			true,
+			null,
+			true,
+			array( 'No Booster retry hold is blocking future checks or updates.', 'href="https://example.test/wp-admin/network/themes.php">Open WordPress Themes</a>' ),
+			array( 'Open theme settings', 'resolve-needs-attention' ),
+		);
+		yield 'lacking plugins capability omits WordPress screen link and empty actions container' => array(
+			'releases_plugin',
+			array(),
+			false,
+			array( 'activate_plugins' => false ),
+			true,
+			array( 'No Booster retry hold is blocking future checks or updates.' ),
+			array( 'plugins.php', 'Open WordPress Plugins', 'ran-wp-ui-notice__actions' ),
+		);
+		yield 'branch deployment needs_attention and non-incident activity rows omit incident guidance' => array(
+			'non_incidents',
+			array(),
+			false,
+			null,
+			false,
+			array(),
+			array( 'No Booster retry hold is blocking future checks or updates.' ),
+		);
+	}
+
+	/**
+	 * @param array<string, array<string, string>> $settings_urls
+	 * @param ?array<string, bool>                 $capabilities
+	 * @param list<string>                         $expected
+	 * @param list<string>                         $forbidden
+	 */
+	#[DataProvider( 'activity_inline_incident_guidance_provider' )]
+	public function test_activity_inline_disclosure_renders_incident_guidance_for_non_branch_records( string $scenario, array $settings_urls, bool $multisite, ?array $capabilities, bool $expect_guidance, array $expected, array $forbidden ): void {
+		require_once dirname( __DIR__ ) . '/Activity/InMemoryActivityConnection.php';
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve isolated request fixture.
+		$previous_get          = $_GET;
+		$previous_options      = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$previous_multisite    = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$_GET                                    = array();
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+			$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+			if ( null !== $capabilities ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			}
+			$writer = new \RAN\Tests\Activity\InMemoryActivityConnection();
+			$store  = new \RAN\Activity\ActivityStore( $writer );
+			$write  = static fn ( string $op, string $type, string $identity ): ?int => $store->begin( 'gh', new \RAN\Activity\ActivityRequest( $op, null, $type, $identity ), array_combine( array( 'subject_type', 'subject_identity', 'adoption_token', 'context', 'purpose', 'provenance', 'actor' ), array( $type, $identity, null, '', null, 'core', 1 ) ) );
+			if ( 'non_incidents' === $scenario ) {
+				$store->complete( $write( 'package.update', 'plugin', 'ok/ok.php' ), 'succeeded', 'release_updated', 'Installed.' );
+				$store->complete( $write( 'package.update', 'plugin', 'err/err.php' ), 'failed', 'install_failed', 'Failed.' );
+				$store->progress( $write( 'branch.check', 'plugin', 'chk/chk.php' ), 'checking', 'Working.' );
+				$rows   = $writer->rows;
+				$rows[] = array_replace( $rows[0], array_combine( array( 'id', 'operation', 'status', 'facts' ), array( 99, 'update', 'incomplete', '{"deployment_attempt_id":7,"deployment_state":"needs_attention","deployment_outcome":"interrupted"}' ) ) );
+			} else {
+				$type = 'multisite_theme' === $scenario ? 'theme' : 'plugin';
+				$id   = $write( 'package.update', $type, 'theme' === $type ? 'release-theme' : 'release-plugin/release-plugin.php' );
+				self::assertTrue( $store->needs_attention( $id, 'release_update.unconfirmed', 'Published release update could not be confirmed.' ) );
+				$rows = $writer->rows;
+				if ( 'multisite_theme' === $scenario ) {
+					$rows[0]['status'] = 'needs_attention';
+				}
+			}
+			$db               = new \RAN\Tests\Activity\ActivityConnection();
+			$db->read_results = array( array(), array(), array_map( static fn ( array $row ): object => (object) $row, $rows ) );
+			$attempts         = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' );
+			$presenter        = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
+
+			$deployment_activity                          = $presenter->activity();
+			$deployment_activity['package_settings_urls'] = $settings_urls;
+			$troubleshooting_base                         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$html = (string) ob_get_clean();
+
+			self::assertSame( $expect_guidance, str_contains( $html, 'data-ran-booster-activity-incident-guidance' ) );
+			foreach ( $expected as $needle ) {
+				self::assertStringContainsString( $needle, $html );
+			}
+			foreach ( $forbidden as $needle ) {
+				self::assertStringNotContainsString( $needle, $html );
+			}
+		} finally {
+			$_GET                                    = $previous_get;
+			$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			$GLOBALS['ran_booster_package_view_multisite'] = $previous_multisite;
+			$GLOBALS['ran_booster_test_capabilities']      = $previous_capabilities;
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			}
+			if ( null === $previous_multisite ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			}
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			}
+		}
 	}
 
 	public function test_activity_detail_renders_retained_activity_after_attempt_journal_pruning_and_refuses_mismatch(): void {

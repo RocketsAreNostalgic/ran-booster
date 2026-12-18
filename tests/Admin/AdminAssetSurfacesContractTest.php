@@ -853,21 +853,4 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 			$documentation
 		);
 	}
-
-	public function test_mobile_release_channel_switch_meets_24px_target_size_without_affecting_desktop_or_general_switches(): void {
-		$settings = $this->asset( 'ran-booster/65-package-settings.css' );
-
-		self::assertMatchesRegularExpression(
-			'/@media screen and \(max-width: 782px\) \{\s*\.ran-booster-admin\s+\.ran-booster-release-track-control\s+\[data-ran-booster-ui-switch="release-channel"\]\s*\{[^}]*--wpds-dimension-size-2xs:\s*var\(--ran-booster-space-24\);/',
-			$settings
-		);
-		self::assertMatchesRegularExpression(
-			'/@media screen and \(max-width: 782px\) \{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-release-track-control\s+\[data-ran-booster-ui-switch="release-channel"\]\s*>\s*\[data-ran-booster-ui-switch-mount\]\s+button\[role="switch"\]::before\s*\{\s*inset-block:\s*calc\(-4px - var\(--ran-booster-switch-border-width\)\);\s*\}/',
-			$settings
-		);
-		self::assertMatchesRegularExpression(
-			'/@media screen and \(max-width: 782px\) and \(pointer: coarse\) \{\s*\.ran-booster-admin\s+\.ran-booster-release-track-control\s+\[data-ran-booster-ui-switch="release-channel"\]\s*>\s*\[data-ran-booster-ui-switch-mount\]\s+button\[role="switch"\]::before\s*\{\s*inset-block:\s*calc\(-10px - var\(--ran-booster-switch-border-width\)\);\s*\}/',
-			$settings
-		);
-	}
 }

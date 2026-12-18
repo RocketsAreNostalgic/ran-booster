@@ -12,7 +12,11 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertMinimumTargetSize,
+	assertNoHorizontalOverflow,
+	VIEWPORTS,
+} from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
 	fillSecretInput,
@@ -850,10 +854,10 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			page,
 			'cat6-invalid-release-zip-switch (mobile)'
 		);
-		const mobileSwitchBox = await releaseChannelSwitch.boundingBox();
-		expect(mobileSwitchBox).not.toBeNull();
-		expect(mobileSwitchBox.width).toBeGreaterThanOrEqual(24);
-		expect(mobileSwitchBox.height).toBeGreaterThanOrEqual(24);
+		await assertMinimumTargetSize(
+			releaseChannelSwitch,
+			'#ran-booster-release-channel-ui (mobile)'
+		);
 		const mobileSwitchAxe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
 			state: 'cat6-invalid-release-zip-switch-mobile',
@@ -870,10 +874,16 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			page,
 			'cat6-invalid-release-zip-switch (320px)'
 		);
-		const compactSwitchBox = await releaseChannelSwitch.boundingBox();
-		expect(compactSwitchBox).not.toBeNull();
-		expect(compactSwitchBox.width).toBeGreaterThanOrEqual(24);
-		expect(compactSwitchBox.height).toBeGreaterThanOrEqual(24);
+		await assertMinimumTargetSize(
+			releaseChannelSwitch,
+			'#ran-booster-release-channel-ui (320px)'
+		);
+		const compactSwitchAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat6-invalid-release-zip-switch-320px',
+			media: 'default',
+		});
+		expect(compactSwitchAxe.violationCount).toBe(0);
 
 		await page.setViewportSize(VIEWPORTS.desktop);
 		await waitForPaintSettle(page);

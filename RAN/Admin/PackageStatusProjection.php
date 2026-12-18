@@ -2074,6 +2074,8 @@ final class PackageStatusProjection {
 	 *   failure_reason?: string,
 	 *   failure_reasons?: list<string>,
 	 *   failure_detail?: string,
+	 *   requires_php?: ?string,
+	 *   requires_wordpress?: ?string,
 	 *   checked?: ?bool,
 	 *   checked_through?: ?string,
 	 *   layout_verified?: bool,
@@ -2205,7 +2207,9 @@ final class PackageStatusProjection {
 			$last_check,
 			$remote_checked,
 			$manage_credentials_url,
-			$provider_access_reason
+			$provider_access_reason,
+			$context['requires_php'] ?? null,
+			$context['requires_wordpress'] ?? null
 		);
 		$failures = $resolved['failures'];
 		if ( array() !== $failures && 'succeeded' === $check_status && 'no_candidates' !== $check_reason ) {
@@ -2562,7 +2566,9 @@ final class PackageStatusProjection {
 		array|false|null $last_check,
 		bool $remote_checked,
 		?string $manage_credentials_url,
-		?string $provider_access_reason
+		?string $provider_access_reason,
+		mixed $requires_php = null,
+		mixed $requires_wordpress = null
 	): array {
 		$make   = static fn ( string $state, string $message, ?string $fix_url = null, ?string $fix_label = null ): array => array(
 			'state'     => 'is-warning' === $state ? 'is-warning' : 'is-error',
@@ -2838,12 +2844,14 @@ final class PackageStatusProjection {
 		$php_unmet = $has_any_reason( array( 'archive_php_requirement_incompatible' ) ) || 'archive_php_requirement_incompatible' === $failure_code;
 		$wp_unmet  = $has_any_reason( array( 'archive_wordpress_requirement_incompatible' ) ) || 'archive_wordpress_requirement_incompatible' === $failure_code;
 		if ( $php_unmet || $wp_unmet || $has_any_reason( $compat_codes ) || in_array( $failure_code, $compat_codes, true ) ) {
-			$message = match ( true ) {
-				$php_unmet && $wp_unmet => __( 'The release ZIP requires a different WordPress and PHP version.', 'ran-booster' ),
-				$php_unmet              => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
-				$wp_unmet               => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
-				default                 => __( 'The published release is not compatible with this site.', 'ran-booster' ),
-			};
+			$versions = DeploymentOutcome::compatibility_versions( $requires_php, $requires_wordpress, $failure_detail );
+			$message  = DeploymentOutcome::compatibility_requirement_sentence( 'release_zip', $php_unmet, $wp_unmet, $versions )
+				?? match ( true ) {
+					$php_unmet && $wp_unmet => __( 'The release ZIP requires a different WordPress and PHP version.', 'ran-booster' ),
+					$php_unmet              => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
+					$wp_unmet               => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+					default                 => __( 'The published release is not compatible with this site.', 'ran-booster' ),
+				};
 			$failures['site_compatibility'] = $make( 'is-error', $message );
 		}
 

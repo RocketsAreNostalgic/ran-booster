@@ -18,7 +18,7 @@ final class DeploymentOutcomeMessage {
 	/**
 	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
 	 */
-	public static function for_activity( string $status, string $reason, string $message = '' ): string {
+	public static function for_activity( string $status, string $reason, string $message = '', mixed $encoded_facts = null ): string {
 		if ( 'incomplete' === $status ) {
 			return __( 'Completion not recorded', 'ran-booster' );
 		}
@@ -90,6 +90,11 @@ final class DeploymentOutcomeMessage {
 			'filesystem_unavailable' => __( 'The package filesystem is unavailable.', 'ran-booster' ),
 			'offer_token_unavailable' => __( 'The release offer could not be recorded.', 'ran-booster' ),
 			'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed' => __( 'The release candidate could not be verified.', 'ran-booster' ),
+			'archive_php_requirement_incompatible' => self::activity_compatibility_message( true, false, $encoded_facts ),
+			'archive_wordpress_requirement_incompatible' => self::activity_compatibility_message( false, true, $encoded_facts ),
+			'package_compatibility_invalid' => self::activity_compatibility_message( false, false, $encoded_facts ),
+			'package_requires_newer_php' => DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_PHP, $encoded_facts ),
+			'package_requires_newer_wordpress' => DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_WORDPRESS, $encoded_facts ),
 			'release_updated' => __( 'Installed published release update.', 'ran-booster' ),
 			'release_enabled' => __( 'Switched package to published releases.', 'ran-booster' ),
 			'release_switch_refused' => __( 'Switch to published releases was refused before installation.', 'ran-booster' ),
@@ -175,7 +180,57 @@ final class DeploymentOutcomeMessage {
 					} );
 			}
 		}
+		$versions = self::versions_from_facts( $facts );
+		if ( '' !== $versions['requires_php'] ) {
+			$details[ __( 'Requires PHP', 'ran-booster' ) ] = '' !== $versions['site_php']
+				/* translators: 1: required PHP version, 2: current site PHP version. */
+				? sprintf( __( '%1$s (this site runs PHP %2$s)', 'ran-booster' ), $versions['requires_php'], $versions['site_php'] )
+				: $versions['requires_php'];
+		}
+		if ( '' !== $versions['requires_wordpress'] ) {
+			$details[ __( 'Requires WordPress', 'ran-booster' ) ] = '' !== $versions['site_wordpress']
+				/* translators: 1: required WordPress version, 2: current site WordPress version. */
+				? sprintf( __( '%1$s (this site runs WordPress %2$s)', 'ran-booster' ), $versions['requires_wordpress'], $versions['site_wordpress'] )
+				: $versions['requires_wordpress'];
+		}
 		return $details;
+	}
+
+	private static function activity_compatibility_message( bool $php_unmet, bool $wp_unmet, mixed $encoded_facts ): string {
+		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
+		if ( is_array( $facts ) ) {
+			$versions = self::versions_from_facts( $facts );
+			$both     = '' !== $versions['requires_php'] && '' !== $versions['requires_wordpress'];
+			$sentence = DeploymentOutcome::compatibility_requirement_sentence(
+				'release_zip',
+				$php_unmet || $both,
+				$wp_unmet || $both,
+				$versions
+			);
+			if ( null !== $sentence ) {
+				return $sentence;
+			}
+		}
+
+		return match ( true ) {
+			$php_unmet => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
+			$wp_unmet  => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+			default    => DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_PACKAGE_COMPATIBILITY_INVALID ),
+		};
+	}
+
+	/**
+	 * @param array<array-key, mixed> $facts
+	 * @return array{requires_php: string, requires_wordpress: string, site_php: string, site_wordpress: string}
+	 */
+	private static function versions_from_facts( array $facts ): array {
+		return DeploymentOutcome::compatibility_versions(
+			$facts['requires_php'] ?? null,
+			$facts['requires_wordpress'] ?? null,
+			is_string( $facts['branch_detail'] ?? null ) ? $facts['branch_detail'] : '',
+			$facts['site_php'] ?? null,
+			$facts['site_wordpress'] ?? null
+		);
 	}
 
 	/** An export count, followed by the names recorded with it; never more names than the count. */

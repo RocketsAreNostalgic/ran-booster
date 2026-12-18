@@ -44,6 +44,8 @@ final readonly class ReleaseDiagnosticPresenter {
 		'package_update_uri_missing',
 		'package_update_uri_invalid',
 		'package_compatibility_invalid',
+		'archive_php_requirement_incompatible',
+		'archive_wordpress_requirement_incompatible',
 		'release_version_mismatch',
 		'release_version_invalid',
 	);
@@ -298,7 +300,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		$code = $this->normalize_diagnostic_code( $code );
 		if ( 'release_unavailable' === $code ) {
 			if ( in_array( $reason, self::ARCHIVE_DIAGNOSTIC_REASONS, true ) ) {
-				return $this->diagnostic_message( $reason );
+				return $this->diagnostic_message( $reason, detail: $detail );
 			}
 
 			return match ( $reason ) {
@@ -350,11 +352,14 @@ final readonly class ReleaseDiagnosticPresenter {
 			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' ),
 			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository.', 'ran-booster' ),
 			'package_compatibility_missing',
-			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site.', 'ran-booster' ),
+			'package_compatibility_invalid' => $this->compatibility_diagnostic_message( 'release_zip', false, false, $detail )
+				?? __( 'The published release is not compatible with this WordPress site.', 'ran-booster' ),
 			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
 			'download_size_mismatch' => __( 'The downloaded ZIP does not match the published size.', 'ran-booster' ),
-			'archive_php_requirement_incompatible' => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
-			'archive_wordpress_requirement_incompatible' => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+			'archive_php_requirement_incompatible' => $this->compatibility_diagnostic_message( 'release_zip', true, false, $detail )
+				?? __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
+			'archive_wordpress_requirement_incompatible' => $this->compatibility_diagnostic_message( 'release_zip', false, true, $detail )
+				?? __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
 			'package_zip_extension_unavailable' => __( 'This server cannot inspect ZIP packages because its ZIP extension is unavailable.', 'ran-booster' ),
 			'package_archive_size_invalid' => __( 'The downloaded release ZIP size does not match the size reported by the release.', 'ran-booster' ),
 			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size.', 'ran-booster' ),
@@ -370,7 +375,8 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_installed_update_uri_mismatch' => __( 'The installed package Update URI header does not match its configured repository.', 'ran-booster' ),
 			'github_updater_installed_header_ambiguous',
 			'github_updater_installed_header_invalid' => __( 'The installed plugin or theme header is invalid or ambiguous.', 'ran-booster' ),
-			'github_updater_installed_requirement_incompatible' => __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' ),
+			'github_updater_installed_requirement_incompatible' => $this->compatibility_diagnostic_message( 'package', false, false, $detail )
+				?? __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' ),
 			'github_updater_installed_file_invalid',
 			'github_updater_installed_file_missing',
 			'github_updater_installed_file_unreadable',
@@ -728,7 +734,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
 			<summary><?php esc_html_e( 'Why this happened and how to fix it', 'ran-booster' ); ?></summary>
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason ) ); ?></p>
+			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason, $detail ) ); ?></p>
 			<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
 			<p><a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a></p>
 			<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
@@ -812,7 +818,7 @@ final readonly class ReleaseDiagnosticPresenter {
 	}
 
 	/** Closed operator-facing copy for managed release inspection rejections. */
-	public function managed_inspection_rejection_message( string $reason, string $code = '' ): string {
+	public function managed_inspection_rejection_message( string $reason, string $code = '', string $detail = '' ): string {
 		if ( 'repository_identity_changed' === $reason || 'provider_repository_changed' === $code ) {
 			return __( 'The live repository no longer matches the saved repository identity. No files were changed.', 'ran-booster' );
 		}
@@ -830,9 +836,9 @@ final readonly class ReleaseDiagnosticPresenter {
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.', 'ran-booster' ),
 			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, publish a new release version, then check again.', 'ran-booster' ),
 			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, publish a new release version, then check again.', 'ran-booster' ),
-			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.', 'ran-booster' ),
-			'archive_php_requirement_incompatible' => __( 'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.', 'ran-booster' ),
-			'archive_wordpress_requirement_incompatible' => __( 'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.', 'ran-booster' ),
+			'package_compatibility_invalid' => $this->managed_compatibility_rejection_message( false, false, $detail ),
+			'archive_php_requirement_incompatible' => $this->managed_compatibility_rejection_message( true, false, $detail ),
+			'archive_wordpress_requirement_incompatible' => $this->managed_compatibility_rejection_message( false, true, $detail ),
 			'package_archive_unreadable' => __( 'The published release archive could not be inspected. Rebuild a valid, readable ZIP asset and publish a new release version, then check again.', 'ran-booster' ),
 			'package_archive_size_invalid' => __( 'The downloaded release ZIP size does not match the size reported by the release. Verify the build is not truncated or corrupted and publish a new release version, then check again.', 'ran-booster' ),
 			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and publish a new release version, then check again.', 'ran-booster' ),
@@ -845,7 +851,7 @@ final readonly class ReleaseDiagnosticPresenter {
 	}
 
 	/** Closed operator-facing copy for prospective Create/Connect release field rejections. */
-	public function prospective_field_error_message( string $reason, string $type, string $version_label, bool $branch_paused ): string {
+	public function prospective_field_error_message( string $reason, string $type, string $version_label, bool $branch_paused, string $detail = '' ): string {
 		$is_theme = 'theme' === $type;
 		if ( 'package_type_mismatch' === $reason ) {
 			return $is_theme
@@ -891,7 +897,12 @@ final readonly class ReleaseDiagnosticPresenter {
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
 			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' ),
 			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository.', 'ran-booster' ),
-			'package_compatibility_invalid' => __( 'The published release is not compatible with this WordPress site.', 'ran-booster' ),
+			'package_compatibility_invalid' => $this->compatibility_diagnostic_message( 'release_zip', false, false, $detail )
+				?? __( 'The published release is not compatible with this WordPress site.', 'ran-booster' ),
+			'archive_php_requirement_incompatible' => $this->compatibility_diagnostic_message( 'release_zip', true, false, $detail )
+				?? __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
+			'archive_wordpress_requirement_incompatible' => $this->compatibility_diagnostic_message( 'release_zip', false, true, $detail )
+				?? __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
 			'package_archive_unreadable' => __( 'The published release archive could not be inspected.', 'ran-booster' ),
 			'package_archive_size_invalid' => __( 'The downloaded release ZIP size does not match the size reported by the release.', 'ran-booster' ),
 			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size.', 'ran-booster' ),
@@ -921,5 +932,44 @@ final readonly class ReleaseDiagnosticPresenter {
 
 		/* translators: %s: next-step guidance. */
 		return sprintf( __( "The selected release didn't pass its checks. No files were changed. %s", 'ran-booster' ), $next_step );
+	}
+
+	/** @param 'release_zip'|'package' $subject */
+	private function compatibility_diagnostic_message( string $subject, bool $php_unmet, bool $wp_unmet, string $detail ): ?string {
+		if ( '' === $detail ) {
+			return null;
+		}
+		$versions = DeploymentOutcome::compatibility_versions( detail: $detail );
+		$both     = '' !== $versions['requires_php'] && '' !== $versions['requires_wordpress'];
+
+		return DeploymentOutcome::compatibility_requirement_sentence(
+			$subject,
+			$php_unmet || $both,
+			$wp_unmet || $both,
+			$versions
+		);
+	}
+
+	private function managed_compatibility_rejection_message( bool $php_unmet, bool $wp_unmet, string $detail ): string {
+		$versions = '' !== $detail ? DeploymentOutcome::compatibility_versions( detail: $detail ) : null;
+		$both     = null !== $versions && '' !== $versions['requires_php'] && '' !== $versions['requires_wordpress'];
+		$lead     = null !== $versions
+			? DeploymentOutcome::compatibility_requirement_sentence( 'release_zip', $php_unmet || $both, $wp_unmet || $both, $versions )
+			: null;
+		if ( null !== $lead ) {
+			$remedy = match ( true ) {
+				$both || ( ! $php_unmet && ! $wp_unmet ) => __( 'Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.', 'ran-booster' ),
+				$php_unmet => __( 'Update the package’s Requires PHP header or upgrade PHP on this site, then check again.', 'ran-booster' ),
+				default    => __( 'Update the package’s Requires at least header or upgrade WordPress on this site, then check again.', 'ran-booster' ),
+			};
+
+			return $lead . ' ' . $remedy;
+		}
+
+		return match ( true ) {
+			$php_unmet => __( 'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.', 'ran-booster' ),
+			$wp_unmet  => __( 'The published release requires a different WordPress version than this site runs. Update the package’s Requires at least header or upgrade WordPress on this site, then check again.', 'ran-booster' ),
+			default    => __( 'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.', 'ran-booster' ),
+		};
 	}
 }

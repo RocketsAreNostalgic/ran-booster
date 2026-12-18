@@ -164,4 +164,77 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 		self::assertStringContainsString( 'The release ZIP has an invalid digest or is missing a required digest.', $help );
 		self::assertStringContainsString( 'Publish a new release version with a valid ZIP digest, then use Check releases.', $help );
 	}
+
+	public function test_diagnostic_presenter_compatibility_notices_show_required_vs_site_versions_and_fall_back_cleanly(): void {
+		$presenter       = new ReleaseDiagnosticPresenter();
+		$had_wp_version  = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp_version = $GLOBALS['wp_version'] ?? null;
+		$site_php        = \RAN\Deployment\DeploymentOutcome::compatibility_versions()['site_php'];
+
+		try {
+			$GLOBALS['wp_version'] = '6.7.2'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test fixture pins the simulated site WordPress version for compatibility copy assertions.
+
+			self::assertSame(
+				'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').',
+				$presenter->diagnostic_message( 'release_unavailable', 'archive_php_requirement_incompatible', 'Requires PHP: 9.0' )
+			);
+			self::assertSame(
+				'The release ZIP requires WordPress 7.4 (this site runs WordPress 6.7.2).',
+				$presenter->diagnostic_message( 'archive_wordpress_requirement_incompatible', '', 'Requires at least: 7.4' )
+			);
+			self::assertSame(
+				'The release ZIP requires WordPress 7.4 and PHP 9.0 (this site runs WordPress 6.7.2 and PHP ' . $site_php . ').',
+				$presenter->diagnostic_message( 'package_compatibility_invalid', '', 'Requires PHP: 9.0, Requires at least: 7.4' )
+			);
+			self::assertSame(
+				'The package requires PHP 9.0 (this site runs PHP ' . $site_php . ').',
+				$presenter->diagnostic_message( 'installed_requirement_incompatible', '', 'Requires PHP: 9.0' )
+			);
+			self::assertSame(
+				'The release ZIP requires a different PHP version.',
+				$presenter->diagnostic_message( 'archive_php_requirement_incompatible', '', 'v1.2.3' )
+			);
+
+			self::assertSame(
+				'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . '). Update the package’s Requires PHP header or upgrade PHP on this site, then check again.',
+				$presenter->managed_inspection_rejection_message( 'archive_php_requirement_incompatible', '', 'Requires PHP: 9.0' )
+			);
+			self::assertSame(
+				'The release ZIP requires WordPress 7.4 (this site runs WordPress 6.7.2). Update the package’s Requires at least header or upgrade WordPress on this site, then check again.',
+				$presenter->managed_inspection_rejection_message( 'archive_wordpress_requirement_incompatible', '', 'Requires at least: 7.4' )
+			);
+			self::assertSame(
+				'The release ZIP requires WordPress 7.4 and PHP 9.0 (this site runs WordPress 6.7.2 and PHP ' . $site_php . '). Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
+				$presenter->managed_inspection_rejection_message( 'package_compatibility_invalid', '', 'Requires PHP: 9.0, Requires at least: 7.4' )
+			);
+			self::assertSame(
+				'The published release requires a different PHP version than this site runs. Update the package’s Requires PHP header or upgrade PHP on this site, then check again.',
+				$presenter->managed_inspection_rejection_message( 'archive_php_requirement_incompatible', '', '' )
+			);
+
+			self::assertSame(
+				"Version v1.2.3 didn't pass its checks. The release ZIP requires PHP 9.0 (this site runs PHP " . $site_php . '). No files were changed. Choose a different release, or use Branch.',
+				$presenter->prospective_field_error_message( 'archive_php_requirement_incompatible', 'plugin', 'v1.2.3', false, 'Requires PHP: 9.0' )
+			);
+			self::assertSame(
+				"Version v1.2.3 didn't pass its checks. The release ZIP requires WordPress 7.4 and PHP 9.0 (this site runs WordPress 6.7.2 and PHP " . $site_php . '). No files were changed. Choose a different release.',
+				$presenter->prospective_field_error_message( 'package_compatibility_invalid', 'plugin', 'v1.2.3', true, 'Requires PHP: 9.0, Requires at least: 7.4' )
+			);
+			self::assertSame(
+				"Version v1.2.3 didn't pass its checks. The published release is not compatible with this WordPress site. No files were changed. Choose a different release, or use Branch.",
+				$presenter->prospective_field_error_message( 'package_compatibility_invalid', 'plugin', 'v1.2.3', false, '' )
+			);
+
+			ob_start();
+			$presenter->render_failure_help( 'archive_php_requirement_incompatible', '', '', 'Requires PHP: 9.0' );
+			$help = (string) ob_get_clean();
+			self::assertStringContainsString( 'The release ZIP requires PHP 9.0 (this site runs PHP ' . $site_php . ').', $help );
+		} finally {
+			if ( $had_wp_version ) {
+				$GLOBALS['wp_version'] = $prev_wp_version; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores the prior WordPress version fixture after the test.
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
 }

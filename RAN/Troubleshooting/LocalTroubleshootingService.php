@@ -1,9 +1,16 @@
 <?php
+/**
+ * Local same-request troubleshooting checks, WP-Cron inspection, and bounded loopback diagnostics.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Secrets\PosixLockedFile;
@@ -17,6 +24,7 @@ use RAN\Storage\PackageModel;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Webhook\WebhookStateStore;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -24,9 +32,16 @@ use Throwable;
  */
 class LocalTroubleshootingService {
 
-	private const MINIMUM_PHP_VERSION       = '8.3';
-	private const MINIMUM_WORDPRESS_VERSION = '7.0';
-	private const MARKER_CONTENT            = "RAN Booster troubleshooting marker.\n";
+	private const MINIMUM_PHP_VERSION           = '8.3';
+	private const MINIMUM_WORDPRESS_VERSION     = '7.0';
+	private const MARKER_CONTENT                = "RAN Booster troubleshooting marker.\n";
+	private const OVERDUE_EVENT_SECONDS         = 300;
+	private const DISABLED_CRON_OVERDUE_SECONDS = 900;
+	private const STUCK_CRON_LOCK_SECONDS       = 300;
+	private const RECENT_WORKER_TICK_SECONDS    = 900;
+	private const LOOPBACK_TIMEOUT_SECONDS      = 3;
+	private const AUTO_UPDATE_CRON_HOOKS        = array( 'wp_maybe_auto_update', 'wp_version_check' );
+	private const LOOPBACK_PROBE_TOKEN          = 'ran_booster_probe';
 	/** Plain-ASCII `[summary, remediation]` pairs safe for `FailureText::display()` covering reachable `WebhookRejected` intake codes. */
 	private const REJECTION_DIAGNOSTICS        = array(
 		'signature_missing'               => array( 'missing webhook signature header', 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.' ),
@@ -537,7 +552,25 @@ class LocalTroubleshootingService {
 	}
 
 	/**
-	 * Report the read-only state of the sequential worker wake-up.
+	 * Read-only WP-Cron schedule snapshot for passive Activity rendering and diagnostics.
+	 *
+	 * Never schedules events, mutates transients/options, or performs loopback HTTP calls.
+	 *
+	 * @return array{disable_wp_cron: bool, cron_array_available: bool, worker_scheduled_at: ?int, doing_cron_age_seconds: ?int, doing_cron_stuck: bool, overdue_other_count: int, overdue_other_oldest_age_seconds: ?int, auto_update_due: bool, auto_update_hooks: list<'wp_maybe_auto_update'|'wp_version_check'>}
+	 */
+	public static function wp_cron_status(): array {
+		return self::analyze_wp_cron(
+			function_exists( '_get_cron_array' ) ? _get_cron_array() : null,
+			defined( 'DISABLE_WP_CRON' ) && (bool) constant( 'DISABLE_WP_CRON' ),
+			function_exists( 'get_transient' ) ? get_transient( 'doing_cron' ) : false,
+			time(),
+			self::default_cron_lock_timeout()
+		);
+	}
+
+	/**
+	 * Report the read-only state of the sequential worker wake-up, active queue depth,
+	 * WP-Cron health, and (during explicit diagnostics) bounded wp-cron.php loopback status.
 	 *
 	 * @param array{queued: int, running: int, needs_attention: int}|null $snapshot
 	 */
@@ -548,27 +581,382 @@ class LocalTroubleshootingService {
 		$queued  = $snapshot['queued'];
 		$running = $snapshot['running'];
 		$wakeup  = $this->worker_inspection();
-		if ( null === $wakeup ) {
+		if ( null === $wakeup || 'unavailable' === $wakeup['status'] ) {
 			return $this->worker_unavailable();
 		}
-		if ( 'unavailable' === $wakeup['status'] ) {
-			return $this->worker_unavailable();
+
+		$now                    = $this->now_timestamp();
+		$last_activity_at       = $this->last_worker_activity_timestamp();
+		$cron                   = self::analyze_wp_cron(
+			$this->cron_array(),
+			$this->disable_wp_cron(),
+			$this->doing_cron_lock(),
+			$now,
+			$this->cron_lock_timeout_seconds()
+		);
+		$overdue_threshold      = $cron['disable_wp_cron'] ? self::DISABLED_CRON_OVERDUE_SECONDS : self::OVERDUE_EVENT_SECONDS;
+		$worker_scheduled_at    = $cron['worker_scheduled_at'] ?? $wakeup['scheduled_at'];
+		$worker_overdue_seconds = null !== $worker_scheduled_at && ( $now - $worker_scheduled_at ) >= $overdue_threshold
+			? ( $now - $worker_scheduled_at )
+			: null;
+		$no_recent_tick         = null === $last_activity_at || ( $now - $last_activity_at ) >= self::RECENT_WORKER_TICK_SECONDS;
+		$loopback               = $cron['disable_wp_cron'] ? null : $this->probe_wp_cron_loopback();
+
+		$context = sprintf( '%d queued, %d running', $queued, $running );
+		if ( null !== $last_activity_at ) {
+			$context .= sprintf( '; last worker activity %s', gmdate( 'Y-m-d\TH:i:s\Z', $last_activity_at ) );
+		} elseif ( $queued > 0 || $cron['disable_wp_cron'] ) {
+			$context .= '; no recent worker activity recorded';
+		}
+
+		$findings     = array();
+		$primary_code = null;
+		$remediation  = null;
+		$add_finding  = static function ( string $code, string $detail, string $action ) use ( &$findings, &$primary_code, &$remediation ): void {
+			$findings[] = $detail;
+			if ( null === $primary_code ) {
+				$primary_code = $code;
+				$remediation  = $action;
+			}
+		};
+
+		if ( is_array( $loopback ) && ! $loopback['ok'] ) {
+			$loopback_detail = null !== $loopback['status_code']
+				? sprintf( 'wp-cron.php loopback returned HTTP %d', $loopback['status_code'] )
+				: match ( $loopback['error_category'] ) {
+					'timeout' => 'wp-cron.php loopback timed out',
+					'tls'     => 'wp-cron.php loopback failed with a TLS transport error',
+					'dns'     => 'wp-cron.php loopback failed with a DNS transport error',
+					default   => 'wp-cron.php loopback failed with a connection error',
+				};
+			$add_finding(
+				'local.deployment_worker.loopback_failed',
+				$loopback_detail,
+				'Allow local loopback requests to wp-cron.php (check basic authentication, firewall rules, TLS certificates, and DNS), or configure system cron with DISABLE_WP_CRON.'
+			);
+		}
+		if ( $cron['doing_cron_stuck'] && null !== $cron['doing_cron_age_seconds'] ) {
+			$add_finding(
+				'local.deployment_worker.cron_lock_stuck',
+				sprintf( 'doing_cron lock held for %s', self::format_age( $cron['doing_cron_age_seconds'] ) ),
+				'Check for a stalled PHP cron process or stuck doing_cron lock in Site Health before requesting the deployment runner.'
+			);
+		}
+		if ( $cron['disable_wp_cron'] && ( $queued > 0 || null !== $worker_overdue_seconds ) && $no_recent_tick ) {
+			$add_finding(
+				'local.deployment_worker.cron_disabled',
+				'DISABLE_WP_CRON is enabled with no recent worker tick',
+				'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in Activity.'
+			);
+		}
+		if ( null !== $worker_overdue_seconds ) {
+			$add_finding(
+				'local.deployment_worker.wakeup_overdue',
+				sprintf( 'ran_booster_run_deployment overdue by %s', self::format_age( $worker_overdue_seconds ) ),
+				'Check WP-Cron execution in Site Health and confirm wp-cron.php can run due events before resubmitting work.'
+			);
 		}
 		if ( $queued > 0 && 0 === $running && 'scheduled' !== $wakeup['status'] ) {
-			return new ProviderDiagnosticResult(
-				ProviderDiagnosticResult::WARNING,
+			$add_finding(
 				'local.deployment_worker.wakeup_missing',
-				sprintf( '%d deployment attempt%s are queued without a verified WordPress wake-up.', $queued, 1 === $queued ? '' : 's' ),
+				sprintf( '%d deployment attempt%s %s queued without a verified WordPress wake-up', $queued, 1 === $queued ? '' : 's', 1 === $queued ? 'is' : 'are' ),
 				'Verify WordPress cron in Site Health, then refresh Deployment activity before resubmitting work.'
 			);
 		}
 
+		$overdue_other_note = null;
+		if ( $cron['overdue_other_count'] > 0 ) {
+			$auto_update_suffix = '';
+			if ( $cron['auto_update_due'] ) {
+				$auto_update_suffix = match ( $cron['auto_update_hooks'] ) {
+					array( 'wp_maybe_auto_update' ) => ' (including wp_maybe_auto_update)',
+					array( 'wp_version_check' )     => ' (including wp_version_check, which triggers wp_maybe_auto_update)',
+					default                         => ' (including wp_maybe_auto_update and wp_version_check)',
+				};
+			}
+			$overdue_other_note = sprintf(
+				'%d overdue non-Booster WP-Cron task%s%s',
+				$cron['overdue_other_count'],
+				1 === $cron['overdue_other_count'] ? '' : 's',
+				$auto_update_suffix
+			);
+			if ( null !== $cron['overdue_other_oldest_age_seconds'] && $cron['overdue_other_oldest_age_seconds'] >= $overdue_threshold ) {
+				$add_finding(
+					'local.deployment_worker.cron_backlog',
+					$overdue_other_note,
+					$cron['auto_update_due']
+						? 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner may also trigger WordPress automatic updates.'
+						: 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner will also run due WordPress cron tasks.'
+				);
+			}
+		}
+
+		if ( null !== $primary_code && null !== $remediation ) {
+			if ( null !== $overdue_other_note && ! in_array( $overdue_other_note, $findings, true ) ) {
+				$findings[] = $overdue_other_note;
+			}
+
+			return new ProviderDiagnosticResult(
+				ProviderDiagnosticResult::WARNING,
+				$primary_code,
+				self::join_bounded_clauses( sprintf( 'Deployment worker warning (%s): ', $context ), $findings, 512 ),
+				$remediation
+			);
+		}
+
+		$notes = array();
+		if ( $cron['disable_wp_cron'] ) {
+			$notes[] = 'DISABLE_WP_CRON is enabled';
+		}
+		if ( is_array( $loopback ) && null !== $loopback['status_code'] ) {
+			$notes[] = sprintf( 'wp-cron.php loopback HTTP %d', $loopback['status_code'] );
+		}
+		if ( null !== $overdue_other_note ) {
+			$notes[] = $overdue_other_note;
+		}
+		$prefix  = sprintf( 'The sequential worker state is available (%s)', $context );
+		$message = array() === $notes ? $prefix . '.' : self::join_bounded_clauses( $prefix . '; ', $notes, 512 );
+
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::PASSED,
 			'local.deployment_worker.ready',
-			sprintf( 'The sequential worker state is available (%d queued, %d running).', $queued, $running ),
+			$message,
 			'No action is required.'
 		);
+	}
+
+	/**
+	 * Pure analyzer for WP-Cron schedule, DISABLE_WP_CRON, and doing_cron lock state.
+	 *
+	 * @return array{disable_wp_cron: bool, cron_array_available: bool, worker_scheduled_at: ?int, doing_cron_age_seconds: ?int, doing_cron_stuck: bool, overdue_other_count: int, overdue_other_oldest_age_seconds: ?int, auto_update_due: bool, auto_update_hooks: list<'wp_maybe_auto_update'|'wp_version_check'>}
+	 */
+	private static function analyze_wp_cron( mixed $cron_array, bool $disable_wp_cron, mixed $doing_cron, int $now, int $lock_timeout ): array {
+		$worker_scheduled_at      = null;
+		$overdue_other_count      = 0;
+		$overdue_other_oldest_age = null;
+		$due_auto_update_hooks    = array();
+
+		if ( is_array( $cron_array ) ) {
+			foreach ( $cron_array as $timestamp => $hooks ) {
+				if ( ! is_numeric( $timestamp ) || ! is_array( $hooks ) ) {
+					continue;
+				}
+				$event_time = (int) $timestamp;
+				if ( $event_time <= 0 ) {
+					continue;
+				}
+				foreach ( $hooks as $hook => $events ) {
+					if ( ! is_string( $hook ) || ! is_array( $events ) || array() === $events ) {
+						continue;
+					}
+					if ( WordPressWorkerWakeup::HOOK === $hook ) {
+						$worker_scheduled_at = null === $worker_scheduled_at ? $event_time : min( $worker_scheduled_at, $event_time );
+						continue;
+					}
+					if ( str_starts_with( $hook, 'ran_booster_' ) || $event_time > $now ) {
+						continue;
+					}
+					$instances = count( array_filter( $events, 'is_array' ) );
+					if ( $instances > 0 ) {
+						$overdue_other_count     += $instances;
+						$age                      = max( 0, $now - $event_time );
+						$overdue_other_oldest_age = null === $overdue_other_oldest_age ? $age : max( $overdue_other_oldest_age, $age );
+						if ( in_array( $hook, self::AUTO_UPDATE_CRON_HOOKS, true ) ) {
+							$due_auto_update_hooks[ $hook ] = true;
+						}
+					}
+				}
+			}
+		}
+
+		$auto_update_hooks = array();
+		foreach ( self::AUTO_UPDATE_CRON_HOOKS as $auto_update_hook ) {
+			if ( isset( $due_auto_update_hooks[ $auto_update_hook ] ) ) {
+				$auto_update_hooks[] = $auto_update_hook;
+			}
+		}
+
+		$doing_cron_age   = null;
+		$doing_cron_stuck = false;
+		if ( ( is_string( $doing_cron ) || is_int( $doing_cron ) || is_float( $doing_cron ) ) && is_numeric( $doing_cron ) ) {
+			$lock_at = (int) floor( (float) $doing_cron );
+			if ( $lock_at > 0 ) {
+				$doing_cron_age   = max( 0, $now - $lock_at );
+				$doing_cron_stuck = $doing_cron_age >= $lock_timeout;
+			}
+		}
+
+		return array(
+			'disable_wp_cron'                  => $disable_wp_cron,
+			'cron_array_available'             => is_array( $cron_array ),
+			'worker_scheduled_at'              => $worker_scheduled_at,
+			'doing_cron_age_seconds'           => $doing_cron_age,
+			'doing_cron_stuck'                 => $doing_cron_stuck,
+			'overdue_other_count'              => $overdue_other_count,
+			'overdue_other_oldest_age_seconds' => $overdue_other_oldest_age,
+			'auto_update_due'                  => array() !== $auto_update_hooks,
+			'auto_update_hooks'                => $auto_update_hooks,
+		);
+	}
+
+	/**
+	 * Run one bounded, credential-free loopback POST to wp-cron.php during explicit diagnostics.
+	 *
+	 * Passes a non-empty doing_wp_cron token that never matches _get_cron_lock() so WordPress
+	 * exits before running due cron tasks or writing doing_cron, while still testing reachability.
+	 *
+	 * @return array{ok: bool, status_code: ?int, error_category: 'tls'|'dns'|'timeout'|'connection'|null}|null
+	 */
+	protected function probe_wp_cron_loopback(): ?array {
+		$url = $this->wp_cron_url();
+		if ( null === $url ) {
+			return null;
+		}
+		$parts = function_exists( 'wp_parse_url' )
+			? wp_parse_url( $url )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Fallback supports isolated unit tests without WordPress bootstrap.
+			: parse_url( $url );
+		if ( ! is_array( $parts )
+			|| ! in_array( strtolower( (string) ( $parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true )
+			|| ! is_string( $parts['host'] ?? null )
+			|| '' === trim( $parts['host'] )
+			|| isset( $parts['user'] )
+			|| isset( $parts['pass'] )
+		) {
+			return self::loopback_error( 'connection' );
+		}
+
+		try {
+			$sslverify = function_exists( 'apply_filters' )
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Honor WordPress Core's local loopback SSL verification filter matching spawn_cron() and Site Health.
+				? (bool) apply_filters( 'https_local_ssl_verify', false, $url )
+				: false;
+			$response = $this->http_post_wp_cron(
+				$url,
+				array(
+					'timeout'     => self::LOOPBACK_TIMEOUT_SECONDS,
+					'blocking'    => true,
+					'redirection' => 0,
+					'sslverify'   => $sslverify,
+					'cookies'     => array(),
+					'headers'     => array(),
+				)
+			);
+		} catch ( Throwable $exception ) {
+			return self::loopback_error( self::classify_loopback_error( $exception->getMessage() ) );
+		}
+
+		if ( null === $response ) {
+			return null;
+		}
+		if ( $response instanceof \WP_Error || ( is_object( $response ) && method_exists( $response, 'get_error_message' ) ) ) {
+			$raw_message = $response->get_error_message();
+
+			return self::loopback_error( self::classify_loopback_error( is_string( $raw_message ) ? $raw_message : '' ) );
+		}
+
+		$code = self::response_status_code( $response );
+		if ( null === $code ) {
+			return self::loopback_error( 'connection' );
+		}
+
+		return array(
+			'ok'             => $code >= 200 && $code < 300,
+			'status_code'    => $code,
+			'error_category' => null,
+		);
+	}
+
+	/**
+	 * @param 'tls'|'dns'|'timeout'|'connection' $category
+	 * @return array{ok: false, status_code: null, error_category: 'tls'|'dns'|'timeout'|'connection'}
+	 */
+	private static function loopback_error( string $category ): array {
+		return array(
+			'ok'             => false,
+			'status_code'    => null,
+			'error_category' => $category,
+		);
+	}
+
+	/**
+	 * Map a raw transport error message to a closed ASCII category without echoing raw details.
+	 *
+	 * @return 'tls'|'dns'|'timeout'|'connection'
+	 */
+	private static function classify_loopback_error( #[SensitiveParameter] string $message ): string {
+		$normalized = strtolower( $message );
+		if ( 1 === preg_match( '/curl error 28\b|timed?\s*out|timeout/', $normalized ) ) {
+			return 'timeout';
+		}
+		if ( 1 === preg_match( '/curl error (?:35|51|58|59|60|77|80|82|83|90|91)\b|\b(?:ssl|tls)\b|certificate|handshake/', $normalized ) ) {
+			return 'tls';
+		}
+		if ( 1 === preg_match( '/curl error 6\b|could not resolve|name or service not known|nodename nor servname|getaddrinfo|\bdns\b/', $normalized ) ) {
+			return 'dns';
+		}
+
+		return 'connection';
+	}
+
+	private static function response_status_code( mixed $response ): ?int {
+		if ( ! is_array( $response ) || ! is_array( $response['response'] ?? null ) || ! is_numeric( $response['response']['code'] ?? null ) ) {
+			return null;
+		}
+		$code = (int) $response['response']['code'];
+
+		return $code >= 100 && $code <= 599 ? $code : null;
+	}
+
+	private static function parse_utc_timestamp( ?string $value ): ?int {
+		if ( null === $value || '' === $value ) {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, new DateTimeZone( 'UTC' ) );
+
+		return false === $parsed ? null : $parsed->getTimestamp();
+	}
+
+	private static function default_cron_lock_timeout(): int {
+		return defined( 'WP_CRON_LOCK_TIMEOUT' ) && is_numeric( constant( 'WP_CRON_LOCK_TIMEOUT' ) )
+			? max( self::STUCK_CRON_LOCK_SECONDS, (int) constant( 'WP_CRON_LOCK_TIMEOUT' ) )
+			: self::STUCK_CRON_LOCK_SECONDS;
+	}
+
+	private static function format_age( int $seconds ): string {
+		$seconds = max( 0, $seconds );
+		foreach ( array(
+			array( 86400, 'd', 3600, 'h' ),
+			array( 3600, 'h', 60, 'm' ),
+			array( 60, 'm', 1, 's' ),
+		) as list( $major_size, $major_unit, $minor_size, $minor_unit ) ) {
+			if ( $seconds >= $major_size ) {
+				$major = intdiv( $seconds, $major_size );
+				$minor = intdiv( $seconds % $major_size, $minor_size );
+
+				return 0 === $minor ? $major . $major_unit : $major . $major_unit . ' ' . $minor . $minor_unit;
+			}
+		}
+
+		return $seconds . 's';
+	}
+
+	/**
+	 * Join ASCII clauses under a byte ceiling, dropping trailing clauses before exceeding the bound.
+	 *
+	 * @param list<string> $clauses
+	 */
+	private static function join_bounded_clauses( string $prefix, array $clauses, int $max_bytes ): string {
+		$selected = array();
+		foreach ( $clauses as $clause ) {
+			$candidate = $prefix . implode( '; ', array_merge( $selected, array( $clause ) ) ) . '.';
+			if ( array() !== $selected && strlen( $candidate ) > $max_bytes ) {
+				break;
+			}
+			$selected[] = $clause;
+		}
+
+		return $prefix . implode( '; ', $selected ) . '.';
 	}
 
 	/**
@@ -715,6 +1103,145 @@ class LocalTroubleshootingService {
 		} catch ( Throwable ) {
 			return null;
 		}
+	}
+
+	/**
+	 * Derive the latest UTC worker activity timestamp from existing deployment attempts.
+	 *
+	 * Queries the attempts table directly via $wpdb when available so a large backlog of queued
+	 * rows cannot crowd out recent worker activity, with paginated repository fallback for isolated tests.
+	 */
+	protected function last_worker_activity_timestamp(): ?int {
+		if ( null === $this->deployment_attempts ) {
+			return null;
+		}
+		try {
+			$direct = $this->query_last_worker_activity_via_wpdb();
+			if ( null !== $direct ) {
+				return $direct['timestamp'];
+			}
+
+			$latest    = null;
+			$before_id = null;
+			for ( $page = 0; $page < 10; ++$page ) {
+				$attempts = $this->deployment_attempts->recent_history( 100, $before_id );
+				if ( array() === $attempts ) {
+					break;
+				}
+				foreach ( $attempts as $attempt ) {
+					$data = $attempt->safe_data();
+					foreach ( array( $data['finished_at'], $data['mutation_started_at'], 'running' === $data['state'] ? $data['created_at'] : null ) as $timestamp ) {
+						$epoch = self::parse_utc_timestamp( $timestamp );
+						if ( null !== $epoch && ( null === $latest || $epoch > $latest ) ) {
+							$latest = $epoch;
+						}
+					}
+					$before_id = $attempt->get_id();
+				}
+				if ( null !== $latest || count( $attempts ) < 100 ) {
+					break;
+				}
+			}
+
+			return $latest;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Read the maximum qualifying worker activity timestamp directly from the attempts table.
+	 *
+	 * @return array{timestamp: ?int}|null Null when $wpdb is unavailable or the read fails.
+	 */
+	private function query_last_worker_activity_via_wpdb(): ?array {
+		if ( ! isset( $GLOBALS['wpdb'] )
+			|| ! is_object( $GLOBALS['wpdb'] )
+			|| ! method_exists( $GLOBALS['wpdb'], 'prepare' )
+			|| ! method_exists( $GLOBALS['wpdb'], 'get_results' )
+		) {
+			return null;
+		}
+		$wpdb       = $GLOBALS['wpdb'];
+		$table_name = Database::attempt_table_name();
+		if ( '' === trim( $table_name ) ) {
+			return null;
+		}
+		if ( property_exists( $wpdb, 'last_error' ) ) {
+			$wpdb->last_error = '';
+		}
+		$query = $wpdb->prepare(
+			"SELECT MAX(finished_at) AS max_finished_at, MAX(mutation_started_at) AS max_mutation_started_at, MAX(CASE WHEN state = 'running' THEN created_at ELSE NULL END) AS max_running_created_at FROM %i WHERE package_type IN ('plugin', 'theme') AND (finished_at IS NOT NULL OR mutation_started_at IS NOT NULL OR state = 'running')",
+			$table_name
+		);
+		if ( ! is_string( $query ) || '' === $query ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared read-only aggregate against Booster's custom deployment-attempts table avoids queued-row pagination limits.
+		$rows       = $wpdb->get_results( $query );
+		$properties = get_object_vars( $wpdb );
+		if ( ! is_array( $rows ) || '' !== trim( (string) ( $properties['last_error'] ?? '' ) ) || ! isset( $rows[0] ) || ! is_object( $rows[0] ) ) {
+			return null;
+		}
+		$row    = get_object_vars( $rows[0] );
+		$latest = null;
+		foreach ( array( 'max_finished_at', 'max_mutation_started_at', 'max_running_created_at' ) as $column ) {
+			$value = $row[ $column ] ?? null;
+			$epoch = is_string( $value ) ? self::parse_utc_timestamp( $value ) : null;
+			if ( null !== $epoch && ( null === $latest || $epoch > $latest ) ) {
+				$latest = $epoch;
+			}
+		}
+
+		return array( 'timestamp' => $latest );
+	}
+
+	protected function now_timestamp(): int {
+		return time();
+	}
+
+	protected function disable_wp_cron(): bool {
+		return defined( 'DISABLE_WP_CRON' ) && (bool) constant( 'DISABLE_WP_CRON' );
+	}
+
+	protected function cron_lock_timeout_seconds(): int {
+		return self::default_cron_lock_timeout();
+	}
+
+	/** @return array<int|string, mixed>|null */
+	protected function cron_array(): ?array {
+		if ( ! function_exists( '_get_cron_array' ) ) {
+			return null;
+		}
+		$crons = _get_cron_array();
+
+		return is_array( $crons ) ? $crons : null;
+	}
+
+	protected function doing_cron_lock(): mixed {
+		return function_exists( 'get_transient' ) ? get_transient( 'doing_cron' ) : false;
+	}
+
+	protected function wp_cron_url(): ?string {
+		if ( ! function_exists( 'site_url' ) ) {
+			return null;
+		}
+		$url = site_url( 'wp-cron.php?doing_wp_cron=' . self::LOOPBACK_PROBE_TOKEN );
+
+		return is_string( $url ) && '' !== trim( $url ) ? $url : null;
+	}
+
+	/**
+	 * Send one bounded loopback HTTP POST without credentials, cookies, or redirects.
+	 *
+	 * @param array{timeout: int, blocking: true, redirection: 0, sslverify: bool, cookies: array<never>, headers: array<never>} $args
+	 */
+	protected function http_post_wp_cron( #[SensitiveParameter] string $url, array $args ): mixed {
+		if ( ! function_exists( 'wp_remote_post' ) ) {
+			return null;
+		}
+
+		return wp_remote_post( $url, $args );
 	}
 
 	private function worker_unavailable(): ProviderDiagnosticResult {

@@ -33,8 +33,20 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	public int $marker_opens                     = 0;
 	public int $deployment_snapshot_reads        = 0;
 	public int $worker_inspection_reads          = 0;
+	public int $loopback_probe_calls             = 0;
 	public bool $use_deployment_dependency       = false;
 	public bool $use_worker_dependency           = false;
+	public bool $use_loopback_probe              = false;
+	public int $now                              = 1788429600;
+	public bool $disable_wp_cron                 = false;
+	/** @var array<int|string, mixed>|null */
+	public ?array $cron_array            = null;
+	public mixed $doing_cron_lock        = false;
+	public ?int $last_worker_activity_at = null;
+	public ?string $loopback_url         = null;
+	public mixed $loopback_response      = null;
+	/** @var list<array{url: string, args: array<string, mixed>}> */
+	public array $loopback_requests = array();
 	/** @var array{valid: bool, maximum_rows: int, source: 'configured'|'default'}|null */
 	public ?array $retention_configuration = array(
 		'valid'        => true,
@@ -149,6 +161,50 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		}
 
 		return $this->worker_inspection;
+	}
+
+	protected function last_worker_activity_timestamp(): ?int {
+		if ( $this->use_deployment_dependency ) {
+			return parent::last_worker_activity_timestamp();
+		}
+
+		return $this->last_worker_activity_at;
+	}
+
+	protected function now_timestamp(): int {
+		return $this->now;
+	}
+
+	protected function disable_wp_cron(): bool {
+		return $this->disable_wp_cron;
+	}
+
+	/** @return array<int|string, mixed>|null */
+	protected function cron_array(): ?array {
+		return $this->cron_array;
+	}
+
+	protected function doing_cron_lock(): mixed {
+		return $this->doing_cron_lock;
+	}
+
+	protected function probe_wp_cron_loopback(): ?array {
+		++$this->loopback_probe_calls;
+
+		return $this->use_loopback_probe ? parent::probe_wp_cron_loopback() : null;
+	}
+
+	protected function wp_cron_url(): ?string {
+		return $this->loopback_url;
+	}
+
+	protected function http_post_wp_cron( #[\SensitiveParameter] string $url, array $args ): mixed {
+		$this->loopback_requests[] = array(
+			'url'  => $url,
+			'args' => $args,
+		);
+
+		return $this->loopback_response;
 	}
 
 	protected function open_exclusive( string $path ): mixed {

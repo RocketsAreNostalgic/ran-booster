@@ -11,7 +11,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$storage_constant             = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ? 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' : ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ? 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' : null );
+$storage_constant             = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ? 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' : null;
 $storage_status               = null === $secrets_storage ? '' : (string) ( $secrets_storage['status'] ?? '' );
 $storage_reason_code          = null === $secrets_storage ? '' : (string) ( $secrets_storage['reason_code'] ?? '' );
 $storage_candidate_path       = null === $secrets_storage ? null : ( $secrets_storage['candidate_path'] ?? null );
@@ -256,10 +256,9 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							<?php
 							echo wp_kses(
 								sprintf(
-									/* translators: 1: directory constant name, 2: file constant name, 3: wp-config.php filename, 4: Reset database key button label. */
-									esc_html__( 'Remove any %1$s and %2$s definitions from %3$s and reload this screen so it can offer %4$s (when a database key is present) or fresh storage setup.', 'ran-booster' ),
+									/* translators: 1: directory constant name, 2: wp-config.php filename, 3: Reset database key button label. */
+									esc_html__( 'Remove any %1$s definition from %2$s and reload this screen so it can offer %3$s (when a database key is present) or fresh storage setup.', 'ran-booster' ),
 									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
-									'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_FILE</code>',
 									'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
 									'<strong>' . esc_html__( 'Reset database key', 'ran-booster' ) . '</strong>'
 								),
@@ -280,11 +279,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 						<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 							<p><?php esc_html_e( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages ran-booster-store.json and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ); ?></p>
 							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
-							<?php if ( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' === $storage_constant ) { ?>
-								<p><?php esc_html_e( 'Remove any existing RAN_BOOSTER_ENCRYPTED_SECRETS_FILE definition, then define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
-							<?php } else { ?>
-								<p><?php esc_html_e( 'Define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
-							<?php } ?>
+							<p><?php esc_html_e( 'Define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
 							<?php
 							$snippet_value      = 'define( \'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR\', \'/absolute/private/path\' );';
 							$snippet_label      = __( 'Example wp-config.php line', 'ran-booster' );

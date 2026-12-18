@@ -209,7 +209,6 @@ final class SettingsStorageValidationTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-store.json', $guidance_text );
 		self::assertStringContainsString( 'ran-booster-store.json.lock', $guidance_text );
 		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $guidance_text );
-		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $guidance_text );
 		self::assertStringContainsString( 'Reset database key', $guidance_text );
 		self::assertStringNotContainsString( $configured_path, $guidance_text );
 

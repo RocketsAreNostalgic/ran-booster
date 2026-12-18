@@ -218,7 +218,7 @@ final class InstallationFacts {
 			$mode                                 = is_string( $raw ) ? strtolower( trim( $raw ) ) : '';
 			$rows['RAN_BOOSTER_SELF_UPDATE_MODE'] = in_array( $mode, array( 'auto', 'enabled', 'disabled' ), true ) ? $mode . '; source=code; locked' : 'Invalid; source=code; locked';
 		}
-		foreach ( array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $name ) {
+		foreach ( array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $name ) {
 			$rows[ $name ] = defined( $name ) ? 'Configured; value withheld' : 'Undefined';
 		}
 		return $rows;

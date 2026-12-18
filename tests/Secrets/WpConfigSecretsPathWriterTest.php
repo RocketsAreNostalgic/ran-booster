@@ -193,7 +193,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 
 	public function test_retarget_leaves_manual_definition_untouched(): void {
 		$config = "<?php\n"
-			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '" . $this->sidecar_path . "' );\n"
+			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '" . dirname( $this->sidecar_path ) . "' );\n"
 			. "/* That's all, stop editing! Happy publishing. */\n";
 		$this->write_config( $config );
 
@@ -312,7 +312,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 
 	public function test_removal_leaves_amanual_matching_definition_untouched(): void {
 		$config = "<?php\n"
-			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '" . $this->sidecar_path . "' );\n"
+			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '" . dirname( $this->sidecar_path ) . "' );\n"
 			. "/* That's all, stop editing! Happy publishing. */\n";
 		$this->write_config( $config );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
@@ -329,7 +329,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 	public function test_removal_leaves_amismatched_owned_definition_untouched(): void {
 		$config = "<?php\n"
 			. "/* RAN Booster encrypted secrets storage. */\n"
-			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/manually/changed/secrets.json' );\n\n"
+			. "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/manually/changed' );\n\n"
 			. "/* That's all, stop editing! Happy publishing. */\n";
 		$this->write_config( $config );
 
@@ -391,15 +391,15 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		);
 		yield 'bad PHP' => array( "<?php\nif (\n/* That's all, stop editing! Happy publishing. */\n", 'config_parse_failed' );
 		yield 'existing single quoted define' => array(
-			"<?php\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing double quoted define' => array(
-			"<?php\ndefine(\"RAN_BOOSTER_ENCRYPTED_SECRETS_FILE\", \"/old/path\");\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\ndefine(\"RAN_BOOSTER_ENCRYPTED_SECRETS_DIR\", \"/old/path\");\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing const declaration' => array(
-			"<?php\nconst RAN_BOOSTER_ENCRYPTED_SECRETS_FILE = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\nconst RAN_BOOSTER_ENCRYPTED_SECRETS_DIR = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing fully qualified define' => array(
@@ -407,7 +407,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 			'constant_exists',
 		);
 		yield 'existing uppercase fully qualified define' => array(
-			"<?php\n\\DEFINE( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\n\\DEFINE( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing define with intervening comments' => array(
@@ -415,7 +415,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 			'constant_exists',
 		);
 		yield 'existing fully qualified define with intervening comments' => array(
-			"<?php\n\\define /* note */ ( /* inner */ 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\n\\define /* note */ ( /* inner */ 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing const with intervening comment' => array(
@@ -423,7 +423,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 			'constant_exists',
 		);
 		yield 'existing const with intervening doc comment' => array(
-			"<?php\nconst /** doc */ RAN_BOOSTER_ENCRYPTED_SECRETS_FILE = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\nconst /** doc */ RAN_BOOSTER_ENCRYPTED_SECRETS_DIR = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing multi-constant declaration' => array(
@@ -431,7 +431,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 			'constant_exists',
 		);
 		yield 'existing multi-constant declaration with nested array and comment' => array(
-			"<?php\nconst RAN_BOOSTER_OTHER = array( 1, 2 ), /* note */ RAN_BOOSTER_ENCRYPTED_SECRETS_FILE = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
+			"<?php\nconst RAN_BOOSTER_OTHER = array( 1, 2 ), /* note */ RAN_BOOSTER_ENCRYPTED_SECRETS_DIR = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
 		yield 'existing namespace-relative define' => array(
@@ -774,7 +774,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		$config = "<?php\n\n"
 			. "if ( false ) {\n"
 			. "\t\$helper->define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/ignored' );\n"
-			. "\t\$helper?->define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/ignored' );\n"
+			. "\t\$helper?->define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/ignored' );\n"
 			. "\tHelper::define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/ignored' );\n"
 			. "\tclass RanBoosterFixtureDefineHolder { public function define( string \$name ): void {} }\n"
 			. "}\n\n"

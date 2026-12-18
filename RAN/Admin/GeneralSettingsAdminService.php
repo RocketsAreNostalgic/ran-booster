@@ -414,18 +414,13 @@ final readonly class GeneralSettingsAdminService {
 				$projection['url'] = $settings_url;
 			}
 		}
-		if ( CredentialAuthority::held() ) {
-			foreach ( array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) as $constant ) {
-				if ( defined( $constant ) ) {
-					$projection['details'] = array( 'configuration' => $constant );
-					$facts                 = ( $this->secrets_storage ?? new SecretsStorageProvisioner() )->configuration_facts();
-					if ( null !== $facts ) {
-						$projection['details']['configured_location'] = dirname( $facts['path'] );
-						$projection['details']['storage_file']        = $facts['path'];
-						$projection['details']['path_source']         = $facts['source'];
-					}
-					break;
-				}
+		if ( CredentialAuthority::held() && defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) {
+			$projection['details'] = array( 'configuration' => 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' );
+			$facts                 = ( $this->secrets_storage ?? new SecretsStorageProvisioner() )->configuration_facts();
+			if ( null !== $facts ) {
+				$projection['details']['configured_location'] = dirname( $facts['path'] );
+				$projection['details']['storage_file']        = $facts['path'];
+				$projection['details']['path_source']         = $facts['source'];
 			}
 		}
 

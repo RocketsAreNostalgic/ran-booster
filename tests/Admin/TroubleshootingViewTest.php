@@ -15,27 +15,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_legacy_file_constant_takes_precedence_even_with_nonstring_value(): void {
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/configured' );
-		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', false );
-		$secrets   = $this->createStub( \RAN\Secrets\SecretsFile::class );
-		$dashboard = new \RAN\Dashboard(
-			$this->createStub( \RAN\Storage\Database::class ),
-			$this->createStub( \RAN\Storage\PluginRepository::class ),
-			$this->createStub( \RAN\Booster::class ),
-			$this->createStub( \RAN\Storage\ThemeRepository::class ),
-			new \RAN\Admin\ProviderSettingsPresenter( new \RAN\RepositoryProvider\ProviderRegistry(), $secrets, new \RAN\Storage\CredentialUsageReader() ),
-			new \RAN\Troubleshooting\TroubleshootingService(
-				new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ),
-				new \RAN\RepositoryProvider\ProviderRegistry()
-			)
-		);
-		$details   = $dashboard->storage_installation_projection()['details'] ?? array();
-		self::assertSame( array( 'configuration' => 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ), $details );
-	}
-
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_storage_projection_reads_private_configuration_only_for_both_capabilities(): void {
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/configured' );
 		$provisioner = new class() extends \RAN\Secrets\SecretsStorageProvisioner {
@@ -68,6 +47,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		self::assertSame( 0, $provisioner->reads );
 		$GLOBALS['ran_booster_test_capabilities'] = array();
 		$details                                  = $dashboard->storage_installation_projection()['details'] ?? array();
+		self::assertSame( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $details['configuration'] );
 		self::assertSame( '/private/configured', $details['configured_location'] );
 		self::assertSame( '/private/configured/secrets.json', $details['storage_file'] );
 		self::assertSame( 'manual', $details['path_source'] );

@@ -18,8 +18,7 @@ namespace RAN\Secrets;
  */
 final class PosixLockedFile {
 
-	public const DIRECTORY_CONSTANT_NAME        = 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR';
-	public const UNSUPPORTED_FILE_CONSTANT_NAME = 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE';
+	public const DIRECTORY_CONSTANT_NAME = 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR';
 
 	public static function is_absolute_canonical_path( string $path ): bool {
 		return '' !== $path
@@ -31,14 +30,11 @@ final class PosixLockedFile {
 	}
 
 	/**
-	 * Resolve the configured encrypted secrets file path from PHP constants.
+	 * Resolve the configured encrypted secrets file path from RAN_BOOSTER_ENCRYPTED_SECRETS_DIR.
 	 *
-	 * @return string|false|null False means a constant is defined with an unsupported or invalid value.
+	 * @return string|false|null False means the constant is defined with an invalid value.
 	 */
 	public static function configured_secrets_file_path(): string|false|null {
-		if ( defined( self::UNSUPPORTED_FILE_CONSTANT_NAME ) ) {
-			return false;
-		}
 		if ( ! defined( self::DIRECTORY_CONSTANT_NAME ) ) {
 			return null;
 		}

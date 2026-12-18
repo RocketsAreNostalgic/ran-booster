@@ -248,7 +248,7 @@ export function seedDatabaseEncryptionKeyWithoutPath(runtime) {
 	wpEval(
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) || defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ) {
+		if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) {
 			throw new RuntimeException( 'Refusing key-without-path seed: storage path constant is configured.' );
 		}
 		$store = new RAN\\Secrets\\SiteKeyStore();

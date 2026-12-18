@@ -126,8 +126,8 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 
 	/** @return iterable<string,array{string,list<string>,string}> */
 	public static function unavailable_github_suppliers(): iterable {
-		yield 'failed claim' => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'supplier-fixture-a' ), 'GitHub is unavailable because supplier-fixture-a could not load.' );
-		yield 'conflicting claims' => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'supplier-fixture-a', 'supplier-fixture-b' ), 'GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b.' );
+		yield 'failed claim' => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'supplier-fixture-a' ), 'GitHub is unavailable because supplier-fixture-a could not load. Deactivate or update it in WordPress → Plugins.' );
+		yield 'conflicting claims' => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'supplier-fixture-a', 'supplier-fixture-b' ), 'GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b. Deactivate or update them in WordPress → Plugins.' );
 	}
 
 	/** @param list<string> $claimants */
@@ -191,7 +191,7 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		$registry = new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'bb' ) ) );
 		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
 		$registry->seal();
-		$sentence    = "GitHub is unavailable because Booster's GitHub module could not load.";
+		$sentence    = "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release ZIP, or run composer install in a source checkout, so its bundled GitHub module matches this version of Booster.";
 		$notice      = new \RAN\Admin\GitHubSupplierNotice( $registry );
 		$dashboard   = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
 		$_GET['tab'] = 'gh';

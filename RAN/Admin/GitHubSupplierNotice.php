@@ -1,4 +1,9 @@
 <?php
+/**
+ * Announces GitHub supplier changes, persistent bundled-module load failures, and active provider conflicts.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,19 +11,56 @@ namespace RAN\Admin;
 
 use RAN\Admin\Component\AdminNotice;
 use RAN\RepositoryProvider\ProviderRegistry;
+use WeakReference;
 
 /**
- * Announces one-shot GitHub supplier changes and active non-GitHub provider conflicts to administrators.
+ * Announces one-shot GitHub supplier transitions, persistent bundled-module failures, and active non-GitHub provider conflicts to administrators.
  *
- * The option holds only the last GitHub supplier an administrator was shown. It is per
- * site, because providers register per request from the plugins active on that
- * site. It carries no approval: the supplier is already in effect. Non-GitHub
- * conflict warnings are stateless and persist while the conflict remains active.
+ * The option holds only the last external GitHub supplier transition an administrator
+ * was shown. It is per site, because providers register per request from the plugins
+ * active on that site. It carries no approval: the supplier is already in effect.
+ * Bundled GitHub module load failures and non-GitHub conflict warnings are stateless
+ * and persist on every scoped admin load while the failure or conflict remains active.
  */
 final class GitHubSupplierNotice {
 	public const string OPTION = 'ran_booster_github_supplier_shown';
 
+	/** @var WeakReference<ProviderRegistry>|null */
+	private static ?WeakReference $observed_providers = null;
+
 	public function __construct( private ProviderRegistry $providers ) {
+		self::$observed_providers = WeakReference::create( $providers );
+	}
+
+	/** @internal Whether the active request's ProviderRegistry recorded a bundled GitHub load failure. */
+	public static function bundled_failure_active(): bool {
+		$providers = self::$observed_providers?->get();
+
+		return $providers instanceof ProviderRegistry && $providers->bundled_github_failed();
+	}
+
+	/**
+	 * @internal Escaped HTML recovery guidance when Booster's bundled GitHub module failed to load.
+	 */
+	public static function bundled_failure_html( ?string $troubleshooting_url = null, ?string $lead = null ): string {
+		$lead_text = $lead ?? __( "GitHub is unavailable because Booster's GitHub module could not load.", 'ran-booster' );
+		$code      = '<code>composer install</code>';
+		$safe_url  = null !== $troubleshooting_url ? self::escaped_url( $troubleshooting_url ) : null;
+		if ( null === $safe_url ) {
+			return esc_html( $lead_text ) . ' ' . sprintf(
+				/* translators: %s: composer install command wrapped in code tags. */
+				esc_html( __( 'Reinstall RAN Booster from a published release ZIP, or run %s in a source checkout, so its bundled GitHub module matches this version of Booster.', 'ran-booster' ) ),
+				$code
+			);
+		}
+
+		return esc_html( $lead_text ) . ' ' . sprintf(
+			/* translators: 1: composer install command wrapped in code tags; 2: opening link tag to Troubleshooting; 3: closing link tag. */
+			esc_html( __( 'Reinstall RAN Booster from a published release ZIP, or run %1$s in a source checkout, so its bundled GitHub module matches this version of Booster. Review %2$sTroubleshooting%3$s for installation details.', 'ran-booster' ) ),
+			$code,
+			'<a href="' . $safe_url . '">',
+			'</a>'
+		);
 	}
 
 	/** The supplying plugin's name while a plugin supplies GitHub, otherwise null. */
@@ -29,21 +71,23 @@ final class GitHubSupplierNotice {
 			: self::plugin_name( $supplier );
 	}
 
-	/** One sentence naming who supplies GitHub, or null while the bundled module does. */
+	/** Plain-text summary naming who supplies GitHub and recovery guidance when unavailable, or null while the bundled module does. */
 	public function sentence(): ?string {
 		$claimants = $this->providers->github_claimants();
 		$names     = implode( ', ', array_map( self::plugin_name( ... ), $claimants ) );
 		return match ( $this->providers->github_supplier() ) {
-			null => $this->providers->bundled_github_failed() ? __( "GitHub is unavailable because Booster's GitHub module could not load.", 'ran-booster' ) : null,
+			null => $this->providers->bundled_github_failed()
+				? __( "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release ZIP, or run composer install in a source checkout, so its bundled GitHub module matches this version of Booster.", 'ran-booster' )
+				: null,
 			ProviderRegistry::GITHUB_BUNDLED => null,
 			ProviderRegistry::GITHUB_SUPERSEDE_FAILED => '' === $names
-				? __( 'GitHub is unavailable because the plugin that provides it could not load.', 'ran-booster' )
+				? __( 'GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in WordPress → Plugins.', 'ran-booster' )
 				/* translators: %s: plugin name. */
-				: sprintf( __( 'GitHub is unavailable because %s could not load.', 'ran-booster' ), $names ),
+				: sprintf( __( 'GitHub is unavailable because %s could not load. Deactivate or update it in WordPress → Plugins.', 'ran-booster' ), $names ),
 			ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT => count( $claimants ) < 2
-				? __( 'GitHub is unavailable because more than one plugin provides it.', 'ran-booster' )
+				? __( 'GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in WordPress → Plugins.', 'ran-booster' )
 				/* translators: %s: comma-separated plugin names. */
-				: sprintf( __( 'GitHub is unavailable because more than one plugin provides it: %s.', 'ran-booster' ), $names ),
+				: sprintf( __( 'GitHub is unavailable because more than one plugin provides it: %s. Deactivate or update them in WordPress → Plugins.', 'ran-booster' ), $names ),
 			/* translators: %s: plugin name. */
 			default => sprintf( __( 'GitHub is provided by %s.', 'ran-booster' ), (string) $this->supplier_name() ),
 		};
@@ -74,26 +118,35 @@ final class GitHubSupplierNotice {
 		);
 	}
 
-	/** Whether this request will render a supplier-change or provider-conflict notice, without consuming the one-shot option. */
+	/** Whether this request will render a bundled-failure, supplier-change, or provider-conflict notice, without consuming the one-shot option. */
 	public function should_render(): bool {
 		if ( ! $this->can_render() ) {
 			return false;
 		}
 
-		return null !== $this->pending_supplier() || array() !== $this->providers->conflicted_providers();
+		return $this->providers->bundled_github_failed()
+			|| null !== $this->pending_supplier()
+			|| array() !== $this->providers->conflicted_providers();
 	}
 
 	/**
-	 * Print GitHub supplier transition notices and active non-GitHub provider conflict notices on scoped admin screens.
+	 * Print persistent bundled-module failure warnings, one-shot GitHub supplier transitions, and active non-GitHub provider conflicts on scoped admin screens.
 	 */
 	public function render(): void {
 		if ( ! $this->can_render() ) {
 			return;
 		}
+		if ( $this->providers->bundled_github_failed() ) {
+			$this->print_notice_html( 'warning', self::bundled_failure_html( $this->troubleshooting_url() ) );
+		}
 		$supplier = $this->pending_supplier();
 		if ( null !== $supplier ) {
 			$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
-			$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
+			if ( 'warning' === $intent ) {
+				$this->print_notice_html( $intent, $this->supersede_failure_html( $supplier ) );
+			} else {
+				$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
+			}
 			if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
 				delete_option( self::OPTION );
 			} else {
@@ -117,6 +170,92 @@ final class GitHubSupplierNotice {
 				'global' => true,
 			)
 		);
+	}
+
+	private function print_notice_html( string $intent, string $html ): void {
+		AdminNotice::print(
+			$intent,
+			'<p>' . $html . '</p>',
+			array(
+				'inline' => BoosterNoticeScope::is_booster_screen(),
+				'global' => true,
+			)
+		);
+	}
+
+	private function supersede_failure_html( string $supplier ): string {
+		$claimants   = $this->providers->github_claimants();
+		$names       = implode( ', ', array_map( self::plugin_name( ... ), $claimants ) );
+		$plugins_url = $this->plugins_url();
+		$link_open   = null !== $plugins_url ? '<a href="' . $plugins_url . '">' : '';
+		$link_close  = null !== $plugins_url ? '</a>' : '';
+
+		return match ( true ) {
+			ProviderRegistry::GITHUB_SUPERSEDE_FAILED === $supplier && '' === $names => sprintf(
+				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+				esc_html( __( 'GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in %1$sWordPress → Plugins%2$s.', 'ran-booster' ) ),
+				$link_open,
+				$link_close
+			),
+			ProviderRegistry::GITHUB_SUPERSEDE_FAILED === $supplier => sprintf(
+				/* translators: 1: plugin name; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
+				esc_html( __( 'GitHub is unavailable because %1$s could not load. Deactivate or update it in %2$sWordPress → Plugins%3$s.', 'ran-booster' ) ),
+				esc_html( $names ),
+				$link_open,
+				$link_close
+			),
+			count( $claimants ) < 2 => sprintf(
+				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+				esc_html( __( 'GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in %1$sWordPress → Plugins%2$s.', 'ran-booster' ) ),
+				$link_open,
+				$link_close
+			),
+			default => sprintf(
+				/* translators: 1: comma-separated plugin names; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
+				esc_html( __( 'GitHub is unavailable because more than one plugin provides it: %1$s. Deactivate or update them in %2$sWordPress → Plugins%3$s.', 'ran-booster' ) ),
+				esc_html( $names ),
+				$link_open,
+				$link_close
+			),
+		};
+	}
+
+	private function troubleshooting_url(): ?string {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return null;
+		}
+		$base = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
+			? network_admin_url( 'admin.php' )
+			: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );
+
+		return '' !== trim( $base ) ? $base . '?page=ran-booster&tab=troubleshooting' : null;
+	}
+
+	private function plugins_url(): ?string {
+		$is_multisite = function_exists( 'is_multisite' ) && is_multisite();
+		if ( $is_multisite && current_user_can( 'manage_network_plugins' ) && function_exists( 'network_admin_url' ) ) {
+			return self::escaped_url( network_admin_url( 'plugins.php' ) );
+		}
+		if ( current_user_can( 'activate_plugins' ) && function_exists( 'admin_url' ) ) {
+			return self::escaped_url( admin_url( 'plugins.php' ) );
+		}
+
+		return null;
+	}
+
+	private static function escaped_url( string $url ): ?string {
+		$trimmed = trim( $url );
+		if ( '' === $trimmed || ! function_exists( 'esc_url' ) ) {
+			return null;
+		}
+		$escaped = esc_url( $trimmed );
+		if ( '' === $escaped ) {
+			return null;
+		}
+
+		return str_starts_with( $escaped, '/' ) || 1 === preg_match( '/\Ahttps?:\/\//i', $escaped )
+			? $escaped
+			: null;
 	}
 
 	private function can_render(): bool {

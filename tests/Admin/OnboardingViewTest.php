@@ -14,7 +14,9 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GeneralSettingsAdminService;
+use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\OnboardingPresenter;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
@@ -592,6 +594,90 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $missing_storage );
+	}
+
+	public function test_overview_providers_card_surfaces_bundled_github_recovery_guidance_and_preserves_clean_empty_state(): void {
+		$clean_empty = $this->render_view(
+			array(),
+			null,
+			array(
+				'view'               => 'dashboard',
+				'plugins_url'        => '/plugins',
+				'themes_url'         => '/themes',
+				'activity_url'       => '/activity',
+				'provider_summaries' => array(),
+			)
+		);
+		self::assertStringContainsString( 'No provider settings are currently available.', $clean_empty );
+		self::assertStringNotContainsString( '<code>composer install</code>', $clean_empty );
+
+		$registry = new ProviderRegistry();
+		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
+		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
+		$notice = new GitHubSupplierNotice( $registry );
+		self::assertTrue( GitHubSupplierNotice::bundled_failure_active() );
+
+		$bundled_empty = $this->render_view(
+			array(),
+			null,
+			array(
+				'view'               => 'dashboard',
+				'plugins_url'        => '/plugins',
+				'themes_url'         => '/themes',
+				'activity_url'       => '/activity',
+				'provider_summaries' => array(),
+			)
+		);
+		self::assertStringContainsString( 'No Git provider is available because Booster&#039;s GitHub module could not load.', $bundled_empty );
+		self::assertStringContainsString( 'published release ZIP', $bundled_empty );
+		self::assertStringContainsString( '<code>composer install</code>', $bundled_empty );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $bundled_empty );
+		self::assertStringNotContainsString( 'No provider settings are currently available.', $bundled_empty );
+
+		$unadmitted_only = $this->render_view(
+			null,
+			null,
+			array(
+				'view'               => 'dashboard',
+				'plugins_url'        => '/plugins',
+				'themes_url'         => '/themes',
+				'activity_url'       => '/activity',
+				'provider_summaries' => array(
+					array(
+						'code'        => 'gh',
+						'label'       => 'GitHub',
+						'url'         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+						'admitted'    => false,
+						'message'     => $notice->sentence(),
+						'source_kind' => null,
+						'source_name' => null,
+					),
+				),
+			)
+		);
+		self::assertStringContainsString( 'Unavailable', $unadmitted_only );
+		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted_only );
+		self::assertStringContainsString( '<code>composer install</code>', $unadmitted_only );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $unadmitted_only );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$restricted = $this->render_view(
+				array(),
+				null,
+				array(
+					'view'               => 'dashboard',
+					'plugins_url'        => '/plugins',
+					'themes_url'         => '/themes',
+					'activity_url'       => '/activity',
+					'provider_summaries' => array(),
+				)
+			);
+			self::assertStringContainsString( '<code>composer install</code>', $restricted );
+			self::assertStringNotContainsString( '>Troubleshooting</a>', $restricted );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
 	}
 
 	public function test_repository_identity_attention_detects_conflicts_missing_ids_and_sorts_critical_first(): void {

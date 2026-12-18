@@ -19,6 +19,34 @@ function esc_attr( string $text ): string {
 }
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress API stub for the isolated supplier notice test.
+function esc_url( string $url ): string {
+	return htmlspecialchars( trim( $url ), ENT_QUOTES );
+}
+
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress API stub for the isolated supplier notice test.
+function is_multisite(): bool {
+	return (bool) ( $GLOBALS['ran_booster_supplier_multisite'] ?? false );
+}
+
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress API stub for the isolated supplier notice test.
+function admin_url( string $path = '' ): string {
+	if ( array_key_exists( 'ran_booster_supplier_admin_url', $GLOBALS ) ) {
+		return is_string( $GLOBALS['ran_booster_supplier_admin_url'] ) ? $GLOBALS['ran_booster_supplier_admin_url'] . ltrim( $path, '/' ) : '';
+	}
+
+	return 'https://example.test/wp-admin/' . ltrim( $path, '/' );
+}
+
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress API stub for the isolated supplier notice test.
+function network_admin_url( string $path = '' ): string {
+	if ( array_key_exists( 'ran_booster_supplier_network_admin_url', $GLOBALS ) ) {
+		return is_string( $GLOBALS['ran_booster_supplier_network_admin_url'] ) ? $GLOBALS['ran_booster_supplier_network_admin_url'] . ltrim( $path, '/' ) : '';
+	}
+
+	return 'https://example.test/wp-admin/network/' . ltrim( $path, '/' );
+}
+
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress API stub for the isolated supplier notice test.
 function current_user_can( string $capability ): bool {
 	return in_array( $capability, $GLOBALS['ran_booster_supplier_caps'] ?? array(), true );
 }

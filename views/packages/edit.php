@@ -170,12 +170,12 @@ $package_provider_extension  = ! $provider_unavailable
 	&& ( $provider_extensions[ $package_provider_lookup_key ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata
 	? $provider_extensions[ $package_provider_lookup_key ]
 	: null;
-$package_is_preview_track    = $release_managed
-	&& (
-		'prerelease' === ( $package_source['release_channel'] ?? null )
-		|| 'prerelease' === ( $package_source['channel'] ?? null )
-		|| __( 'Preview', 'ran-booster' ) === $update_source_track_label
-	);
+$package_release_channel     = is_array( $package_source['release_summary'] ?? null ) && is_string( $package_source['release_summary']['channel'] ?? null )
+	? $package_source['release_summary']['channel']
+	: ( is_string( $package_source['release_channel'] ?? null )
+		? $package_source['release_channel']
+		: ( is_string( $package_source['channel'] ?? null ) ? $package_source['channel'] : '' ) );
+$package_is_preview_track    = $release_managed && 'prerelease' === $package_release_channel;
 $package_source_icon         = $release_managed
 	? ( $package_is_preview_track ? 'beaker' : 'tag' )
 	: 'git-branch';

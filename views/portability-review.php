@@ -512,18 +512,19 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<td data-label="<?php esc_attr_e( 'Type', 'ran-booster' ); ?>">
 						<?php
 						$review_type_label = (string) ( $row['type'] ?? '' );
-						$review_type_icon  = match ( strtolower( trim( $review_type_label ) ) ) {
+						$review_type_code  = is_string( $row['package_type'] ?? null ) ? strtolower( trim( $row['package_type'] ) ) : '';
+						$review_type_icon  = match ( $review_type_code ) {
 							'plugin' => 'blocks',
 							'theme'  => 'site-frame',
-							default  => '',
+							default  => match ( trim( $review_type_label ) ) {
+								__( 'Plugin', 'ran-booster' ), 'Plugin', 'plugin' => 'blocks',
+								__( 'Theme', 'ran-booster' ), 'Theme', 'theme'    => 'site-frame',
+								default                                           => '',
+							},
 						};
 	?>
 						<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-							<?php
-							if ( '' !== $review_type_icon ) {
-								\RAN\Admin\Component\AdminIcon::print( $review_type_icon, 'ran-booster-icon--muted', 14 );
-							}
-							?>
+							<?php \RAN\Admin\Component\AdminIcon::print( $review_type_icon, 'ran-booster-icon--muted', 14 ); ?>
 							<span><?php echo esc_html( $review_type_label ); ?></span>
 						</span>
 					</td>

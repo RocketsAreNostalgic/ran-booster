@@ -1847,16 +1847,17 @@ div:has(> .ran-booster-popover__popup) {
 	vertical-align: middle;
 }
 
-.ran-booster-icon--branded {
-	color: var(--ran-booster-icon-brand-color, currentColor);
-}
-
 .ran-booster-icon--muted {
 	color: var(--ran-booster-text-muted);
 }
 
 .ran-booster-icon--subtle {
 	color: var(--ran-booster-text-subtle);
+}
+
+/* Declared after muted/subtle so contrast-verified brand marks win over fallback tones. */
+.ran-booster-icon--branded {
+	color: var(--ran-booster-icon-brand-color, currentColor);
 }
 
 .ran-booster-inline-label {
@@ -1869,7 +1870,16 @@ div:has(> .ran-booster-popover__popup) {
 	gap: var(--ran-booster-space-4);
 }
 
-.ran-booster-admin :is(.button, .ran-wp-ui-button):has(> .ran-booster-icon) {
+/*
+ * Zero-specificity :where() preserves WordPress .no-js .hide-if-no-js,
+ * .no-js .button.ran-booster-copy-value__button, and [hidden] precedence
+ * when an icon-bearing button is conditionally hidden.
+ */
+
+:where(
+	.ran-booster-admin
+		:is(.button, .ran-wp-ui-button):has(> .ran-booster-icon):not([hidden])
+) {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--ran-booster-space-6);

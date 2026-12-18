@@ -156,11 +156,15 @@ $has_overview_attention        = $overview_inventory_incomplete
 				$core_self_update_development_notice->render_local_fact();
 				$local_development_body .= (string) ob_get_clean();
 			}
-			$launchpad_notice_markup = \RAN\Admin\Component\AdminNotice::markup(
+			$launchpad_rocket_mark = '<span class="ran-wp-ui-notice__icon ran-booster-onboarding__launchpad-mark" aria-hidden="true">'
+				. \RAN\Admin\Component\AdminIcon::markup( 'rocket', 'ran-booster-onboarding__launchpad-rocket', 20 )
+				. '</span>';
+			\RAN\Admin\Component\AdminNotice::print(
 				'info',
 				$local_development_body,
 				array(
 					'title'          => __( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ),
+					'icon_html'      => $launchpad_rocket_mark,
 					'actions'        => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $local_development_docs_url ) . '">' . esc_html__( 'Learn about local development', 'ran-booster' ) . '</a>',
 					'classes'        => array( 'ran-booster-onboarding__launchpad-callout' ),
 					'dismissible'    => true,
@@ -171,11 +175,6 @@ $has_overview_attention        = $overview_inventory_incomplete
 					),
 				)
 			);
-			$launchpad_rocket_mark   = '<span class="ran-wp-ui-notice__icon ran-booster-onboarding__launchpad-mark" aria-hidden="true">'
-				. \RAN\Admin\Component\AdminIcon::markup( 'rocket', 'ran-booster-onboarding__launchpad-rocket', 20 )
-				. '</span>';
-			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- AdminNotice::markup() and AdminIcon::markup() escape all dynamic attributes and content.
-			echo str_replace( \RAN\Admin\Component\NoticeIcon::markup( 'info' ), $launchpad_rocket_mark, $launchpad_notice_markup );
 			?>
 		<?php } ?>
 

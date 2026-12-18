@@ -1111,8 +1111,9 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   for small (`14px`–`22px`) unobstructed referential service wayfinding — never
   as `128x128` extension directory listing icons or banners, and never overlaid
   with corner badges. Brand colours apply only when `>= 3:1` WCAG non-text
-  contrast holds against `#ffffff`, and `@media (forced-colors: active)` resets
-  marks and icons to `Canvas` / `CanvasText`.
+  contrast holds against WordPress's `#f0f0f1` admin canvas (which also
+  guarantees `>= 3:1` against `#ffffff`), and `@media (forced-colors: active)`
+  resets marks and icons to `Canvas` / `CanvasText`.
 - **DOM focus order:** `.ran-booster-package-summary` remains in its natural
   DOM order after the main column (never reordered visually with CSS `order`).
 

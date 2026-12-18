@@ -202,3 +202,39 @@ test('non-loading buttons disable color transitions so enabling solid buttons ne
 		/\.ran-wp-ui-button:not\(\.is-loading\)\s*\{[^}]*transition:\s*none;/
 	);
 });
+
+test('icon brand color outranks muted/subtle, button icon gap uses :where(), and repo links keep flex icon gaps', () => {
+	const mutedIndex = primitives.indexOf('.ran-booster-icon--muted {');
+	const subtleIndex = primitives.indexOf('.ran-booster-icon--subtle {');
+	const brandedIndex = primitives.indexOf('.ran-booster-icon--branded {');
+
+	assert.ok(mutedIndex >= 0, 'Missing .ran-booster-icon--muted rule');
+	assert.ok(subtleIndex >= 0, 'Missing .ran-booster-icon--subtle rule');
+	assert.ok(brandedIndex >= 0, 'Missing .ran-booster-icon--branded rule');
+	assert.ok(
+		brandedIndex > mutedIndex && brandedIndex > subtleIndex,
+		'.ran-booster-icon--branded must be declared after .ran-booster-icon--muted and .ran-booster-icon--subtle so verified brand colors win over fallback grey.'
+	);
+
+	assert.match(
+		primitives,
+		/:where\(\s*\.ran-booster-admin\s+:is\(\.button,\s*\.ran-wp-ui-button\):has\(>\s*\.ran-booster-icon\):not\(\[hidden\]\)\s*\)\s*\{[^}]*display:\s*inline-flex;/,
+		'Icon-bearing button flex alignment must be wrapped in :where() and exclude [hidden] so .no-js .hide-if-no-js, .no-js .button.ran-booster-copy-value__button, and [hidden] always win.'
+	);
+	assert.doesNotMatch(
+		primitives,
+		/(?<!:where\(\s*)\.ran-booster-admin\s+:is\(\.button,\s*\.ran-wp-ui-button\):has\(>\s*\.ran-booster-icon\)\s*\{/,
+		'Must not declare an unwrapped high-specificity :has(> .ran-booster-icon) button rule.'
+	);
+
+	assert.match(
+		packages,
+		/\.ran-booster-admin\s+\.ran-booster-package-row__repo\s*\{[^}]*display:\s*flex;[^}]*gap:\s*var\(--ran-booster-space-6\);/,
+		'.ran-booster-package-row__repo must use flex layout with --ran-booster-space-6 icon gap.'
+	);
+	assert.match(
+		settings,
+		/\.ran-booster-admin\s+\.ran-booster-package-summary__meta\s+>\s+\.ran-booster-repository-link\s*\{[^}]*display:\s*inline-flex;[^}]*gap:\s*var\(--ran-booster-space-6\);/,
+		'.ran-booster-repository-link must use inline-flex layout with --ran-booster-space-6 icon gap.'
+	);
+});

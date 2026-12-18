@@ -267,37 +267,11 @@ $origin_labels = array(
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );
 				$activity_operation     = is_string( $item['operation'] ?? null ) ? trim( $item['operation'] ) : '';
-				$activity_icon          = match ( $activity_operation ) {
-					'webhook.push',
-					'webhook.delivery',
-					'webhook.upsert',
-					'webhook.check',
-					'webhook.ping',
-					'webhook.remove',
-					'webhook.deploy'      => 'broadcast',
-					'branch.check',
-					'branch.deploy'       => 'git-branch',
-					'release.check',
-					'package.install',
-					'package.switch'      => 'tag',
-					'install',
-					'update',
-					'package.update',
-					'deploy'              => 'sync',
-					'package.adopt'       => 'layers',
-					'blueprint.export'    => 'blueprint-export',
-					'blueprint.apply'     => 'blueprint-import',
-					'credential.validate',
-					'credential.delete'   => 'key',
-					'storage.provision',
-					'storage.adopt',
-					'storage.reset'       => 'lock',
-					'diagnostics.run'     => 'pulse',
-					'workflow.assessment' => 'checklist',
-					'addon.report'        => 'extensions',
-					default               => ! $recorded_check ? ( 'webhook' === ( $item['source'] ?? null ) ? 'broadcast' : 'sync' ) : '',
-				};
-				$activity_label = match ( $activity_operation ) {
+				$activity_icon          = \RAN\Admin\Component\AdminIcon::for_operation(
+					$activity_operation,
+					! $recorded_check ? ( is_string( $item['source'] ?? null ) ? $item['source'] : '' ) : null
+				);
+				$activity_label         = match ( $activity_operation ) {
 					'addon.report' => __( 'Add-on report', 'ran-booster' ),
 					'blueprint.apply' => __( 'Blueprint apply', 'ran-booster' ),
 					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),

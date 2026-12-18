@@ -75,36 +75,7 @@ if ( 'activity' === $dashboard_section ) {
 						$activity_operation      = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
 							? $record['operation_label']
 							: \RAN\Admin\OnboardingPresenter::operation_label( $activity_operation_code );
-						$activity_operation_icon = match ( $activity_operation_code ) {
-							'webhook.push',
-							'webhook.delivery',
-							'webhook.upsert',
-							'webhook.check',
-							'webhook.ping',
-							'webhook.remove',
-							'webhook.deploy'      => 'broadcast',
-							'branch.check',
-							'branch.deploy'       => 'git-branch',
-							'release.check',
-							'package.install',
-							'package.switch'      => 'tag',
-							'install',
-							'update',
-							'package.update',
-							'deploy'              => 'sync',
-							'package.adopt'       => 'layers',
-							'blueprint.export'    => 'blueprint-export',
-							'blueprint.apply'     => 'blueprint-import',
-							'credential.validate',
-							'credential.delete'   => 'key',
-							'storage.provision',
-							'storage.adopt',
-							'storage.reset'       => 'lock',
-							'diagnostics.run'     => 'pulse',
-							'workflow.assessment' => 'checklist',
-							'addon.report'        => 'extensions',
-							default               => '',
-						};
+						$activity_operation_icon = \RAN\Admin\Component\AdminIcon::for_operation( $activity_operation_code );
 						?>
 						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
 							<div class="ran-booster-overview-activity__header">

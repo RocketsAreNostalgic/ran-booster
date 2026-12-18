@@ -135,8 +135,9 @@ final class AdminIconTest extends TestCase {
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#24292f' ) );
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#0052cc' ) );
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#2684ff' ) );
-		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#949494' ) );
-		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#959595' ) );
+		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#8a8a8a' ) );
+		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#8b8b8b' ) );
+		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#949494' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#facc15' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#ffffff' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( 'not-a-hex' ) );
@@ -187,6 +188,19 @@ final class AdminIconTest extends TestCase {
 		ob_start();
 		AdminIcon::print_identity_mark( $provider, 'header-mark', true );
 		self::assertSame( $provider_mark, ob_get_clean() );
+	}
+
+	public function test_for_operation_maps_known_operations_and_optional_deployment_fallback(): void {
+		self::assertSame( 'broadcast', AdminIcon::for_operation( 'webhook.push' ) );
+		self::assertSame( 'git-branch', AdminIcon::for_operation( 'branch.deploy' ) );
+		self::assertSame( 'tag', AdminIcon::for_operation( 'package.switch' ) );
+		self::assertSame( 'sync', AdminIcon::for_operation( 'package.update' ) );
+		self::assertSame( 'blueprint-export', AdminIcon::for_operation( 'blueprint.export' ) );
+		self::assertSame( 'blueprint-import', AdminIcon::for_operation( 'blueprint.apply' ) );
+		self::assertSame( 'lock', AdminIcon::for_operation( 'storage.provision' ) );
+		self::assertSame( '', AdminIcon::for_operation( 'unknown.op' ) );
+		self::assertSame( 'broadcast', AdminIcon::for_operation( '', 'webhook' ) );
+		self::assertSame( 'sync', AdminIcon::for_operation( '', 'manual' ) );
 	}
 
 	public function test_print_toggle_template_prints_one_keyed_icon_per_toggle_glyph(): void {

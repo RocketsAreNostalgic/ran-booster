@@ -420,7 +420,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			<td class="column-primary ran-booster-package-row__identity">
 				<h3 class="ran-booster-package-row__title">
 					<span class="ran-booster-package-row__name"><?php echo esc_html( $package->name ); ?></span>
-					<span class="ran-booster-package-row__repo ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 13, true ); ?><span><?php echo esc_html( (string) $package->repository ); ?></span></span>
+					<span class="ran-booster-package-row__repo"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 13, true ); ?><span><?php echo esc_html( (string) $package->repository ); ?></span></span>
 				</h3>
 				<div class="ran-booster-package-row__states">
 					<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">

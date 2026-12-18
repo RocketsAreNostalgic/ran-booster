@@ -640,6 +640,19 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		await expect(
 			page.getByRole('heading', { name: 'Diagnostic report', level: 3 })
 		).toBeVisible();
+		for (const selector of [
+			'button[data-support-report-download].hide-if-no-js',
+			'button[data-copy-value-button].hide-if-no-js',
+		]) {
+			const button = page.locator(selector);
+			await expect(button).toHaveCount(1);
+			await expect(button).toBeHidden();
+			await expect
+				.poll(() =>
+					button.evaluate((el) => window.getComputedStyle(el).display)
+				)
+				.toBe('none');
+		}
 
 		await page
 			.getByRole('button', {

@@ -31,7 +31,8 @@ final class AdminIcon {
 	public const string FALLBACK_MIGRATOR = 'migrator';
 	public const string FALLBACK_ADDON    = 'extensions';
 
-	private const float MIN_NON_TEXT_CONTRAST = 3.0;
+	private const float MIN_NON_TEXT_CONTRAST     = 3.0;
+	private const float CANVAS_RELATIVE_LUMINANCE = 0.871963150;
 
 	/**
 	 * Icon keys emitted in the per-page toggle template for JS-managed controls.
@@ -191,7 +192,8 @@ final class AdminIcon {
 	 * falling back to a Core category glyph when metadata or icon_paths is absent.
 	 *
 	 * Renders in neutral currentColor by default; applies primary_color only when requested
-	 * and verified to hold >= 3:1 WCAG non-text contrast against white (#ffffff).
+	 * and verified to hold >= 3:1 WCAG non-text contrast against WordPress's #f0f0f1 canvas
+	 * (which also guarantees >= 3:1 against lighter #ffffff card/tile surfaces).
 	 */
 	public static function extension_markup(
 		?ExtensionMetadata $extension,
@@ -319,7 +321,51 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Checks whether a strict 6-digit hex color achieves >= 3:1 WCAG non-text contrast against #ffffff.
+	 * Returns the canonical Core glyph key for a recorded Activity or deployment operation,
+	 * or an empty string when the operation has no mapped icon.
+	 */
+	public static function for_operation( string $operation, ?string $fallback_source = null ): string {
+		$icon = match ( trim( $operation ) ) {
+			'webhook.push',
+			'webhook.delivery',
+			'webhook.upsert',
+			'webhook.check',
+			'webhook.ping',
+			'webhook.remove',
+			'webhook.deploy'      => 'broadcast',
+			'branch.check',
+			'branch.deploy'       => 'git-branch',
+			'release.check',
+			'package.install',
+			'package.switch'      => 'tag',
+			'install',
+			'update',
+			'package.update',
+			'deploy'              => 'sync',
+			'package.adopt'       => 'layers',
+			'blueprint.export'    => 'blueprint-export',
+			'blueprint.apply'     => 'blueprint-import',
+			'credential.validate',
+			'credential.delete'   => 'key',
+			'storage.provision',
+			'storage.adopt',
+			'storage.reset'       => 'lock',
+			'diagnostics.run'     => 'pulse',
+			'workflow.assessment' => 'checklist',
+			'addon.report'        => 'extensions',
+			default               => '',
+		};
+
+		if ( '' !== $icon || null === $fallback_source ) {
+			return $icon;
+		}
+
+		return 'webhook' === $fallback_source ? 'broadcast' : 'sync';
+	}
+
+	/**
+	 * Checks whether a strict 6-digit hex color achieves >= 3:1 WCAG non-text contrast against
+	 * WordPress's #f0f0f1 admin canvas (and therefore also against lighter #ffffff surfaces).
 	 */
 	public static function meets_light_surface_contrast( string $hex_color ): bool {
 		if ( 1 !== preg_match( '/\A#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})\z/D', $hex_color, $matches ) ) {
@@ -330,7 +376,7 @@ final class AdminIcon {
 			+ ( 0.7152 * self::linearize_channel( (int) hexdec( $matches[2] ) ) )
 			+ ( 0.0722 * self::linearize_channel( (int) hexdec( $matches[3] ) ) );
 
-		return ( 1.05 / ( $luminance + 0.05 ) ) >= self::MIN_NON_TEXT_CONTRAST;
+		return ( ( self::CANVAS_RELATIVE_LUMINANCE + 0.05 ) / ( $luminance + 0.05 ) ) >= self::MIN_NON_TEXT_CONTRAST;
 	}
 
 	private static function linearize_channel( int $channel ): float {

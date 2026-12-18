@@ -375,7 +375,7 @@ final class AdminAssetPackageAndActivityContractTest extends AdminAssetContractT
 			$css
 		);
 		self::assertStringContainsString( 'overflow-wrap: anywhere;', $css );
-		self::assertStringContainsString( "ran-booster-package-row__repo {\n\tdisplay: block;", $css );
+		self::assertStringContainsString( "ran-booster-package-row__repo {\n\tdisplay: flex;", $css );
 		self::assertStringNotContainsString( 'ran-booster-package-row__details-grid--branch', $view );
 		self::assertStringContainsString( '.ran-booster-repository-detail__facts', $this->asset( 'ran-booster/30-provider-cards.css' ) );
 		self::assertStringContainsString( 'ran-booster-package-row__activity-summary', $view );

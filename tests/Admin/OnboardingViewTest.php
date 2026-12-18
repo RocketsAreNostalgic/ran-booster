@@ -856,6 +856,29 @@ final class OnboardingViewTest extends TestCase {
 		return $package;
 	}
 
+	public function test_local_development_notice_renders_launchpad_cream_callout_with_rocket_mark(): void {
+		$onboarding_local_development_notice = true;
+		$onboarding                          = array(
+			'provider_links'      => array(),
+			'install_plugin_url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
+			'install_theme_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create',
+			'portability_url'     => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability',
+			'documentation_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation',
+			'troubleshooting_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/onboarding.php';
+		$html = (string) ob_get_clean();
+
+		$xpath   = $this->storage_xpath( $html );
+		$callout = '//div[contains(concat(" ", normalize-space(@class), " "), " ran-booster-onboarding__launchpad-callout ") and @data-ran-booster-development-safety]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $callout . ')' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $callout . '//span[contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-notice__icon ")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $callout . '//span[contains(concat(" ", normalize-space(@class), " "), " ran-booster-onboarding__launchpad-mark ")]/svg[contains(concat(" ", normalize-space(@class), " "), " ran-booster-onboarding__launchpad-rocket ") and @width="20" and @height="20" and @aria-hidden="true"])' ) );
+		self::assertStringContainsString( 'Nice, looks like you’re building the next big thing.', $html );
+	}
+
 	private function storage_xpath( string $html ): \DOMXPath {
 		$document = new \DOMDocument();
 		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );

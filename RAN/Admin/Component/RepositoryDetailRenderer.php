@@ -508,7 +508,7 @@ final class RepositoryDetailRenderer {
 					</p>
 				<?php } ?>
 				<?php if ( '' !== $repository_url ) { ?>
-					<p class="ran-booster-package-summary__meta"><a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link ran-booster-inline-label ran-booster-inline-label--tight" target="_blank" rel="noopener noreferrer"><?php AdminIcon::print_provider( $provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( $repository ); ?></span> <?php ExternalLinkMarker::print(); ?></span></a></p>
+					<p class="ran-booster-package-summary__meta"><a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" target="_blank" rel="noopener noreferrer"><?php AdminIcon::print_provider( $provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( $repository ); ?></span> <?php ExternalLinkMarker::print(); ?></span></a></p>
 				<?php } ?>
 			</div>
 			<div>

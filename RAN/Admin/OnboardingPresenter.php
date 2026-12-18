@@ -20,17 +20,31 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
+use RAN\Webhook\WebhookStateStore;
 use Throwable;
 
 /**
- * Builds the Onboarding panel and Overview dashboard payloads from allowlisted admin state.
+ * Builds the Onboarding panel, Overview dashboard, and WordPress Dashboard widget payloads from local admin state.
  *
  * @phpstan-import-type ReadinessProjection from WebhookReadiness
+ * @phpstan-type DashboardWidgetAlert array{id: string, severity: 'warning'|'error', message: string, action_label: string, action_context: string, url: string}
+ * @phpstan-type DashboardWidgetPayload array{
+ *     alerts: list<DashboardWidgetAlert>,
+ *     alert_tone: 'warning'|'error'|null,
+ *     inventory: array{plugins: ?int, themes: ?int},
+ *     activity: array{available: bool, records: list<array{operation: string, operation_label: string, package_name: ?string, package_url: ?string, status: string, sort_at: string, time: string, time_datetime: ?string}>},
+ *     overview_url: string,
+ *     plugins_url: string,
+ *     themes_url: string,
+ *     activity_url: string,
+ *     version: string
+ * }
  */
 final readonly class OnboardingPresenter {
 
@@ -98,28 +112,11 @@ final readonly class OnboardingPresenter {
 		$overview         = $this->build( $tabs, $install_plugin_url, $install_theme_url );
 		$choice           = get_option( self::PRESENTATION_OPTION );
 		$overview['view'] = 'onboarding' === $choice ? 'onboarding' : 'dashboard';
-		$plugin_count     = null;
-		$theme_count      = null;
-		$managed          = array();
-		try {
-			$managed_plugins = $plugins->all_booster_plugins();
-			$plugin_count    = count( $managed_plugins );
-			foreach ( $managed_plugins as $package ) {
-				$managed[] = array( 'plugin', $package );
-			}
-		} catch ( Throwable $failure ) {
-			$plugin_count = null;
-		}
-		try {
-			$managed_themes = $themes->all_booster_themes();
-			$theme_count    = count( $managed_themes );
-			foreach ( $managed_themes as $package ) {
-				$managed[] = array( 'theme', $package );
-			}
-		} catch ( Throwable $failure ) {
-			$theme_count = null;
-		}
-		$complete = null !== $plugin_count && null !== $theme_count;
+		$inventory        = $this->load_managed_inventory( $plugins, $themes );
+		$plugin_count     = $inventory['plugins'];
+		$theme_count      = $inventory['themes'];
+		$managed          = $inventory['managed'];
+		$complete         = null !== $plugin_count && null !== $theme_count;
 		if ( 'automatic' === $choice && $complete && 0 === $plugin_count && 0 === $theme_count ) {
 			$overview['view'] = 'onboarding';
 		}
@@ -139,52 +136,15 @@ final readonly class OnboardingPresenter {
 				'source_name' => $fact['source_name'] ?? null,
 			);
 		}
-		$readiness_evaluator   = $webhook_readiness ?? $this->webhook_readiness;
-		$readiness_by_provider = $this->evaluate_provider_readiness( $overview['provider_summaries'], $readiness_evaluator );
-		$overview['inventory'] = array(
+		$readiness_evaluator           = $webhook_readiness ?? $this->webhook_readiness;
+		$readiness_by_provider         = $this->evaluate_provider_readiness( $overview['provider_summaries'], $readiness_evaluator );
+		$overview['inventory']         = array(
 			'plugins'    => $plugin_count,
 			'themes'     => $theme_count,
 			'complete'   => $complete,
 			'indicators' => $complete ? $this->package_indicators( $managed, $provider_facts, $readiness_by_provider ) : null,
 		);
-		$overview['activity']  = array(
-			'available' => false,
-			'records'   => array(),
-		);
-		try {
-			$history = $activity?->activity_history( array(), null, 5 );
-			if ( null !== $history && $history['available'] ) {
-				$package_lookup = $this->managed_package_lookup( $managed );
-				$records        = array();
-				foreach ( $history['records'] as $record ) {
-					$operation       = is_string( $record['operation'] ?? null ) ? $record['operation'] : '';
-					$reason          = is_string( $record['reason'] ?? null ) ? $record['reason'] : null;
-					$status          = DeploymentOutcome::display_state( (string) ( $record['status'] ?? '' ), $reason );
-					$sort_at         = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
-					$formatted_time  = self::format_site_datetime( $sort_at );
-					$package_context = self::activity_package_context( $record, $package_lookup );
-					$records[]       = array(
-						'operation'       => $operation,
-						'operation_label' => self::activity_operation_label( $operation, $status, $reason ),
-						'package_name'    => $package_context['name'],
-						'package_url'     => $package_context['url'],
-						'status'          => $status,
-						'sort_at'         => $sort_at,
-						'time'            => $formatted_time['display'] ?? '',
-						'time_datetime'   => $formatted_time['datetime'],
-					);
-				}
-				$overview['activity'] = array(
-					'available' => true,
-					'records'   => $records,
-				);
-			}
-		} catch ( Throwable $failure ) {
-			$overview['activity'] = array(
-				'available' => false,
-				'records'   => array(),
-			);
-		}
+		$overview['activity']          = $this->load_recent_activity( $activity, $managed, 5 );
 		$overview['storage_summary']   = $storage_summary;
 		$overview['overview_url']      = admin_url( 'admin.php?page=ran-booster&tab=overview' );
 		$overview['plugins_url']       = admin_url( 'admin.php?page=ran-booster-plugins' );
@@ -198,6 +158,305 @@ final readonly class OnboardingPresenter {
 		$overview['paused']            = $this->paused_lines( $paused_counts );
 		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_by_provider );
 		return $overview;
+	}
+
+	/**
+	 * Build the strictly read-only WordPress Dashboard status widget summary from local state only.
+	 *
+	 * Performs zero network calls, zero cron loopbacks, and zero filesystem writes; surfaces
+	 * exception-only alerts (omitted when healthy), managed inventory counts, last 3 activity rows,
+	 * quick navigation links, and the tabular Booster version string.
+	 *
+	 * @param array{status?:string,reason_code?:string}|null $storage_summary Local storage status code only.
+	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credential_expiry Local credential expiry summary.
+	 * @return DashboardWidgetPayload
+	 */
+	public function build_dashboard_widget(
+		?PluginRepository $plugins,
+		?ThemeRepository $themes,
+		?ActivityStore $activity = null,
+		?array $storage_summary = null,
+		?array $credential_expiry = null,
+		?WebhookStateStore $webhook_state = null,
+		string $version = ''
+	): array {
+		$inventory    = $this->load_managed_inventory( $plugins, $themes );
+		$overview_url = self::admin_url_for( 'page=ran-booster&tab=overview' );
+		$alerts       = $this->dashboard_widget_alerts( $storage_summary, $credential_expiry, $webhook_state, $overview_url );
+		$alert_tone   = array() === $alerts
+			? null
+			: ( in_array( 'error', array_column( $alerts, 'severity' ), true ) ? 'error' : 'warning' );
+
+		return array(
+			'alerts'       => $alerts,
+			'alert_tone'   => $alert_tone,
+			'inventory'    => array(
+				'plugins' => $inventory['plugins'],
+				'themes'  => $inventory['themes'],
+			),
+			'activity'     => $this->load_recent_activity( $activity, $inventory['managed'], 3 ),
+			'overview_url' => $overview_url,
+			'plugins_url'  => self::admin_url_for( 'page=ran-booster-plugins' ),
+			'themes_url'   => self::admin_url_for( 'page=ran-booster-themes' ),
+			'activity_url' => self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' ),
+			'version'      => trim( $version ),
+		);
+	}
+
+	/**
+	 * Render the WordPress Dashboard status widget partial with the prepared read-only summary.
+	 *
+	 * @param DashboardWidgetPayload $widget
+	 */
+	public function render_dashboard_widget( array $widget ): void {
+		$dashboard_widget = $widget;
+		require dirname( __DIR__, 2 ) . '/views/dashboard-widget.php';
+	}
+
+	/**
+	 * Read local managed plugin and theme counts without failing closed on a single unavailable store.
+	 *
+	 * @return array{plugins: ?int, themes: ?int, managed: list<array{0:'plugin'|'theme',1:Package}>}
+	 */
+	private function load_managed_inventory( ?PluginRepository $plugins, ?ThemeRepository $themes ): array {
+		$plugin_count = null;
+		$theme_count  = null;
+		$managed      = array();
+		if ( null !== $plugins ) {
+			try {
+				$managed_plugins = $plugins->all_booster_plugins();
+				$plugin_count    = count( $managed_plugins );
+				foreach ( $managed_plugins as $package ) {
+					$managed[] = array( 'plugin', $package );
+				}
+			} catch ( Throwable ) {
+				$plugin_count = null;
+			}
+		}
+		if ( null !== $themes ) {
+			try {
+				$managed_themes = $themes->all_booster_themes();
+				$theme_count    = count( $managed_themes );
+				foreach ( $managed_themes as $package ) {
+					$managed[] = array( 'theme', $package );
+				}
+			} catch ( Throwable ) {
+				$theme_count = null;
+			}
+		}
+
+		return array(
+			'plugins' => $plugin_count,
+			'themes'  => $theme_count,
+			'managed' => $managed,
+		);
+	}
+
+	/**
+	 * Read the newest local activity records formatted for Overview and Dashboard widget display.
+	 *
+	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
+	 * @return array{available: bool, records: list<array{operation: string, operation_label: string, package_name: ?string, package_url: ?string, status: string, sort_at: string, time: string, time_datetime: ?string}>}
+	 */
+	private function load_recent_activity( ?ActivityStore $activity, array $managed, int $limit ): array {
+		try {
+			$history = $activity?->activity_history( array(), null, $limit );
+			if ( null === $history || ! $history['available'] ) {
+				return array(
+					'available' => false,
+					'records'   => array(),
+				);
+			}
+			$package_lookup = $this->managed_package_lookup( $managed );
+			$records        = array();
+			foreach ( array_slice( $history['records'], 0, $limit ) as $record ) {
+				$operation       = is_string( $record['operation'] ?? null ) ? $record['operation'] : '';
+				$reason          = is_string( $record['reason'] ?? null ) ? $record['reason'] : null;
+				$status          = DeploymentOutcome::display_state( (string) ( $record['status'] ?? '' ), $reason );
+				$sort_at         = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
+				$formatted_time  = self::format_site_datetime( $sort_at );
+				$package_context = self::activity_package_context( $record, $package_lookup );
+				$records[]       = array(
+					'operation'       => $operation,
+					'operation_label' => self::activity_operation_label( $operation, $status, $reason ),
+					'package_name'    => $package_context['name'],
+					'package_url'     => $package_context['url'],
+					'status'          => $status,
+					'sort_at'         => $sort_at,
+					'time'            => $formatted_time['display'] ?? '',
+					'time_datetime'   => $formatted_time['datetime'],
+				);
+			}
+
+			return array(
+				'available' => true,
+				'records'   => $records,
+			);
+		} catch ( Throwable ) {
+			return array(
+				'available' => false,
+				'records'   => array(),
+			);
+		}
+	}
+
+	/**
+	 * Assemble exception-only alerts for the WordPress Dashboard widget using closed codes only.
+	 *
+	 * @param array{status?:string,reason_code?:string}|null $storage_summary
+	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credential_expiry
+	 * @return list<DashboardWidgetAlert>
+	 */
+	private function dashboard_widget_alerts(
+		?array $storage_summary,
+		?array $credential_expiry,
+		?WebhookStateStore $webhook_state,
+		string $overview_url
+	): array {
+		$alerts         = array();
+		$storage_status = is_string( $storage_summary['status'] ?? null ) ? $storage_summary['status'] : '';
+		$storage_reason = is_string( $storage_summary['reason_code'] ?? null ) ? $storage_summary['reason_code'] : '';
+		$storage_broken = in_array( $storage_status, array( 'storage_needs_attention', 'unsupported', 'unavailable' ), true )
+			|| ( 'manual_required' === $storage_status && in_array( $storage_reason, array( 'configured_path_invalid', 'storage_key_present_without_path', 'storage_key_unavailable' ), true ) )
+			|| ( null === $storage_summary && 'unavailable' === ( $credential_expiry['status'] ?? null ) );
+
+		if ( $storage_broken ) {
+			$alerts[] = array(
+				'id'             => 'storage_unavailable',
+				'severity'       => 'error',
+				'message'        => __( 'Secure credential storage is unavailable.', 'ran-booster' ),
+				'action_label'   => __( 'Review', 'ran-booster' ),
+				'action_context' => __( 'secure credential storage', 'ran-booster' ),
+				'url'            => self::admin_url_for( 'page=ran-booster-settings' ) . '#ran-booster-storage',
+			);
+		}
+
+		if ( is_array( $credential_expiry ) && 'captured' === $credential_expiry['status'] && array() !== $credential_expiry['items'] ) {
+			$expired_items  = array();
+			$expiring_items = array();
+			foreach ( $credential_expiry['items'] as $item ) {
+				if ( 'expired' === $item['stage'] ) {
+					$expired_items[] = $item;
+				} else {
+					$expiring_items[] = $item;
+				}
+			}
+			if ( array() !== $expired_items ) {
+				$count    = count( $expired_items );
+				$alerts[] = array(
+					'id'             => 'credential_expired',
+					'severity'       => 'error',
+					/* translators: %d: number of expired credentials. */
+					'message'        => sprintf( _n( '%d credential expired.', '%d credentials expired.', $count, 'ran-booster' ), $count ),
+					'action_label'   => __( 'Review', 'ran-booster' ),
+					'action_context' => __( 'expired credentials', 'ran-booster' ),
+					'url'            => self::dashboard_credential_alert_url( $expired_items, $overview_url ),
+				);
+			}
+			if ( array() !== $expiring_items ) {
+				$count    = count( $expiring_items );
+				$alerts[] = array(
+					'id'             => 'credential_expiring',
+					'severity'       => 'warning',
+					/* translators: %d: number of expiring credentials. */
+					'message'        => sprintf( _n( '%d credential expiring soon.', '%d credentials expiring soon.', $count, 'ran-booster' ), $count ),
+					'action_label'   => __( 'Review', 'ran-booster' ),
+					'action_context' => __( 'expiring credentials', 'ran-booster' ),
+					'url'            => self::dashboard_credential_alert_url( $expiring_items, $overview_url ),
+				);
+			}
+		}
+
+		$webhook_alert = $this->dashboard_webhook_rejection_alert( $webhook_state );
+		if ( null !== $webhook_alert ) {
+			$alerts[] = $webhook_alert;
+		}
+
+		return $alerts;
+	}
+
+	/**
+	 * Build one safe review destination for grouped dashboard credential expiry alerts.
+	 *
+	 * @param list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}> $items
+	 */
+	private static function dashboard_credential_alert_url( array $items, string $fallback_url ): string {
+		$first_url = trim( $items[0]['url'] ?? '' );
+		if ( 1 === count( $items ) ) {
+			return '' !== $first_url ? $first_url : $fallback_url;
+		}
+		$providers = array();
+		foreach ( $items as $item ) {
+			$provider_key               = is_string( $item['provider'] ?? null ) && '' !== trim( $item['provider'] )
+				? trim( $item['provider'] )
+				: $item['provider_label'];
+			$providers[ $provider_key ] = true;
+		}
+		if ( 1 === count( $providers ) && '' !== $first_url ) {
+			return self::credential_list_url( $first_url );
+		}
+
+		return $fallback_url;
+	}
+
+	/**
+	 * Project any active (non-superseded) retained webhook rejection into one closed-code warning item.
+	 *
+	 * @return array{id: string, severity: 'warning', message: string, action_label: string, action_context: string, url: string}|null
+	 */
+	private function dashboard_webhook_rejection_alert( ?WebhookStateStore $webhook_state ): ?array {
+		if ( null === $webhook_state ) {
+			return null;
+		}
+		try {
+			$rejections = $webhook_state->all_rejections();
+			if ( array() === $rejections ) {
+				return null;
+			}
+			$records = $webhook_state->all();
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		$active = array();
+		foreach ( $rejections as $provider_code => $rejection ) {
+			if ( ! in_array( $rejection['reason'], WebhookRejected::REASONS, true ) ) {
+				continue;
+			}
+			if ( WebhookStateStore::rejection_superseded( $records, $provider_code, $rejection['rejected_at'] ) ) {
+				continue;
+			}
+			$active[ $provider_code ] = $rejection;
+		}
+		if ( array() === $active ) {
+			return null;
+		}
+
+		$providers = array_keys( $active );
+		usort(
+			$providers,
+			static function ( string $left, string $right ) use ( $active ): int {
+				$time_order = WebhookStateStore::compare_timestamps( $active[ $right ]['rejected_at'], $active[ $left ]['rejected_at'] );
+
+				return 0 !== $time_order ? $time_order : strcmp( $left, $right );
+			}
+		);
+		$latest_reason = $active[ $providers[0] ]['reason'];
+		$count         = count( $providers );
+		$message       = 1 === $count
+			/* translators: %s: closed webhook rejection reason code. */
+			? sprintf( __( 'Webhook rejected (%s).', 'ran-booster' ), $latest_reason )
+			/* translators: 1: number of providers with rejected webhooks, 2: latest closed webhook rejection reason code. */
+			: sprintf( __( '%1$d providers rejected webhooks (%2$s).', 'ran-booster' ), $count, $latest_reason );
+
+		return array(
+			'id'             => 'webhook_rejected',
+			'severity'       => 'warning',
+			'message'        => $message,
+			'action_label'   => __( 'Troubleshoot', 'ran-booster' ),
+			'action_context' => __( 'rejected webhooks', 'ran-booster' ),
+			'url'            => self::admin_url_for( 'page=ran-booster&tab=troubleshooting' ),
+		);
 	}
 
 	/**

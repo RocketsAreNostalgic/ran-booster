@@ -679,11 +679,46 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 	}
 
+	public function test_root_php_files_ignores_build_directory(): void {
+		$fixture = sys_get_temp_dir() . '/ran-build-exclusion-' . bin2hex( random_bytes( 8 ) );
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only a private build-exclusion fixture.
+			self::assertTrue( mkdir( $fixture . '/build/nested', 0700, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a positive-control source directory inside the private fixture.
+			self::assertTrue( mkdir( $fixture . '/src', 0700, true ) );
+			$files = array(
+				'src/tracked.php'         => '<?php function ran_build_exclusion_tracked(): int { return 1; }',
+				'build/staged.php'        => '<?php function ran_build_exclusion_staged(): int { return 1; }',
+				'build/nested/plugin.php' => '<?php function ran_build_exclusion_nested(): int { return 1; }',
+				'build/ran-booster.zip'   => "PK\x03\x04<?php echo 1;",
+			);
+			foreach ( $files as $relative => $contents ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write inert PHP and archive bytes only inside the private fixture.
+				file_put_contents( $fixture . '/' . $relative, $contents );
+			}
+
+			self::assertSame(
+				array( str_replace( '\\', '/', $fixture ) . '/src/tracked.php' ),
+				$this->root_php_files( $fixture ),
+				'Local build/ artifacts must be ignored while PHP outside build/ remains discovered.'
+			);
+		} finally {
+			if ( is_dir( $fixture ) ) {
+				foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $fixture, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $file ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this private build-exclusion fixture, children first.
+					$file->isDir() && ! $file->isLink() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty private build-exclusion fixture root.
+				rmdir( $fixture );
+			}
+		}
+	}
+
 	/** @return list<string> */
 	private function root_php_files( ?string $root = null ): array {
 		$root   ??= $this->root();
 		$files    = array();
-		$iterator = new \RecursiveCallbackFilterIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), static fn( \SplFileInfo $file ): bool => ! in_array( $file->getFilename(), array( '.git', 'vendor', 'node_modules', 'ran-booster-workbench', '.phpunit.cache', '.plugin-check', 'coverage' ), true ) );
+		$iterator = new \RecursiveCallbackFilterIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), static fn( \SplFileInfo $file ): bool => ! in_array( $file->getFilename(), array( '.git', 'vendor', 'node_modules', 'ran-booster-workbench', '.phpunit.cache', '.plugin-check', 'coverage', 'build' ), true ) );
 		foreach ( new RecursiveIteratorIterator( $iterator ) as $file ) {
 			if ( ! $file->isFile() ) {
 				continue;

@@ -32,8 +32,8 @@ unrelated work.
 - **Required local gates:** Run `composer check` (`lint:syntax`, `standards`, `analyze`,
   deterministic tests, i18n/generated-state, Admin Shell; never include mutating `standards:fix`)
   and `pnpm check` locally before opening a PR. CI verifies green local results; never push
-  repeatedly to debug CI. Move aside any leftover local `build/` directory during gates and restore
-  it afterwards (never delete without owner say-so). Runtime-affecting work also runs the focused
+  repeatedly to debug CI. Never delete a leftover local `build/` directory without owner say-so
+  (`ProductionAnalysisCoverageTest` excludes `build/`). Runtime-affecting work also runs the focused
   WordPress/archive CI proof.
 - **Node & pnpm pinning:** Requires Node `24.21.0` and the exact `pnpm` pinned by `packageManager`.
   Confirm `node --version` and `pnpm --version` before blaming checks; provision once and run

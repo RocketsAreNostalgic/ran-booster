@@ -162,8 +162,8 @@ final class ReleaseProvider extends BaseProvider implements RepositoryReleaseSup
 				'trusted_digest_source'         => true,
 			),
 			'download'            => array(
-				'url'             => 'https://p2.invalid/' . $repository->locator . '/downloads/fixture.zip',
-				'allowed_origins' => array( 'https://p2.invalid' ),
+				'url'             => 'https://example.com/' . $repository->locator . '/downloads/fixture.zip',
+				'allowed_origins' => array( 'https://example.com' ),
 			),
 		);
 	}

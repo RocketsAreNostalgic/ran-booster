@@ -487,7 +487,7 @@ $source_scopes = array_filter(
 		'mutable_release_auto_updates' => array(
 			__( 'Allow automatic updates from mutable releases', 'ran-booster' ),
 			null,
-			__( 'Off by default. Turn on only if you accept unattended WordPress auto-updates from providers whose published release assets can be replaced in place.', 'ran-booster' ),
+			__( 'Off by default. Turn on only if you accept unattended WordPress auto-updates from providers whose published release assets can be replaced in place or lack a published digest.', 'ran-booster' ),
 		),
 	),
 	static fn ( string $scope ): bool => 'all' === $general_scope || $scope === $general_scope,

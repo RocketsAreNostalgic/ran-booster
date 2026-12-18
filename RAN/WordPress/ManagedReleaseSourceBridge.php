@@ -295,6 +295,7 @@ final class ManagedReleaseSourceBridge {
 				$this->repository_identity_changed();
 			}
 			if ( $this->is_failure_envelope( $result, 'inspect', 'package_incompatible' ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal release rejection; callers render bounded messages.
 				throw $this->incompatible_release_rejection( $rejections );
 			}
 			if ( $this->is_failure_envelope( $result, 'inspect', 'invalid_release' )
@@ -572,6 +573,7 @@ final class ManagedReleaseSourceBridge {
 				$this->repository_identity_changed();
 			}
 			if ( $this->is_failure_envelope( $result, 'acquire', 'package_incompatible' ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal release rejection; callers render bounded messages.
 				throw $this->incompatible_release_rejection( $rejections );
 			}
 			if ( $this->is_failure_envelope( $result, 'acquire', 'release_changed' ) ) {
@@ -892,6 +894,7 @@ final class ManagedReleaseSourceBridge {
 				|| $exception instanceof OperationRefused ) {
 				throw $exception;
 			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal diagnostic copy; callers never render raw exception text.
 			throw new RuntimeException( $unavailable_message, 503 );
 		}
 	}
@@ -920,35 +923,39 @@ final class ManagedReleaseSourceBridge {
 	private function throw_read_unavailable( mixed $result, ?ProviderFailure $provider_failure ): never {
 		$code = is_array( $result ) && is_string( $result['code'] ?? null ) ? $result['code'] : '';
 		if ( null !== $provider_failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( $provider_failure );
 		}
 		if ( 'plan_feature_unavailable' === $code ) {
-			throw new ProviderRequestFailed(
-				new ProviderFailure( 'plan_feature_unavailable', 402, source_code: 'release_updater.plan_feature_unavailable' )
-			);
+			$failure = new ProviderFailure( 'plan_feature_unavailable', 402, source_code: 'release_updater.plan_feature_unavailable' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
+			throw new ProviderRequestFailed( $failure );
 		}
 		if ( 'rate_limited' === $code && is_array( $result ) ) {
 			$retry_after = is_int( $result['retry_after'] ?? null ) ? min( self::MAX_RETRY_AFTER, $result['retry_after'] ) : null;
-			throw new ProviderRequestFailed(
-				new ProviderFailure( 'rate_limited', retry_after: $retry_after, source_code: 'release_updater.rate_limited' )
-			);
+			$failure     = new ProviderFailure( 'rate_limited', retry_after: $retry_after, source_code: 'release_updater.rate_limited' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
+			throw new ProviderRequestFailed( $failure );
 		}
 		if ( 'credential_unavailable' === $code ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
 		}
 		if ( 'repository_access_unavailable' === $code ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
 		}
 		if ( 'release_unavailable' === $code ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found' ) );
 		}
 		if ( 'operation_failed' === $code ) {
 			throw new RuntimeException( 'The release operation failed.' );
 		}
 
-		throw new ProviderRequestFailed(
-			new ProviderFailure( 'transport_other', source_code: '' !== $code ? 'release_updater.' . $code : null )
-		);
+		$failure = new ProviderFailure( 'transport_other', source_code: '' !== $code ? 'release_updater.' . $code : null );
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
+		throw new ProviderRequestFailed( $failure );
 	}
 
 	private function is_read_unavailable( mixed $result, string $operation ): bool {
@@ -1171,10 +1178,12 @@ final class ManagedReleaseSourceBridge {
 	}
 
 	private function filesystem_unsupported(): never {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 		throw new ProviderRequestFailed( new ProviderFailure( 'site_filesystem_unsupported' ) );
 	}
 
 	private function repository_identity_changed(): never {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 		throw new ProviderRequestFailed( new ProviderFailure( 'repository_identity_changed' ) );
 	}
 

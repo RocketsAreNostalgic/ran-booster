@@ -390,7 +390,7 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		await expect(notificationsStatus).toHaveText('Off');
 
 		await page.reload({ waitUntil: 'domcontentloaded' });
-		await expect(allSwitches).toHaveCount(4);
+		await expect(allSwitches).toHaveCount(5);
 		await expect(emailSwitch).toHaveCount(1);
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'false');
 		await expect(notificationsStatus).toHaveText('Off');

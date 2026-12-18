@@ -466,69 +466,144 @@ final class InstallationFactsTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_environment_reports_disallow_file_mods_constant_attribution(): void {
+	public function test_environment_reports_disallow_file_mods_constant_even_if_filter_returns_true(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
 		define( 'DISALLOW_FILE_MODS', true );
-		$GLOBALS['ran_booster_diagnostic_policy_allowed'] = false;
+		// PackageMutationGuard::file_mods_disabled() still blocks when DISALLOW_FILE_MODS is true even if a filter returns true.
+		$GLOBALS['ran_booster_diagnostic_policy_allowed'] = true;
 
 		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
 
 		self::assertSame( 'Enabled', $rows['DISALLOW_FILE_MODS'] );
-		self::assertSame( 'Disabled (DISALLOW_FILE_MODS constant in wp-config.php)', $rows['File modifications'] );
+		self::assertSame( 'Disabled (DISALLOW_FILE_MODS)', $rows['File modifications'] );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_environment_reports_file_mod_allowed_filter_attribution_with_basename_only(): void {
+	public function test_environment_and_support_report_keep_file_mod_filter_values_closed_without_leaking_plugin_names(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$root   = sys_get_temp_dir() . '/booster-file-mod-env-' . bin2hex( random_bytes( 8 ) );
-		$mu_dir = $root . '/private-host-path/mu-plugins';
+		$root       = sys_get_temp_dir() . '/booster-file-mod-env-' . bin2hex( random_bytes( 8 ) );
+		$plugin_dir = $root . '/private-host-path/plugins';
+		$mu_dir     = $root . '/private-host-path/mu-plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin fixture directories.
+		mkdir( $plugin_dir . '/acme-private-client', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin fixture directories.
+		mkdir( $plugin_dir . '/ghp_secret_canary_plugin', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable mu-plugin fixture directory.
 		mkdir( $mu_dir, 0700, true );
-		$mu_file = $mu_dir . '/managed-host-lock.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable mu-plugin closure fixture.
+
+		$plugin_file = $plugin_dir . '/acme-private-client/acme-private-client.php';
+		$canary_file = $plugin_dir . '/ghp_secret_canary_plugin/lock.php';
+		$mu_file     = $mu_dir . '/managed-host-lock.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures.
+		file_put_contents( $plugin_file, "<?php\nreturn static fn (): bool => false;\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures.
+		file_put_contents( $canary_file, "<?php\nreturn static fn (): bool => false;\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures.
 		file_put_contents( $mu_file, "<?php\nreturn static fn (): bool => false;\n" );
 
 		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
+			define( 'WP_PLUGIN_DIR', $plugin_dir );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress mu-plugin directory constant.
 			define( 'WPMU_PLUGIN_DIR', $mu_dir );
-			$closure = require $mu_file;
+			$plugin_closure                                   = require $plugin_file;
+			$canary_closure                                   = require $canary_file;
+			$mu_closure                                       = require $mu_file;
 			$GLOBALS['ran_booster_diagnostic_policy_allowed'] = false;
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
 			$GLOBALS['wp_filter'] = array(
 				'file_mod_allowed' => (object) array(
 					'callbacks' => array(
 						10 => array(
-							'host_lock' => array( 'function' => $closure ),
+							'private_plugin' => array( 'function' => $plugin_closure ),
 						),
 					),
 				),
 			);
 
-			$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+			$facts = new InstallationFacts( new ProviderRegistry() );
+			$rows  = $facts->environment();
 
+			// Installation -> Environment and SupportReport JSON must emit only the closed value and never leak plugin slugs.
 			self::assertSame( 'Default', $rows['DISALLOW_FILE_MODS'] );
-			self::assertSame( 'Disabled (file_mod_allowed filter: mu-plugin managed-host-lock.php)', $rows['File modifications'] );
+			self::assertSame( 'Disabled (file_mod_allowed filter)', $rows['File modifications'] );
+			self::assertStringNotContainsString( 'acme-private-client', implode( ' ', $rows ) );
 			self::assertStringNotContainsString( 'private-host-path', implode( ' ', $rows ) );
-			self::assertStringNotContainsString( $root, implode( ' ', $rows ) );
 
-			// Uninspectable callbacks degrade cleanly to generic filter attribution.
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace isolated hook table with uninspectable callback fixture.
+			$report_json = ( new SupportReport( $facts ) )->generate( array() )['text'];
+			self::assertStringContainsString( '"file_modifications": "Disabled (file_mod_allowed filter)"', $report_json );
+			self::assertStringNotContainsString( 'acme-private-client', $report_json );
+			self::assertStringNotContainsString( 'private-host-path', $report_json );
+
+			// Privileged on-screen helper attributes basename-only plugin and mu-plugin sources cleanly.
+			self::assertSame(
+				array( 'filter', array( array( 'plugin', 'acme-private-client' ) ) ),
+				InstallationFacts::file_mod_restriction_cause()
+			);
+
+			// Mixed hook table with an unattributable callback (e.g. __return_false / core / outside closure) must NOT blame a co-registered plugin.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate mixed hook table for innocent-plugin non-blame check.
 			$GLOBALS['wp_filter'] = array(
 				'file_mod_allowed' => (object) array(
 					'callbacks' => array(
 						10 => array(
-							'closure' => array( 'function' => static fn (): bool => false ),
+							'unattributable' => array( 'function' => 'strlen' ),
+							'plugin'         => array( 'function' => $plugin_closure ),
 						),
 					),
 				),
 			);
-			$generic_rows         = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
-			self::assertSame( 'Disabled (file_mod_allowed filter)', $generic_rows['File modifications'] );
+			self::assertSame( array( 'filter', array() ), InstallationFacts::file_mod_restriction_cause() );
+
+			// Two attributable callbacks (mu-plugin + plugin) both attribute; secret-shaped plugin names are rejected.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate dual attributable callbacks.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'mu'     => array( 'function' => $mu_closure ),
+							'plugin' => array( 'function' => $plugin_closure ),
+						),
+					),
+				),
+			);
+			self::assertSame(
+				array(
+					'filter',
+					array(
+						array( 'mu_plugin', 'managed-host-lock.php' ),
+						array( 'plugin', 'acme-private-client' ),
+					),
+				),
+				InstallationFacts::file_mod_restriction_cause()
+			);
+
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate token-shaped plugin slug fixture.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'canary' => array( 'function' => $canary_closure ),
+						),
+					),
+				),
+			);
+			self::assertSame( array( 'filter', array() ), InstallationFacts::file_mod_restriction_cause() );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
+			unlink( $plugin_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
+			unlink( $canary_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
 			unlink( $mu_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture directory.
+			rmdir( dirname( $plugin_file ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture directory.
+			rmdir( dirname( $canary_file ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture directory.
+			rmdir( $plugin_dir );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture directory.
 			rmdir( $mu_dir );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable fixture parent directory.

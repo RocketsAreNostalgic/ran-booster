@@ -19,10 +19,7 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	public string $php_version              = '8.3.0';
 	public string $wordpress_version        = '7.0.1';
 	public string $filesystem_method        = 'direct';
-	public ?string $configured_fs_method    = null;
 	public ?bool $plugin_ownership_mismatch = null;
-	/** @var array{disabled: bool, source: 'none'|'constant'|'filter', constant_enabled: bool, attributions: list<array{kind: 'plugin'|'mu_plugin', name: string}>}|null */
-	public ?array $file_mod_restriction_override = null;
 	public string $temporary_directory;
 	public string $plugin_directory;
 	public string $theme_directory;
@@ -112,22 +109,6 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		++$this->filesystem_reads;
 
 		return $this->file_modifications_allowed;
-	}
-
-	/**
-	 * @return array{
-	 *   disabled: bool,
-	 *   source: 'none'|'constant'|'filter',
-	 *   constant_enabled: bool,
-	 *   attributions: list<array{kind: 'plugin'|'mu_plugin', name: string}>
-	 * }
-	 */
-	protected function file_mod_restriction(): array {
-		return $this->file_mod_restriction_override ?? parent::file_mod_restriction();
-	}
-
-	protected function configured_filesystem_method(): ?string {
-		return $this->configured_fs_method;
 	}
 
 	protected function plugin_directory_ownership_mismatch(): ?bool {

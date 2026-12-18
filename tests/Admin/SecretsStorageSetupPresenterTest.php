@@ -550,7 +550,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
 				'/admin'
 			);
-			self::assertSame( 'Cause: a file_mod_allowed filter (plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
+			self::assertSame( 'Cause: a file_mod_allowed filter (registered by plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
 			self::assertStringNotContainsString( 'private-server-path', (string) $privileged['file_mods_disabled_cause'] );
 			self::assertStringNotContainsString( $root, (string) $privileged['file_mods_disabled_cause'] );
 
@@ -560,7 +560,19 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
 			$html = (string) ob_get_clean();
-			self::assertStringContainsString( 'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (plugin site-lockdown).', $html );
+			self::assertStringContainsString( 'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (registered by plugin site-lockdown).', $html );
+
+			// Translated plugin nouns and wrapper sentence localize cleanly without splicing untranslated English nouns.
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
+				'plugin %s' => 'extension %s',
+				'Cause: a file_mod_allowed filter (registered by %s).' => 'Cause : filtre file_mod_allowed (enregistré par %s).',
+			);
+			$localized = ( new SecretsStorageSetupPresenter() )->build(
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+				'/admin'
+			);
+			self::assertSame( 'Cause : filtre file_mod_allowed (enregistré par extension site-lockdown).', $localized['file_mods_disabled_cause'] );
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array();
 
 			$unprivileged = ( new SecretsStorageSetupPresenter() )->build(
 				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
@@ -569,6 +581,24 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 				false
 			);
 			self::assertSame( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', $unprivileged['file_mods_disabled_cause'] );
+
+			// Mixed hook table with an unattributable callback degrades to generic filter attribution (never blames site-lockdown).
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace isolated hook table with mixed callbacks.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'unattributable' => array( 'function' => static fn (): bool => false ),
+							'site_lockdown'  => array( 'function' => $closure ),
+						),
+					),
+				),
+			);
+			$mixed                = ( new SecretsStorageSetupPresenter() )->build(
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+				'/admin'
+			);
+			self::assertSame( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', $mixed['file_mods_disabled_cause'] );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file.
 			unlink( $plugin_file );

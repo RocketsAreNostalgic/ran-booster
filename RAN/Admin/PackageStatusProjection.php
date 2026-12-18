@@ -187,50 +187,6 @@ final class PackageStatusProjection {
 		return self::admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
 	}
 
-	/**
-	 * Build a concise inline warning when WordPress direct filesystem writes are unavailable.
-	 *
-	 * @param array{direct: bool, method: ?string, configured_method: ?string, cause: 'direct'|'constant'|'ownership_mismatch'|'fallback'|'unavailable', ownership_mismatch: ?bool}|null $status
-	 * @return array{reason: 'direct_filesystem_unavailable', method: string, cause: 'constant'|'ownership_mismatch'|'fallback', message: string, fix_url: ?string, fix_label: ?string}|null
-	 */
-	public static function direct_filesystem_warning( ?array $status = null ): ?array {
-		$resolved = $status ?? LocalTroubleshootingService::direct_filesystem_status();
-		$method   = $resolved['method'];
-		$cause    = $resolved['cause'];
-		if ( $resolved['direct'] || null === $method || ! in_array( $cause, array( 'constant', 'ownership_mismatch', 'fallback' ), true ) ) {
-			return null;
-		}
-
-		$message = match ( $cause ) {
-			'constant' => sprintf(
-				/* translators: %s: WordPress filesystem method such as ftpext or ssh2. */
-				__( 'Direct filesystem writes are unavailable because FS_METHOD is set to %s in wp-config.php, so unattended updates cannot run.', 'ran-booster' ),
-				$method
-			),
-			'ownership_mismatch' => sprintf(
-				/* translators: %s: WordPress filesystem method such as ftpext or ssh2. */
-				__( 'Direct filesystem writes are unavailable (%s): the PHP process user does not own WP_PLUGIN_DIR, so unattended updates cannot run.', 'ran-booster' ),
-				$method
-			),
-			'fallback' => sprintf(
-				/* translators: %s: WordPress filesystem method such as ftpext or ssh2. */
-				__( 'Direct filesystem writes are unavailable (WordPress fell back to %s), so unattended updates cannot run.', 'ran-booster' ),
-				$method
-			),
-		};
-
-		$can_open_diagnostics = function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
-
-		return array(
-			'reason'    => 'direct_filesystem_unavailable',
-			'method'    => $method,
-			'cause'     => $cause,
-			'message'   => $message,
-			'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting' ) : null,
-			'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
-		);
-	}
-
 	private static function admin_page_url( string $relative_path ): string {
 		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
 			return network_admin_url( $relative_path );
@@ -1645,7 +1601,6 @@ final class PackageStatusProjection {
 			'update_source_track_label'           => $update_source_track_label,
 			'update_source_update_available'      => $update_source_update_available,
 			'release_not_immutable_warning'       => $release_not_immutable_warning,
-			'direct_filesystem_warning'           => self::direct_filesystem_warning(),
 			'deployment_policy'                   => $deployment_policy,
 			'stored_deployment_policy'            => $stored_deployment_policy,
 			'identifier_value'                    => $identifier_value,
@@ -2132,14 +2087,7 @@ final class PackageStatusProjection {
 	 *   layout_verified?: bool,
 	 *   publication_immutable?: ?bool,
 	 *   provenance_verified?: ?bool,
-	 *   release_version?: ?string,
-	 *   filesystem_status?: array{
-	 *     direct: bool,
-	 *     method: ?string,
-	 *     configured_method: ?string,
-	 *     cause: 'direct'|'constant'|'ownership_mismatch'|'fallback'|'unavailable',
-	 *     ownership_mismatch: ?bool
-	 *   }|null
+	 *   release_version?: ?string
 	 * } $context
 	 * @return array{
 	 *   surface: 'package_page'|'switch_panel'|'install_form',
@@ -2397,7 +2345,7 @@ final class PackageStatusProjection {
 		}
 
 		// Warnings sit in a separate list underneath and are never counted (#965).
-		// Rendered on package_page and install_form; switch_panel only renders gates.
+		// Rendered on package_page (and install_form for immutability); switch_panel only renders gates.
 		$warnings              = array();
 		$publication_immutable = array_key_exists( 'publication_immutable', $context )
 			? ( is_bool( $context['publication_immutable'] ) ? $context['publication_immutable'] : null )
@@ -2430,18 +2378,21 @@ final class PackageStatusProjection {
 				'fix_label' => $immutability_warning['docs_label'],
 			);
 		}
-		$filesystem_status  = is_array( $context['filesystem_status'] ?? null ) ? $context['filesystem_status'] : null;
-		$filesystem_warning = 'switch_panel' !== $surface
-			? self::direct_filesystem_warning( $filesystem_status )
-			: null;
-		if ( null !== $filesystem_warning ) {
-			$warnings[] = array(
+		// Passive constant-only check so opening package Edit settings never triggers filesystem write probes.
+		$configured_fs_method = 'package_page' === $surface ? LocalTroubleshootingService::configured_non_direct_filesystem_method() : null;
+		if ( null !== $configured_fs_method ) {
+			$can_open_diagnostics = function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+			$warnings[]           = array(
 				'key'       => 'direct_filesystem_unavailable',
 				'label'     => __( 'Direct filesystem writes unavailable', 'ran-booster' ),
 				'state'     => 'is-warning',
-				'message'   => $filesystem_warning['message'],
-				'fix_url'   => $filesystem_warning['fix_url'],
-				'fix_label' => $filesystem_warning['fix_label'],
+				'message'   => sprintf(
+					/* translators: %s: WordPress filesystem method configured via FS_METHOD, such as ftpext or ssh2. */
+					__( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended release updates.', 'ran-booster' ),
+					$configured_fs_method
+				),
+				'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting' ) : null,
+				'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
 			);
 		}
 

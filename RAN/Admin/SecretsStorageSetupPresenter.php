@@ -6,7 +6,7 @@ namespace RAN\Admin;
 
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageProvisioningResult;
-use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\InstallationFacts;
 
 /**
  * Builds the privileged Settings payload without exposing private paths to
@@ -145,22 +145,27 @@ final readonly class SecretsStorageSetupPresenter {
 
 	/** Concise constant-vs-filter explanation shown alongside the disabled storage-action notice. */
 	private function file_mods_disabled_cause( bool $include_sensitive_details ): string {
-		$status = LocalTroubleshootingService::file_mod_restriction_status( true );
-		if ( 'constant' === $status['source'] ) {
+		list( $source, $attributions ) = InstallationFacts::file_mod_restriction_cause();
+		if ( 'constant' === $source ) {
 			return __( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', 'ran-booster' );
 		}
-		$attributed = $include_sensitive_details
-			? LocalTroubleshootingService::format_file_mod_attributions( $status['attributions'] )
-			: null;
-		if ( null !== $attributed ) {
-			return sprintf(
-				/* translators: %s: plugin slug or must-use plugin filename basename. */
-				__( 'Cause: a file_mod_allowed filter (%s).', 'ran-booster' ),
-				$attributed
-			);
+		if ( ! $include_sensitive_details || array() === $attributions ) {
+			return __( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', 'ran-booster' );
 		}
+		$labels = array_map(
+			static fn ( array $entry ): string => 'mu_plugin' === $entry[0]
+				/* translators: %s: must-use plugin filename basename. */
+				? sprintf( __( 'must-use plugin %s', 'ran-booster' ), $entry[1] )
+				/* translators: %s: plugin directory slug or filename basename. */
+				: sprintf( __( 'plugin %s', 'ran-booster' ), $entry[1] ),
+			$attributions
+		);
 
-		return __( 'Cause: a file_mod_allowed filter callback is disabling file modifications.', 'ran-booster' );
+		return sprintf(
+			/* translators: %s: attributed plugin or must-use plugin label(s). */
+			__( 'Cause: a file_mod_allowed filter (registered by %s).', 'ran-booster' ),
+			implode( function_exists( 'wp_get_list_item_separator' ) ? wp_get_list_item_separator() : ', ', $labels )
+		);
 	}
 
 	/** @return array{define: string, wp_cli: string} */

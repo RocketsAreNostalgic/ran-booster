@@ -1578,7 +1578,13 @@ final class PackageStatusProjectionTest extends TestCase {
 		}
 	}
 
-	public function test_release_readiness_and_direct_filesystem_warning_surface_non_direct_method_cause(): void {
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_release_readiness_surfaces_non_direct_fs_method_constant_warning_on_package_page_only(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
+		define( 'FS_METHOD', 'ftpext' );
+
 		$status  = $this->release_status( 'plugin', 'example/example.php' );
 		$checked = array(
 			'id'         => 9,
@@ -1587,64 +1593,13 @@ final class PackageStatusProjectionTest extends TestCase {
 			'checked_at' => 1795000000,
 		);
 
-		$constant_status  = array(
-			'direct'             => false,
-			'method'             => 'ftpext',
-			'configured_method'  => 'ftpext',
-			'cause'              => 'constant',
-			'ownership_mismatch' => null,
-		);
-		$ownership_status = array(
-			'direct'             => false,
-			'method'             => 'ssh2',
-			'configured_method'  => null,
-			'cause'              => 'ownership_mismatch',
-			'ownership_mismatch' => true,
-		);
-		$fallback_status  = array(
-			'direct'             => false,
-			'method'             => 'ftpsockets',
-			'configured_method'  => null,
-			'cause'              => 'fallback',
-			'ownership_mismatch' => null,
-		);
-		$direct_status    = array(
-			'direct'             => true,
-			'method'             => 'direct',
-			'configured_method'  => null,
-			'cause'              => 'direct',
-			'ownership_mismatch' => false,
-		);
-
-		self::assertNull( PackageStatusProjection::direct_filesystem_warning( $direct_status ) );
-
-		$constant_warning = PackageStatusProjection::direct_filesystem_warning( $constant_status );
-		self::assertIsArray( $constant_warning );
-		self::assertSame( 'direct_filesystem_unavailable', $constant_warning['reason'] );
-		self::assertSame( 'ftpext', $constant_warning['method'] );
-		self::assertSame( 'constant', $constant_warning['cause'] );
-		self::assertStringContainsString( 'FS_METHOD is set to ftpext in wp-config.php', $constant_warning['message'] );
-		self::assertStringContainsString( 'tab=troubleshooting', (string) $constant_warning['fix_url'] );
-		self::assertSame( 'Open Diagnostics', $constant_warning['fix_label'] );
-
-		$ownership_warning = PackageStatusProjection::direct_filesystem_warning( $ownership_status );
-		self::assertIsArray( $ownership_warning );
-		self::assertStringContainsString( '(ssh2): the PHP process user does not own WP_PLUGIN_DIR', $ownership_warning['message'] );
-
-		$fallback_warning = PackageStatusProjection::direct_filesystem_warning( $fallback_status );
-		self::assertIsArray( $fallback_warning );
-		self::assertStringContainsString( 'WordPress fell back to ftpsockets', $fallback_warning['message'] );
-
-		// Release readiness on package_page surfaces the warning uncounted and turns badge amber.
 		$readiness = PackageStatusProjection::release_readiness(
 			'package_page',
 			'plugin',
 			$status->eligibility(),
 			$status,
 			$checked,
-			DeploymentPolicy::MANUAL,
-			null,
-			array( 'filesystem_status' => $ownership_status )
+			DeploymentPolicy::MANUAL
 		);
 		self::assertSame( 8, $readiness['passed_count'] );
 		self::assertSame( 8, $readiness['total_count'] );
@@ -1654,7 +1609,9 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 'direct_filesystem_unavailable', $readiness['warnings'][0]['key'] );
 		self::assertSame( 'Direct filesystem writes unavailable', $readiness['warnings'][0]['label'] );
 		self::assertSame( 'is-warning', $readiness['warnings'][0]['state'] );
-		self::assertStringContainsString( 'WP_PLUGIN_DIR', $readiness['warnings'][0]['message'] );
+		self::assertStringContainsString( 'FS_METHOD is set to ftpext in wp-config.php', $readiness['warnings'][0]['message'] );
+		self::assertStringContainsString( 'tab=troubleshooting', (string) $readiness['warnings'][0]['fix_url'] );
+		self::assertSame( 'Open Diagnostics', $readiness['warnings'][0]['fix_label'] );
 
 		// switch_panel only renders gates, so warnings stay empty there.
 		$switch_panel = PackageStatusProjection::release_readiness(
@@ -1663,9 +1620,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			$status->eligibility(),
 			$status,
 			$checked,
-			DeploymentPolicy::MANUAL,
-			null,
-			array( 'filesystem_status' => $ownership_status )
+			DeploymentPolicy::MANUAL
 		);
 		self::assertSame( array(), $switch_panel['warnings'] );
 		self::assertTrue( $switch_panel['is_ready'] );
@@ -1673,10 +1628,17 @@ final class PackageStatusProjectionTest extends TestCase {
 		// Without manage_options, the Diagnostics link is omitted.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		try {
-			$no_cap_warning = PackageStatusProjection::direct_filesystem_warning( $constant_status );
-			self::assertIsArray( $no_cap_warning );
-			self::assertNull( $no_cap_warning['fix_url'] );
-			self::assertNull( $no_cap_warning['fix_label'] );
+			$no_cap = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertCount( 1, $no_cap['warnings'] );
+			self::assertNull( $no_cap['warnings'][0]['fix_url'] );
+			self::assertNull( $no_cap['warnings'][0]['fix_label'] );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
 		}
@@ -1684,37 +1646,60 @@ final class PackageStatusProjectionTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_edit_projection_surfaces_direct_filesystem_warning_when_fs_method_is_not_direct(): void {
+	public function test_release_readiness_and_edit_never_trigger_passive_get_filesystem_method_disk_writes(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
-		define( 'FS_METHOD', 'ftpext' );
+		$GLOBALS['ran_booster_test_fs_method_calls'] = 0;
+		$stub_file                                   = sys_get_temp_dir() . '/ran-booster-fs-method-canary-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable canary double proving passive GET projections never invoke get_filesystem_method().
+		file_put_contents( $stub_file, "<?php\nfunction get_filesystem_method(): string { ++\$GLOBALS['ran_booster_test_fs_method_calls']; return 'ftpext'; }\n" );
 
-		$provider = array(
-			'default_provider' => 'gh',
-			'providers'        => array(
-				$this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() ),
-			),
-		);
-		$package  = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 2, version: '1.0.0' );
+		try {
+			require_once $stub_file;
 
-		$projection = PackageStatusProjection::edit(
-			$package,
-			PackagePagePresenter::plugin(),
-			$provider,
-			null,
-			array(
-				'current'     => 'release_asset',
-				'selected'    => 'release_asset',
-				'unavailable' => false,
-			),
-			false
-		);
+			$status  = $this->release_status( 'plugin', 'example/example.php' );
+			$checked = array(
+				'id'         => 9,
+				'status'     => 'succeeded',
+				'reason'     => 'no_newer_candidate',
+				'checked_at' => 1795000000,
+			);
 
-		self::assertIsArray( $projection['direct_filesystem_warning'] );
-		self::assertSame( 'direct_filesystem_unavailable', $projection['direct_filesystem_warning']['reason'] );
-		self::assertSame( 'ftpext', $projection['direct_filesystem_warning']['method'] );
-		self::assertSame( 'constant', $projection['direct_filesystem_warning']['cause'] );
-		self::assertStringContainsString( 'FS_METHOD is set to ftpext in wp-config.php', $projection['direct_filesystem_warning']['message'] );
+			$readiness = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertSame( array(), $readiness['warnings'] );
+			self::assertTrue( $readiness['is_ready'] );
+
+			$provider   = array(
+				'default_provider' => 'gh',
+				'providers'        => array(
+					$this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() ),
+				),
+			);
+			$package    = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 2, version: '1.0.0' );
+			$projection = PackageStatusProjection::edit(
+				$package,
+				PackagePagePresenter::plugin(),
+				$provider,
+				null,
+				array(
+					'current'     => 'release_asset',
+					'selected'    => 'release_asset',
+					'unavailable' => false,
+				),
+				false
+			);
+			self::assertArrayNotHasKey( 'direct_filesystem_warning', $projection );
+			self::assertSame( 0, $GLOBALS['ran_booster_test_fs_method_calls'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable canary stub file.
+			unlink( $stub_file );
+		}
 	}
 
 	public function test_release_readiness_fails_closed_on_unrecognised_and_installed_header_failure_codes(): void {

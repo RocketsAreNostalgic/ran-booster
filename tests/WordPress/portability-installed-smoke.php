@@ -48,7 +48,7 @@ $ran_booster_assert     = static function ( bool $condition, string $reason ): v
 		throw new RuntimeException( 'Installed consumer proof: ' . $reason );
 	}
 };
-$ran_booster_assert( defined( 'RAN_BOOSTER_PORTABILITY_API_VERSION' ) && 5 === RAN_BOOSTER_PORTABILITY_API_VERSION, 'expected public API 5' );
+$ran_booster_assert( defined( 'RAN_BOOSTER_PORTABILITY_API_VERSION' ) && 6 === RAN_BOOSTER_PORTABILITY_API_VERSION, 'expected public API 6' );
 $ran_booster_assert( ! is_link( dirname( $ran_booster_path ) ) && ! is_link( $ran_booster_path ), 'non-symlinked target' );
 $ran_booster_candidate = new PortabilityCandidate( 'plugin', $ran_booster_identity, 'Consumer proof', 'gh', 'fixtures/consumer', 'main', null, 'consumer-proof' );
 $ran_booster_snapshot  = static function () use ( $ran_booster_secrets, $ran_booster_plugins, $ran_booster_identity, $ran_booster_path, $ran_booster_migrator ): array {
@@ -338,9 +338,12 @@ switch ( $ran_booster_phase ) {
 		if ( ! is_string( $ran_booster_saved ) ) {
 			throw new RuntimeException( 'Fresh public review prerequisite is missing.' );
 		}
+		$ran_booster_assert( false === $ran_booster_facade->is_package_managed( 'plugin', $ran_booster_identity ), 'unmanaged plugin must report false before adoption' );
+		$ran_booster_no_calls();
 		$ran_booster_before = $ran_booster_snapshot();
 		$ran_booster_result = $ran_booster_facade->apply( $ran_booster_candidate, $ran_booster_saved, wp_create_nonce( $ran_booster_facade->nonce_action( 'apply', $ran_booster_candidate, $ran_booster_saved ) ) );
 		$ran_booster_assert( 'adopted' === $ran_booster_result->status && $ran_booster_result->target_verified, 'fresh public adoption must succeed' );
+		$ran_booster_assert( true === $ran_booster_facade->is_package_managed( 'plugin', $ran_booster_identity ), 'adopted plugin must report true locally after adoption' );
 		$ran_booster_counts = Fixture::counters();
 		$ran_booster_assert( $ran_booster_counts['provider_calls'] > 0 && $ran_booster_counts['credential_material_returns'] > 0, 'fresh Apply must recheck current provider and credential' );
 		$ran_booster_after = $ran_booster_snapshot();
@@ -348,6 +351,7 @@ switch ( $ran_booster_phase ) {
 		break;
 	case 'adoption-readback':
 	case 'dashboard-success-readback':
+		$ran_booster_assert( true === $ran_booster_facade->is_package_managed( 'plugin', $ran_booster_identity ), 'fresh request must observe managed plugin via is_package_managed()' );
 		$ran_booster_package = $ran_booster_plugins->booster_plugin_from_file( $ran_booster_identity );
 		$ran_booster_assert( DeploymentPolicy::DISABLED === $ran_booster_package->get_deployment_policy(), 'fresh request must observe Disabled adoption' );
 		$ran_booster_comparison = $ran_booster_container->make( PortabilityApplicationService::class )->compare_local( new BlueprintPackage( 'plugin', $ran_booster_identity, 'Consumer proof', 'gh', 'offline-fixture:' . $ran_booster_repository, $ran_booster_repository, 'main', null ) );

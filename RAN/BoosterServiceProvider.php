@@ -534,7 +534,9 @@ final class BoosterServiceProvider {
 			PortabilityFacade::class,
 			static fn ( CoreContainer $container ): PortabilityFacade => new NativePortabilityFacade(
 				$container->make( PortabilityApplicationService::class ),
-				activity: $container->make( \RAN\Activity\ActivityStore::class )
+				activity: $container->make( \RAN\Activity\ActivityStore::class ),
+				plugins: $container->make( PluginRepository::class ),
+				themes: $container->make( ThemeRepository::class )
 			),
 			shared: true
 		);

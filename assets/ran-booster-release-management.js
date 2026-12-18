@@ -3347,35 +3347,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 	}
 
-	function syncUseBranchButtonLabel(panel, ready) {
-		const button = panel?.querySelector?.('[data-ran-booster-use-branch]');
-		if (!button) {
-			return;
-		}
-		if (typeof ready === 'boolean') {
-			button.setAttribute?.(
-				'data-ran-booster-use-branch-ready',
-				ready ? 'true' : 'false'
-			);
-		}
-		if (button.getAttribute?.(SWITCH_PROGRESS_HELD) === '1') {
-			return;
-		}
-		const isReady =
-			button.getAttribute?.('data-ran-booster-use-branch-ready') ===
-			'true';
-		const translate =
-			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-		const label = isReady
-			? button.getAttribute?.('data-ran-booster-use-branch-label') ||
-				translate('Use branch', 'ran-booster')
-			: button.getAttribute?.('data-ran-booster-check-branch-label') ||
-				translate('Check branch', 'ran-booster');
-		if (button.textContent !== label) {
-			button.textContent = label;
-		}
-	}
-
 	function mountReturnReadinessStep(form, fragment) {
 		const panel = form.closest?.(
 			'[data-ran-booster-switch-to-branch-panel]'
@@ -3389,7 +3360,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!panel || !confirmStep) {
 			return;
 		}
-		syncUseBranchButtonLabel(panel, true);
 		const list = fragment.querySelector?.(
 			'[data-ran-booster-return-readiness-list]'
 		);
@@ -3498,7 +3468,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (chooseStep) {
 			chooseStep.hidden = false;
 		}
-		syncUseBranchButtonLabel(panel, false);
 		easeSwitchPanelHeight(panel, fromHeight);
 		clearReturnConfirmation(
 			panel.querySelector?.('.ran-booster-release-return-form')
@@ -3766,7 +3735,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const panel = form.closest?.(
 				'[data-ran-booster-switch-to-branch-panel]'
 			);
-			syncUseBranchButtonLabel(panel, false);
 			const fallback = htmxFragmentError(
 				status,
 				wp.i18n.__(
@@ -3785,7 +3753,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (
 				fragment.matches?.('[data-ran-booster-return-lookup-fragment]')
 			) {
-				syncUseBranchButtonLabel(panel, false);
 				applyReturnLookupFragment(
 					panel,
 					form.querySelector?.('input[name="target_branch"]'),
@@ -3970,7 +3937,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				return;
 			}
 			switchToBranchPanels.add(panel);
-			syncUseBranchButtonLabel(panel);
 			const form = panel.querySelector?.(
 				'.ran-booster-release-return-form'
 			);
@@ -3980,7 +3946,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (branchInput && form) {
 				const handleBranchInputChange = () => {
 					clearReturnBranchFieldError(panel);
-					syncUseBranchButtonLabel(panel, false);
 				};
 				branchInput.addEventListener('input', handleBranchInputChange);
 				branchInput.addEventListener('change', handleBranchInputChange);

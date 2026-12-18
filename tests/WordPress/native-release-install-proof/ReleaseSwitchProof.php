@@ -677,7 +677,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 				ob_start();
 				$controls->render_advanced_source_section( 'edit', $this->kind, 'release_asset', $package, $package->settings_url() );
 				$notice = (string) ob_get_clean();
-				if ( ! str_contains( $notice, 'The WordPress package updater lock blocked the switch to Branch.' ) || ! str_contains( $notice, 'choose Use branch again' ) ) {
+				if ( ! str_contains( $notice, 'The WordPress package updater lock blocked the switch to Branch.' ) || ! str_contains( $notice, 'choose Check branch again' ) ) {
 					throw new RuntimeException( 'Use branch did not show the lock reason and retry action.' );
 				}
 				$this->assert_row( true );

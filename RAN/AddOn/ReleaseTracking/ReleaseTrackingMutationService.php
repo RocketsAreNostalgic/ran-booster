@@ -53,9 +53,11 @@ final readonly class ReleaseTrackingMutationService {
 		'source_changed',
 		'policy_disabled',
 		'policy_forced_off',
+		DeploymentOutcome::CODE_POLICY_BLOCKED,
 		DeploymentOutcome::CODE_SOURCE_PAUSED,
 		DeploymentOutcome::CODE_DOWNGRADE_BLOCKED,
 		DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+		'branch_switch_unavailable',
 		'invalid_branch',
 		'branch_selection_changed',
 		'operation_in_progress',
@@ -709,10 +711,10 @@ final readonly class ReleaseTrackingMutationService {
 			return self::failure_result( $error_code );
 		}
 
-		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
+		// Record Activity before announcing install (symmetric with Branch-to-Releases); announce_after() defers ran_booster_activity_recorded until completion work finishes.
+		$this->record_return_activity( $type, $identifier, $package, $actor_user_id, 'succeeded', 'branch_restored' );
 		PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
 		$this->log_return_to_branch( 'return to branch completed', $package, 'return_to_branch_transition', 'branch_restored' );
-		$this->record_return_activity( $type, $identifier, $package, $actor_user_id, 'succeeded', 'branch_restored' );
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
 	}

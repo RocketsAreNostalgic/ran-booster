@@ -83,7 +83,7 @@ is not a replacement public API.
 | Follow stable or preview releases | Choose the release track in package settings. Preview includes eligible prereleases and stable releases, never drafts. Changing track does not install or downgrade. |
 | Refresh an existing release-managed package | **Check releases** on managed Plugins or Themes; **Open WordPress updates** hands installation to WordPress. Disabled, Manual and Automatic retain their distinct authority. |
 | Install a not-yet-managed plugin or theme from a release | Use Core's Install Plugin or Install Theme release controls. Listing is metadata-only; inspection validates and discards the ZIP; Install freshly acquires it and verifies the inspected selection. Partial or uncertain outcomes do not claim adoption. |
-| Return to a branch | In package settings → Branch, **Use branch** previews the chosen branch build (defaulting to the retained branch, or the repository's default branch when left empty), confirms the resolved version and commit (with explicit consent when older), installs that branch ZIP, records the branch, and leaves Updates on Manual without removing repository webhooks. Packages whose Updates setting is Disabled or forced off are refused; set Updates to Manual first. |
+| Return to a branch | In package settings → Branch, **Check branch** previews the chosen branch build (defaulting to the retained branch, or the repository's default branch when left empty), **Use branch** opens the confirmation for the resolved version and commit (with explicit consent when older), installs that branch ZIP, records the branch, and leaves Updates on Manual without removing repository webhooks. Packages whose Updates setting is Disabled or forced off are refused; set Updates to Manual first. |
 | Prepare release automation for an eligible GitHub repository | In package settings → Releases, copy the personalized standalone `.github/workflows/release.yml` snippet (or use **Open in GitHub**), commit it to the repository, and publish releases by pushing a version tag (`git tag vX.Y.Z && git push origin vX.Y.Z`). |
 
 The earlier automated workflow-provisioning bot (`ReleaseWorkflowControls` and
@@ -411,8 +411,8 @@ push. **Disabled** permits neither.
 
 Changing Stable/Preview channel later updates eligibility and invalidates the
 native transient; it does not install or downgrade. Returning to Branch mirrors
-the switch to Releases (PU-041): **Use branch** previews the chosen branch
-archive (disposable ZIP, cleaned up immediately), confirms the resolved branch,
+the switch to Releases (PU-041): **Check branch** previews the chosen branch
+archive (disposable ZIP, cleaned up immediately), **Use branch** confirms the resolved branch,
 commit and version (requiring explicit consent when older), installs that exact
 branch build through `BranchUpdater::for_admitted_attempt()` under
 `WordPressUpdaterLock::acquire('return_to_branch')` with no

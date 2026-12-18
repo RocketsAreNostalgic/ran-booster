@@ -1182,7 +1182,7 @@ class SecretsStorageProvisioner {
 		if ( ! @file_exists( $directory ) && ! @is_link( $directory ) ) {
 			return $this->path_failure(
 				'storage_directory_unavailable',
-				__( 'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.', 'ran-booster' )
+				__( 'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory (keep the storage directory itself owner-only with mode 0700). If this site was moved or copied to a new server, restore ran-booster-store.json and ran-booster-store.json.lock into a private 0700 directory and update wp-config.php, or remove the stale RAN_BOOSTER_ENCRYPTED_SECRETS_DIR / RAN_BOOSTER_ENCRYPTED_SECRETS_FILE line from wp-config.php to unlock Reset database key.', 'ran-booster' )
 			);
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or open_basedir-restricted storage directories fail closed without path-bearing warnings.

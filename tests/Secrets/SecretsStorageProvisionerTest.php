@@ -719,13 +719,23 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	}
 
 	public function test_configured_path_explains_missing_and_insecure_directory(): void {
-		$directory               = $this->root . '/manual-attention';
-		$provisioner             = $this->provisioner();
-		$provisioner->configured = $directory . '/ran-booster-store.json';
+		$directory                       = $this->root . '/manual-attention';
+		$provisioner                     = $this->provisioner();
+		$provisioner->configured         = $directory . '/ran-booster-store.json';
+		$provisioner->database_key_state = 'present';
 
 		$result = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $result->status() );
 		self::assertSame( 'storage_directory_unavailable', $result->code() );
 		self::assertStringContainsString( 'execute/traverse', $result->message() );
+		self::assertStringContainsString( '0700', $result->message() );
+		self::assertStringContainsString( 'ran-booster-store.json', $result->message() );
+		self::assertStringContainsString( 'ran-booster-store.json.lock', $result->message() );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $result->message() );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $result->message() );
+		self::assertStringContainsString( 'Reset database key', $result->message() );
+		self::assertStringNotContainsString( $this->root, $result->message() );
+		self::assertNull( $provisioner->recovery_state( $result ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
 		self::assertTrue( mkdir( $directory, 0755 ) );

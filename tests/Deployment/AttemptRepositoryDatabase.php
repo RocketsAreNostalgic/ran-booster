@@ -488,6 +488,19 @@ namespace RAN\Tests\Deployment {
 			if ( preg_match( "/^SELECT id FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_values( array_filter( $this->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) ) );
 			}
+			if ( preg_match( "/^SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
+				$columns = array( 'correlation', 'operation', 'provider', 'subject_type', 'subject_identity', 'status', 'stage', 'reason', 'actor', 'started_at', 'completed_at', 'facts', 'provenance' );
+				return array_map(
+					static function ( array $row ) use ( $columns ): object {
+						$selected = array();
+						foreach ( $columns as $column ) {
+							$selected[ $column ] = $row[ $column ] ?? null;
+						}
+						return (object) $selected;
+					},
+					array_values( array_filter( $this->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) )
+				);
+			}
 			if ( preg_match( "/^SELECT LEFT\\(facts,4096\\) AS facts FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete' LIMIT 1$/", $query, $match ) === 1 ) {
 				$matching = array_values(
 					array_filter(

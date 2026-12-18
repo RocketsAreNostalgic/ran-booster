@@ -622,9 +622,42 @@ final class BoosterLoggerTest extends TestCase {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );
 		self::assertSame(
-			array( 'attempt_id', 'branch_detail', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
+			array( 'attempt_id', 'branch_detail', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'peak_memory_mb', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
 			array_keys( $keys )
 		);
+	}
+
+	/** @return iterable<string, array{mixed, ?string}> */
+	public static function peak_memory_cases(): iterable {
+		yield 'integer megabytes' => array( 32, '32' );
+		yield 'zero megabytes' => array( 0, '0' );
+		yield 'rounded float' => array( 42.37, '42.4' );
+		yield 'negative integer' => array( -1, null );
+		yield 'negative float' => array( -0.1, null );
+		yield 'not a number' => array( NAN, null );
+		yield 'infinity' => array( INF, null );
+		yield 'numeric string dropped' => array( '32.5', null );
+		yield 'secret token dropped' => array( 'ghp_secret123456789012345678901234', null );
+		yield 'boolean dropped' => array( true, null );
+		yield 'null dropped' => array( null, null );
+		yield 'array dropped' => array( array( 32 ), null );
+	}
+
+	#[DataProvider( 'peak_memory_cases' )]
+	public function test_peak_memory_mb_accepts_only_non_negative_finite_numbers( mixed $input, ?string $expected_json ): void {
+		BoosterLogger::log( 'attempt finished', array( 'peak_memory_mb' => $input ) );
+		if ( null === $expected_json ) {
+			self::assertStringNotContainsString( 'peak_memory_mb', $this->last_line() );
+		} else {
+			self::assertSame( '[ran-booster] attempt finished {"peak_memory_mb":' . $expected_json . '}', $this->last_line() );
+		}
+	}
+
+	public function test_closed_fatal_exit_reasons_survive_screening(): void {
+		foreach ( array( 'abrupt_exit', 'fatal_memory_exhausted', 'fatal_time_exceeded', 'fatal_parse_error', 'fatal_compile_error', 'fatal_core_error', 'fatal_user_error', 'fatal_recoverable_error', 'fatal_error' ) as $reason ) {
+			BoosterLogger::log( 'deployment execution terminated unexpectedly', array( 'reason' => $reason ) );
+			self::assertSame( '[ran-booster] deployment execution terminated unexpectedly {"reason":"' . $reason . '"}', $this->last_line() );
+		}
 	}
 
 	/** @return iterable<string, array{mixed, ?string}> */

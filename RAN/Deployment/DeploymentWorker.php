@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded-budget WP-Cron worker draining queued branch deployments sequentially.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -82,7 +87,14 @@ final readonly class DeploymentWorker {
 				'correlation_id' => $correlation_id,
 			);
 		} catch ( DeploymentStorageFailure $failure ) {
-			BoosterLogger::log_exception( 'deployment worker storage failure', $failure, array( 'step' => 'deployment_worker' ) );
+			BoosterLogger::log_exception(
+				'deployment worker storage failure',
+				$failure,
+				array(
+					'step'           => 'deployment_worker',
+					'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
+				)
+			);
 			$reference = $failure->get_active_correlation_id();
 			$result    = array(
 				'status'        => null === $reference ? 'unavailable' : 'contended',
@@ -94,7 +106,14 @@ final readonly class DeploymentWorker {
 
 			return $result;
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception( 'deployment worker failed', $failure, array( 'step' => 'deployment_worker' ) );
+			BoosterLogger::log_exception(
+				'deployment worker failed',
+				$failure,
+				array(
+					'step'           => 'deployment_worker',
+					'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
+				)
+			);
 
 			return array(
 				'status'        => 'unavailable',

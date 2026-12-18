@@ -68,8 +68,8 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		// Plugin Check runs once, on WordPress 7.2 and PHP 8.3, outside the slower critical database jobs.
 		self::assertSame( 1, substr_count( $workflow, '"plugin_check":true' ) );
 		self::assertStringContainsString( '{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor","plugin_check":true}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
-		// Repository, development analysis, candidate readback, WordPress and PHP ceiling each verify the archive's exact source SHA.
-		self::assertSame( 5, substr_count( $workflow, 'name: Verify exact source checkout' ) );
+		// Repository, development analysis, Windows portability, candidate readback, WordPress and PHP ceiling each verify the archive's exact source SHA.
+		self::assertSame( 6, substr_count( $workflow, 'name: Verify exact source checkout' ) );
 	}
 
 	public function test_analysis_split_uses_read_only_full_lane_exact_source_and_four_workers(): void {
@@ -155,15 +155,22 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'name: Quality', $workflow );
 		self::assertStringContainsString( '- repository-quality', $workflow );
 		self::assertStringContainsString( '- development-analysis', $workflow );
+		self::assertStringContainsString( '- windows-portability', $workflow );
 		self::assertStringContainsString( '- wordpress-release-candidate', $workflow );
 		self::assertStringContainsString( '- wordpress', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- YAML job key is lowercase.
 		self::assertStringContainsString( '- php-ceiling', $workflow );
+		self::assertStringContainsString( 'test "$WINDOWS_PORTABILITY_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$WORDPRESS_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$PHP_CEILING_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$RELEASE_CANDIDATE_RESULT" = success', $workflow );
 		self::assertStringContainsString( "name: Quality\n    if: \${{ !cancelled() }}", $workflow );
 		self::assertStringContainsString( 'DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}', $workflow );
+		self::assertStringContainsString( 'WINDOWS_PORTABILITY_RESULT: ${{ needs.windows-portability.result }}', $workflow );
 		self::assertStringContainsString( 'PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}', $workflow );
+		self::assertStringContainsString(
+			'run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php',
+			$workflow
+		);
 	}
 
 	public function test_terminal_quality_rejects_missing_or_failed_evidence(): void {
@@ -177,10 +184,10 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertIsString( $script );
 
 		$valid_lanes = array(
-			'full'              => array( 'success', 'success', 'success', 'skipped', 'success', 'success' ),
-			'release-candidate' => array( 'success', 'skipped', 'skipped', 'success', 'skipped', 'skipped' ),
+			'full'              => array( 'success', 'success', 'success', 'success', 'skipped', 'success', 'success' ),
+			'release-candidate' => array( 'success', 'skipped', 'skipped', 'skipped', 'success', 'skipped', 'skipped' ),
 		);
-		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT' );
+		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'WINDOWS_PORTABILITY_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT' );
 		$cases       = array();
 		foreach ( $valid_lanes as $lane => $valid_results ) {
 			$cases[] = array( $lane, $valid_results, true );

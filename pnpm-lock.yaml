@@ -23,6 +23,9 @@ importers:
       '@rocketsarenostalgic/quality-config':
         specifier: github:RocketsAreNostalgic/ran-quality-config#7faebe578c509e9265769314fd41bb1485b868b0
         version: https://codeload.github.com/RocketsAreNostalgic/ran-quality-config/tar.gz/7faebe578c509e9265769314fd41bb1485b868b0(ea7443e340e7f3da87471cc470641e79)
+      '@rocketsarenostalgic/wp-ui-static':
+        specifier: github:RocketsAreNostalgic/ran-wp-ui-static#8c2f072e7b236015c1ae990aaa892db2ef757aba
+        version: https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba(@wordpress/ui@0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@rollup/plugin-commonjs':
         specifier: 29.0.3
         version: 29.0.3(rollup@4.68.0)
@@ -1080,6 +1083,14 @@ packages:
         optional: true
       typescript:
         optional: true
+
+  '@rocketsarenostalgic/wp-ui-static@https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba':
+    resolution: {gitHosted: true, integrity: sha512-oUuqZQUxnHWs3jyRTnvEb8VfJR6/rGb+u24Wdgl258s5wfmhWp2oyNDY4D51NYAimLRAoIT492jqrPnq7FM+ag==, tarball: https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba}
+    version: 0.1.0
+    engines: {node: '>=22.0.0'}
+    hasBin: true
+    peerDependencies:
+      '@wordpress/ui': 0.26.0
 
   '@rollup/plugin-commonjs@29.0.3':
     resolution: {integrity: sha512-ZaOxZceP7SOUW7Lqw5IRVweSQYWaeIPnXIGLiB690EBA3FGJTO40EEr2L5yZplJWsgTCogILRSpcAe7+U0Otdg==}
@@ -4668,6 +4679,10 @@ snapshots:
       stylelint: 17.14.1(typescript@6.0.3)
       stylelint-scss: 7.2.0(stylelint@17.14.1(typescript@6.0.3))
       typescript: 6.0.3
+
+  '@rocketsarenostalgic/wp-ui-static@https://codeload.github.com/RocketsAreNostalgic/ran-wp-ui-static/tar.gz/8c2f072e7b236015c1ae990aaa892db2ef757aba(@wordpress/ui@0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))':
+    dependencies:
+      '@wordpress/ui': 0.26.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
 
   '@rollup/plugin-commonjs@29.0.3(rollup@4.68.0)':
     dependencies:

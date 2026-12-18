@@ -289,20 +289,34 @@ test('foundation fails before publishing controls when either WordPress host ser
 });
 
 test('asset build CLIs reject unknown flags instead of writing', () => {
-	for (const args of [
-		['scripts/build-ui.mjs', '--chek'],
-		['scripts/build-wpds-tokens.mjs', '--chek'],
-		['tools/wp-ui-static/cli.mjs', '--chek'],
-		['tools/wp-ui-static/cli.mjs', 'unexpected-positional'],
+	const wpUiStaticBin = fileURLToPath(
+		new URL(
+			process.platform === 'win32'
+				? 'node_modules/.bin/wp-ui-static.cmd'
+				: 'node_modules/.bin/wp-ui-static',
+			root
+		)
+	);
+	for (const [command, args] of [
+		[process.execPath, ['scripts/build-ui.mjs', '--chek']],
+		[process.execPath, ['scripts/build-wpds-tokens.mjs', '--chek']],
+		[wpUiStaticBin, ['--chek']],
+		[wpUiStaticBin, ['unexpected-positional']],
 	]) {
-		const run = spawnSync(process.execPath, args, {
+		const run = spawnSync(command, args, {
 			cwd: fileURLToPath(root),
 			encoding: 'utf8',
+			shell: command.endsWith('.cmd'),
 		});
+		assert.equal(
+			run.error,
+			undefined,
+			`${command} ${args.join(' ')} failed to execute`
+		);
 		assert.notEqual(
 			run.status,
 			0,
-			`${args.join(' ')} must reject unknown arguments`
+			`${command} ${args.join(' ')} must reject unknown arguments`
 		);
 	}
 });

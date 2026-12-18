@@ -67,6 +67,24 @@ import {
 	writeDegradedStubManifest,
 } from './phase2-fixtures.mjs';
 
+async function assertDesktopAndMobileAxeClean(page, statePrefix) {
+	for (const [label, viewport] of [
+		['desktop', VIEWPORTS.desktop],
+		['mobile', VIEWPORTS.mobile],
+	]) {
+		await page.setViewportSize(viewport);
+		await waitForPaintSettle(page);
+		await assertNoHorizontalOverflow(page, `${statePrefix} (${label})`);
+		const axe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: `${statePrefix}-${label}`,
+			media: 'default',
+		});
+		expect(axe.violationCount).toBe(0);
+	}
+	await page.setViewportSize(VIEWPORTS.desktop);
+}
+
 test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 	let constantsBridge = null;
 	let cleanupTasks = [];
@@ -389,6 +407,34 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			phpLogOffset,
 			runtime,
 		});
+
+		// Verify the Extensions incompatibility notice & warning snackbar render cleanly
+		// under strict WCAG 2.2 AA Axe enforcement across desktop and mobile viewports.
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-extensions&ran_booster_extension_result=incompatible&ran_booster_extension_id=ran-booster-bitbucket`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const incompatibleText =
+			'This extension is not compatible with this version of Booster.';
+		const extensionNotice = page
+			.locator('[data-feedback-key="extension_result"]')
+			.first();
+		await expect(extensionNotice).toBeVisible();
+		await expect(extensionNotice).toContainText(incompatibleText);
+		const extensionSnackbar = page
+			.locator(
+				'.ran-booster-snackbar-host .components-snackbar.ran-booster-snackbar--warning'
+			)
+			.first();
+		await expect(extensionSnackbar).toBeVisible();
+		await expect(extensionSnackbar).toContainText(incompatibleText);
+		await assertDesktopAndMobileAxeClean(
+			page,
+			'cat1-extensions-incompatibility-snackbar'
+		);
+
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
+		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
 	});
 
@@ -731,9 +777,8 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		});
 		expect(preSaveAxe.violationCount).toBe(0);
 
-		// 2. Reload cleanly and run inline Validate against the 401 stub to verify aligned rejection copy.
-		// (The resulting .components-snackbar__content currently triggers a pre-existing WCAG 2.2 AA
-		// color-contrast defect; step 3 captures the clean Edit type-change mismatch dialog across desktop & mobile.)
+		// 2. Reload cleanly and run inline Validate against the 401 stub to verify aligned rejection copy
+		// and strict WCAG 2.2 AA Axe compliance while the failure snackbar is visible.
 		await page.goto(
 			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`,
 			{ waitUntil: 'domcontentloaded' }
@@ -742,13 +787,17 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			.getByRole('button', { name: 'Validate', exact: true })
 			.first()
 			.click();
-		await expect(
-			page
-				.getByText(
-					/rejected|invalid|expired|Bad credentials|could not be validated/i
-				)
-				.first()
-		).toBeVisible({ timeout: 15_000 });
+		const validateSnackbar = page
+			.locator('.ran-booster-snackbar-host .components-snackbar')
+			.first();
+		await expect(validateSnackbar).toBeVisible({ timeout: 15_000 });
+		await expect(validateSnackbar).toContainText(
+			/rejected|invalid|expired|Bad credentials|could not be validated/i
+		);
+		await assertDesktopAndMobileAxeClean(
+			page,
+			'cat3-validate-failure-snackbar'
+		);
 
 		// 3. Reload cleanly, edit the saved fine-grained credential, switch Credential type to classic -> type-change re-validation error, and capture.
 		await page.goto(

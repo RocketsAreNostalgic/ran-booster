@@ -37,8 +37,12 @@ function token(name) {
 }
 
 function luminance(hex) {
+	const full =
+		hex.length === 4
+			? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+			: hex;
 	const channels = [1, 3, 5].map((index) => {
-		const value = parseInt(hex.slice(index, index + 2), 16) / 255;
+		const value = parseInt(full.slice(index, index + 2), 16) / 255;
 		return value <= 0.03928
 			? value / 12.92
 			: ((value + 0.055) / 1.055) ** 2.4;
@@ -55,11 +59,14 @@ const page = foundations.match(
 	/--ran-booster-color-neutral-100:\s*(#[0-9a-f]+)/
 )[1];
 
-// The tokens each intent maps to, read back from the CSS so a changed
+// The tokens each snackbar tone maps to, read back from the CSS so a changed
 // mapping is measured, not assumed.
-function intentTokens(intent) {
-	const block = rule(new RegExp(`\\.ran-booster-snackbar--${intent}$`))[0]
-		.body;
+function toneTokens(tone) {
+	const selectorPattern =
+		tone === 'default'
+			? /^\.ran-booster-snackbar-host \.components-snackbar$/
+			: new RegExp(`\\.ran-booster-snackbar--${tone}$`);
+	const block = rule(selectorPattern)[0].body;
 	const used = (name) =>
 		block.match(
 			new RegExp(
@@ -172,26 +179,32 @@ test('at 782px and below the list is centred in the viewport with a 16px gutter 
 });
 
 test('each intent takes its colours from the Notice and Badge tokens, never a literal', () => {
-	assert.deepEqual(intentTokens('success'), {
+	assert.deepEqual(toneTokens('default'), {
+		surface: 'color-background-surface-neutral-strong',
+		stroke: 'color-stroke-interactive-neutral-strong',
+		text: 'color-foreground-content-neutral',
+		icon: 'color-foreground-content-neutral-weak',
+	});
+	assert.deepEqual(toneTokens('success'), {
 		surface: 'color-background-surface-success-weak',
 		stroke: 'color-stroke-surface-success-strong',
 		text: 'color-foreground-content-success',
 		icon: 'color-foreground-content-success-weak',
 	});
 	// Info is the blue of the inline Notice info, so both resolve to one hue.
-	assert.deepEqual(intentTokens('info'), {
+	assert.deepEqual(toneTokens('info'), {
 		surface: 'color-background-surface-info-weak',
 		stroke: 'color-stroke-surface-info-strong',
 		text: 'color-foreground-content-info',
 		icon: 'color-foreground-content-info-weak',
 	});
-	assert.deepEqual(intentTokens('error'), {
+	assert.deepEqual(toneTokens('error'), {
 		surface: 'color-background-surface-error-weak',
 		stroke: 'color-stroke-surface-error-strong',
 		text: 'color-foreground-content-error',
 		icon: 'color-foreground-content-error-weak',
 	});
-	assert.deepEqual(intentTokens('warning'), {
+	assert.deepEqual(toneTokens('warning'), {
 		surface: 'color-background-surface-warning-weak',
 		stroke: 'color-stroke-surface-warning-strong',
 		text: 'color-foreground-content-warning',
@@ -227,24 +240,24 @@ test('the CSS intent classes are the ones the host applies', () => {
 	);
 });
 
-test('text, icon, border and focus meet WCAG AA on every intent', () => {
+test('text, icon, border and focus meet WCAG AA on default and every intent', () => {
 	const measured = {};
-	for (const intent of INTENTS) {
-		const { surface, stroke, text, icon } = intentTokens(intent);
+	for (const tone of ['default', ...INTENTS]) {
+		const { surface, stroke, text, icon } = toneTokens(tone);
 		const background = token(surface);
-		measured[intent] = {
+		measured[tone] = {
 			text: contrast(token(text), background),
 			icon: contrast(token(icon), background),
 			boundaryOnPage: contrast(token(stroke), page),
 			boundaryOnSurface: contrast(token(stroke), background),
 			focus: contrast(token('color-stroke-focus'), background),
 		};
-		assert.ok(measured[intent].text >= 4.5, `${intent} text`);
+		assert.ok(measured[tone].text >= 4.5, `${tone} text`);
 		// The action and dismiss controls take the text colour.
-		assert.ok(measured[intent].icon >= 3, `${intent} icon`);
-		assert.ok(measured[intent].boundaryOnPage >= 3, `${intent} border`);
-		assert.ok(measured[intent].boundaryOnSurface >= 3, `${intent} border`);
-		assert.ok(measured[intent].focus >= 3, `${intent} focus ring`);
+		assert.ok(measured[tone].icon >= 3, `${tone} icon`);
+		assert.ok(measured[tone].boundaryOnPage >= 3, `${tone} border`);
+		assert.ok(measured[tone].boundaryOnSurface >= 3, `${tone} border`);
+		assert.ok(measured[tone].focus >= 3, `${tone} focus ring`);
 	}
 	assert.ok(measured.success.text > 15 && measured.warning.text > 15);
 });

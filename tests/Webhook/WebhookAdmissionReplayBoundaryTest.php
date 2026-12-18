@@ -16,9 +16,12 @@ use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\BoosterLogger;
@@ -215,10 +218,134 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		self::assertSame( 401, $recovered_stack['processor']->handle( 'gh', $this->request_callback( $body, $headers_503 ) )->get_status() );
 	}
 
+	public function test_per_target_webhook_push_cooldown_skips_bursts_allows_other_targets_expiry_and_manual_reinstall(): void {
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$capture_dir                             = sys_get_temp_dir() . '/ran-booster-cooldown-capture-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $capture_dir, 0700 ) );
+		$capture = new TemporaryDebugCapture(
+			$capture_dir . '/secrets.php',
+			static fn (): int => strtotime( '2026-12-12T12:00:00Z' )
+		);
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+
+		try {
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:00 UTC' );
+			$stack = $this->build_stack(
+				clock: static function () use ( &$now ): DateTimeImmutable {
+					return $now;
+				},
+				activity: new ActivityStore( $this->attempt_database, 'wp_ran_booster_activity' ),
+				include_beta: true
+			);
+
+			$alpha_body = '{"repository":"owner/repository","repository_id":"1001"}';
+			$beta_body  = '{"repository":"owner/beta","repository_id":"2002"}';
+
+			// 1. First signed push for example is admitted and queued at T=0.
+			$first = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_1', $alpha_body ) ) );
+			self::assertSame( 202, $first->get_status() );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $first->get_data() );
+			self::assertCount( 1, $this->attempt_database->rows );
+			self::assertCount( 1, $this->attempt_database->activity_rows );
+
+			// 2. Second signed push for same target at T+30s is skipped by cooldown: zero new rows, zero Activity churn, zero secret/IP/path leaks.
+			$now    = new DateTimeImmutable( '2026-12-12 12:00:30 UTC' );
+			$second = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_2', $alpha_body ) ) );
+			self::assertSame( 202, $second->get_status() );
+			self::assertSame( array( 'message' => 'Webhook accepted.' ), $second->get_data() );
+			self::assertCount( 1, $this->attempt_database->rows );
+			self::assertCount( 1, $this->attempt_database->activity_rows );
+			$response_text = implode( ' ', array_map( 'strval', $second->get_data() ) );
+			self::assertStringNotContainsString( $this->secret, $response_text );
+			self::assertStringNotContainsString( 'example', $response_text );
+
+			// 3. Push for a DIFFERENT target (beta) during example's cooldown proceeds normally.
+			$beta = $stack['processor']->handle( 'gh', $this->request_callback( $beta_body, $this->signed_headers( 'msg_cd_beta', $beta_body ) ) );
+			self::assertSame( 202, $beta->get_status() );
+			self::assertCount( 2, $this->attempt_database->rows );
+			self::assertSame( 'beta', $this->attempt_database->rows[1]['package_slug'] );
+			self::assertCount( 2, $this->attempt_database->activity_rows );
+
+			// 4. Finish example's first attempt; another webhook push at T+59s is STILL cooled down, while Manual Reinstall bypasses cooldown.
+			$claimed_alpha = $stack['attempts']->claim_next();
+			self::assertNotNull( $claimed_alpha );
+			$stack['attempts']->finish( $claimed_alpha->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+			$now   = new DateTimeImmutable( '2026-12-12 12:00:59 UTC' );
+			$third = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_3', $alpha_body ) ) );
+			self::assertSame( 202, $third->get_status() );
+			self::assertCount( 2, $this->attempt_database->rows );
+			self::assertCount( 2, $this->attempt_database->activity_rows );
+
+			$manual_request = new DeploymentRequest(
+				'owner/repository',
+				'profile_1',
+				true,
+				'main',
+				'example',
+				null,
+				DeploymentPolicy::AUTOMATIC,
+				7,
+				installed_identifier: 'example/example.php',
+				adoption_token: 'gh:1001:11111111-1111-4111-8111-111111111111'
+			);
+			$manual_batch   = $stack['coordinator']->queue_manual_updates(
+				array(
+					array(
+						'package_type'            => 'plugin',
+						'provider'                => 'gh',
+						'provider_repository_id'  => '1001',
+						'requested_ref'           => 'main',
+						'package_source'          => 'branch',
+						'package_source_revision' => 1,
+						'request'                 => $manual_request,
+					),
+				)
+			);
+			self::assertSame( 1, $manual_batch['queued'] );
+			self::assertCount( 3, $this->attempt_database->rows );
+			self::assertSame( 'manual', $this->attempt_database->rows[2]['source'] );
+
+			// 5. At T+60s (exact cooldown boundary), a fresh webhook push for example proceeds normally.
+			$now    = new DateTimeImmutable( '2026-12-12 12:01:00 UTC' );
+			$fourth = $stack['processor']->handle( 'gh', $this->request_callback( $alpha_body, $this->signed_headers( 'msg_cd_4', $alpha_body ) ) );
+			self::assertSame( 202, $fourth->get_status() );
+			self::assertCount( 4, $this->attempt_database->rows );
+			self::assertSame( 'webhook', $this->attempt_database->rows[3]['source'] );
+			self::assertSame( 'example', $this->attempt_database->rows[3]['package_slug'] );
+
+			$log_text = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertSame(
+				2,
+				substr_count( $log_text, '[ran-booster] webhook target skipped (cooldown) {"operation":"update","package_slug":"example","provider":"gh","source":"webhook"}' )
+			);
+			self::assertStringNotContainsString( $this->secret, $log_text );
+			self::assertStringNotContainsString( $capture_dir, $log_text );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['ran_booster_activity_options'] );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $capture_dir . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $capture_dir . $file );
+				}
+			}
+			if ( is_dir( $capture_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+				rmdir( $capture_dir );
+			}
+		}
+	}
+
 	/**
+	 * @param (callable(): DateTimeImmutable)|null $clock
 	 * @return array{attempts: DeploymentAttemptRepository, coordinator: DeploymentCoordinator, processor: WebhookProcessor}
 	 */
-	private function build_stack( bool $use_real_database_lifecycle = false ): array {
+	private function build_stack( bool $use_real_database_lifecycle = false, ?callable $clock = null, ?ActivityStore $activity = null, bool $include_beta = false ): array {
 		$slug       = 'example';
 		$identifier = $slug . '/' . $slug . '.php';
 		$token      = 'gh:1001:11111111-1111-4111-8111-111111111111';
@@ -260,8 +387,50 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		$package->set_source( PackageSource::BRANCH, 1 );
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
+		$packages = array( $package );
+		if ( $include_beta ) {
+			$beta_identifier = 'beta/beta.php';
+			$beta_token      = 'gh:2002:22222222-2222-4222-8222-222222222222';
+			$this->attempt_database->management[ $beta_identifier ]      = $beta_token;
+			$this->attempt_database->management_rows[ $beta_identifier ] = array(
+				'package'                => $beta_identifier,
+				'adoption_token'         => $beta_token,
+				'provider'               => 'gh',
+				'provider_repository_id' => '2002',
+				'repository'             => 'owner/beta',
+				'branch'                 => 'main',
+				'private'                => 1,
+				'credential_id'          => 'profile_1',
+				'subdirectory'           => null,
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'source'                 => 'branch',
+				'source_revision'        => 1,
+			);
+			$beta = Plugin::from_wp_array(
+				$beta_identifier,
+				array(
+					'Name'        => 'Beta',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Beta',
+					'AuthorName'  => '',
+				)
+			);
+			$beta->set_repository( new ManagedRepository( 'gh', 'owner/beta', '2002', 'main', true, 'profile_1' ) );
+			$beta->set_adoption_token( $beta_token );
+			$beta->set_source( PackageSource::BRANCH, 1 );
+			$beta->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+			$packages[] = $beta;
+		}
+
 		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
 		$themes = $this->createMock( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
@@ -275,8 +444,9 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		$attempts  = new DeploymentAttemptRepository(
 			$this->attempt_database,
 			'wp_ran_booster_deployment_attempts',
-			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-12 12:00:00 UTC' ),
-			database_lifecycle: $lifecycle
+			$clock ?? static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-12 12:00:00 UTC' ),
+			database_lifecycle: $lifecycle,
+			activity: $activity
 		);
 		$lock      = $this->createMock( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willThrowException( new RuntimeException( 'Execution lock unused in admission boundary test.' ) );
@@ -291,17 +461,24 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 			$lock
 		);
 
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'webhook_materials' )->willReturn(
-			array(
-				'repo-profile' => array(
-					'scope'        => 'repository',
-					'target'       => 'owner/repository',
-					'authority_id' => '1001',
-					'secret'       => $this->secret,
-				),
-			)
+		$materials = array(
+			'repo-profile' => array(
+				'scope'        => 'repository',
+				'target'       => 'owner/repository',
+				'authority_id' => '1001',
+				'secret'       => $this->secret,
+			),
 		);
+		if ( $include_beta ) {
+			$materials['beta-profile'] = array(
+				'scope'        => 'repository',
+				'target'       => 'owner/beta',
+				'authority_id' => '2002',
+				'secret'       => $this->secret,
+			);
+		}
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_materials' )->willReturn( $materials );
 
 		$verifier  = new SignedWebhookVerifier( $secrets, static fn (): int => self::NOW );
 		$processor = new WebhookProcessor( $registry, $coordinator, $verifier );
@@ -425,11 +602,16 @@ final readonly class WebhookAdmissionBoundaryProvider implements RepositoryProvi
 	}
 
 	public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_decode_json_decode -- Isolated test fixture decodes its own synthetic payload.
+		$decoded       = json_decode( $request->get_body(), true );
+		$repository    = is_array( $decoded ) && is_string( $decoded['repository'] ?? null ) ? $decoded['repository'] : 'owner/repository';
+		$repository_id = is_array( $decoded ) && is_string( $decoded['repository_id'] ?? null ) ? $decoded['repository_id'] : '1001';
+
 		return WebhookEnvelope::events(
 			new PushEvent(
 				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'1001',
+				$repository,
+				$repository_id,
 				'main',
 				str_repeat( 'a', 40 ),
 				(string) $request->get_header( 'webhook-id' )

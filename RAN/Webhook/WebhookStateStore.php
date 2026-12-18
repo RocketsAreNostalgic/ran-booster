@@ -44,6 +44,7 @@ final class WebhookStateStore {
 	public const OPTION_NAME                = 'ran_booster_assisted_hooks_installations';
 	public const SCHEMA_VERSION             = 6;
 	public const REJECTION_THROTTLE_SECONDS = 60;
+	public const PUSH_COOLDOWN_SECONDS      = 60;
 	public const WRITE_APPLIED              = 'applied';
 	public const WRITE_UNCHANGED            = 'unchanged';
 	public const WRITE_CONFLICT             = 'conflict';
@@ -176,8 +177,7 @@ final class WebhookStateStore {
 		if ( ! in_array( $reason, WebhookRejected::REASONS, true ) ) {
 			return self::WRITE_FAILED;
 		}
-		$incoming_parts = self::parse_timestamp_parts( $rejected_at );
-		if ( null === $incoming_parts ) {
+		if ( null === self::parse_timestamp_parts( $rejected_at ) ) {
 			return self::WRITE_FAILED;
 		}
 
@@ -195,12 +195,10 @@ final class WebhookStateStore {
 
 		$rejections = $parsed['rejections'];
 		$existing   = $rejections[ $provider ] ?? null;
-		if ( null !== $existing ) {
-			$existing_parts = self::parse_timestamp_parts( $existing['rejected_at'] );
-			if ( null !== $existing_parts && self::within_rejection_throttle( $existing_parts, $incoming_parts ) ) {
-				return self::WRITE_UNCHANGED;
-			}
-		} elseif ( count( $rejections ) >= self::MAX_REJECTION_RECORDS ) {
+		if ( null !== $existing && self::within_window( $existing['rejected_at'], $rejected_at, self::REJECTION_THROTTLE_SECONDS ) ) {
+			return self::WRITE_UNCHANGED;
+		}
+		if ( null === $existing && count( $rejections ) >= self::MAX_REJECTION_RECORDS ) {
 			return self::WRITE_FAILED;
 		}
 
@@ -663,14 +661,24 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * @param array{seconds: int, micros: int} $existing
-	 * @param array{seconds: int, micros: int} $incoming
+	 * Return whether `$incoming` falls strictly inside `$window_seconds` after `$existing`
+	 * (or precedes it due to clock skew), using microsecond-accurate UTC timestamp comparison.
+	 *
+	 * @internal Shared timestamp-window guard for webhook rejection throttling and push cooldowns.
 	 */
-	private static function within_rejection_throttle( array $existing, array $incoming ): bool {
-		$delta_seconds = $incoming['seconds'] - $existing['seconds'];
+	public static function within_window( string $existing, string $incoming, int $window_seconds ): bool {
+		if ( $window_seconds <= 0 ) {
+			return false;
+		}
+		$existing_parts = self::parse_timestamp_parts( $existing );
+		$incoming_parts = self::parse_timestamp_parts( $incoming );
+		if ( null === $existing_parts || null === $incoming_parts ) {
+			return false;
+		}
+		$delta_seconds = $incoming_parts['seconds'] - $existing_parts['seconds'];
 
-		return $delta_seconds < self::REJECTION_THROTTLE_SECONDS
-			|| ( self::REJECTION_THROTTLE_SECONDS === $delta_seconds && $incoming['micros'] < $existing['micros'] );
+		return $delta_seconds < $window_seconds
+			|| ( $window_seconds === $delta_seconds && $incoming_parts['micros'] < $existing_parts['micros'] );
 	}
 
 	/**

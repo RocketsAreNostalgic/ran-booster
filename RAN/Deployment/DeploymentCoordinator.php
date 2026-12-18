@@ -17,9 +17,12 @@ use RAN\Package;
 use RAN\PackageArtifactLimit;
 use RAN\PackageOperation;
 use RAN\PackageSource;
+use RAN\Portability\WpPusherCoexistencePolicy;
+use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\PushEvent;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Runtime\RuntimeSupport;
@@ -30,8 +33,10 @@ use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
@@ -333,7 +338,13 @@ class DeploymentCoordinator {
 			return $this->admission( 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
 		try {
-			$attempts = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
+			$attempts = $this->attempts->admit_webhook_batch(
+				$provider,
+				$delivery_id,
+				$authenticated_body_digest,
+				array_values( $targets ),
+				WebhookStateStore::PUSH_COOLDOWN_SECONDS
+			);
 		} finally {
 			$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
 		}
@@ -611,6 +622,11 @@ class DeploymentCoordinator {
 			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
 		}
 
+		$noop_outcome = $this->maybe_settle_unchanged_webhook_head( $attempt, $host, $declaration, $resolved_ref, $unattended );
+		if ( null !== $noop_outcome ) {
+			return $noop_outcome;
+		}
+
 		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
 		$deployment   = 'plugin' === $declaration->package_type
 			? $updater->plugin(
@@ -641,6 +657,154 @@ class DeploymentCoordinator {
 			$installed = $facts + array( 'commit' => $terminal_ref );
 		}
 		return $outcome;
+	}
+
+	/**
+	 * Settle a webhook branch update as `no_change` without downloading the archive or writing disk
+	 * when pull-from-authority confirms the remote branch HEAD commit SHA matches the package's last
+	 * succeeded deployment and the installed package files are still intact on disk.
+	 */
+	private function maybe_settle_unchanged_webhook_head(
+		DeploymentAttempt $attempt,
+		AdmittedBranchHostAdapter $host,
+		BranchDeploymentDeclaration $declaration,
+		?string &$resolved_ref,
+		bool $unattended
+	): ?DeploymentOutcome {
+		$data    = $attempt->safe_data();
+		$request = $attempt->get_request();
+		if ( 'webhook' !== $data['source']
+			|| 'update' !== $data['operation']
+			|| 'branch' !== $data['package_source']
+			|| null === $request->adoption_token
+			|| null === $request->installed_identifier
+			|| null === $declaration->expected_head
+			|| PackageMutationGuard::file_mods_disabled()
+			|| WpPusherCoexistencePolicy::conflict_active()
+			|| PackageMutationGuard::is_working_copy_identifier( $data['package_type'], $request->installed_identifier )
+		) {
+			return null;
+		}
+
+		$last_succeeded_sha = $this->last_succeeded_commit_sha( $data['package_type'], $request );
+		if ( null === $last_succeeded_sha || ! hash_equals( strtolower( $last_succeeded_sha ), strtolower( $declaration->expected_head ) ) ) {
+			return null;
+		}
+
+		if ( ! $this->is_installed_package_intact_on_disk( $data['package_type'], $request->package_slug, $request->installed_identifier ) ) {
+			return null;
+		}
+
+		$reference       = new RepositoryReference( $request->repository, (string) $data['provider_repository_id'], $request->is_private, $request->credential_id );
+		$archive_request = new ArchiveRequest(
+			$reference,
+			(string) $data['requested_ref'],
+			$request->configured_branch
+		);
+
+		try {
+			$provider_archive = $this->providers->get( ProviderCode::parse( (string) $data['provider'] ) )->prepare_archive( $archive_request );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_provider_failure( 'branch provider archive request failed', $failure, $attempt->log_context() + array( 'step' => 'prepare_archive' ) );
+			$terminal = $this->attempts->finish( $attempt->get_id(), DeploymentOutcome::from_provider_failure( $failure ) );
+
+			return $this->finished_outcome( $terminal, $unattended );
+		}
+
+		$remote_ref      = '';
+		$failure_outcome = null;
+		try {
+			$remote_ref = $provider_archive->get_resolved_ref();
+			if ( '' === $remote_ref
+				|| trim( $remote_ref ) !== $remote_ref
+				|| strlen( $remote_ref ) > 191
+				|| 1 === preg_match( '/[[:cntrl:]]/', $remote_ref )
+				|| ! hash_equals( $declaration->expected_head, $remote_ref )
+			) {
+				$failure_outcome = DeploymentOutcome::from_code( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
+			}
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_provider_failure( 'branch provider archive request failed', $failure, $attempt->log_context() + array( 'step' => 'prepare_archive' ) );
+			$failure_outcome = DeploymentOutcome::from_provider_failure( $failure );
+		}
+
+		try {
+			$provider_archive->cleanup();
+		} catch ( Throwable ) {
+			$host->finish( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
+
+			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
+		}
+
+		if ( null !== $failure_outcome ) {
+			$terminal = $this->attempts->finish( $attempt->get_id(), $failure_outcome );
+
+			return $this->finished_outcome( $terminal, $unattended );
+		}
+
+		$host->record_resolved_ref( $remote_ref );
+		$host->finish( DeploymentOutcome::CODE_NO_CHANGE );
+		$terminal     = $host->terminal_attempt();
+		$terminal_ref = $terminal->safe_data()['resolved_ref'];
+		$resolved_ref = is_string( $terminal_ref ) && '' !== $terminal_ref ? $terminal_ref : null;
+
+		return $this->finished_outcome( $terminal, $unattended );
+	}
+
+	/**
+	 * Return the resolved commit SHA of this adoption lifetime's latest succeeded deployment when its
+	 * repository, branch, subdirectory, and installed identifier still match `$request`.
+	 */
+	private function last_succeeded_commit_sha( string $package_type, DeploymentRequest $request ): ?string {
+		$last_successful = $this->attempts->package_activity_summary(
+			$package_type,
+			$request->package_slug,
+			$request->adoption_token
+		)['last_successful'];
+		if ( null === $last_successful ) {
+			return null;
+		}
+		$last_request = $last_successful->get_request();
+		if ( $last_request->repository !== $request->repository
+			|| $last_request->configured_branch !== $request->configured_branch
+			|| $last_request->subdirectory !== $request->subdirectory
+			|| $last_request->installed_identifier !== $request->installed_identifier
+		) {
+			return null;
+		}
+		$resolved = $last_successful->safe_data()['resolved_ref'];
+		if ( ! is_string( $resolved ) || '' === trim( $resolved ) ) {
+			return null;
+		}
+
+		return $resolved;
+	}
+
+	/** Confirm the installed package directory and readable main file still exist on disk before skipping a reinstall. */
+	private function is_installed_package_intact_on_disk( string $package_type, string $package_slug, string $installed_identifier ): bool {
+		if ( 'plugin' === $package_type ) {
+			if ( ! defined( 'WP_PLUGIN_DIR' ) || '' === trim( WP_PLUGIN_DIR ) ) {
+				return false;
+			}
+			$root      = rtrim( WP_PLUGIN_DIR, '/\\' );
+			$directory = $root . DIRECTORY_SEPARATOR . $package_slug;
+			$main_file = $root . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $installed_identifier );
+		} else {
+			$root = rtrim( (string) get_theme_root( $installed_identifier ), '/\\' );
+			if ( '' === $root ) {
+				return false;
+			}
+			$directory = $root . DIRECTORY_SEPARATOR . $installed_identifier;
+			$main_file = $directory . DIRECTORY_SEPARATOR . 'style.css';
+		}
+		clearstatcache( true, $directory );
+		clearstatcache( true, $main_file );
+		if ( ! is_dir( $directory ) || ! is_file( $main_file ) || ! is_readable( $main_file ) ) {
+			return false;
+		}
+		$size = filesize( $main_file );
+
+		return false !== $size && $size > 0;
 	}
 
 	private function finished_outcome( DeploymentAttempt $finished, bool $unattended = false ): DeploymentOutcome {

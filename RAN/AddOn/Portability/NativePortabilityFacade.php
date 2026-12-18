@@ -11,9 +11,12 @@ namespace RAN\AddOn\Portability;
 
 use RAN\Activity\ActivityStore;
 use RAN\Logging\BoosterLogger;
+use RAN\PackageConnectionEligibility;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\CredentialAuthority;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
 /** Core-owned authorization adapter over the canonical Portability service. */
@@ -33,7 +36,9 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		private PortabilityApplicationService $application,
 		?callable $can_manage = null,
 		?callable $verify_nonce = null,
-		private ?ActivityStore $activity = null
+		private ?ActivityStore $activity = null,
+		private ?PluginRepository $plugins = null,
+		private ?ThemeRepository $themes = null
 	) {
 		$this->can_manage   = null === $can_manage
 			? static fn ( string $type, bool $apply ): bool => current_user_can( 'manage_options' )
@@ -114,6 +119,30 @@ final class NativePortabilityFacade extends PortabilityFacade {
 				}
 			}
 		);
+	}
+
+	/**
+	 * Local-only read checking whether Booster already manages one plugin or theme.
+	 *
+	 * @param string $type
+	 */
+	public function is_package_managed( string $type, string $identifier ): ?bool {
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
+			return null;
+		}
+		try {
+			if ( ! RuntimeSupport::current()->allows_managed_operations() || ! ( $this->can_manage )( $type, false ) ) {
+				return null;
+			}
+
+			$repository = 'plugin' === $type
+				? ( $this->plugins ??= new PluginRepository() )
+				: ( $this->themes ??= new ThemeRepository() );
+
+			return $repository->has_management_record( $identifier );
+		} catch ( Throwable ) {
+			return null;
+		}
 	}
 
 	public function report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool {

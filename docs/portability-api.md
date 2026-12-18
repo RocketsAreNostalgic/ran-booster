@@ -1,32 +1,31 @@
-# Portability API 5
+# Portability API 6
 
-Portability API 5 is Core's narrow, request-local adoption boundary for a
-trusted source bridge. It reviews one already-installed plugin or theme and may
-adopt that package into Booster with deployment policy forced to Disabled.
+Portability API 6 is Core's narrow, request-local adoption boundary for a
+trusted source bridge. It reviews one already-installed plugin or theme, checks
+locally whether Booster already manages an installed package, and may adopt that
+package into Booster with deployment policy forced to Disabled.
 
 It is not the Transporter Blueprint format, a general migration API, or an
 installer. The [Transporter Blueprint guide](portability-briefcase.md) documents
 the separate Blueprint ZIP workflow.
 
-Portability API 5 replaces API 4, which was published in
-[Core v1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster/releases/tag/v1.0.0-beta.37).
-There is no compatibility path: a bridge that requires exact API 4 does not
-register on an API 5 host. Source bridges must still qualify their API 5
-forwarding and compatible host; Core publication does not certify or publish a
-satellite. See the
+Portability API 6 replaces API 5. There is no compatibility path: a bridge that
+requires exact API 5 does not register on an API 6 host. Source bridges must
+still qualify their API 6 forwarding and compatible host; Core publication does
+not certify or publish a satellite. See the
 [WP Pusher migration status](operator-journeys.md#migrate-retained-wp-pusher-packages)
 before using Migrator.
 
 ## Version and service delivery
 
-A consumer must require exact Portability API 5:
+A consumer must require exact Portability API 6:
 
 ```php
 add_action(
 	'plugins_loaded',
 	static function (): void {
 		if ( ! defined( 'RAN_BOOSTER_PORTABILITY_API_VERSION' )
-			|| 5 !== RAN_BOOSTER_PORTABILITY_API_VERSION ) {
+			|| 6 !== RAN_BOOSTER_PORTABILITY_API_VERSION ) {
 			return;
 		}
 
@@ -50,8 +49,8 @@ not replayed. The callback receives only the portability facade; it does not rec
 Core's container, repositories, provider clients, credential store, filesystem
 paths, or cleanup authority.
 
-Portability API 5 is independently versioned. A source bridge does not need
-Add-on API 17 or Provider API 14, although Core continues to use its registered
+Portability API 6 is independently versioned. A source bridge does not need
+Add-on API 18 or Provider API 17, although Core continues to use its registered
 providers internally.
 
 A source bridge may separately feature-detect Core's additive
@@ -59,7 +58,7 @@ A source bridge may separately feature-detect Core's additive
 row without a page refresh. Core derives the target from bounded presentation
 identity based on the installed candidate, never from a source row ID, source
 key or source revision. This presentation transport does not change
-Portability API 5 authorization, review, Apply, target verification or
+Portability API 6 authorization, review, Apply, target verification or
 source-cleanup ownership. See
 [Enhanced administration interaction API](enhanced-admin-interactions.md).
 
@@ -140,13 +139,28 @@ The facade never returns `install`. Apply returns `adopted`, `unchanged`,
 repository, branch, subdirectory, credential profile, provider privacy, and
 Disabled policy.
 
+## Local managed-package presence check
+
+`PortabilityFacade::is_package_managed( string $type, string $identifier ): ?bool`
+checks locally whether Booster already has a management record for one installed
+plugin (`dir/file.php`) or theme (`stylesheet`):
+
+- **Zero network calls:** Reads only Core's local `PluginRepository` or
+  `ThemeRepository` for exact canonical identifier presence and never contacts a
+  remote Git host.
+- **Capability and runtime gate:** Enforces the same single-site runtime and
+  `manage_options` read boundary as `review()` and `report_failure()`.
+- **Minimal disclosure:** Returns strictly `true` (managed by Booster),
+  `false` (not managed by Booster), or `null` (actor lacks capability,
+  unsupported runtime, invalid `$type` or `$identifier`, or Core package storage
+  is unavailable). It never exposes repository URLs, branches, deployment
+  policies, credentials, or storage exceptions.
+
 ## Closed first-party failure reporting
 
 `PortabilityFacade::report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool`
 records a bounded site-level `addon.report` failure in Activity and Booster's
-debug logger without accepting free text, raw SQL or provider payloads. Add-ons
-supporting older Portability API 5 hosts should feature-detect the method with
-`method_exists( $portability, 'report_failure' )`.
+debug logger without accepting free text, raw SQL or provider payloads.
 
 - `$addon_slug` must be a short lowercase add-on identifier (`[a-z][a-z0-9-]{0,63}`).
 - `$reason` must match Core's closed allowlist: `addon.source_tables_missing`,
@@ -163,7 +177,7 @@ best-effort hourly per-add-on-and-reason deduplication, or write failure.
 
 External migration add-ons may declare the legacy deployment plugin they replace
 via the additive `ran_booster_conflicting_plugins` filter without changing
-`PortabilityFacade::API_VERSION` (remains API 5) or maintaining a vendor list in
+`PortabilityFacade::API_VERSION` or maintaining a vendor list in
 Core:
 
 ```php
@@ -199,7 +213,7 @@ add_filter(
 - **Runtime scope:** Enforcement is active-check only (site-active or
   network-active) with zero persisted state. Every valid active entry receives
   the same coexistence boundary as WP Pusher: `activate_plugin` block, package
-  mutation refusal, Portability API 5 `review()` and `apply()` blocking
+  mutation refusal, Portability API 6 `review()` and `apply()` blocking
   (`conflicting_plugin_active`), queued `DeploymentWorker` pause, and Booster's
   persistent admin warning notice.
 
@@ -262,7 +276,7 @@ reconcile from the two live authorities.
 
 ## Deliberate limits
 
-Portability API 5 does not provide:
+Portability API 6 does not provide:
 
 - package installation, file replacement, activation, or deployment enablement;
 - credential creation, transfer, display, validation, or deletion;
@@ -276,7 +290,13 @@ private architecture review archive; they are not public runtime contracts.
 
 ## Version changes
 
-Blueprint V3, which can carry a public repository lookup credential, does not
+API 6 adds `is_package_managed( string $type, string $identifier ): ?bool` for
+local-only managed-package presence reads with zero remote network calls and
+minimal disclosure. Candidate keys, nonce action prefixes, canonical candidate
+and review hash payload version 4, and the `v1:` fingerprint format are
+unchanged.
+
+Blueprint V3, which can carry a public repository lookup credential, did not
 change Portability API 5.
 
 API 5 removes the API 4 `provider_expectation`: the review result no longer

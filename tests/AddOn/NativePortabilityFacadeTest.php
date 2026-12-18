@@ -21,6 +21,7 @@ use RAN\Portability\PortabilityApplicationService;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use ReflectionClass;
@@ -56,7 +57,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		$bootstrap = file_get_contents( dirname( __DIR__, 2 ) . '/ran-booster.php' );
 
 		self::assertIsString( $bootstrap );
-		self::assertSame( 5, NativePortabilityFacade::API_VERSION );
+		self::assertSame( 6, NativePortabilityFacade::API_VERSION );
 		self::assertStringContainsString( "'RAN_BOOSTER_PORTABILITY_API_VERSION'", $bootstrap );
 		self::assertStringContainsString(
 			"do_action( 'ran_booster_portability_ready', \$portability )",
@@ -297,6 +298,79 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertSame( array(), $lines );
 	}
 
+	public function test_is_package_managed_reads_local_repositories_with_zero_network_calls_and_enforces_capability_and_storage_boundaries(): void {
+		$managed_plugin = $this->facade( true, true, type: 'plugin' );
+		self::assertTrue( $managed_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertFalse( $managed_plugin->is_package_managed( 'theme', 'example-theme' ) );
+		self::assertSame( array(), $this->provider?->credential_ids );
+
+		$unmanaged_plugin = $this->facade( true, false, type: 'plugin' );
+		self::assertFalse( $unmanaged_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertSame( array(), $this->provider->credential_ids );
+
+		$managed_theme = $this->facade( true, true, type: 'theme' );
+		self::assertTrue( $managed_theme->is_package_managed( 'theme', 'example-theme' ) );
+		self::assertFalse( $managed_theme->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertSame( array(), $this->provider->credential_ids );
+
+		$unmanaged_theme = $this->facade( true, false, type: 'theme' );
+		self::assertFalse( $unmanaged_theme->is_package_managed( 'theme', 'example-theme' ) );
+		self::assertSame( array(), $this->provider->credential_ids );
+
+		// Unauthorized actors (custom and default manage_options) and Multisite fail closed with null.
+		self::assertNull( $this->facade( true, true, null, false )->is_package_managed( 'plugin', 'example/example.php' ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		self::assertNull( $this->facade( true, true, use_default_can_manage: true )->is_package_managed( 'plugin', 'example/example.php' ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+		self::assertTrue( $this->facade( true, true, use_default_can_manage: true )->is_package_managed( 'plugin', 'example/example.php' ) );
+
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
+		self::assertNull( $managed_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+
+		// Storage unavailability fails closed to null without leaking exceptions or logs.
+		$this->start_log_capture();
+		try {
+			$unavailable = $this->facade( true, true, storage_failure: PackageStorageFailure::query_failed() );
+			self::assertNull( $unavailable->is_package_managed( 'plugin', 'example/example.php' ) );
+			self::assertNull( $unavailable->is_package_managed( 'theme', 'example-theme' ) );
+			self::assertSame( array(), $this->provider?->credential_ids );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+		self::assertSame( array(), $lines );
+	}
+
+	#[DataProvider( 'invalid_is_package_managed_inputs' )]
+	public function test_is_package_managed_fails_closed_for_invalid_inputs_and_weak_callers( mixed $type, mixed $identifier ): void {
+		$facade = $this->facade( true, true );
+		if ( is_string( $type ) && is_string( $identifier ) ) {
+			self::assertNull( $facade->is_package_managed( $type, $identifier ) );
+		}
+		self::assertNull( call_is_package_managed_weakly( $facade, $type, $identifier ) );
+		self::assertSame( array(), $this->provider?->credential_ids );
+	}
+
+	/** @return iterable<string, array{mixed, mixed}> */
+	public static function invalid_is_package_managed_inputs(): iterable {
+		yield 'invalid type' => array( 'core', 'example/example.php' );
+		yield 'uppercase type' => array( 'PLUGIN', 'example/example.php' );
+		yield 'empty plugin identifier' => array( 'plugin', '' );
+		yield 'whitespace plugin identifier' => array( 'plugin', ' example/example.php ' );
+		yield 'plugin without folder' => array( 'plugin', 'example.php' );
+		yield 'plugin without php extension' => array( 'plugin', 'example/example.txt' );
+		yield 'plugin traversal' => array( 'plugin', '../evil/evil.php' );
+		yield 'plugin nested path' => array( 'plugin', 'example/sub/example.php' );
+		yield 'empty theme identifier' => array( 'theme', '' );
+		yield 'theme with slash' => array( 'theme', 'example/example.php' );
+		yield 'theme trailing dot' => array( 'theme', 'example.' );
+		yield 'theme control char' => array( 'theme', "example\n" );
+		yield 'weak numeric type' => array( 123, 'example/example.php' );
+		yield 'weak false identifier' => array( 'plugin', false );
+		yield 'weak numeric plugin identifier' => array( 'plugin', 123 );
+	}
+
 	private function facade(
 		bool $installed,
 		bool $managed = false,
@@ -305,17 +379,23 @@ final class NativePortabilityFacadeTest extends TestCase {
 		bool $provider_private = false,
 		?ActivityStore $activity = null,
 		bool $use_default_can_manage = false,
-		string $type = 'plugin'
+		string $type = 'plugin',
+		?\Throwable $storage_failure = null
 	): NativePortabilityFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( $installed && 'plugin' === $type );
-		$plugins->method( 'has_management_record' )->willReturn( $managed && 'plugin' === $type );
+		$themes->method( 'is_installed' )->willReturn( $installed && 'theme' === $type );
+		if ( null !== $storage_failure ) {
+			$plugins->method( 'has_management_record' )->willThrowException( $storage_failure );
+			$themes->method( 'has_management_record' )->willThrowException( $storage_failure );
+		} else {
+			$plugins->method( 'has_management_record' )->willReturn( $managed && 'plugin' === $type );
+			$themes->method( 'has_management_record' )->willReturn( $managed && 'theme' === $type );
+		}
 		if ( null !== $managed_package ) {
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_package );
 		}
-		$themes->method( 'is_installed' )->willReturn( $installed && 'theme' === $type );
-		$themes->method( 'has_management_record' )->willReturn( $managed && 'theme' === $type );
 
 		$catalog        = new ProviderSecretPolicyCatalog();
 		$secrets        = new SecretsFile( null, array(), $catalog );
@@ -339,7 +419,9 @@ final class NativePortabilityFacadeTest extends TestCase {
 			can_manage: $use_default_can_manage ? null : static fn ( string $type, bool $apply ): bool => $authorized,
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The Portability authorization callback retains its production callable signature while this fixture selects a controlled result.
 			verify_nonce: static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce,
-			activity: $activity
+			activity: $activity,
+			plugins: $plugins,
+			themes: $themes
 		);
 	}
 

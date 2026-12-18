@@ -221,8 +221,8 @@ for required_api_marker in \
 		|| fail "release ref is missing the coordinated API marker: $required_api_marker"
 done
 portability_facade_source=$(git show "$commit:RAN/AddOn/Portability/PortabilityFacade.php")
-grep -Fq 'public const API_VERSION = 5;' <<< "$portability_facade_source" \
-	|| fail 'release ref is missing exact Portability API 5.'
+grep -Fq 'public const API_VERSION = 6;' <<< "$portability_facade_source" \
+	|| fail 'release ref is missing exact Portability API 6.'
 
 expected_version=${2:-$plugin_version}
 [[ "$expected_version" == "$plugin_version" ]] \

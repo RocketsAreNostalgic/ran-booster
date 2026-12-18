@@ -31,12 +31,11 @@ final class CredentialUsageReader {
 	}
 
 	/**
-	 * Read managed packages referencing one credential, optionally including private packages
-	 * relying on the provider's sole saved credential via implicit fallback.
+	 * Read managed packages explicitly referencing one credential.
 	 *
 	 * @return array{total: int, packages: list<array{type: string, identifier: string, installed: bool}>}
 	 */
-	public function read( ProviderCode|string $provider, string $credential_id, bool $include_implicit_private_fallback = false ): array {
+	public function read( ProviderCode|string $provider, string $credential_id ): array {
 		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
@@ -44,7 +43,7 @@ final class CredentialUsageReader {
 		}
 		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
 
-		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id, $include_implicit_private_fallback );
+		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id );
 		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, ...$arguments );
 		if ( ! is_string( $count_query ) ) {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
@@ -103,8 +102,8 @@ final class CredentialUsageReader {
 		);
 	}
 
-	/** Count private managed packages referencing one credential (plus implicit-fallback private packages when requested). */
-	public function count_private( ProviderCode|string $provider, string $credential_id, bool $include_implicit_private_fallback = false ): int {
+	/** Count private managed packages explicitly referencing one credential. */
+	public function count_private( ProviderCode|string $provider, string $credential_id ): int {
 		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
@@ -112,26 +111,8 @@ final class CredentialUsageReader {
 		}
 		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
 
-		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id, $include_implicit_private_fallback );
+		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id );
 		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where . ' AND private = 1', $table, ...$arguments );
-		if ( ! is_string( $count_query ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
-		}
-
-		return $this->read_count( $database, $count_query );
-	}
-
-	/** Count private managed packages on a provider with no explicit credential_id that rely on implicit fallback. */
-	public function count_implicit_private_fallback( ProviderCode|string $provider ): int {
-		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
-		$provider_code        = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
-		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
-		$count_query          = $database->prepare(
-			"SELECT COUNT(*) FROM %i WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND private = 1 AND (credential_id IS NULL OR credential_id = '')",
-			$table,
-			$provider_code->value,
-			$provider_code->value
-		);
 		if ( ! is_string( $count_query ) ) {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
 		}
@@ -145,7 +126,7 @@ final class CredentialUsageReader {
 	 *
 	 * @return int Number of managed package rows updated.
 	 */
-	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id, bool $include_implicit_private_fallback = false ): int {
+	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id ): int {
 		$this->require_database_ready( 'Booster could not reassign connected packages because database storage is unavailable.' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $from_credential_id )
@@ -156,16 +137,7 @@ final class CredentialUsageReader {
 		}
 		[ $database, $table ] = $this->resolve_database( 'Booster could not reassign connected packages to the replacement credential.' );
 
-		if ( ! $include_implicit_private_fallback ) {
-			$where     = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
-			$arguments = array( $provider_code->value, $from_credential_id, $provider_code->value, $from_credential_id );
-		} elseif ( null === $to_credential_id ) {
-			// Rows already holding credential_id = NULL stay NULL; normalize explicit matches and blank strings.
-			$where     = " WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND credential_id = ''))";
-			$arguments = array( $provider_code->value, $provider_code->value, $from_credential_id, $from_credential_id );
-		} else {
-			[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $from_credential_id, true );
-		}
+		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $from_credential_id );
 
 		$update_query = null === $to_credential_id
 			? $database->prepare(
@@ -281,17 +253,10 @@ final class CredentialUsageReader {
 	/**
 	 * @return array{0: string, 1: list<string>}
 	 */
-	private function credential_where_clause( string $provider_value, string $credential_id, bool $include_implicit_private_fallback ): array {
-		if ( ! $include_implicit_private_fallback ) {
-			return array(
-				' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
-				array( $provider_value, $credential_id, $provider_value, $credential_id ),
-			);
-		}
-
+	private function credential_where_clause( string $provider_value, string $credential_id ): array {
 		return array(
-			" WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND (credential_id IS NULL OR credential_id = '')))",
-			array( $provider_value, $provider_value, $credential_id, $credential_id ),
+			' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+			array( $provider_value, $credential_id, $provider_value, $credential_id ),
 		);
 	}
 

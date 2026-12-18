@@ -449,7 +449,7 @@ final readonly class ProviderProfileListPresenter {
 					: __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' );
 				$result['confirm_intent']    = 'primary';
 			} elseif ( $in_use ) {
-				$result['replacement_help'] = __( 'All connected packages will switch to this selection before the deleted credential is removed. Choosing Default / public repository leaves private packages without an explicit credential; they will not authenticate unless a deployment constant or a single remaining saved credential covers them.', 'ran-booster' );
+				$result['replacement_help'] = __( 'All connected packages will switch to this selection before the deleted credential is removed. Choosing Default / public repository leaves private packages without an explicit credential; they will not authenticate unless a deployment constant covers them.', 'ran-booster' );
 			}
 			if ( null !== $transfer_control ) {
 				$result['transfer_public_lookup'] = $transfer_control;

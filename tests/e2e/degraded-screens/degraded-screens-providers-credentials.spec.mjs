@@ -8,7 +8,7 @@
  * - Category 3: Credential lifecycle, validation & authority edge states (expiring &
  *   expired banners/summary cards, missing credential profile on package, pre-save 401
  *   rejection + type-change re-validation + Validate error, delete modal with explicit
- *   and implicit-fallback private dependents)
+ *   private dependents and exclusion of Default/null private packages)
  */
 
 import { expect, test } from '@playwright/test';
@@ -854,7 +854,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
-	test('Category 3: credential delete modal listing explicit and implicit-fallback private dependents', async ({
+	test('Category 3: credential delete modal lists explicit private dependents and excludes Default/null packages', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -866,10 +866,11 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			'ds-cat3-del'
 		);
 		const explicitSlug = 'e2e-ds-priv-explicit';
-		const implicitSlug = 'e2e-ds-priv-implicit';
+		const defaultNullSlug = 'e2e-ds-priv-default-null';
 		cleanupTasks.push([
 			'cleanup-private-dependents',
-			() => cleanupPluginFixtures(runtime, [explicitSlug, implicitSlug]),
+			() =>
+				cleanupPluginFixtures(runtime, [explicitSlug, defaultNullSlug]),
 		]);
 		cleanupTasks.push([
 			'restore-storage',
@@ -897,8 +898,8 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 				credentialId: soleCredId,
 			},
 			{
-				slug: implicitSlug,
-				name: 'E2E Implicit Fallback Private Plugin',
+				slug: defaultNullSlug,
+				name: 'E2E Default Null Private Plugin',
 				managed: true,
 				private: true,
 				repoId: '921312',
@@ -927,8 +928,8 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			.first();
 		await expect(deleteDialog).toBeVisible({ timeout: 10_000 });
 		await expect(deleteDialog).toContainText('E2E Explicit Private Plugin');
-		await expect(deleteDialog).toContainText(
-			'E2E Implicit Fallback Private Plugin'
+		await expect(deleteDialog).not.toContainText(
+			'E2E Default Null Private Plugin'
 		);
 		await expect(deleteDialog).toContainText(
 			'Revoke the token at the Git provider'

@@ -3864,7 +3864,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
 			self::assertSame( '0', $usage_db->count );
 			self::assertContains(
-				"UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND ((credential_id = %s AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)) OR (private = 1 AND credential_id = ''))",
+				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
 				$usage_db->queries
 			);
 			self::assertContains( 'COMMIT', $usage_db->queries );

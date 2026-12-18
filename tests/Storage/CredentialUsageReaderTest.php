@@ -471,27 +471,28 @@ final class CredentialUsageReaderTest extends TestCase {
 		self::assertSame( 'ROLLBACK', end( $commit_fail_db->queries ) );
 	}
 
-	public function test_implicit_private_fallback_queries_and_reassignment(): void {
-		$database                         = new CredentialUsageDatabase();
-		$database->count                  = '1';
-		$database->private_count          = '1';
-		$database->implicit_private_count = '1';
-		$database->rows                   = array(
+	public function test_explicit_only_queries_and_reassignment_never_include_null_or_blank_credentials(): void {
+		$database                    = new CredentialUsageDatabase();
+		$database->count             = '1';
+		$database->private_count     = '1';
+		$database->rows              = array(
 			(object) array(
 				'type'    => '1',
 				'package' => 'private/plugin.php',
 			),
 		);
-		$database->update_result          = 1;
-		$database->post_update_count      = '0';
+		$database->update_result     = 1;
+		$database->post_update_count = '0';
 
 		$reader = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
-		$usage  = $reader->read( 'gh', 'sole_cred', true );
+		$usage  = $reader->read( 'gh', 'sole_cred' );
 		self::assertSame( 1, $usage['total'] );
-		self::assertStringContainsString( "OR (private = 1 AND (credential_id IS NULL OR credential_id = ''))", $database->prepared[0]['query'] );
-		self::assertSame( 1, $reader->count_private( 'gh', 'sole_cred', true ) );
-		self::assertSame( 1, $reader->count_implicit_private_fallback( 'gh' ) );
-		self::assertSame( 1, $reader->reassign( 'gh', 'sole_cred', 'next_cred', true ) );
-		self::assertStringContainsString( "OR (private = 1 AND (credential_id IS NULL OR credential_id = ''))", $database->queries[2] );
+		self::assertStringNotContainsString( 'credential_id IS NULL', $database->prepared[0]['query'] );
+		self::assertStringContainsString( 'credential_id = %s', $database->prepared[0]['query'] );
+		self::assertSame( 1, $reader->count_private( 'gh', 'sole_cred' ) );
+		self::assertStringNotContainsString( 'credential_id IS NULL', $database->prepared[2]['query'] );
+		self::assertSame( 1, $reader->reassign( 'gh', 'sole_cred', 'next_cred' ) );
+		self::assertStringNotContainsString( 'credential_id IS NULL', $database->queries[2] );
+		self::assertStringContainsString( 'credential_id = %s', $database->queries[2] );
 	}
 }

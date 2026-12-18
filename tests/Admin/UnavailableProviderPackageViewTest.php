@@ -41,7 +41,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
 		foreach ( array(
 			array( array(), '', 'Private; credential missing' ),
-			array( array( 'file' ), '', 'Private via Label &lt;0&gt;' ),
+			array( array( 'file' ), '', 'Private; credential missing' ),
+			array( array( 'file' ), 'profile_0', 'Private via Label &lt;0&gt;' ),
 			array( array( 'file', 'file' ), '', 'Private; credential missing' ),
 			array( array( 'file', 'file' ), 'profile_1', 'Private via Label &lt;1&gt;' ),
 			array( array( 'file', 'constant' ), '', 'Private via Label &lt;1&gt;' ),

@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace RAN\Tests\Support;
 
 final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConnection {
-	public string $last_error            = '';
-	public mixed $count                  = '0';
-	public mixed $private_count          = '0';
-	public mixed $implicit_private_count = '0';
-	public string $server_info           = '8.4.6';
-	public string $innodb_support        = 'DEFAULT';
-	public mixed $update_result          = 0;
-	public mixed $post_update_count      = '0';
-	public ?string $fail_query_on        = null;
+	public string $last_error       = '';
+	public mixed $count             = '0';
+	public mixed $private_count     = '0';
+	public string $server_info      = '8.4.6';
+	public string $innodb_support   = 'DEFAULT';
+	public mixed $update_result     = 0;
+	public mixed $post_update_count = '0';
+	public ?string $fail_query_on   = null;
 
 	/** @var list<object> */
 	public array $rows = array();
@@ -38,9 +37,6 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 	}
 
 	public function get_var( string $query ): mixed {
-		if ( str_contains( $query, 'credential_id IS NULL' ) && ! str_contains( $query, 'credential_id = %s' ) ) {
-			return $this->implicit_private_count;
-		}
 		if ( str_contains( $query, 'AND private = 1' ) ) {
 			return $this->private_count;
 		}

@@ -175,7 +175,7 @@ final class AdminDecomposedServicesTest extends TestCase {
 				unset( $provider_repository_id );
 				$this->seen_credentials[ $locator ] = $credential_id;
 
-				return 'cred_default_gl' === $credential_id
+				return SecretsFile::CONSTANT_PROFILE === $credential_id
 					? 'https://git.internal.test/gitlab/' . $locator
 					: null;
 			}
@@ -187,17 +187,18 @@ final class AdminDecomposedServicesTest extends TestCase {
 			}
 		};
 
-		$secrets = $this->createStub( SecretsFile::class );
+		$profiles = array(
+			'cred_default_gl' => array(
+				'id'         => 'cred_default_gl',
+				'configured' => true,
+			),
+		);
+		$secrets  = $this->createStub( SecretsFile::class );
 		$secrets->method( 'webhook_profiles' )->willReturn( array() );
 		$secrets->method( 'credential_profiles' )->willReturnCallback(
-			static fn ( \RAN\RepositoryProvider\ProviderCode|string $code ): array => 'gl' === (string) $code
-				? array(
-					'cred_default_gl' => array(
-						'id'         => 'cred_default_gl',
-						'configured' => true,
-					),
-				)
-				: array()
+			static function ( \RAN\RepositoryProvider\ProviderCode|string $code ) use ( &$profiles ): array {
+				return 'gl' === (string) $code ? $profiles : array();
+			}
 		);
 
 		$inventory = new ProviderRepositoryInventoryPresenter(
@@ -207,13 +208,28 @@ final class AdminDecomposedServicesTest extends TestCase {
 			$themes
 		);
 
-		$all   = $inventory->managed_repositories( 'gl', $provider, false );
-		$by_id = array();
+		// A sole saved file credential must not be resolved implicitly for a Default private package.
+		$without_constant = $inventory->managed_repositories( 'gl', $provider, false );
+		$by_id            = array();
+		foreach ( $without_constant['repositories'] as $repo ) {
+			$by_id[ $repo['repository_id'] ] = $repo;
+		}
+		self::assertArrayHasKey( 'group/team/priv', $provider->seen_credentials );
+		self::assertNull( $provider->seen_credentials['group/team/priv'] );
+		self::assertNull( $by_id['repo-gl-priv']['repository_url'] ?? null );
+
+		// A configured deployment constant resolves as the default credential for private packages only.
+		$profiles[ SecretsFile::CONSTANT_PROFILE ] = array(
+			'id'         => SecretsFile::CONSTANT_PROFILE,
+			'configured' => true,
+		);
+		$all                                       = $inventory->managed_repositories( 'gl', $provider, false );
+		$by_id                                     = array();
 		foreach ( $all['repositories'] as $repo ) {
 			$by_id[ $repo['repository_id'] ] = $repo;
 		}
 
-		self::assertSame( 'cred_default_gl', $provider->seen_credentials['group/team/priv'] ?? null );
+		self::assertSame( SecretsFile::CONSTANT_PROFILE, $provider->seen_credentials['group/team/priv'] ?? null );
 		self::assertArrayHasKey( 'group/team/pub', $provider->seen_credentials );
 		self::assertNull( $provider->seen_credentials['group/team/pub'] );
 		self::assertSame( 'https://git.internal.test/gitlab/group/team/priv', $by_id['repo-gl-priv']['repository_url'] ?? null );

@@ -595,6 +595,47 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( array( 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
+	public function test_mutable_release_auto_updates_description_documents_all_waived_checks(): void {
+		$xpath = $this->general_view(
+			array(
+				'general_settings'       => array(
+					'mutable_release_auto_updates' => array(
+						'value'  => false,
+						'source' => 'default',
+						'locked' => false,
+						'error'  => null,
+					),
+				),
+				'general_tokens'         => array(
+					'mutable_release_auto_updates' => 'mutable-token',
+				),
+				'general_scope'          => 'mutable_release_auto_updates',
+				'general_token'          => 'token',
+				'general_feedback'       => null,
+				'general_errors'         => array(),
+				'general_attempted'      => array(),
+				'general_failed_scope'   => null,
+				'general_save_succeeded' => null,
+				'github_visibility'      => array(
+					'eligible' => true,
+					'hidden'   => false,
+					'reason'   => '',
+				),
+				'core_update_status'     => array(),
+				'check_available'        => false,
+				'native_update_url'      => null,
+				'development_site'       => false,
+				'site_address'           => 'example.com/wp',
+			)
+		);
+
+		$description = trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-mutable-release-auto-updates-description"])' ) );
+		self::assertStringContainsString( 'replaced in place', $description );
+		self::assertStringContainsString( 'lack a published digest', $description );
+		self::assertStringContainsString( 'exact-commit', $description );
+		self::assertStringContainsString( 'provenance/attestation', $description );
+	}
+
 	/** @param array<string,mixed> $bindings */
 	private function general_view( array $bindings ): \DOMXPath {
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Binds the caller-supplied view variables as Dashboard does.

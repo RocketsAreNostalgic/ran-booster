@@ -303,7 +303,7 @@ final readonly class ReleaseDiagnosticPresenter {
 
 			return match ( $reason ) {
 				'no_releases' => __( 'No eligible releases were found in this search.', 'ran-booster' ),
-				'digest_missing' => __( 'The release ZIP has no published digest.', 'ran-booster' ),
+				'digest_missing' => __( 'The release ZIP has an invalid digest or is missing a required digest.', 'ran-booster' ),
 				'package_asset_missing' => '' !== $detail
 					/* translators: %s: release tag, for example v1.2.0. */
 					? sprintf( __( 'Release %s has no .zip package asset.', 'ran-booster' ), $detail )
@@ -487,7 +487,7 @@ final readonly class ReleaseDiagnosticPresenter {
 			}
 
 			return match ( $reason ) {
-				'digest_missing' => __( 'Publish a new release version so its ZIP digest is available, then use Check releases.', 'ran-booster' ),
+				'digest_missing' => __( 'Publish a new release version with a valid ZIP digest, then use Check releases.', 'ran-booster' ),
 				'no_releases' => __( 'Review the release picker for skipped releases and the selected track, then use Check releases.', 'ran-booster' ),
 				'package_asset_missing' => __( 'Publish a new release version with exactly one .zip package asset, then use Check releases.', 'ran-booster' ),
 				'package_asset_ambiguous' => __( 'Publish a new release version with only one .zip package asset, then use Check releases.', 'ran-booster' ),
@@ -818,7 +818,7 @@ final readonly class ReleaseDiagnosticPresenter {
 		}
 
 		return match ( $reason ) {
-			'digest_missing' => __( 'The release ZIP has no published digest. Publish a new release version so its digest is available, then check again.', 'ran-booster' ),
+			'digest_missing' => __( 'The release ZIP has an invalid digest or is missing a required digest. Publish a new release version with a valid ZIP digest, then check again.', 'ran-booster' ),
 			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest. Fix the package build and publish a new release version, then check again.', 'ran-booster' ),
 			'package_asset_missing' => __( 'This release has no qualifying ZIP. Publish a new release version with one qualifying package ZIP, then check again.', 'ran-booster' ),
 			'package_asset_ambiguous' => __( 'This release has multiple qualifying ZIP assets. Publish a new release version with only one qualifying package ZIP, then check again.', 'ran-booster' ),
@@ -874,7 +874,7 @@ final readonly class ReleaseDiagnosticPresenter {
 			? __( 'Choose a different release.', 'ran-booster' )
 			: __( 'Choose a different release, or use Branch.', 'ran-booster' );
 		$detail    = match ( $reason ) {
-			'digest_missing' => __( 'It has no published ZIP checksum, so Booster cannot verify it.', 'ran-booster' ),
+			'digest_missing' => __( 'Its published ZIP digest is invalid or missing where required, so Booster cannot verify it.', 'ran-booster' ),
 			'download_digest_mismatch' => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
 			'package_asset_missing' => __( 'It has no installable ZIP asset.', 'ran-booster' ),
 			'package_asset_ambiguous' => __( 'It has more than one ZIP asset, so Booster cannot tell which to install.', 'ran-booster' ),

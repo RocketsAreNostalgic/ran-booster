@@ -142,4 +142,26 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 		);
 		self::assertTrue( $presenter->eligibility_explains_failure( $missing_uri_status ) );
 	}
+
+	public function test_diagnostic_presenter_digest_missing_copy_reflects_invalid_or_required_digests(): void {
+		$presenter = new ReleaseDiagnosticPresenter();
+
+		self::assertSame(
+			'The release ZIP has an invalid digest or is missing a required digest.',
+			$presenter->diagnostic_message( 'release_unavailable', 'digest_missing' )
+		);
+		self::assertSame(
+			'The release ZIP has an invalid digest or is missing a required digest. Publish a new release version with a valid ZIP digest, then check again.',
+			$presenter->managed_inspection_rejection_message( 'digest_missing' )
+		);
+		self::assertSame(
+			"Version v1.2.3 didn't pass its checks. Its published ZIP digest is invalid or missing where required, so Booster cannot verify it. No files were changed. Choose a different release, or use Branch.",
+			$presenter->prospective_field_error_message( 'digest_missing', 'plugin', 'v1.2.3', false )
+		);
+		ob_start();
+		$presenter->render_failure_help( 'release_unavailable', '', 'digest_missing' );
+		$help = (string) ob_get_clean();
+		self::assertStringContainsString( 'The release ZIP has an invalid digest or is missing a required digest.', $help );
+		self::assertStringContainsString( 'Publish a new release version with a valid ZIP digest, then use Check releases.', $help );
+	}
 }

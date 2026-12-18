@@ -3366,7 +3366,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public static function failed_enable_reasons(): array {
 		return array(
 			'no published release'             => array( 'no_releases', '', 'No eligible releases were found in this search.', 'Review the release picker for skipped releases and the selected track, then use Check releases.', 'release_unavailable' ),
-			'missing published digest'         => array( 'digest_missing', '', 'The release ZIP has no published digest.', 'Publish a new release version so its ZIP digest is available, then use Check releases.', 'release_unavailable' ),
+			'missing published digest'         => array( 'digest_missing', '', 'The release ZIP has an invalid digest or is missing a required digest.', 'Publish a new release version with a valid ZIP digest, then use Check releases.', 'release_unavailable' ),
 			'no package ZIP'                   => array( 'package_asset_missing', 'v0.4.0', 'Release v0.4.0 has no .zip package asset.', 'Publish a new release version with exactly one .zip package asset, then use Check releases.', 'release_unavailable' ),
 			'more than one package ZIP'        => array( 'package_asset_ambiguous', 'v0.4.0', 'Release v0.4.0 has more than one .zip package asset.', 'Publish a new release version with only one .zip package asset, then use Check releases.', 'release_unavailable' ),
 			'one ZIP, cause inside it'         => array( 'release_incompatible', 'v0.4.0', 'does not have exactly one package ZIP, or its header or Update URI does not match.', 'exactly one package ZIP asset', 'release_unavailable' ),

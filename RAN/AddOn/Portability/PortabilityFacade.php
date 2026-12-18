@@ -17,7 +17,7 @@ use JsonException;
  */
 abstract class PortabilityFacade {
 
-	public const API_VERSION = 5;
+	public const API_VERSION = 6;
 
 	/**
 	 * Derive a bounded action for a review or Apply WordPress nonce.
@@ -54,6 +54,17 @@ abstract class PortabilityFacade {
 	): PortabilityApplyResult;
 
 	/**
+	 * Check locally whether Booster already manages one installed plugin or theme.
+	 *
+	 * Performs zero network calls and discloses no repository, branch, policy, or
+	 * credential details. Returns null if the current actor lacks migration
+	 * capability, inputs are invalid, or Core package storage is unavailable.
+	 *
+	 * @param 'plugin'|'theme' $type
+	 */
+	abstract public function is_package_managed( string $type, string $identifier ): ?bool;
+
+	/**
 	 * Report a closed first-party add-on failure to Activity and Booster's logger.
 	 * Only null or an integer error code in 0..999999 is accepted; any other value fails closed.
 	 */
@@ -68,7 +79,7 @@ abstract class PortabilityFacade {
 			$json = json_encode(
 				array(
 					'domain'    => 'ran-booster-portability-candidate',
-					// Immutable candidate hash-domain schema version; unchanged by API 5's additive report_failure().
+					// Immutable candidate hash-domain schema version; unchanged by API 5/6's additive methods.
 					'version'   => 4,
 					'candidate' => $candidate->to_array(),
 				),

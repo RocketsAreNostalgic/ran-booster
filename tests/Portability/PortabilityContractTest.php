@@ -16,8 +16,8 @@ use ReflectionClass;
 
 final class PortabilityContractTest extends TestCase {
 
-	public function test_api_five_wire_bytes_bind_only_the_portable_candidate(): void {
-		// Exact API 5 wire bytes; portable candidate fields remain source-only.
+	public function test_api_six_wire_bytes_bind_only_the_portable_candidate(): void {
+		// Exact API 6 wire bytes; portable candidate fields remain source-only.
 		$candidate = $this->candidate();
 		$review    = $this->review( $candidate );
 		$facade    = $this->facade();
@@ -223,9 +223,10 @@ final class PortabilityContractTest extends TestCase {
 		);
 		sort( $methods );
 
-		self::assertSame( 5, PortabilityFacade::API_VERSION );
-		self::assertSame( array( 'apply', 'nonce_action', 'report_failure', 'review' ), $methods );
+		self::assertSame( 6, PortabilityFacade::API_VERSION );
+		self::assertSame( array( 'apply', 'is_package_managed', 'nonce_action', 'report_failure', 'review' ), $methods );
 		self::assertFalse( $this->facade()->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
+		self::assertNull( $this->facade()->is_package_managed( 'plugin', 'example/example.php' ) );
 		self::assertFalse( $reflection->hasMethod( 'prepare' ) );
 		self::assertFalse( $reflection->hasMethod( 'cancel' ) );
 	}
@@ -333,6 +334,11 @@ final class PortabilityContractTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of apply retains the production method contract; these inputs do not affect this controlled result.
 			public function apply( PortabilityCandidate $candidate, string $expected_fingerprint, string $nonce ): PortabilityApplyResult {
 				throw new \LogicException();
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of is_package_managed retains the production method contract; these inputs do not affect this controlled result.
+			public function is_package_managed( string $type, string $identifier ): ?bool {
+				return null;
 			}
 		};
 	}

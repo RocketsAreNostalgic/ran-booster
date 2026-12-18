@@ -13,6 +13,12 @@
       "api_constant": "RAN_BOOSTER_ADDON_API_VERSION",
       "expected_pinned_version": 17,
       "tracking_issue": "https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/issues/149"
+    },
+    {
+      "id": "ran-booster-wp-pusher-migrator",
+      "api_constant": "RAN_BOOSTER_PORTABILITY_API_VERSION",
+      "expected_pinned_version": 5,
+      "tracking_issue": "https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/issues/115"
     }
   ]
 }

@@ -727,6 +727,9 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		yield 'raw authorization field' => array( "Accept: application/zip\r\naUtHoRiZaTiOn: fixture", false );
 		yield 'authorization map' => array( array( 'AUTHORIZATION' => 'fixture' ), false );
 		yield 'repeated authorization field' => array( array( 'Authorization' => array( 'fixture', 'fixture' ) ), false );
+		yield 'raw private-token field' => array( "Accept: application/zip\r\npRiVaTe-ToKeN: fixture", false );
+		yield 'private-token map' => array( array( 'PRIVATE-TOKEN' => 'fixture' ), false );
+		yield 'repeated private-token field' => array( array( 'Private-Token' => array( 'fixture', 'fixture' ) ), false );
 		yield 'unsupported header representation' => array( new \stdClass(), false );
 	}
 

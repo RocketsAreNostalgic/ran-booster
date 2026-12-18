@@ -391,7 +391,7 @@ final class WebhookOperationCoordinator {
 		$listen_since      = $this->next_listen_since( $previous_verified );
 		$ping              = $this->run_ping( $provider, $target, $credential_id );
 		$ping_requested    = 'succeeded' === $ping['state'] && 'ping_requested' === $ping['code'];
-		$ping_unsupported  = 'ping_unsupported' === $ping['code'];
+		$ping_unsupported  = 'failed' === $ping['state'] && 'ping_unsupported' === $ping['code'];
 
 		return $this->outcome(
 			'validate',
@@ -505,7 +505,7 @@ final class WebhookOperationCoordinator {
 			$code,
 			$ping_ok,
 			$result,
-			status_override: 'ping_unsupported' === $code ? 'skipped' : null
+			status_override: 'failed' === $state && 'ping_unsupported' === $code ? 'skipped' : null
 		);
 
 		return array(

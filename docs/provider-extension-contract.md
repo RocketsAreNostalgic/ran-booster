@@ -772,7 +772,8 @@ provider-facing methods on the same registered provider aggregate:
 - `expected_update_uri( RepositoryReference $repository ): string` and
   `release_details_url( RepositoryReference $repository, string $tag ): string`
   — local canonical HTTPS WordPress Update URI (preserving host subpaths when
-  applicable) and public release-details URL.
+  applicable; standard HTTPS port 443 only with no custom port, matching
+  `ran-wp-release-updater` `CanonicalUpdateUri`) and public release-details URL.
 - `list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array`
   — bounded, read-only remote listing of published releases in Protocol 13 page
   shape (`candidates`, optional `not_modified`, `search_exhausted`,

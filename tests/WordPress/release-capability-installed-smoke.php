@@ -103,6 +103,9 @@ $ran_booster_assert_result = static function ( RAN\AddOn\ReleaseTracking\Prospec
 	}
 };
 
+$ran_booster_allow_p2_host  = static function ( bool $external, string $host, string $url ): bool {
+	return 'p2.invalid' === $host && str_starts_with( $url, 'https://p2.invalid/fixtures/' ) ? true : $external;
+};
 $ran_booster_http_transport = static function ( mixed $preempt, mixed $arguments, mixed $url ): mixed {
 	if ( ! is_string( $url ) || ! is_array( $arguments ) || true !== ( $arguments['stream'] ?? false ) || ! is_string( $arguments['filename'] ?? null ) ) {
 		return $preempt;
@@ -131,6 +134,7 @@ $ran_booster_http_transport = static function ( mixed $preempt, mixed $arguments
 		'filename' => $arguments['filename'],
 	);
 };
+add_filter( 'http_request_host_is_external', $ran_booster_allow_p2_host, 10, 3 );
 add_filter( 'pre_http_request', $ran_booster_http_transport, PHP_INT_MIN, 3 );
 
 try {
@@ -201,6 +205,7 @@ try {
 	}
 } finally {
 	remove_filter( 'pre_http_request', $ran_booster_http_transport, PHP_INT_MIN );
+	remove_filter( 'http_request_host_is_external', $ran_booster_allow_p2_host, 10 );
 	$ran_booster_cleanup = ! (bool) get_option( 'ran_booster_p2_keep_installed', false );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 	foreach ( $ran_booster_cleanup ? array_reverse( $ran_booster_installed, true ) : array() as $type => $ran_booster_identifier ) {

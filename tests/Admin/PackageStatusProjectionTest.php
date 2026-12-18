@@ -1913,7 +1913,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			'bb'
 		);
 		self::assertIsArray( $non_github_warning );
-		self::assertStringContainsString( 'page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates', $non_github_warning['docs_url'] );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates', $non_github_warning['docs_url'] );
 		self::assertSame( 'Mutable release auto-update setting', $non_github_warning['docs_label'] );
 		self::assertFalse( $non_github_warning['docs_external'] );
 

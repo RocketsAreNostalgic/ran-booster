@@ -224,7 +224,7 @@ final readonly class GeneralSettingsAdminService {
 		$paused    = $sources && ! PackageSourceGate::allows( $scope );
 		$state     = $sources ? ( $paused ? 'paused' : 'allowed' ) : ( null === $discovery ? null : ( $discovery ? 'discovery_allowed' : 'discovery_disabled' ) );
 
-		$mutable_changed = 'saved' === $result && in_array( $scope, array( 'all', 'mutable_release_auto_updates' ), true );
+		$mutable_changed = 'saved' === $result && 'mutable_release_auto_updates' === $scope;
 
 		if ( $saved ) {
 			// The live descriptor admission fence remains authoritative even if local offer removal fails.

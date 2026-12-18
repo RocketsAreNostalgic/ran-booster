@@ -632,6 +632,7 @@
 						'ran-booster-general-hide_github',
 						'ran-booster-general-self_update_discovery',
 						'ran-booster-general-branch_sources',
+						'ran-booster-general-mutable_release_auto_updates',
 						'ran-booster-general-deployment_failure_emails',
 						'ran-booster-general-numeric',
 					].includes(detail.target.id)) ||
@@ -1239,6 +1240,7 @@
 				'hide_github',
 				'self_update_discovery',
 				'branch_sources',
+				'mutable_release_auto_updates',
 				'deployment_failure_emails',
 			].includes(form.dataset?.ranBoosterSettingsScope);
 			const controls = Array.from(

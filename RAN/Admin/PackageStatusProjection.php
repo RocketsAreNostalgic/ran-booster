@@ -183,13 +183,13 @@ final class PackageStatusProjection {
 
 	private static function mutable_release_auto_updates_settings_url(): string {
 		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
-			return network_admin_url( 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates' );
+			return network_admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
 		}
 		if ( function_exists( 'admin_url' ) ) {
-			return admin_url( 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates' );
+			return admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
 		}
 
-		return 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates';
+		return 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates';
 	}
 
 	/** Display label for a deployment policy. */

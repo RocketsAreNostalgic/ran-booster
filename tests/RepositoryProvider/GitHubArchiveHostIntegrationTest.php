@@ -474,7 +474,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		self::assertSame( array(), \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
 		self::assertSame(
-			array( 'private-profile', 'private-profile', 'private-profile' ),
+			array( 'private-profile', 'private-profile', 'private-profile', 'private-profile' ),
 			$secrets->lookups
 		);
 

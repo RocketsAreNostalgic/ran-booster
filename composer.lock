@@ -4,26 +4,25 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ac5645c614554defa6d710374026606f",
+    "content-hash": "bdaf2d589478aff9b84581594c705738",
     "packages": [
         {
             "name": "ran/booster-github-provider",
-            "version": "v1.0.0-beta.38",
+            "version": "v1.0.0-beta.39",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git",
-                "reference": "f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff"
+                "reference": "12bd45c1c9cf4e1890571aed6794b453fc46f0f3"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff",
-                "reference": "f8cbb09ea1d88641bb9389c07b38d9c5c8c4afff",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/12bd45c1c9cf4e1890571aed6794b453fc46f0f3",
+                "reference": "12bd45c1c9cf4e1890571aed6794b453fc46f0f3",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.3",
-                "ran/updater-support": "^1.0.0-beta.12",
-                "ran/wp-release-updater": "^1.0.0-beta.29"
+                "ran/updater-support": "^1.0.0-beta.12"
             },
             "require-dev": {
                 "php-stubs/wordpress-stubs": "7.0.*",
@@ -110,7 +109,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider"
             },
-            "time": "2026-12-17T04:20:34+00:00"
+            "time": "2026-12-18T10:45:50+00:00"
         },
         {
             "name": "ran/updater-support",

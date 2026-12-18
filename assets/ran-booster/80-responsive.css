@@ -226,12 +226,7 @@
 
 	.ran-booster-admin
 		.ran-booster-provider-list-controls
-		input[type="search"] {
-		flex: 0 1 auto;
-		inline-size: 100%;
-	}
-
-	.ran-booster-admin .ran-booster-provider-list-controls select {
+		:is(input[type="search"], select) {
 		flex: 0 1 auto;
 		inline-size: 100%;
 		max-inline-size: none;
@@ -268,11 +263,11 @@
 		justify-content: flex-start;
 	}
 
-	.ran-booster-admin .ran-booster-repository-detail__tabs {
-		margin-block-end: var(--ran-booster-card-gap);
-	}
-
-	.ran-booster-admin .ran-booster-troubleshooting__tabs {
+	.ran-booster-admin
+		:is(
+			.ran-booster-repository-detail__tabs,
+			.ran-booster-troubleshooting__tabs
+		) {
 		margin-block-end: var(--ran-booster-card-gap);
 	}
 
@@ -298,8 +293,7 @@
 	}
 
 	.ran-booster-admin .ran-booster-provider__notice {
-		margin-inline-end: var(--ran-booster-space-18);
-		margin-inline-start: var(--ran-booster-space-18);
+		margin-inline: var(--ran-booster-space-18);
 	}
 
 	.ran-booster-admin .ran-booster-provider-table-navigation {
@@ -311,7 +305,16 @@
 		line-height: 2.375;
 	}
 
-	.ran-booster-admin .ran-booster-public-lookup-profile__layout {
+	.ran-booster-admin
+		:is(
+			.ran-booster-public-lookup-profile__layout,
+			.ran-booster-troubleshooting__fields,
+			.ran-booster-troubleshooting__specific
+				.ran-booster-troubleshooting__fields,
+			.ran-booster-activity__details,
+			.ran-booster-repository-detail__facts > div,
+			.ran-booster-repository-record__details-layout
+		) {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
@@ -324,23 +327,8 @@
 		inline-size: 100%;
 	}
 
-	.ran-booster-admin .ran-booster-troubleshooting__fields,
-	.ran-booster-admin
-		.ran-booster-troubleshooting__specific
-		.ran-booster-troubleshooting__fields {
-		grid-template-columns: 1fr;
-	}
-
-	.ran-booster-admin .ran-booster-activity__details {
-		grid-template-columns: 1fr;
-	}
-
 	.ran-booster-admin .ran-booster-data-table-wrap {
 		overflow-x: visible;
-	}
-
-	.ran-booster-admin .ran-booster-repository-detail__facts > div {
-		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.ran-booster-admin .ran-booster-data-table,
@@ -427,10 +415,6 @@
 		align-items: flex-start;
 		flex-direction: column;
 		justify-content: flex-start;
-	}
-
-	.ran-booster-admin .ran-booster-repository-record__details-layout {
-		grid-template-columns: 1fr;
 	}
 
 	/* Stacked grouped-record tables keep one 1px divider per group, as on wide screens. */

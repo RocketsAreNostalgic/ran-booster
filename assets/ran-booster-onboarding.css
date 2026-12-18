@@ -1,8 +1,9 @@
 /*
- * Onboarding, Overview Dashboard, Storage summary, shared secret-field, and
- * Transporter (Portability) admin surfaces. Loaded after ran-booster-styles
- * (00-foundations.css..80-responsive.css) inside .ran-booster-admin so
- * WordPress Core admin chrome stays untouched.
+ * Onboarding, Overview Dashboard, and Transporter (Portability) admin surfaces.
+ * Loaded after ran-booster-styles (00-foundations.css..80-responsive.css) inside
+ * .ran-booster-admin so WordPress Core admin chrome stays untouched. Shared
+ * secret-field primitives live in 25-admin-primitives.css; shared storage-facts
+ * rules live in 65-package-settings.css.
  */
 
 .ran-booster-admin .ran-booster-onboarding,
@@ -35,6 +36,60 @@
 	margin-inline: auto var(--ran-booster-space-16);
 }
 
+/* Match the public neutral/outline Overview submitter before enhancement without removing :active focus outlines. */
+.ran-booster-admin
+	[data-ran-booster-ui-button="overview-presentation"]
+	> [data-ran-booster-ui-button-fallback] {
+	appearance: none;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--wpds-dimension-gap-sm);
+	position: relative;
+	min-block-size: var(--wpds-dimension-size-lg);
+	min-inline-size: calc(4ch + 2 * var(--wpds-dimension-padding-md));
+	max-inline-size: 100%;
+	margin: 0;
+	padding: var(--wpds-dimension-padding-xs) var(--wpds-dimension-padding-md);
+	border: 1px solid var(--wpds-color-stroke-interactive-neutral);
+	border-radius: var(--wpds-border-radius-sm);
+	box-shadow: none;
+	background-color: var(--wpds-color-background-interactive-neutral-weak);
+	color: var(--wpds-color-foreground-interactive-neutral);
+	font-family: var(--wpds-typography-font-family-body);
+	font-size: var(--wpds-typography-font-size-md);
+	font-weight: var(--wpds-typography-font-weight-emphasis);
+	line-height: var(--wpds-typography-line-height-sm);
+	text-align: center;
+	text-decoration: none;
+	vertical-align: baseline;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	transform: none;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-button="overview-presentation"]
+	> [data-ran-booster-ui-button-fallback]:not(:disabled):is(
+		:hover,
+		:active,
+		:focus
+	) {
+	background-color: var(
+		--wpds-color-background-interactive-neutral-weak-active
+	);
+	border-color: var(--wpds-color-stroke-interactive-neutral-active);
+	color: var(--wpds-color-foreground-interactive-neutral-active);
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-button="overview-presentation"]
+	> [data-ran-booster-ui-button-fallback]:focus-visible {
+	outline: var(--wpds-border-width-focus) solid var(--wpds-color-stroke-focus);
+	outline-offset: var(--wpds-border-width-focus);
+}
+
 .ran-booster-admin
 	.ran-booster-onboarding__header
 	[data-ran-booster-ui-button="overview-presentation"]
@@ -63,42 +118,25 @@
 }
 
 .ran-booster-admin
-	.ran-booster-onboarding
-	.ran-booster-onboarding__storage
-	> h3,
-.ran-booster-admin
-	.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
-	.ran-booster-card__content
-	> h3 {
-	margin-block: 0 var(--ran-booster-space-8);
-}
-
-.ran-booster-admin
-	.ran-booster-onboarding
-	.ran-booster-onboarding__storage
-	> :is(h3, .ran-booster-onboarding__storage-heading),
-.ran-booster-admin
-	.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
-	.ran-booster-card__content
+	:is(
+		.ran-booster-onboarding .ran-booster-onboarding__storage,
+		.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
+			.ran-booster-card__content
+	)
 	> :is(h3, .ran-booster-onboarding__storage-heading) {
-	margin-block-end: 0;
+	margin-block: 0;
 }
 
 .ran-booster-admin
-	.ran-booster-onboarding
-	.ran-booster-onboarding__storage
+	:is(
+		.ran-booster-onboarding .ran-booster-onboarding__storage,
+		.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
+			.ran-booster-card__content,
+		.ran-booster-onboarding
+			.ran-booster-onboarding__storage[aria-labelledby="ran-booster-onboarding-storage-heading"]
+			.ran-booster-card__content
+	)
 	> :is(h3, .ran-booster-onboarding__storage-heading)
-	+ :not(.ran-booster-settings-section__body),
-.ran-booster-admin
-	.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
-	.ran-booster-card__content
-	> :is(h3, .ran-booster-onboarding__storage-heading)
-	+ :not(.ran-booster-settings-section__body),
-.ran-booster-admin
-	.ran-booster-onboarding
-	.ran-booster-onboarding__storage[aria-labelledby="ran-booster-onboarding-storage-heading"]
-	.ran-booster-card__content
-	> .ran-booster-onboarding__storage-heading
 	+ :not(.ran-booster-settings-section__body) {
 	margin-block-start: var(--ran-booster-card-heading-gap);
 }
@@ -139,135 +177,17 @@
 	line-height: inherit;
 }
 
-.ran-booster-admin .ran-booster-onboarding__storage > p,
 .ran-booster-admin
-	.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
-	.ran-booster-card__content
-	> p,
-.ran-booster-admin
-	.ran-booster-onboarding__storage[aria-labelledby="ran-booster-onboarding-storage-heading"]
-	.ran-booster-card__content
+	:is(
+		.ran-booster-onboarding__storage,
+		.ran-booster-onboarding__storage[data-ran-booster-card="overview"].ran-booster-card
+			.ran-booster-card__content,
+		.ran-booster-onboarding__storage[aria-labelledby="ran-booster-onboarding-storage-heading"]
+			.ran-booster-card__content
+	)
 	> p {
 	margin-block: var(--ran-booster-space-8) 0;
 	margin-inline: 0;
-}
-
-/* The field inset is shared by the path fields and the note under them. */
-.ran-booster-admin .ran-booster-onboarding__storage-facts {
-	--ran-booster-storage-field-padding-inline: var(--ran-booster-space-8);
-	--ran-booster-storage-field-border: 1px;
-	--ran-booster-storage-field-inset: calc(
-		var(--ran-booster-storage-field-padding-inline) +
-			var(--ran-booster-storage-field-border)
-	);
-
-	display: grid;
-	gap: var(--ran-booster-space-16);
-	margin: 0;
-}
-
-/* Short values sit on the label's line; long paths stay stacked. */
-.ran-booster-admin
-	.ran-booster-onboarding__storage-facts
-	> .ran-booster-onboarding__storage-fact--inline {
-	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	.ran-booster-onboarding__storage-facts
-	> .ran-booster-onboarding__storage-fact--inline
-	> :is(dt, dd) {
-	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts dt {
-	margin-block-end: var(--ran-booster-space-8);
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: var(--ran-booster-font-weight-semibold);
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts dd {
-	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage code,
-.ran-booster-admin .ran-booster-settings__card--storage code,
-.ran-booster-admin .ran-booster-onboarding__storage-facts code {
-	display: block;
-	margin-inline: 0;
-	padding-block: var(--ran-booster-space-6);
-	padding-inline: var(
-		--ran-booster-storage-field-padding-inline,
-		var(--ran-booster-space-8)
-	);
-	border: var(--ran-booster-storage-field-border, 1px) solid
-		var(--ran-booster-divider);
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface);
-	overflow-wrap: anywhere;
-	white-space: normal;
-}
-
-.ran-booster-admin
-	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
-	code.ran-booster-onboarding__storage-inline,
-.ran-booster-admin
-	.ran-booster-onboarding__storage-facts
-	code.ran-booster-onboarding__storage-inline {
-	display: inline;
-	padding: 0.2em 0.4em;
-	border: 0;
-	border-radius: 0;
-	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin
-	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
-	.description {
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-facts-note {
-	margin-block: var(--ran-booster-space-6) 0;
-	margin-inline: var(--ran-booster-storage-field-inset) 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-actions {
-	margin-block-start: var(--ran-booster-space-14);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-documentation,
-.ran-booster-admin .ran-booster-onboarding__storage-manual {
-	margin-block: var(--ran-booster-space-16) 0;
-	margin-inline: 0;
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-manual
-	+ [data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-discarded {
-	margin-block-start: var(--ran-booster-space-16);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual ol,
-.ran-booster-admin .ran-booster-onboarding__storage-manual ul {
-	margin-inline-start: var(--ran-booster-space-20);
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual ol > li > ul {
-	margin-inline-start: 0;
-	padding-inline-start: 0;
-}
-
-.ran-booster-admin .ran-booster-onboarding__storage-manual li + li,
-.ran-booster-admin .ran-booster-onboarding__storage-manual li code {
-	margin-block-start: var(--ran-booster-space-6);
 }
 
 .ran-booster-admin .ran-booster-onboarding__actions a:focus-visible {
@@ -286,36 +206,6 @@
 	.ran-booster-onboarding__header
 	.ran-booster-onboarding__actions {
 	margin-block-start: var(--ran-booster-space-16);
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-onboarding__storage {
-		padding: var(--ran-booster-space-18);
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__welcome {
-		padding-inline: var(--ran-booster-space-18);
-	}
-}
-
-@media screen and (max-width: 480px) {
-	.ran-booster-admin .ran-booster-onboarding__storage {
-		padding: var(--ran-booster-space-16);
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__welcome {
-		padding-inline: var(--ran-booster-space-16);
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__actions .ran-wp-ui-button {
-		inline-size: 100%;
-		text-align: center;
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__storage-heading {
-		align-items: flex-start;
-		flex-direction: column;
-	}
 }
 
 .ran-booster-admin .ran-booster-portability__chooser,
@@ -438,16 +328,17 @@
 	cursor: pointer;
 }
 
-.ran-booster-admin .ran-booster-portability__mode:hover,
-.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
+.ran-booster-admin
+	.ran-booster-portability__mode:is(:hover, [aria-expanded="true"]) {
 	border-color: var(--ran-booster-color-blue-300);
 	background: var(--ran-booster-surface-info);
 }
 
-.ran-booster-admin .ran-booster-portability__mode:focus-visible,
 .ran-booster-admin
-	.ran-booster-portability
-	.ran-booster-data-table-wrap:focus-visible {
+	:is(
+		.ran-booster-portability__mode,
+		.ran-booster-portability .ran-booster-data-table-wrap
+	):focus-visible {
 	outline: 2px solid var(--ran-booster-color-blue-300);
 	outline-offset: 2px;
 }
@@ -469,10 +360,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-portability__mode:hover
-	.ran-booster-portability__mode-icon,
-.ran-booster-admin
-	.ran-booster-portability__mode[aria-expanded="true"]
+	.ran-booster-portability__mode:is(:hover, [aria-expanded="true"])
 	.ran-booster-portability__mode-icon {
 	color: var(--ran-booster-color-blue-300);
 }
@@ -531,13 +419,32 @@
 	margin-block-start: var(--ran-booster-card-gap);
 }
 
-.ran-booster-admin .ran-booster-portability__upload h4,
+.ran-booster-admin
+	:is(
+		.ran-booster-portability__review h4,
+		.ran-booster-portability__credential-option legend,
+		.ran-booster-portability__upload > h4,
+		.ran-booster-portability__export-packages
+			> .ran-booster-portability__packages-title,
+		.ran-booster-portability__credential-option
+			> .ran-booster-portability__credentials-title,
+		.ran-booster-portability__review .ran-booster-portability__review-title,
+		.ran-booster-portability__review
+			.ran-booster-portability__subsection-title,
+		.ran-booster-portability__credential-heading
+			.ran-booster-portability__credential-name,
+		.ran-booster-portability__password-title,
+		.ran-booster-overview-attention__title,
+		.ran-booster-onboarding__step-title
+	) {
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-semibold);
+}
+
 .ran-booster-admin .ran-booster-portability__review h4,
 .ran-booster-admin .ran-booster-portability__credential-option legend {
 	margin-block: 0 var(--ran-booster-space-6);
 	margin-inline: 0;
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 /*
@@ -553,8 +460,6 @@
 	.ran-booster-portability__credential-option
 	> .ran-booster-portability__credentials-title {
 	margin-block: 0 var(--ran-booster-card-heading-gap);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-admin .ran-booster-portability__flow-header h3 {
@@ -599,14 +504,12 @@
 }
 
 .ran-booster-admin
-	.ran-booster-portability__credential-availability-group
-	+ .ran-booster-portability__credential-availability-group {
-	margin-block-start: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	.ran-booster-portability__credential-group
-	+ .ran-booster-portability__credential-group {
+	:is(
+		.ran-booster-portability__credential-availability-group
+			+ .ran-booster-portability__credential-availability-group,
+		.ran-booster-portability__credential-group
+			+ .ran-booster-portability__credential-group
+	) {
 	margin-block-start: var(--ran-booster-space-12);
 }
 
@@ -665,7 +568,12 @@
 	display: block;
 }
 
-.ran-booster-admin .ran-booster-portability__credential-details[hidden] {
+.ran-booster-admin
+	:is(
+		.ran-booster-portability__credential-details,
+		.ran-booster-portability__toolbar-select,
+		.ran-booster-portability__review-error
+	)[hidden] {
 	display: none;
 }
 
@@ -680,140 +588,6 @@
 	margin-block-start: var(--ran-booster-space-12);
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-primary
-	> label,
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-guidance,
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-status {
-	display: block;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-control {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-	align-items: center;
-	margin-block-start: var(--ran-booster-space-4);
-}
-
-/* The credential form moves from the admin shell into a body-mounted Dialog. */
-.ran-booster-secret-field {
-	position: relative;
-	display: flex;
-	flex: 1 1 220px;
-	min-inline-size: 0;
-	margin: 0;
-}
-
-label + .ran-booster-secret-field {
-	margin-block-start: var(--ran-booster-space-6);
-}
-
-.wp-pwd.ran-booster-secret-field > input {
-	direction: ltr;
-	box-sizing: border-box;
-	inline-size: 100%;
-	min-inline-size: 0;
-	margin: 0;
-	padding-inline-end: 44px;
-}
-
-/* WordPress keeps passwords LTR even when the field's button is on the left. */
-.ran-booster-secret-field:dir(rtl) > input {
-	padding-inline: 44px var(--ran-booster-space-12);
-}
-
-.ran-booster-secret-field > input::-ms-reveal {
-	display: none;
-}
-
-.ran-booster-secret-field > input::-ms-clear {
-	display: none;
-}
-
-.ran-booster-secret-field > button.wp-hide-pw {
-	position: absolute;
-	inset-block: 1px;
-	inset-inline: auto 1px;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	box-sizing: border-box;
-	inline-size: 40px;
-	block-size: auto;
-	padding: 0;
-	border: 1px solid transparent;
-	border-radius: var(--ran-booster-radius-control);
-	background: transparent;
-	color: var(--wp-admin-theme-color);
-	cursor: pointer;
-}
-
-.ran-booster-secret-field
-	.ran-booster-portability__password-visibility[hidden] {
-	display: none;
-}
-
-.ran-booster-secret-field > .wp-hide-pw:focus {
-	z-index: 1;
-	border-color: var(--wp-admin-theme-color);
-	box-shadow: 0 0 0 1px var(--wp-admin-theme-color);
-	outline: 2px solid transparent;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-actions {
-	display: inline-flex;
-	flex: 0 1 auto;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-	max-inline-size: 100%;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-actions
-	.ran-wp-ui-button {
-	flex: 0 1 auto;
-	white-space: normal;
-}
-
-.ran-booster-secret-field .wp-hide-pw .ran-booster-secret-visibility-icon {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: 0 0 auto;
-	line-height: 0;
-}
-
-.ran-booster-secret-field .wp-hide-pw .ran-booster-icon {
-	inline-size: 18px;
-	block-size: 18px;
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-guidance,
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-status {
-	margin-block-start: var(--ran-booster-space-7);
-}
-
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-portability__password-status:empty {
-	margin-block-start: 0;
-}
-
-.ran-booster-admin .ran-booster-portability__password-validation {
-	margin-block: var(--ran-booster-space-8) 0;
-	margin-inline: 0;
-}
-
-.ran-booster-admin .ran-booster-portability__password-validation[hidden] {
-	display: none;
-}
-
 .ran-booster-admin .ran-booster-portability__credential-guidance {
 	padding: var(--ran-booster-space-14);
 	border: 1px solid var(--wpds-color-stroke-surface-neutral);
@@ -822,7 +596,7 @@ label + .ran-booster-secret-field {
 
 .ran-booster-admin
 	.ran-booster-portability__flow
-	input[type="file"]:not(:focus) {
+	input[type="file"]:not(:focus, [aria-invalid="true"]) {
 	border-color: var(--ran-booster-control-border);
 }
 
@@ -890,10 +664,6 @@ label + .ran-booster-secret-field {
 	gap: var(--ran-booster-space-8);
 	align-items: center;
 	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-portability__toolbar-select[hidden] {
-	display: none;
 }
 
 .ran-booster-admin
@@ -1054,8 +824,6 @@ label + .ran-booster-secret-field {
 	.ran-booster-portability__review
 	.ran-booster-portability__review-title {
 	margin-block-end: 0;
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 	line-height: var(--ran-booster-line-height-tight);
 }
 
@@ -1071,8 +839,6 @@ label + .ran-booster-secret-field {
 	.ran-booster-portability__subsection-title {
 	margin-block: 0 var(--ran-booster-space-6);
 	margin-inline: 0;
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 	line-height: var(--ran-booster-line-height-heading);
 }
 
@@ -1126,8 +892,6 @@ label + .ran-booster-secret-field {
 	.ran-booster-portability__credential-name {
 	margin: 0;
 	margin-inline-end: var(--ran-booster-space-4);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 	line-height: var(--ran-booster-line-height-heading);
 }
 
@@ -1147,8 +911,6 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-portability__password-title {
 	grid-column: 1 / -1;
 	margin: 0;
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-admin .ran-booster-portability__credential-packages {
@@ -1346,58 +1108,10 @@ label + .ran-booster-secret-field {
 	margin-block: var(--ran-booster-space-8) var(--ran-booster-space-12);
 }
 
-.ran-booster-admin .ran-booster-portability__review-error[hidden] {
-	display: none;
-}
-
 .ran-booster-admin
 	[data-portability-review][aria-busy="true"]
 	:is([data-portability-select-all], [data-portability-select]) {
 	cursor: progress;
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-portability__mode-options,
-	.ran-booster-admin .ran-booster-portability__credential-details,
-	.ran-booster-admin .ran-booster-portability__import-fields {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-admin .ran-booster-portability__chooser,
-	.ran-booster-admin .ran-booster-portability__flow {
-		padding: var(--ran-booster-space-18);
-	}
-
-	.ran-booster-admin .ran-booster-portability__credential-footer,
-	.ran-booster-admin .ran-booster-portability__review-heading,
-	.ran-booster-admin .ran-booster-portability__credential-decision-state,
-	.ran-booster-admin .ran-booster-portability__toolbar {
-		align-items: flex-start;
-		flex-direction: column;
-	}
-
-	/* The checkbox keeps its own column beside the stacked package and type. */
-	.ran-booster-admin .ran-booster-portability__export-table > tbody > tr {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-	}
-
-	.ran-booster-admin
-		.ran-booster-portability__export-table
-		> tbody
-		> tr
-		> .check-column {
-		grid-column: 1;
-		grid-row: 1 / span 2;
-	}
-
-	.ran-booster-admin
-		.ran-booster-portability__export-table
-		> tbody
-		> tr
-		> td {
-		grid-column: 2;
-	}
 }
 
 .ran-booster-admin .ran-booster-portability__details-body code {
@@ -1471,8 +1185,6 @@ label + .ran-booster-secret-field {
 
 .ran-booster-admin .ran-booster-overview-attention__title {
 	color: var(--ran-booster-text);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 	line-height: var(--ran-booster-line-height-heading);
 	overflow-wrap: anywhere;
 }
@@ -1569,10 +1281,11 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	.ran-booster-overview-grid
-	> .ran-booster-onboarding__storage,
-.ran-booster-admin
-	.ran-booster-overview-stack
+	:is(
+		.ran-booster-overview-grid,
+		.ran-booster-overview-stack,
+		.ran-booster-onboarding__stack
+	)
 	> .ran-booster-onboarding__storage {
 	min-inline-size: 0;
 	margin-block-start: 0;
@@ -1596,7 +1309,7 @@ label + .ran-booster-secret-field {
 	.ran-booster-card__content {
 	padding-block: var(--ran-booster-card-inset-block-start)
 		var(--ran-booster-card-inset-block-end);
-	padding-inline: var(--ran-booster-space-24);
+	padding-inline: var(--ran-booster-card-inset-inline);
 }
 
 .ran-booster-admin
@@ -1617,44 +1330,6 @@ label + .ran-booster-secret-field {
 	.ran-booster-settings-section__body
 	> :last-child {
 	margin-block-end: 0;
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-admin
-		[data-ran-booster-card="overview"]
-		.ran-booster-card__content {
-		padding-block: var(--ran-booster-card-inset-block-start)
-			var(--ran-booster-card-inset-block-end);
-		padding-inline: var(--ran-booster-space-18);
-	}
-
-	.ran-booster-admin
-		[data-ran-booster-card="overview"]
-		.ran-booster-card__content:has(
-			> .ran-booster-settings-section__header
-		) {
-		--ran-booster-header-inset-inline: var(--ran-booster-space-18);
-
-		padding: 0;
-	}
-}
-
-@media screen and (max-width: 480px) {
-	.ran-booster-admin
-		[data-ran-booster-card="overview"]
-		.ran-booster-card__content {
-		padding-inline: var(--ran-booster-space-16);
-	}
-
-	.ran-booster-admin
-		[data-ran-booster-card="overview"]
-		.ran-booster-card__content:has(
-			> .ran-booster-settings-section__header
-		) {
-		--ran-booster-header-inset-inline: var(--ran-booster-space-16);
-
-		padding: 0;
-	}
 }
 
 /* Preserve the native content rhythm through the common Card content layer. */
@@ -1716,11 +1391,6 @@ label + .ran-booster-secret-field {
 .ran-booster-admin
 	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="warning"] {
 	border-inline-start-color: var(--ran-booster-status-warning);
-}
-
-.ran-booster-admin
-	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="pending"] {
-	border-inline-start-color: var(--ran-booster-border);
 }
 
 .ran-booster-admin .ran-booster-overview-activity__header {
@@ -1805,7 +1475,6 @@ label + .ran-booster-secret-field {
 	overflow-wrap: anywhere;
 }
 
-.ran-booster-admin .ran-booster-overview-package-count,
 .ran-booster-admin .ran-booster-overview-package-policy,
 .ran-booster-admin .ran-booster-overview-provider-origin {
 	color: var(--ran-booster-text-muted);
@@ -1902,7 +1571,7 @@ label + .ran-booster-secret-field {
 	:is(
 		.ran-booster-overview-proportion-bar__segment,
 		.ran-booster-overview-indicator__swatch
-	).is-source-releases {
+	):is(.is-source-releases, .is-neutral) {
 	background: var(--ran-booster-color-neutral-400);
 }
 
@@ -1910,7 +1579,7 @@ label + .ran-booster-secret-field {
 	:is(
 		.ran-booster-overview-proportion-bar__segment,
 		.ran-booster-overview-indicator__swatch
-	).is-source-branch {
+	):is(.is-source-branch, .is-muted) {
 	background: var(--ran-booster-color-neutral-600);
 }
 
@@ -1934,24 +1603,8 @@ label + .ran-booster-secret-field {
 	:is(
 		.ran-booster-overview-proportion-bar__segment,
 		.ran-booster-overview-indicator__swatch
-	).is-neutral {
-	background: var(--ran-booster-color-neutral-400);
-}
-
-.ran-booster-admin
-	:is(
-		.ran-booster-overview-proportion-bar__segment,
-		.ran-booster-overview-indicator__swatch
 	).is-pending {
 	background: var(--ran-booster-color-blue-300);
-}
-
-.ran-booster-admin
-	:is(
-		.ran-booster-overview-proportion-bar__segment,
-		.ran-booster-overview-indicator__swatch
-	).is-muted {
-	background: var(--ran-booster-color-neutral-600);
 }
 
 .ran-booster-admin .ran-booster-overview-package-policy {
@@ -2024,18 +1677,6 @@ label + .ran-booster-secret-field {
 	> .ran-booster-portability__flow[data-ran-booster-card="transporter"].ran-booster-card
 	.ran-booster-card__content.ran-booster-card__content--footed {
 	padding-block-end: 0;
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-admin
-		.ran-booster-portability
-		> :is(
-			.ran-booster-portability__chooser,
-			.ran-booster-portability__flow
-		)[data-ran-booster-card="transporter"].ran-booster-card
-		.ran-booster-card__content {
-		--ran-booster-card-inset-inline: var(--ran-booster-space-18);
-	}
 }
 
 /* Explanation lines under a nested-card heading are muted so they never read as a second heading. */
@@ -2161,79 +1802,9 @@ label + .ran-booster-secret-field {
 	}
 }
 
-@media (forced-colors: active) {
-	.ran-booster-admin .ran-booster-onboarding__welcome {
-		border: 1px solid CanvasText;
-		border-radius: var(--ran-booster-radius-card);
-		background: Canvas;
-		color: CanvasText;
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__welcome-title,
-	.ran-booster-admin .ran-booster-onboarding__welcome-body {
-		color: CanvasText;
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
-		display: none;
-	}
-
-	/* Map Skip onboarding to explicit system colors so cream text never renders on light Canvas in forced-colors mode. */
-	.ran-booster-admin
-		.ran-booster-onboarding__welcome-skip
-		[data-ran-booster-ui-button="overview-presentation"]
-		:is(
-			[data-ran-booster-ui-button-fallback],
-			[data-ran-booster-ui-button-mount] button
-		),
-	.ran-booster-admin
-		.ran-booster-onboarding__welcome-skip
-		[data-ran-booster-ui-button="overview-presentation"]
-		:is(
-			[data-ran-booster-ui-button-fallback],
-			[data-ran-booster-ui-button-mount] button
-		):not(:disabled):is(:hover, :active, :focus) {
-		border-width: 2px;
-		border-color: ButtonBorder;
-		background-color: ButtonFace;
-		color: ButtonText;
-	}
-
-	.ran-booster-admin
-		.ran-booster-onboarding__welcome-skip
-		[data-ran-booster-ui-button="overview-presentation"]
-		:is(
-			[data-ran-booster-ui-button-fallback],
-			[data-ran-booster-ui-button-mount] button
-		):focus-visible {
-		outline-color: Highlight;
-	}
-
-	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */
-	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
-		border-width: 2px;
-		border-color: Highlight;
-	}
-
-	.ran-booster-secret-field > button.wp-hide-pw {
-		color: ButtonText;
-	}
-
-	.ran-booster-secret-field > button.wp-hide-pw[aria-pressed="true"] {
-		border-color: Highlight;
-	}
-}
-
 .ran-booster-admin .ran-booster-onboarding__stack {
 	display: grid;
 	gap: var(--ran-booster-card-gap);
-	margin-block-start: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-onboarding__stack
-	> .ran-booster-onboarding__storage {
-	min-inline-size: 0;
 	margin-block-start: 0;
 }
 
@@ -2286,23 +1857,6 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
 	border: 0;
 	background: var(--ran-booster-status-ok);
-}
-
-/* Draw onboarding progress segments with system borders after base rules so forced-colors overrides border: 0. */
-@media (forced-colors: active) {
-	.ran-booster-admin .ran-booster-onboarding__progress-segment {
-		border: 1px solid CanvasText;
-		border-radius: var(--ran-booster-radius-control);
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__progress-segment--optional {
-		border-style: dashed;
-	}
-
-	.ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
-		border: 3px solid Highlight;
-		border-radius: var(--ran-booster-radius-control);
-	}
 }
 
 .ran-booster-admin .ran-booster-onboarding__steps {
@@ -2362,8 +1916,6 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-onboarding__step-title {
 	margin: 0;
 	color: var(--ran-booster-text);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: var(--ran-booster-font-weight-semibold);
 	line-height: var(--ran-booster-line-height-heading);
 }
 
@@ -2500,7 +2052,180 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-welcome-cream);
 }
 
+@media screen and (max-width: 782px) {
+	.ran-booster-admin .ran-booster-onboarding__storage,
+	.ran-booster-admin .ran-booster-portability__chooser,
+	.ran-booster-admin .ran-booster-portability__flow {
+		padding: var(--ran-booster-space-18);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		padding-inline: var(--ran-booster-space-18);
+	}
+
+	/* Keep Overview Card at (0,3,0) so the <= 480px 16px inset override still wins. */
+	.ran-booster-admin
+		[data-ran-booster-card="overview"]
+		.ran-booster-card__content,
+	.ran-booster-admin
+		.ran-booster-portability
+		> :is(
+			.ran-booster-portability__chooser,
+			.ran-booster-portability__flow
+		)[data-ran-booster-card="transporter"].ran-booster-card
+		.ran-booster-card__content {
+		--ran-booster-card-inset-inline: var(--ran-booster-space-18);
+	}
+
+	.ran-booster-admin
+		[data-ran-booster-card="overview"]
+		.ran-booster-card__content:has(
+			> .ran-booster-settings-section__header
+		) {
+		--ran-booster-header-inset-inline: var(--ran-booster-space-18);
+	}
+
+	.ran-booster-admin .ran-booster-portability__mode-options,
+	.ran-booster-admin .ran-booster-portability__credential-details,
+	.ran-booster-admin .ran-booster-portability__import-fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ran-booster-admin .ran-booster-portability__credential-footer,
+	.ran-booster-admin .ran-booster-portability__review-heading,
+	.ran-booster-admin .ran-booster-portability__credential-decision-state,
+	.ran-booster-admin .ran-booster-portability__toolbar {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	/* The checkbox keeps its own column beside the stacked package and type. */
+	.ran-booster-admin .ran-booster-portability__export-table > tbody > tr {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+
+	.ran-booster-admin
+		.ran-booster-portability__export-table
+		> tbody
+		> tr
+		> .check-column {
+		grid-column: 1;
+		grid-row: 1 / span 2;
+	}
+
+	.ran-booster-admin
+		.ran-booster-portability__export-table
+		> tbody
+		> tr
+		> td {
+		grid-column: 2;
+	}
+}
+
+@media screen and (max-width: 480px) {
+	.ran-booster-admin .ran-booster-onboarding__storage {
+		padding: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		padding-inline: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin
+		[data-ran-booster-card="overview"]
+		.ran-booster-card__content {
+		--ran-booster-card-inset-inline: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin
+		[data-ran-booster-card="overview"]
+		.ran-booster-card__content:has(
+			> .ran-booster-settings-section__header
+		) {
+		--ran-booster-header-inset-inline: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__actions .ran-wp-ui-button {
+		inline-size: 100%;
+		text-align: center;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__storage-heading {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+}
+
+/* Forced-colors rules sit last so progress segment borders override base border: 0. */
 @media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-card);
+		background: Canvas;
+		color: CanvasText;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome-title,
+	.ran-booster-admin .ran-booster-onboarding__welcome-body {
+		color: CanvasText;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
+		display: none;
+	}
+
+	/* Map Skip onboarding to explicit system colors so cream text never renders on light Canvas in forced-colors mode. */
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		),
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		):not(:disabled):is(:hover, :active, :focus) {
+		border-width: 2px;
+		border-color: ButtonBorder;
+		background-color: ButtonFace;
+		color: ButtonText;
+	}
+
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		):focus-visible {
+		outline-color: Highlight;
+	}
+
+	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */
+	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
+		border-width: 2px;
+		border-color: Highlight;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__progress-segment {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-control);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__progress-segment--optional {
+		border-style: dashed;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
+		border: 3px solid Highlight;
+		border-radius: var(--ran-booster-radius-control);
+	}
+
 	.ran-booster-admin
 		.ran-booster-onboarding
 		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice,

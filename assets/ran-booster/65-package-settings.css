@@ -1,7 +1,8 @@
 /*
- * Package edit, source-switch, and release-readiness screen styles.
- * Loaded after 00-foundations.css and 25-admin-primitives.css inside
- * .ran-booster-admin; overrides WordPress admin form and notice spacing locally.
+ * Package edit, source-switch, release-readiness, General Settings, and Secure
+ * Credential Storage card styles. Loaded after 00-foundations.css and
+ * 25-admin-primitives.css inside .ran-booster-admin; overrides WordPress admin
+ * form and notice spacing locally while preserving switch/badge target sizes.
  */
 
 .ran-booster-admin .ran-booster-package-settings__heading {
@@ -114,20 +115,13 @@
 
 .ran-booster-admin
 	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choice {
+	.ran-booster-source-choice,
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice:is(:hover, :focus) {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-subtle);
 	cursor: not-allowed;
-}
-
-.ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choice:hover,
-.ran-booster-admin
-	.ran-booster-package-source-shell:disabled
-	.ran-booster-source-choice:focus {
-	background: var(--ran-booster-surface-subtle);
-	color: var(--ran-booster-text-subtle);
 }
 
 .ran-booster-admin .ran-booster-source-choices {
@@ -226,7 +220,10 @@
 	margin-block-start: var(--ran-booster-space-18);
 }
 
-.ran-booster-admin .ran-booster-update-source__footer-start {
+.ran-booster-admin .ran-booster-update-source__footer-start,
+.ran-booster-admin
+	.ran-booster-card-footer
+	> .ran-booster-update-source__footer-end {
 	display: inline-flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -236,10 +233,6 @@
 .ran-booster-admin
 	.ran-booster-card-footer
 	> .ran-booster-update-source__footer-end {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-12);
 	margin-inline-start: auto;
 }
 
@@ -302,10 +295,13 @@
 }
 
 /* Edit tabs share the repository tab strip; only button resets and the disabled tab are local. */
-.ran-booster-admin .ran-booster-source-choice--navigation,
-.ran-booster-admin .ran-booster-source-choice--navigation:hover,
-.ran-booster-admin .ran-booster-source-choice--navigation.is-disabled,
-.ran-booster-admin .ran-booster-source-choice--navigation.is-disabled:hover {
+.ran-booster-admin
+	.ran-booster-source-choice--navigation:is(
+		*,
+		:hover,
+		.is-disabled,
+		.is-disabled:hover
+	) {
 	background: transparent;
 	font-family: inherit;
 	font-size: inherit;
@@ -323,11 +319,11 @@
 	opacity: 0.58;
 }
 
-.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):focus,
-.ran-booster-source-choice:not(
-		.ran-booster-source-choice--navigation
-	):focus-within,
-.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):hover {
+.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):is(
+		:focus,
+		:focus-within,
+		:hover
+	) {
 	background: var(--ran-booster-surface-info);
 	color: var(--ran-booster-text-muted);
 }
@@ -595,9 +591,10 @@
 }
 
 .ran-booster-admin
-	.ran-booster-release-track-actions:has(
-		[data-ran-booster-toggle-save][hidden]
-	) {
+	:is(
+		.ran-booster-release-track-actions,
+		.ran-booster-settings__toggle-actions
+	):has([data-ran-booster-toggle-save][hidden]) {
 	display: none;
 }
 
@@ -723,9 +720,30 @@
 	padding: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin .ran-booster-package-summary > [hidden],
 .ran-booster-admin .ran-booster-package-summary [hidden] {
 	display: none;
+}
+
+/* Hairline-separated navigation links inside the package summary sidebar; preserves 24px target height. */
+.ran-booster-admin .ran-booster-package-summary__links {
+	display: grid;
+	gap: var(--ran-booster-space-4);
+	margin-block-start: var(--ran-booster-space-8);
+	padding-block-start: var(--ran-booster-space-8);
+	border-block-start: 1px solid var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-admin
+	.ran-booster-package-summary__links
+	> .ran-booster-package-summary__meta {
+	margin: 0;
+}
+
+.ran-booster-admin .ran-booster-package-summary__links a {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
+	min-block-size: var(--ran-booster-space-24);
 }
 
 .ran-booster-admin .ran-booster-package-summary__value {
@@ -884,18 +902,17 @@
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-branch"][data-ran-booster-disclosure-disabled="true"]
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	)[data-ran-booster-disclosure-disabled="true"]
 	> details
 	> summary[aria-disabled="true"],
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-branch"][data-ran-booster-disclosure-disabled="true"]
-	[aria-expanded][aria-disabled="true"],
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-releases"][data-ran-booster-disclosure-disabled="true"]
-	> details
-	> summary[aria-disabled="true"],
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-releases"][data-ran-booster-disclosure-disabled="true"]
+	:is(
+		[data-ran-booster-ui-disclosure="package-switch-to-branch"],
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	)[data-ran-booster-disclosure-disabled="true"]
 	[aria-expanded][aria-disabled="true"] {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-muted);
@@ -1038,79 +1055,6 @@
 		position: static;
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-}
-
-@media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-settings-disclosure > summary small {
-		display: block;
-		float: none;
-		margin-block-start: var(--ran-booster-space-4);
-		margin-inline-start: 0;
-		text-align: start;
-	}
-
-	.ran-booster-admin .ran-booster-source-choices,
-	.ran-booster-admin .ran-booster-settings-fields,
-	.ran-booster-admin .ran-booster-package-summary,
-	.ran-booster-admin .ran-booster-package-danger-zone__actions {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-admin
-		:is(
-			.ran-booster-settings-actions,
-			.ran-booster-card-footer.ran-booster-package-install-actions,
-			.ran-booster-card-footer.ran-booster-update-source__footer,
-			.ran-booster-package-settings__save-actions
-		) {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
-	.ran-booster-admin
-		.ran-booster-card-footer
-		> .ran-booster-update-source__footer-end {
-		margin-inline-start: 0;
-	}
-
-	.ran-booster-admin
-		:is(
-			.ran-booster-settings-actions,
-			.ran-booster-package-settings__save-actions
-		)
-		.ran-wp-ui-button {
-		inline-size: 100%;
-		text-align: center;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-danger-zone__actions
-		.ran-wp-ui-button {
-		inline-size: 100%;
-		justify-self: stretch;
-		text-align: center;
-	}
-
-	.ran-booster-admin
-		.ran-booster-settings-field
-		.ran-booster-repository-field {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-admin
-		.ran-booster-settings-field
-		.ran-booster-branch-field__row
-		.ran-booster-branch-input {
-		flex-basis: 100%;
-	}
-
-	.ran-booster-admin .ran-booster-readiness-item {
-		grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
-	}
-
-	.ran-booster-admin .ran-booster-readiness-item > span:last-child {
-		grid-column: 2;
 	}
 }
 
@@ -1312,23 +1256,132 @@
 	margin: 0;
 }
 
-@media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-settings__update-summary {
-		grid-template-columns: minmax(0, 1fr);
-		align-items: start;
-	}
+/*
+ * Shared secure-credential storage facts and guidance list. Rendered on
+ * Settings -> Secure credential storage and Troubleshooting -> Installation.
+ * The field inset custom property aligns notes under path code blocks.
+ */
 
-	.ran-booster-admin
-		.ran-booster-settings__update-summary
-		> .ran-booster-settings__update-facts {
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-	}
+.ran-booster-admin .ran-booster-onboarding__storage-facts {
+	--ran-booster-storage-field-padding-inline: var(--ran-booster-space-8);
+	--ran-booster-storage-field-border: 1px;
+	--ran-booster-storage-field-inset: calc(
+		var(--ran-booster-storage-field-padding-inline) +
+			var(--ran-booster-storage-field-border)
+	);
 
-	.ran-booster-admin
-		.ran-booster-settings__update-summary
-		> .ran-wp-ui-button {
-		justify-self: start;
-	}
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--ran-booster-space-16);
+	margin: 0;
+}
+
+/* Short values sit on the label's line; long paths stay stacked. */
+.ran-booster-admin
+	.ran-booster-onboarding__storage-facts
+	> .ran-booster-onboarding__storage-fact--inline {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__storage-facts
+	> .ran-booster-onboarding__storage-fact--inline
+	> :is(dt, dd) {
+	margin: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-facts dt {
+	margin-block-end: var(--ran-booster-space-8);
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-facts dd {
+	margin: 0;
+}
+
+.ran-booster-admin
+	:is(
+		.ran-booster-onboarding__storage,
+		.ran-booster-settings__card--storage,
+		.ran-booster-onboarding__storage-facts
+	)
+	code {
+	display: block;
+	margin-inline: 0;
+	padding-block: var(--ran-booster-space-6);
+	padding-inline: var(
+		--ran-booster-storage-field-padding-inline,
+		var(--ran-booster-space-8)
+	);
+	border: var(--ran-booster-storage-field-border, 1px) solid
+		var(--ran-booster-divider);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-surface);
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+
+.ran-booster-admin
+	:is(
+		.ran-booster-onboarding__storage,
+		.ran-booster-settings__card--storage,
+		.ran-booster-onboarding__storage-facts
+	)
+	code.ran-booster-onboarding__storage-inline {
+	display: inline;
+	padding: 0.2em 0.4em;
+	border: 0;
+	border-radius: 0;
+	background: var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-admin
+	:is(.ran-booster-onboarding__storage, .ran-booster-settings__card--storage)
+	.description {
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-facts-note {
+	margin-block: var(--ran-booster-space-6) 0;
+	margin-inline: var(--ran-booster-storage-field-inset) 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-actions {
+	margin-block-start: var(--ran-booster-space-14);
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-documentation,
+.ran-booster-admin .ran-booster-onboarding__storage-manual {
+	margin-block: var(--ran-booster-space-16) 0;
+	margin-inline: 0;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-manual
+	+ [data-ran-booster-ui-disclosure="settings-storage"].ran-booster-onboarding__storage-discarded {
+	margin-block-start: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-manual :is(ol, ul) {
+	margin-inline-start: var(--ran-booster-space-20);
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-manual ol > li > ul {
+	margin-inline-start: 0;
+	padding-inline-start: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__storage-manual li + li,
+.ran-booster-admin .ran-booster-onboarding__storage-manual li code {
+	margin-block-start: var(--ran-booster-space-6);
 }
 
 /*
@@ -1520,18 +1573,9 @@
 .ran-booster-admin
 	.ran-booster-settings__switch
 	input:disabled
-	+ .ran-booster-settings__switch-control {
-	cursor: not-allowed;
-}
-
+	+ .ran-booster-settings__switch-control,
 .ran-booster-admin .ran-booster-settings__switch:has(input:disabled) {
 	cursor: not-allowed;
-}
-
-@media (pointer: coarse) {
-	.ran-booster-admin .ran-booster-settings__switch {
-		min-block-size: 2.75rem;
-	}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1617,9 +1661,9 @@
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 12px;
+	gap: var(--ran-booster-space-12);
 	min-block-size: 48px;
-	margin-block: 12px;
+	margin-block: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin [data-ran-booster-toggle-status] {
@@ -1639,13 +1683,6 @@
 body.js:not(.ran-booster-settings-ready)
 	.ran-booster-admin
 	.ran-booster-settings__toggle-actions {
-	display: none;
-}
-
-.ran-booster-admin
-	.ran-booster-settings__toggle-actions:has(
-		[data-ran-booster-toggle-save][hidden]
-	) {
 	display: none;
 }
 
@@ -1687,6 +1724,10 @@ body.js:not(.ran-booster-settings-ready)
 }
 
 @media (pointer: coarse) {
+	.ran-booster-admin .ran-booster-settings__switch {
+		min-block-size: 2.75rem;
+	}
+
 	.ran-booster-admin [data-ran-booster-ui-switch] {
 		min-block-size: 44px;
 	}
@@ -1701,12 +1742,96 @@ body.js:not(.ran-booster-settings-ready)
 }
 
 /*
- * On narrow admin viewports (<= 782px), scale the release-channel switch track
- * from 16px to 24px so both the mounted @wordpress/ui Switch button and its
- * native fallback satisfy WCAG 2.2 AA SC 2.5.8 (24x24px) directly without
- * relying on spacing from neighboring controls when Switch-to-Releases wraps.
+ * On narrow admin viewports (<= 782px), stack package/settings layouts and
+ * scale the release-channel switch track from 16px to 24px so both the mounted
+ * @wordpress/ui Switch button and its native fallback satisfy WCAG 2.2 AA
+ * SC 2.5.8 (24x24px) directly without relying on neighboring spacing.
  */
 @media screen and (max-width: 782px) {
+	.ran-booster-admin .ran-booster-settings-disclosure > summary small {
+		display: block;
+		float: none;
+		margin-block-start: var(--ran-booster-space-4);
+		margin-inline-start: 0;
+		text-align: start;
+	}
+
+	.ran-booster-admin .ran-booster-source-choices,
+	.ran-booster-admin .ran-booster-settings-fields,
+	.ran-booster-admin .ran-booster-package-summary,
+	.ran-booster-admin .ran-booster-package-danger-zone__actions,
+	.ran-booster-admin
+		.ran-booster-settings-field
+		.ran-booster-repository-field {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ran-booster-admin .ran-booster-settings__update-summary {
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+	}
+
+	.ran-booster-admin
+		.ran-booster-settings__update-summary
+		> .ran-booster-settings__update-facts {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+	}
+
+	.ran-booster-admin
+		.ran-booster-settings__update-summary
+		> .ran-wp-ui-button {
+		justify-self: start;
+	}
+
+	.ran-booster-admin
+		:is(
+			.ran-booster-settings-actions,
+			.ran-booster-card-footer.ran-booster-package-install-actions,
+			.ran-booster-card-footer.ran-booster-update-source__footer,
+			.ran-booster-package-settings__save-actions
+		) {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.ran-booster-admin
+		.ran-booster-card-footer
+		> .ran-booster-update-source__footer-end {
+		margin-inline-start: 0;
+	}
+
+	.ran-booster-admin
+		:is(
+			.ran-booster-settings-actions,
+			.ran-booster-package-settings__save-actions,
+			.ran-booster-package-danger-zone__actions
+		)
+		.ran-wp-ui-button {
+		inline-size: 100%;
+		text-align: center;
+	}
+
+	.ran-booster-admin
+		.ran-booster-package-danger-zone__actions
+		.ran-wp-ui-button {
+		justify-self: stretch;
+	}
+
+	.ran-booster-admin
+		.ran-booster-settings-field
+		.ran-booster-branch-field__row
+		.ran-booster-branch-input {
+		flex-basis: 100%;
+	}
+
+	.ran-booster-admin .ran-booster-readiness-item {
+		grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
+	}
+
+	.ran-booster-admin .ran-booster-readiness-item > span:last-child {
+		grid-column: 2;
+	}
+
 	.ran-booster-admin
 		.ran-booster-release-track-control
 		[data-ran-booster-ui-switch="release-channel"] {

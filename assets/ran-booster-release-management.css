@@ -154,23 +154,11 @@
 	margin: var(--ran-booster-space-12) 0 0;
 }
 
-@media (max-width: 782px) {
-	.ran-booster-admin .ran-booster-managed-release-browser__header {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
-	.ran-booster-admin
-		.ran-booster-managed-release-browser__header
-		.ran-wp-ui-button {
-		align-self: flex-end;
-	}
-}
-
 .ran-booster-admin
-	.ran-booster-source-choice[data-ran-booster-source-card="release_asset"].is-checking,
-.ran-booster-admin
-	.ran-booster-source-choice[data-ran-booster-source-choice="release_asset"].is-checking {
+	.ran-booster-source-choice:is(
+		[data-ran-booster-source-card="release_asset"],
+		[data-ran-booster-source-choice="release_asset"]
+	).is-checking {
 	border-color: var(--ran-booster-link-strong);
 	background: var(--ran-booster-surface-info);
 	cursor: progress;
@@ -178,14 +166,17 @@
 }
 
 .ran-booster-admin
-	.ran-booster-source-choice[data-ran-booster-source-card="release_asset"].is-available,
-.ran-booster-admin
-	.ran-booster-source-choice[data-ran-booster-source-choice="release_asset"].is-available {
+	.ran-booster-source-choice:is(
+		[data-ran-booster-source-card="release_asset"],
+		[data-ran-booster-source-choice="release_asset"]
+	).is-available {
 	opacity: 1;
 }
 
 .ran-booster-switch-dialog,
-.ran-booster-switch-confirmation {
+.ran-booster-switch-confirmation,
+.ran-booster-switch-confirmation__form,
+.ran-booster-release-setup-guide__content {
 	display: grid;
 	gap: var(--ran-booster-space-12);
 }
@@ -224,19 +215,12 @@
 	gap: var(--ran-booster-space-6);
 }
 
-.ran-booster-switch-confirmation .notice {
-	margin: 0;
-}
-
+.ran-booster-switch-confirmation .notice,
 .ran-booster-switch-dialog p,
 .ran-booster-switch-confirmation p,
-.ran-booster-switch-confirmation__title {
+.ran-booster-switch-confirmation__title,
+.ran-booster-release-setup-guide__content > p {
 	margin: 0;
-}
-
-.ran-booster-switch-confirmation__form {
-	display: grid;
-	gap: var(--ran-booster-space-12);
 }
 
 .ran-booster-switch-confirmation__older-target {
@@ -246,7 +230,9 @@
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
-.ran-booster-switch-confirmation__older-actions {
+.ran-booster-switch-confirmation__older-actions,
+.ran-booster-admin .ran-booster-release-return__branch-row,
+.ran-booster-admin .ran-booster-release-check-failure__actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -286,6 +272,17 @@
 }
 
 @media screen and (max-width: 782px) {
+	.ran-booster-admin .ran-booster-managed-release-browser__header {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.ran-booster-admin
+		.ran-booster-managed-release-browser__header
+		.ran-wp-ui-button {
+		align-self: flex-end;
+	}
+
 	.ran-booster-switch-confirmation__summary {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -341,13 +338,6 @@
 	font-weight: 600;
 }
 
-.ran-booster-admin .ran-booster-release-return__branch-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-}
-
 .ran-booster-admin .ran-booster-release-return__branch-row input[type="text"] {
 	flex: 1 1 16rem;
 	min-inline-size: 0;
@@ -396,33 +386,6 @@
 
 .ran-booster-admin .ran-booster-switch-releases-meta {
 	color: var(--ran-booster-text-subtle);
-	font-weight: 400;
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
-	> *
-	> .ran-booster-ui-disclosure
-	> .ran-booster-ui-disclosure__header
-	> [role="button"]
-	> :first-child {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
-	.ran-booster-ui-disclosure__meta,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
-	> details[data-ran-booster-ui-disclosure-fallback]
-	> summary
-	> [data-ran-booster-ui-disclosure-meta] {
-	margin-inline: auto 0;
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
 	font-weight: 400;
 }
 
@@ -480,21 +443,6 @@
 	cursor: progress;
 }
 
-.ran-booster-admin
-	.ran-booster-release-picker-field
-	select[aria-invalid="true"] {
-	border-color: var(--wpds-color-stroke-interactive-error);
-}
-
-.ran-booster-admin
-	.ran-booster-release-picker-field
-	select[aria-invalid="true"]:hover,
-.ran-booster-admin
-	.ran-booster-release-picker-field
-	select[aria-invalid="true"]:focus {
-	border-color: var(--wpds-color-stroke-interactive-error-active);
-}
-
 .ran-booster-admin .ran-booster-release-picker-field .description {
 	margin-block: var(--ran-booster-space-4) 0;
 	color: var(--ran-booster-text-subtle);
@@ -502,10 +450,6 @@
 }
 
 .ran-booster-admin .ran-booster-release-check-failure__actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
 	margin-block-start: var(--ran-booster-space-8);
 }
 
@@ -520,13 +464,4 @@
 	.ran-booster-release-picker-field:not([hidden])
 	+ .ran-booster-release-track-control {
 	margin-block-start: var(--ran-booster-space-16);
-}
-
-.ran-booster-release-setup-guide__content {
-	display: grid;
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-release-setup-guide__content > p {
-	margin: 0;
 }

@@ -432,7 +432,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
 						<?php if ( true === $row['awaiting_first_push'] ) { ?>
 							<?php if ( is_string( $row['push_setup_url'] ) ) { ?>
-								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span></a>
+								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
 							<?php } else { ?>
 								<span class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span></span>
 							<?php } ?>
@@ -603,7 +603,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 										<?php if ( '' !== (string) $row['latest_activity_at'] ) { ?>
 											<span><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) $row['latest_activity_at'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></span>
 										<?php } ?>
-										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></a>
+										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
 									<?php } else { ?>
 										<?php esc_html_e( 'No activity recorded', 'ran-booster' ); ?>
 									<?php } ?>

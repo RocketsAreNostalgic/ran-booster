@@ -31,6 +31,12 @@
 	margin-block-end: 0;
 }
 
+.ran-booster-admin
+	.ran-booster-package-heading-row
+	+ .ran-booster-package-intro:has(> *) {
+	margin-block-start: var(--ran-booster-space-16);
+}
+
 .ran-booster-admin .ran-booster-package-heading-row .page-title-action {
 	position: static;
 	margin: 0;
@@ -315,6 +321,15 @@
 		> .check-column {
 		border-block-end: 1px solid var(--ran-booster-divider);
 	}
+
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active
+		> .ran-booster-package-row__identity {
+		border-inline-start: 3px solid
+			var(--wpds-color-stroke-interactive-brand);
+	}
 }
 
 .ran-booster-admin .ran-booster-package-row__action-group {
@@ -430,17 +445,6 @@
 	border-inline-start: 3px solid var(--wpds-color-stroke-interactive-brand);
 }
 
-@media screen and (min-width: 783px) {
-	.no-js
-		.ran-booster-admin
-		.ran-booster-package-table
-		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active
-		> .ran-booster-package-row__identity {
-		border-inline-start: 3px solid
-			var(--wpds-color-stroke-interactive-brand);
-	}
-}
-
 @media screen and (min-width: 783px) and (max-width: 1200px) {
 	.ran-booster-admin
 		.ran-booster-package-table
@@ -479,16 +483,24 @@
 		gap: var(--ran-booster-space-8);
 	}
 
-	.ran-booster-admin .ran-booster-package-list-controls,
-	.ran-booster-admin .ran-booster-package-list-filters,
-	.ran-booster-admin .ran-booster-package-list-search .search-box,
-	.ran-booster-admin .ran-booster-bulk-actions {
+	/* Keep .ran-booster-package-list-filters at (0,2,0) so 50-troubleshooting-and-activity.css's (0,3,0) Activity filter rule still wins. */
+	.ran-booster-admin
+		:is(
+			.ran-booster-package-list-controls,
+			.ran-booster-package-list-filters,
+			.ran-booster-bulk-actions,
+			.ran-booster-package-row__action-group
+		),
+	.ran-booster-admin .ran-booster-package-list-search .search-box {
 		align-items: stretch;
 		flex-direction: column;
 	}
 
-	.ran-booster-admin .ran-booster-package-list-filters,
-	.ran-booster-admin .ran-booster-package-list-search {
+	.ran-booster-admin
+		:is(
+			.ran-booster-package-list-filters,
+			.ran-booster-package-list-search
+		) {
 		flex: 0 1 auto;
 		inline-size: 100%;
 		margin-inline-start: 0;
@@ -501,9 +513,14 @@
 		max-inline-size: none;
 	}
 
-	.ran-booster-admin .ran-booster-package-list-filters .ran-wp-ui-button,
-	.ran-booster-admin .ran-booster-package-list-search .ran-wp-ui-button,
-	.ran-booster-admin .ran-booster-bulk-actions .ran-wp-ui-button,
+	.ran-booster-admin
+		:is(
+			.ran-booster-package-list-filters,
+			.ran-booster-package-list-search,
+			.ran-booster-bulk-actions,
+			.ran-booster-package-row__action-group
+		)
+		.ran-wp-ui-button,
 	.ran-booster-admin .ran-booster-bulk-actions select {
 		inline-size: 100%;
 	}
@@ -545,6 +562,7 @@
 		display: block;
 	}
 
+	/* Keep details rows full-width block at <= 782px; only primary rows reserve the 56px checkbox track. */
 	.ran-booster-admin
 		.ran-booster-package-table
 		.ran-booster-package-row--primary {
@@ -596,22 +614,6 @@
 		padding-block-start: 0;
 	}
 
-	.ran-booster-admin .ran-booster-package-row__action-group {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-row__action-group
-		.ran-wp-ui-button {
-		inline-size: 100%;
-	}
-
-	.ran-booster-admin .ran-booster-package-row--details {
-		display: grid;
-		grid-template-columns: 56px minmax(0, 1fr);
-	}
-
 	.ran-booster-admin .ran-booster-package-row__details {
 		display: block;
 		grid-column: 2;
@@ -633,11 +635,10 @@
 	.no-js
 		.ran-booster-admin
 		.ran-booster-package-table
-		.ran-booster-package-row--primary,
-	.no-js
-		.ran-booster-admin
-		.ran-booster-package-table
-		.ran-booster-package-row--details {
+		:is(
+			.ran-booster-package-row--primary,
+			.ran-booster-package-row--details
+		) {
 		grid-template-columns: minmax(0, 1fr);
 	}
 

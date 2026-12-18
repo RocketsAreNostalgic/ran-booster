@@ -25,8 +25,7 @@ use RAN\Provider\ProviderCapability;
  *     version?: ?string,
  *     draft?: bool,
  *     prerelease: bool,
- *     publication_immutable?: ?bool,
- *     provenance_verified?: ?bool,
+ *     publication_immutable: bool,
  *     published_at: string,
  *     details_url: string,
  *     expected_asset_names?: list<string>,
@@ -90,6 +89,10 @@ interface RepositoryReleaseSupport extends ProviderCapability {
 
 	/**
 	 * List bounded candidate release metadata from the remote host for Protocol 13 discovery.
+	 *
+	 * Each candidate must declare boolean `publication_immutable` (Protocol 13 custody drops
+	 * non-boolean values as `release_immutable_invalid`); `provenance_verified` is resolved
+	 * only via `resolve_release()` assurance facts.
 	 *
 	 * @param ReleaseConditionalHeaders $conditional   Optional conditional ETag/Last-Modified validators.
 	 * @param bool                      $asset_binding When true, include optional `artifact_identity` / `artifact_sha256` on candidates when known.

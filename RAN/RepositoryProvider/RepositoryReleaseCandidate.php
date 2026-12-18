@@ -17,7 +17,11 @@ use InvalidArgumentException;
  * @internal Core-internal release candidate value object; providers implement RepositoryReleaseSupport instead.
  */
 final readonly class RepositoryReleaseCandidate {
-	private const UTC_PATTERN = '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z\z/D';
+	/** Matches Protocol 13 ReleaseVersion::MAX_LENGTH without coupling Provider contracts to the updater package. */
+	private const int MAX_VERSION_LENGTH = 100;
+	/** Allows an optional leading `v` prefix on a MAX_VERSION_LENGTH tag, matching ReleaseCustodyService::version_from_tag(). */
+	private const int MAX_TAG_LENGTH = self::MAX_VERSION_LENGTH + 1;
+	private const UTC_PATTERN        = '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z\z/D';
 
 	/**
 	 * @param list<string> $expected_asset_names
@@ -36,8 +40,8 @@ final readonly class RepositoryReleaseCandidate {
 		public ?bool $provenance_verified = null
 	) {
 		if ( 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $provider_release_id )
-			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,100}\z/D', $tag )
-			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $version )
+			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,' . self::MAX_TAG_LENGTH . '}\z/D', $tag )
+			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,' . ( self::MAX_VERSION_LENGTH - 1 ) . '}\z/D', $version )
 			|| ! self::valid_utc_timestamp( $published_at )
 			|| ! array_is_list( $expected_asset_names )
 			|| count( $expected_asset_names ) > 8

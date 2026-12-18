@@ -39,15 +39,41 @@ use RuntimeException;
 
 final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseFacadeTestCase {
 
-	public function test_installed_fixture_hands_the_exact_artifact_to_core_once(): void {
+	public function test_managed_release_artifact_hands_the_exact_artifact_to_core_once(): void {
 		$this->set_ready_release();
 		$path    = (string) $this->artifact_path;
-		$release = new \RAN_Booster_ReleaseCapabilityFixture\FixtureReleaseArtifact( $path, 'example', 'example.php' );
+		$sha256  = hash( 'sha256', 'verified-release-archive' );
+		$handle  = new class( $path ) {
+			public bool $discarded = false;
+
+			public function __construct( private readonly string $path ) {
+			}
+
+			/** @param callable(string): mixed $callback */
+			public function inspect( callable $callback ): mixed {
+				return $callback( $this->path );
+			}
+
+			public function discard(): bool {
+				$this->discarded = true;
+				return true;
+			}
+		};
+		$release = new \RAN\WordPress\ManagedReleaseArtifact(
+			$handle,
+			'2.0.0',
+			str_repeat( 'a', 40 ),
+			'example',
+			'example.php',
+			strlen( 'verified-release-archive' ),
+			52428800,
+			$sha256
+		);
 
 		$custody = $release->handoff_to_core();
 		self::assertSame( '2.0.0', $custody->version() );
 		self::assertSame(
-			hash( 'sha256', 'verified-release-archive' ),
+			$sha256,
 			$custody->inspect(
 				static function ( string $owned_path ): string {
 					$digest = hash_file( 'sha256', $owned_path );
@@ -56,16 +82,14 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				}
 			)
 		);
-		self::assertTrue( $release->discard() );
-		self::assertFileExists( $path );
 		$artifact = ReleaseArtifactCustodian::claim( $custody );
-		self::assertFileDoesNotExist( $path );
+		self::assertTrue( $handle->discarded );
 		self::assertSame( '2.0.0', $artifact->get_expected_version() );
 		$artifact->cleanup();
 		self::assertFileDoesNotExist( $artifact->get_path() );
 
 		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'The fixture artifact was already handed off.' );
+		$this->expectExceptionMessage( 'The managed release artifact is unavailable.' );
 		$release->handoff_to_core();
 	}
 

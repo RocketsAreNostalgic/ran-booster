@@ -50,7 +50,7 @@ final class FakeProtocol13ReleaseSession {
 			);
 		}
 		if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
-			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'not_applicable' );
+			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'not_applicable', 'list' );
 		}
 		$candidates = array();
 		foreach ( is_array( $raw['candidates'] ?? null ) ? $raw['candidates'] : array() as $item ) {
@@ -113,7 +113,7 @@ final class FakeProtocol13ReleaseSession {
 			);
 		}
 		if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
-			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' );
+			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete', 'resolve' );
 		}
 
 		return array(
@@ -142,7 +142,7 @@ final class FakeProtocol13ReleaseSession {
 			);
 		}
 		if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
-			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' );
+			return FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete', 'resolve' );
 		}
 		$facts = FakeProtocol13ReleaseBridge::inspection_facts( $this->context, $raw );
 		if ( null !== $expected_fingerprint && ! hash_equals( $expected_fingerprint, (string) $facts['fingerprint'] ) ) {

@@ -24,6 +24,7 @@ use RAN\Deployment\DeploymentState;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Settings\GeneralPreferenceStore;
 use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
@@ -121,7 +122,8 @@ final class PackageStatusProjection {
 	 *   version: string,
 	 *   message: string,
 	 *   docs_url: string,
-	 *   docs_label: string
+	 *   docs_label: string,
+	 *   docs_external: bool
 	 * }|null
 	 */
 	public static function release_not_immutable_warning(
@@ -129,11 +131,15 @@ final class PackageStatusProjection {
 		DeploymentPolicy|string $policy,
 		?bool $publication_immutable,
 		?bool $provenance_verified,
-		?string $release_version = null
+		?string $release_version = null,
+		?string $provider_code = null
 	): ?array {
 		$source_value = $source instanceof PackageSource ? $source->value : $source;
 		$policy_value = $policy instanceof DeploymentPolicy ? $policy->value : $policy;
 		if ( PackageSource::RELEASE_ASSET->value !== $source_value || DeploymentPolicy::AUTOMATIC->value !== $policy_value ) {
+			return null;
+		}
+		if ( ( new GeneralPreferenceStore() )->allows_mutable_release_auto_updates() ) {
 			return null;
 		}
 		$verdict = self::release_automatic_eligibility( $publication_immutable, $provenance_verified );
@@ -159,13 +165,31 @@ final class PackageStatusProjection {
 				: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
 		}
 
+		$is_github  = null === $provider_code || '' === $provider_code || 'gh' === $provider_code;
+		$docs_url   = $is_github ? self::IMMUTABLE_RELEASES_DOCS_URL : self::mutable_release_auto_updates_settings_url();
+		$docs_label = $is_github
+			? __( 'Immutable releases documentation', 'ran-booster' )
+			: __( 'Mutable release auto-update setting', 'ran-booster' );
+
 		return array(
-			'reason'     => 'not_immutable',
-			'version'    => $version,
-			'message'    => $message,
-			'docs_url'   => self::IMMUTABLE_RELEASES_DOCS_URL,
-			'docs_label' => __( 'Immutable releases documentation', 'ran-booster' ),
+			'reason'        => 'not_immutable',
+			'version'       => $version,
+			'message'       => $message,
+			'docs_url'      => $docs_url,
+			'docs_label'    => $docs_label,
+			'docs_external' => $is_github,
 		);
+	}
+
+	private static function mutable_release_auto_updates_settings_url(): string {
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
+			return network_admin_url( 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates' );
+		}
+		if ( function_exists( 'admin_url' ) ) {
+			return admin_url( 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates' );
+		}
+
+		return 'admin.php?page=ran-booster&tab=settings#ran-booster-general-mutable_release_auto_updates';
 	}
 
 	/** Display label for a deployment policy. */
@@ -1077,7 +1101,8 @@ final class PackageStatusProjection {
 				$deployment_policy,
 				$row_immutability_facts['publication_immutable'],
 				$row_immutability_facts['provenance_verified'],
-				$row_immutability_facts['version']
+				$row_immutability_facts['version'],
+				$package->get_provider_code()
 			)
 			: null;
 
@@ -1434,7 +1459,8 @@ final class PackageStatusProjection {
 			$deployment_policy,
 			$immutability_facts['publication_immutable'],
 			$immutability_facts['provenance_verified'],
-			$immutability_facts['version']
+			$immutability_facts['version'],
+			$package->get_provider_code()
 		);
 		$update_source_update_available = $release_managed
 			&& is_array( $release_summary )
@@ -2329,7 +2355,8 @@ final class PackageStatusProjection {
 				$policy,
 				$publication_immutable,
 				$provenance_verified,
-				$warning_version
+				$warning_version,
+				is_string( $context['provider_code'] ?? null ) ? $context['provider_code'] : null
 			)
 			: null;
 		if ( null !== $immutability_warning ) {

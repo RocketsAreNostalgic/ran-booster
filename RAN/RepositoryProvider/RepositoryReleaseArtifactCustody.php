@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core contract for bounded inspection and disposal of an acquired release archive.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

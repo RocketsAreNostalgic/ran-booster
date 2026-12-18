@@ -458,16 +458,10 @@ final class ManagedReleaseSourceBridge {
 					'code' => 'release_unavailable',
 				);
 			}
-			if ( 1 === count( $rejections ) && 'release_changed' === $primary ) {
-				return array(
-					'ok'   => false,
-					'code' => 'release_changed',
-				);
-			}
 			if ( 1 === count( $rejections ) && 'cleanup_failed' === $primary ) {
 				return array(
 					'ok'   => false,
-					'code' => 'cleanup_failed',
+					'code' => 'operation_failed',
 				);
 			}
 
@@ -916,7 +910,7 @@ final class ManagedReleaseSourceBridge {
 		if ( 'repository_identity_changed' === $code ) {
 			$this->repository_identity_changed();
 		}
-		if ( $this->is_read_unavailable( $result, 'list' ) ) {
+		if ( $this->is_read_unavailable( $result, 'list' ) || $this->is_failure_envelope( $result, 'list', 'release_unavailable' ) ) {
 			$this->throw_read_unavailable( $result, $provider_failure );
 		}
 
@@ -944,6 +938,9 @@ final class ManagedReleaseSourceBridge {
 		}
 		if ( 'repository_access_unavailable' === $code ) {
 			throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
+		}
+		if ( 'release_unavailable' === $code ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found' ) );
 		}
 		if ( 'operation_failed' === $code ) {
 			throw new RuntimeException( 'The release operation failed.' );

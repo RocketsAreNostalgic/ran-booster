@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core value object holding bounded release listing candidates and diagnostics.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

@@ -808,8 +808,10 @@ provider-facing methods on the same registered provider aggregate:
   `trusted_digest_source: false`, `publication_immutable: false`, and
   `provenance_verified: false` — admitting Manual install, update, and switch
   via the updater-observed hash while keeping unattended Automatic updates
-  blocked (corrupt non-null digest strings must still fail closed with
-  `digest_missing`).
+  blocked by default unless the site explicitly opts into mutable release
+  auto-updates via `RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES` or the
+  General Settings toggle (corrupt non-null digest strings must still fail
+  closed with `digest_missing`).
 
 `RepositoryWebUrlResolver` is an optional two-method `ProviderCapability`
 (`repository_web_url()` and `repository_webhook_settings_url()`) for
@@ -825,7 +827,6 @@ skips Update URI mismatch warnings rather than falling back to
 `RepositoryReleaseNativeTargetStatus`, `RepositoryReleaseOneShotAcquisition`,
 `RepositoryReleaseCandidate`, `RepositoryReleaseCandidateList`, and
 `RepositoryReleaseInspection` are `@internal` to Core.)*
-  hook timing, locks, stale-offer suppression, and package-source transitions.
 
 ### Optional listing observations
 
@@ -892,11 +893,14 @@ tri-state nullable booleans `publication_immutable` and `provenance_verified`
 (`true`, `false`, or `null` for unknown), aligning directly with
 `ran/wp-release-updater`'s shared automatic eligibility evaluation.
 
-The bundled GitHub provider uses the shared updater's `releases()` source and
-maps operation-specific result envelopes into these Core contracts; it does not
-import updater implementation classes. The admitted GitHub list, inspect and
-acquire operations establish WordPress's selected direct filesystem before
-invoking the source; bootstrap and source construction remain passive.
+Booster Core owns the shared `ran/wp-release-updater` Protocol 13 integration
+(`ManagedReleaseSourceBridge`, `ManagedReleaseNativeTarget`, and
+`ManagedReleaseArtifact`) and maps operation-specific result envelopes into
+Core contracts; providers implement only the four-method
+`RepositoryReleaseSupport` contract and do not depend directly on
+`ran/wp-release-updater`. Core establishes WordPress's selected direct
+filesystem before invoking release list, inspect, and acquire operations;
+bootstrap and source construction remain passive.
 
 `RepositoryReleaseNativeTargetStatus::from_broker_status( mixed $outer, ?callable $candidate_code_mapper = null )`
 is Core's shared validator and factory for projecting a neutral release-updater

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core contract for a release target registered with WordPress native updates.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

@@ -82,6 +82,59 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			false
 		);
 		self::assertSame( 'operation_failed', $list_rejection['code'] );
+
+		$release_changed = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+			RepositoryReleaseRejected::for_reason( 'release_changed' ),
+			true
+		);
+		self::assertSame( 'package_incompatible', $release_changed['code'] );
+		self::assertSame(
+			array(
+				array(
+					'reason' => 'tag_mismatch',
+					'detail' => null,
+				),
+			),
+			$release_changed['rejections'] ?? null
+		);
+
+		$cleanup_failed = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+			RepositoryReleaseRejected::for_reason( 'cleanup_failed' ),
+			true
+		);
+		self::assertSame( 'operation_failed', $cleanup_failed['code'] );
+	}
+
+	public function test_bridge_round_trips_release_changed_on_resolve_and_ref_not_found_on_list(): void {
+		$fake_bridge = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge();
+		$reference   = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+
+		$resolve_provider = $this->release_provider(
+			'https://bitbucket.org/acme/plugin',
+			null,
+			static function (): never {
+				throw RepositoryReleaseRejected::for_reason( 'release_changed' );
+			}
+		);
+		try {
+			$fake_bridge->inspect_release( 'bb', $resolve_provider, 'plugin', $reference, 'tag:v1.0.0', 'v1.0.0', 'stable' );
+			self::fail( 'Expected RepositoryReleaseRejected for release_changed.' );
+		} catch ( RepositoryReleaseRejected $rejected ) {
+			self::assertSame( 'release_changed', $rejected->primary_reason() );
+		}
+
+		$list_provider = $this->release_provider(
+			'https://bitbucket.org/acme/plugin',
+			static function (): never {
+				throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found', 404 ) );
+			}
+		);
+		try {
+			$fake_bridge->list_release_candidates( 'bb', $list_provider, 'plugin', $reference, 'stable' );
+			self::fail( 'Expected ProviderRequestFailed for ref_not_found.' );
+		} catch ( ProviderRequestFailed $failed ) {
+			self::assertSame( 'ref_not_found', $failed->failure->reason );
+		}
 	}
 
 	public function test_non_github_native_target_reuses_closure_identity_and_propagates_mutable_auto_update_opt_in(): void {

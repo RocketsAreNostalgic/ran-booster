@@ -201,8 +201,9 @@ if ( ! $ran_booster_provider instanceof GitHubProvider ) {
 if ( 1 > did_action( 'after_setup_theme' ) ) {
 	throw new RuntimeException( 'The installed request has not crossed the native activation boundary.' );
 }
+$ran_booster_target_registrar = $ran_booster_container->make( RAN\WordPress\ManagedReleaseTargetRegistrar::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
-$targets = ( new ReflectionProperty( GitHubProvider::class, 'native_targets' ) )->getValue( $ran_booster_provider );
+$targets = ( new ReflectionProperty( RAN\WordPress\ManagedReleaseTargetRegistrar::class, 'targets' ) )->getValue( $ran_booster_target_registrar );
 if ( ! is_array( $targets ) || count( $targets ) < count( $ran_booster_items ) ) {
 	throw new RuntimeException( 'The fresh installed request did not register every managed GitHub target.' );
 }

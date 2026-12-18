@@ -124,7 +124,7 @@ final readonly class ProviderRepositoryInventoryPresenter {
 				}
 			}
 
-			$package_credential_id = trim( $package->get_credential_id() );
+			$package_credential_id = $this->effective_package_credential_id( $provider_code, $package );
 
 			return array(
 				'provider_code'        => $provider_code,
@@ -135,7 +135,7 @@ final readonly class ProviderRepositoryInventoryPresenter {
 					$provider,
 					(string) $package->get_repository(),
 					(string) ( $repository_id ?? '' ),
-					'' !== $package_credential_id ? $package_credential_id : null
+					$package_credential_id
 				) ?? '' ),
 				'identity_conflicts'   => $this->identity_conflict_packages( $provider_code, $package ),
 			);
@@ -185,14 +185,14 @@ final readonly class ProviderRepositoryInventoryPresenter {
 		}
 
 		$provider_webhooks_url = '';
-		$package_credential_id = trim( $package->get_credential_id() );
+		$package_credential_id = $this->effective_package_credential_id( $provider_code, $package );
 		try {
 			$provider              = $this->providers->get( $provider_code );
 			$provider_webhooks_url = (string) ( $this->repository_webhook_settings_url(
 				$provider,
 				$repository,
 				$repository_id,
-				'' !== $package_credential_id ? $package_credential_id : null
+				$package_credential_id
 			) ?? '' );
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Retained local evidence remains useful while a provider is unavailable.
 		} catch ( Throwable ) {
@@ -280,8 +280,8 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			if ( 2 === count( $parts ) && '' !== trim( $parts[0] ) ) {
 				$owners[ strtolower( $parts[0] ) ] = $parts[0];
 			}
-			$package_credential_id = trim( $package->get_credential_id() );
-			if ( '' !== $package_credential_id ) {
+			$package_credential_id = $this->effective_package_credential_id( $provider, $package );
+			if ( null !== $package_credential_id ) {
 				$row_cred_lists[ $key ][ $package_credential_id ] = true;
 			}
 			if ( ! isset( $repositories[ $key ] ) ) {
@@ -584,6 +584,41 @@ final readonly class ProviderRepositoryInventoryPresenter {
 			$provider_repository_id,
 			$credential_id
 		);
+	}
+
+	private function effective_package_credential_id( string $provider_code, Package $package ): ?string {
+		$credential_id = trim( $package->get_credential_id() );
+		if ( '' !== $credential_id ) {
+			return $credential_id;
+		}
+		if ( ! $package->is_private() ) {
+			return null;
+		}
+		try {
+			$profiles = $this->secrets->credential_profiles( $provider_code );
+			if ( isset( $profiles[ SecretsFile::CONSTANT_PROFILE ] ) && true === ( $profiles[ SecretsFile::CONSTANT_PROFILE ]['configured'] ?? false ) ) {
+				return SecretsFile::CONSTANT_PROFILE;
+			}
+			$configured = array();
+			foreach ( $profiles as $id => $profile ) {
+				if ( is_array( $profile ) && true === ( $profile['configured'] ?? false ) ) {
+					$profile_id = is_string( $profile['id'] ?? null ) && '' !== trim( $profile['id'] )
+						? trim( $profile['id'] )
+						: ( is_string( $id ) ? trim( $id ) : '' );
+					if ( '' !== $profile_id ) {
+						$configured[] = $profile_id;
+					}
+				}
+			}
+			if ( 1 === count( $configured ) ) {
+				return $configured[0];
+			}
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fallback to null leaves unresolvable private hosts omitted rather than failing inventory display.
+		} catch ( Throwable ) {
+			// Unavailable secret storage leaves default credential unresolved.
+		}
+
+		return null;
 	}
 
 	private function repository_webhook_settings_url(

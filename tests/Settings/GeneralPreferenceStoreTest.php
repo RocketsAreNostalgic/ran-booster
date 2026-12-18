@@ -1158,6 +1158,52 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			$store->projection()['mutable_release_auto_updates']
 		);
 		self::assertTrue( $store->allows_mutable_release_auto_updates() );
+		self::assertNull(
+			\RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
+				\RAN\PackageSource::RELEASE_ASSET,
+				\RAN\Deployment\DeploymentPolicy::AUTOMATIC,
+				false,
+				false,
+				'1.2.3',
+				'bb'
+			)
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_general_settings_admin_service_clears_update_transients_when_mutable_release_auto_updates_changes(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Uninstall/UninstallWordPressFunctions.php';
+		$GLOBALS['ran_booster_uninstall_deleted_transients'] = array();
+		$GLOBALS['ran_booster_uninstall_transients']         = array();
+		$GLOBALS['ran_booster_test_home_url']                = 'https://example.test';
+		$GLOBALS['ran_booster_test_capabilities']            = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
+		$this->seed( array() );
+
+		$store   = new GeneralPreferenceStore();
+		$service = new \RAN\Admin\GeneralSettingsAdminService(
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			$store,
+			new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] )
+		);
+		$outcome = $service->save(
+			array(
+				'scope'       => 'mutable_release_auto_updates',
+				'token'       => $store->view_snapshot()['tokens']['mutable_release_auto_updates'],
+				'preferences' => array( 'mutable_release_auto_updates' => '1' ),
+			),
+			dirname( __DIR__, 2 ) . '/ran-booster.php',
+			'1.0.0'
+		);
+
+		self::assertTrue( $outcome['saved'], (string) ( $outcome['feedback'] ?? '' ) );
+		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
 	}
 
 	/** @param array<string,mixed> $value */
@@ -1198,6 +1244,11 @@ final class GeneralPreferenceDatabase {
 			++$this->fresh_reads;
 		}
 		return $GLOBALS['ran_booster_general_preference_raw'];
+	}
+
+	/** @return list<object> */
+	public function get_results(): array {
+		return array();
 	}
 
 	public function query( string $query ): int|false {

@@ -1,6 +1,6 @@
 # Custom git vendor setup
 
-> Provider API 16 requires consumers to match `RAN_BOOSTER_PROVIDER_API_VERSION === 16`.
+> Provider API 17 requires consumers to match `RAN_BOOSTER_PROVIDER_API_VERSION === 17`.
 > Fresh combined, archive, and installed qualification are required when updating
 > bundled or external provider extensions.
 
@@ -32,7 +32,7 @@ had a chance to run.
 ## Registration pattern
 
 A provider attaches its callback on `plugins_loaded` before Booster seals the
-registry. Provider API 16 uses one required three-argument credential-bearing
+registry. Provider API 17 uses one required three-argument credential-bearing
 factory contract:
 
 ```php
@@ -40,7 +40,7 @@ add_action(
   'ran_booster_register_providers',
   static function ( \RAN\RepositoryProvider\ProviderRegistry $registry ): void {
     if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' )
-      || 16 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
+      || 17 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
       return;
     }
 

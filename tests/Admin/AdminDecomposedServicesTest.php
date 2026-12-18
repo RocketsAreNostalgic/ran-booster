@@ -136,6 +136,90 @@ final class AdminDecomposedServicesTest extends TestCase {
 		);
 	}
 
+	public function test_repository_inventory_presenter_resolves_default_credential_for_private_packages_and_omits_unresolved_urls(): void {
+		$private_pkg = $this->package( 'priv/priv.php', 'gl', 'group/team/priv', 'repo-gl-priv', PackageSource::BRANCH, DeploymentPolicy::MANUAL, true );
+		$public_pkg  = $this->package( 'pub/pub.php', 'gl', 'group/team/pub', 'repo-gl-pub', PackageSource::BRANCH, DeploymentPolicy::MANUAL, false );
+
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $private_pkg, $public_pkg ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$inner    = new ExternalFixtureProvider( 'gl' );
+		$provider = new class( $inner ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryWebUrlResolver {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var array<string, ?string> */
+			public array $seen_credentials = array();
+
+			public function __construct( private readonly ExternalFixtureProvider $inner ) {
+			}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return $this->inner->get_metadata();
+			}
+
+			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+				return $this->inner->get_credential_policy();
+			}
+
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				return $this->inner->resolve_repository( $request );
+			}
+
+			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+				return $this->inner->prepare_archive( $request );
+			}
+
+			public function repository_web_url( string $locator, string $provider_repository_id = '', ?string $credential_id = null ): ?string {
+				unset( $provider_repository_id );
+				$this->seen_credentials[ $locator ] = $credential_id;
+
+				return 'cred_default_gl' === $credential_id
+					? 'https://git.internal.test/gitlab/' . $locator
+					: null;
+			}
+
+			public function repository_webhook_settings_url( string $locator, string $provider_repository_id = '', ?string $credential_id = null ): ?string {
+				unset( $locator, $provider_repository_id, $credential_id );
+
+				return null;
+			}
+		};
+
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn( array() );
+		$secrets->method( 'credential_profiles' )->willReturnCallback(
+			static fn ( \RAN\RepositoryProvider\ProviderCode|string $code ): array => 'gl' === (string) $code
+				? array(
+					'cred_default_gl' => array(
+						'id'         => 'cred_default_gl',
+						'configured' => true,
+					),
+				)
+				: array()
+		);
+
+		$inventory = new ProviderRepositoryInventoryPresenter(
+			new ProviderRegistry( array( $provider ) ),
+			$secrets,
+			$plugins,
+			$themes
+		);
+
+		$all   = $inventory->managed_repositories( 'gl', $provider, false );
+		$by_id = array();
+		foreach ( $all['repositories'] as $repo ) {
+			$by_id[ $repo['repository_id'] ] = $repo;
+		}
+
+		self::assertSame( 'cred_default_gl', $provider->seen_credentials['group/team/priv'] ?? null );
+		self::assertArrayHasKey( 'group/team/pub', $provider->seen_credentials );
+		self::assertNull( $provider->seen_credentials['group/team/pub'] );
+		self::assertSame( 'https://git.internal.test/gitlab/group/team/priv', $by_id['repo-gl-priv']['repository_url'] ?? null );
+		self::assertNull( $by_id['repo-gl-pub']['repository_url'] ?? null );
+	}
+
 	public function test_repository_inventory_presenter_groups_repositories_conflicts_and_retention(): void {
 		$branch_pkg  = $this->package( 'alpha/alpha.php', 'gh', 'Owner/Alpha', 'repo-1', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
 		$release_pkg = $this->package( 'beta/beta.php', 'gh', 'Owner/Alpha', 'repo-1', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL );
@@ -402,7 +486,8 @@ final class AdminDecomposedServicesTest extends TestCase {
 		string $repository,
 		string $repository_id,
 		PackageSource $source,
-		DeploymentPolicy $policy = DeploymentPolicy::MANUAL
+		DeploymentPolicy $policy = DeploymentPolicy::MANUAL,
+		bool $is_private = false
 	): Package {
 		$plugin = Plugin::from_wp_array(
 			$identifier,
@@ -420,7 +505,7 @@ final class AdminDecomposedServicesTest extends TestCase {
 				'AuthorName'  => 'Fixture',
 			)
 		);
-		$plugin->set_repository( new ManagedRepository( $provider, $repository, $repository_id, 'main', false, null ) );
+		$plugin->set_repository( new ManagedRepository( $provider, $repository, $repository_id, 'main', $is_private, null ) );
 		if ( ! str_contains( $repository_id, ':' ) && ! str_contains( $repository_id, '/' ) ) {
 			$plugin->set_adoption_token( $provider . ':' . $repository_id . ':11111111-1111-4111-8111-111111111111' );
 		}

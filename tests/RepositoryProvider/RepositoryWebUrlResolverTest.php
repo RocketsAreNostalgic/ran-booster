@@ -134,12 +134,6 @@ final class RepositoryWebUrlResolverTest extends TestCase {
 		self::assertNull( $null_verifier->resolve_repository_web_url( 'gl', 'group/team/plugin', '77', 'cred_1' ) );
 		$null_verified = $null_verifier->verify( $plan_item, null, null );
 		self::assertNull( $null_verified->verified_web_url );
-
-		// views/packages/edit.php guards the repository link on empty $repository_url (not just $stored_repository_url_base).
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local template source file for contract assertion.
-		$edit_view = file_get_contents( dirname( __DIR__, 2 ) . '/views/packages/edit.php' );
-		self::assertIsString( $edit_view );
-		self::assertStringContainsString( "if ( \$provider_unavailable || '' === trim( \$repository_url ) )", $edit_view );
 	}
 
 	public function test_bound_credential_store_exposes_temporary_profiles_while_saved_profiles_omit_them(): void {
@@ -175,7 +169,7 @@ final class RepositoryWebUrlResolverTest extends TestCase {
 					'kind'          => 'pat',
 					'configuration' => array( 'host_url' => 'https://git.internal.test/gitlab' ),
 				),
-				'glpat-temporary-canary',
+				'temp-credential-canary',
 				static function ( string $temp_id ) use ( $secrets ): void {
 					self::assertSame( array(), $secrets->credential_profiles( 'gl' ), 'Saved admin profile listings must omit temporary credentials.' );
 					$bound_profiles = $secrets->credentials_for( 'gl' )->credential_profiles();

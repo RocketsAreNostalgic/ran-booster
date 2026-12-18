@@ -1,4 +1,9 @@
 <?php
+/**
+ * Presenter assembling view models for Managed Plugins and Managed Themes screens.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

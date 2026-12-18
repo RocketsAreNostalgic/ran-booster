@@ -708,9 +708,13 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
 				} catch ( Throwable $failure ) {
+					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
+						? 'failed'
+						: 'complete';
+
 					return FakeProtocol13ReleaseBridge::failure_envelope(
 						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
+						$cleanup_status
 					);
 				}
 			},
@@ -749,9 +753,13 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
 				} catch ( Throwable $failure ) {
+					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
+						? 'failed'
+						: 'complete';
+
 					return FakeProtocol13ReleaseBridge::failure_envelope(
 						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
+						$cleanup_status
 					);
 				}
 			}

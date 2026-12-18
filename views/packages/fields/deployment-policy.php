@@ -60,7 +60,8 @@ if ( $release_automation ) {
 			\RAN\Deployment\DeploymentPolicy::AUTOMATIC,
 			$publication_immutable,
 			$provenance_verified,
-			$release_version
+			$release_version,
+			$provider_code
 		);
 	}
 	if ( is_array( $candidate_warning )
@@ -85,12 +86,16 @@ $policy_described_by = implode( ' ', $policy_described_by_ids );
 
 $render_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $hide_release_immutability_warning, $release_immutability_warning_id ): void {
 	if ( null !== $resolved_release_immutability_warning ) {
+		$docs_external = false !== ( $resolved_release_immutability_warning['docs_external'] ?? true );
+		$action_link   = $docs_external
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $resolved_release_immutability_warning['docs_url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $resolved_release_immutability_warning['docs_label'] ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>'
+			: '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $resolved_release_immutability_warning['docs_url'] ) . '">' . esc_html( $resolved_release_immutability_warning['docs_label'] ) . '</a>';
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'warning',
 			$resolved_release_immutability_warning['message'],
 			array(
 				'id'         => $release_immutability_warning_id,
-				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $resolved_release_immutability_warning['docs_url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $resolved_release_immutability_warning['docs_label'] ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>',
+				'actions'    => $action_link,
 				'attributes' => array(
 					'data-ran-booster-release-not-immutable-warning' => true,
 					'hidden' => $hide_release_immutability_warning,

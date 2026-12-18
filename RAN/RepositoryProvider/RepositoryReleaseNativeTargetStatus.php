@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core projection of a native release target's broker registration status.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

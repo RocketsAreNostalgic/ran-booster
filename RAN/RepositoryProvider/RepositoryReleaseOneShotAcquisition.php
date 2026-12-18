@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core value object pairing one-shot release inspection facts with archive custody.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

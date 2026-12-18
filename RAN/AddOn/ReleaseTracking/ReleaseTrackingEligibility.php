@@ -1,4 +1,9 @@
 <?php
+/**
+ * Release-tracking eligibility value object for managed packages.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

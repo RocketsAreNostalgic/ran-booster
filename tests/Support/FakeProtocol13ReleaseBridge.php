@@ -28,6 +28,32 @@ final class FakeProtocol13ReleaseBridge {
 
 	public const int DEFAULT_MAX_BYTES = 52_428_800;
 
+	/** @var list<string> */
+	private const array LIST_FAILURE_CODES = array(
+		'credential_unavailable',
+		'repository_access_unavailable',
+		'repository_identity_changed',
+		'rate_limited',
+		'plan_feature_unavailable',
+		'release_unavailable',
+		'operation_failed',
+		'runtime_unavailable',
+	);
+
+	/** @var list<string> */
+	private const array RESOLVE_FAILURE_CODES = array(
+		'credential_unavailable',
+		'repository_access_unavailable',
+		'repository_identity_changed',
+		'rate_limited',
+		'plan_feature_unavailable',
+		'release_unavailable',
+		'operation_failed',
+		'runtime_unavailable',
+		'package_incompatible',
+		'invalid_release',
+	);
+
 	/** @var (Closure(string, string, string, string, array<string, mixed>, mixed): array<string, mixed>)|null */
 	private ?Closure $list_override;
 
@@ -215,11 +241,18 @@ final class FakeProtocol13ReleaseBridge {
 	/**
 	 * Build a standard Protocol-13 failure envelope from a closure error array.
 	 *
+	 * Mirrors ReleaseCustodyService::unpack_envelope() allowlists for list/resolve closures.
+	 *
 	 * @param array<array-key, mixed> $raw
 	 * @return array<string, mixed>
 	 */
-	public static function failure_envelope( array $raw, string $cleanup_status ): array {
-		$code     = is_string( $raw['code'] ?? null ) ? $raw['code'] : 'operation_failed';
+	public static function failure_envelope( array $raw, string $cleanup_status, ?string $operation = null ): array {
+		$code = is_string( $raw['code'] ?? null ) ? $raw['code'] : 'operation_failed';
+		if ( 'list' === $operation && ! in_array( $code, self::LIST_FAILURE_CODES, true ) ) {
+			$code = 'operation_failed';
+		} elseif ( 'resolve' === $operation && ! in_array( $code, self::RESOLVE_FAILURE_CODES, true ) ) {
+			$code = 'operation_failed';
+		}
 		$envelope = array(
 			'ok'             => false,
 			'code'           => $code,

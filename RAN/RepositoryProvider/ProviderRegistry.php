@@ -108,7 +108,7 @@ final class ProviderRegistry {
 	 * The factory must construct its aggregate locally without network or other
 	 * side effects. Registration remains atomic after the aggregate is returned.
 	 *
-	 * Provider API 16 factories must declare a non-variadic, by-value third
+	 * Provider API 17 factories must declare a non-variadic, by-value third
 	 * parameter typed exactly ProviderRegistrationContext. The registry validates
 	 * that callable contract before invoking the factory.
 	 *
@@ -339,7 +339,7 @@ final class ProviderRegistry {
 	}
 
 	/**
-	 * Claim the `gh` code for this request with a Provider API 16 factory, from a
+	 * Claim the `gh` code for this request with a Provider API 17 factory, from a
 	 * `ran_booster_register_providers` callback. Core registers it at seal(), in
 	 * place of the bundled module. A claim is never replaced by the bundled module:
 	 * if its factory fails, or a second plugin also claims `gh`, GitHub is

@@ -103,6 +103,36 @@ $ran_booster_assert_result = static function ( RAN\AddOn\ReleaseTracking\Prospec
 	}
 };
 
+$ran_booster_http_transport = static function ( mixed $preempt, mixed $arguments, mixed $url ): mixed {
+	if ( ! is_string( $url ) || ! is_array( $arguments ) || true !== ( $arguments['stream'] ?? false ) || ! is_string( $arguments['filename'] ?? null ) ) {
+		return $preempt;
+	}
+	$fixture_type = match ( $url ) {
+		'https://p2.invalid/fixtures/plugin/downloads/fixture.zip' => 'plugin',
+		'https://p2.invalid/fixtures/theme/downloads/fixture.zip'  => 'theme',
+		default => null,
+	};
+	if ( null === $fixture_type ) {
+		return $preempt;
+	}
+	$source_archive = get_option( 'ran_booster_p2_' . $fixture_type . '_archive', '' );
+	if ( ! is_string( $source_archive ) || '' === $source_archive || ! copy( $source_archive, $arguments['filename'] ) ) {
+		return new WP_Error( 'p2_fixture_copy_failed', 'Disposable release fixture archive could not be streamed.' );
+	}
+	update_option( 'ran_booster_p2_last_artifact', $arguments['filename'], false );
+
+	return array(
+		'body'     => '',
+		'headers'  => array(),
+		'response' => array(
+			'code'    => 200,
+			'message' => 'OK',
+		),
+		'filename' => $arguments['filename'],
+	);
+};
+add_filter( 'pre_http_request', $ran_booster_http_transport, PHP_INT_MIN, 3 );
+
 try {
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 	foreach ( array( 'plugin', 'theme' ) as $type ) {
@@ -137,7 +167,7 @@ try {
 		);
 		$ran_booster_assert_result( $ran_booster_inspection, 'release_ready' );
 		$ran_booster_evidence = $ran_booster_inspection->data();
-		if ( 'v2:' . str_repeat( 'b', 64 ) !== ( $ran_booster_evidence['fingerprint'] ?? null ) ) {
+		if ( ! is_string( $ran_booster_evidence['fingerprint'] ?? null ) || 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $ran_booster_evidence['fingerprint'] ) ) {
 			throw new RuntimeException( 'The installed release fingerprint is invalid.' );
 		}
 
@@ -170,6 +200,7 @@ try {
 		$ran_booster_installed[ $type ] = $ran_booster_identifier;
 	}
 } finally {
+	remove_filter( 'pre_http_request', $ran_booster_http_transport, PHP_INT_MIN );
 	$ran_booster_cleanup = ! (bool) get_option( 'ran_booster_p2_keep_installed', false );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 	foreach ( $ran_booster_cleanup ? array_reverse( $ran_booster_installed, true ) : array() as $type => $ran_booster_identifier ) {

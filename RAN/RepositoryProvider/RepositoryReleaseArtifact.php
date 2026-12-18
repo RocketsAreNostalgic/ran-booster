@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal Core contract for an acquired release artifact awaiting custody handoff.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

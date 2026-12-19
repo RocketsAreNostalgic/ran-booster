@@ -99,10 +99,10 @@ final class DashboardWidgetTest extends TestCase {
 		$inline = $GLOBALS['ran_booster_repository_admin_inline_styles']['dashboard'] ?? array();
 		self::assertCount( 1, $inline );
 		self::assertStringStartsWith( '#ran_booster_dashboard_widget{', $inline[0] );
-		foreach ( array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#12395b', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__alert.is-error', 'CanvasText', 'Highlight' ) as $needle ) {
+		foreach ( array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#12395b', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) as $needle ) {
 			self::assertStringContainsString( $needle, $inline[0] );
 		}
-		self::assertLessThan( 5500, strlen( $inline[0] ) );
+		self::assertLessThan( 6000, strlen( $inline[0] ) );
 		self::assertSame( array( 'ran-booster-menu' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 	}
@@ -138,7 +138,7 @@ final class DashboardWidgetTest extends TestCase {
 		foreach ( array( 'ran-booster-dash__alert', '<form', '<input', '<h1', '<h2', 'older/older.php' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $html );
 		}
-		foreach ( array( '<h3>Recent Activity</h3>', 'page=ran-booster-plugins', 'page=ran-booster-themes', '<span class="rbd-c">2</span>', '<span class="rbd-c is-muted">0</span>', 'data-ran-booster-activity-tone="ok"', 'data-ran-booster-activity-tone="error"', 'is-stable-intent', 'is-high-intent', '>Succeeded<', '>Failed<', '>Needs attention<', 'Acme Plugin', '<time class="rbd-at" datetime="2026-12-18T09:30:00Z">', '<nav aria-label="RAN Booster quick links">', '>Open Overview<', '>View Activity<', '<span class="rbd-ver">v1.0.0-beta.60</span>' ) as $expected ) {
+		foreach ( array( '<h3>' . \RAN\Admin\Component\AdminIcon::markup( 'history', '', 15 ) . '<span>Recent activity</span></h3>', \RAN\Admin\Component\AdminIcon::markup( 'blocks', '', 18 ), \RAN\Admin\Component\AdminIcon::markup( 'site-frame', '', 18 ), \RAN\Admin\Component\AdminIcon::markup( 'sync', '', 13 ), \RAN\Admin\Component\AdminIcon::markup( 'tag', '', 13 ), 'page=ran-booster-plugins', 'page=ran-booster-themes', '<span class="rbd-c">2</span>', '<span class="rbd-c is-muted">0</span>', 'data-ran-booster-activity-tone="ok"', 'data-ran-booster-activity-tone="error"', 'is-stable-intent', 'is-high-intent', '>Succeeded<', '>Failed<', '>Needs attention<', 'Acme Plugin', '<time class="rbd-at" datetime="2026-12-18T09:30:00Z">', '<nav aria-label="RAN Booster quick links">', '>Open Overview<', '>View activity<', '<span class="rbd-ver">v1.0.0-beta.60</span>' ) as $expected ) {
 			self::assertStringContainsString( $expected, $html );
 		}
 		self::assertSame( 3, substr_count( $html, 'data-ran-booster-activity-tone=' ) );

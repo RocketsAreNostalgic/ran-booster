@@ -647,6 +647,30 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		}
 	}
 
+	public function test_views_contain_zero_raw_inline_svg_elements(): void {
+		$root      = dirname( __DIR__, 2 );
+		$iterator  = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $root . '/views', \FilesystemIterator::SKIP_DOTS )
+		);
+		$scanned   = 0;
+		$offenders = array();
+
+		foreach ( $iterator as $file ) {
+			if ( ! $file instanceof \SplFileInfo || 'php' !== $file->getExtension() ) {
+				continue;
+			}
+
+			++$scanned;
+			$relative = substr( $file->getPathname(), strlen( $root ) + 1 );
+			if ( 1 === preg_match( '/<svg\b/i', $this->source( $relative ) ) ) {
+				$offenders[] = $relative;
+			}
+		}
+
+		self::assertGreaterThan( 20, $scanned );
+		self::assertSame( array(), $offenders, 'All inline SVGs in views/ must render through AdminIcon or NoticeIcon.' );
+	}
+
 	/**
 	 * Files that still draw WordPress core buttons, with the reason.
 	 *
@@ -663,8 +687,7 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	 * @var array<string, string>
 	 */
 	private const NATIVE_BUTTON_ALLOWLIST = array(
-		'ran-booster-copy-value__button'      => 'Icon-only copy control for text areas, displayed values and secret fields.',
-		'data-ran-booster-ui-button-fallback' => 'No-JS fallback for the Skip onboarding button, which is still mounted as the public Button.',
+		'ran-booster-copy-value__button' => 'Icon-only copy control for text areas, displayed values and secret fields.',
 	);
 
 	/**

@@ -208,17 +208,21 @@ test('non-loading buttons disable color transitions so enabling solid buttons ne
 	);
 });
 
-test('icon brand color outranks muted/subtle, button icon gap uses :where(), and repo links keep flex icon gaps', () => {
+test('icon brand color outranks muted, subtle icon tone is retired, button icon gap uses :where(), and repo links keep flex icon gaps', () => {
 	const mutedIndex = primitives.indexOf('.ran-booster-icon--muted {');
-	const subtleIndex = primitives.indexOf('.ran-booster-icon--subtle {');
+	const subtleIndex = primitives.indexOf('.ran-booster-icon--subtle');
 	const brandedIndex = primitives.indexOf('.ran-booster-icon--branded {');
 
 	assert.ok(mutedIndex >= 0, 'Missing .ran-booster-icon--muted rule');
-	assert.ok(subtleIndex >= 0, 'Missing .ran-booster-icon--subtle rule');
+	assert.strictEqual(
+		subtleIndex,
+		-1,
+		'.ran-booster-icon--subtle must stay retired in favor of .ran-booster-icon--muted.'
+	);
 	assert.ok(brandedIndex >= 0, 'Missing .ran-booster-icon--branded rule');
 	assert.ok(
-		brandedIndex > mutedIndex && brandedIndex > subtleIndex,
-		'.ran-booster-icon--branded must be declared after .ran-booster-icon--muted and .ran-booster-icon--subtle so verified brand colors win over fallback grey.'
+		brandedIndex > mutedIndex,
+		'.ran-booster-icon--branded must be declared after .ran-booster-icon--muted so verified brand colors win over fallback grey.'
 	);
 
 	assert.match(

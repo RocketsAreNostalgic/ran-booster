@@ -54,7 +54,7 @@ if ( 'activity' === $dashboard_section ) {
 	?>
 	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-activity"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-activity"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--subtle', 15 ); ?><span><?php esc_html_e( 'Recent Activity', 'ran-booster' ); ?></span></span></h3>
+			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-activity"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'history', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Recent activity', 'ran-booster' ); ?></span></span></h3>
 		</div>
 		<div class="ran-booster-settings-section__body">
 			<?php if ( empty( $activity['available'] ) ) { ?>
@@ -102,7 +102,7 @@ if ( 'activity' === $dashboard_section ) {
 									<span class="ran-booster-overview-activity__operation ran-booster-inline-label ran-booster-inline-label--tight">
 										<?php
 										if ( '' !== $activity_operation_icon ) {
-											\RAN\Admin\Component\AdminIcon::print( $activity_operation_icon, 'ran-booster-icon--muted', 13 );
+											\RAN\Admin\Component\AdminIcon::print( $activity_operation_icon, 'ran-booster-icon--muted', 14 );
 										}
 										?>
 										<span><?php echo esc_html( $activity_operation ); ?></span>
@@ -139,7 +139,7 @@ if ( 'packages' === $dashboard_section ) {
 	?>
 	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-packages"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-packages"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'layers', 'ran-booster-icon--subtle', 16 ); ?><span><?php esc_html_e( 'Managed packages', 'ran-booster' ); ?></span></span></h3>
+			<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-packages"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'layers', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Managed packages', 'ran-booster' ); ?></span></span></h3>
 		</div>
 		<div class="ran-booster-settings-section__body">
 			<div class="ran-booster-overview-package-actions">
@@ -208,7 +208,7 @@ if ( 'packages' === $dashboard_section ) {
 ?>
 <section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-overview-providers"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 	<div class="ran-booster-settings-section__header">
-		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-host', 'ran-booster-icon--subtle', 16 ); ?><span><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></span></span></h3>
+		<h3 class="ran-booster-overview-card-title" id="ran-booster-overview-providers"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'git-host', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Git providers', 'ran-booster' ); ?></span></span></h3>
 	</div>
 	<div class="ran-booster-settings-section__body">
 		<?php
@@ -254,7 +254,7 @@ if ( 'packages' === $dashboard_section ) {
 					? $provider_extensions[ $provider['code'] ]
 					: null;
 				?>
-				<li><a class="ran-booster-overview-provider-link" href="<?php echo esc_url( $provider['url'] ); ?>"><strong class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print_provider( $overview_provider_extension, '', 17, true ); ?><span><?php echo esc_html( $provider_uses_cloud_name ? $provider['source_name'] : $provider['label'] ); ?></span></strong><span><?php esc_html_e( 'Manage provider', 'ran-booster' ); ?> <span aria-hidden="true">→</span></span></a>
+				<li><a class="ran-booster-overview-provider-link" href="<?php echo esc_url( $provider['url'] ); ?>"><strong class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print_provider( $overview_provider_extension, '', 16, true ); ?><span><?php echo esc_html( $provider_uses_cloud_name ? $provider['source_name'] : $provider['label'] ); ?></span></strong><span><?php esc_html_e( 'Manage provider', 'ran-booster' ); ?> <span aria-hidden="true">→</span></span></a>
 					<span class="ran-booster-overview-provider-origin">
 					<?php if ( 'bundled' === ( $provider['source_kind'] ?? null ) ) { ?>
 						<?php esc_html_e( 'Included with Booster', 'ran-booster' ); ?>

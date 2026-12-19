@@ -47,9 +47,12 @@ foreach ( $extensions as $candidate ) {
 }
 ?>
 <section class="ran-booster-page-shell ran-booster-extensions plugin-install-php" aria-labelledby="ran-booster-extensions-heading">
-	<header class="ran-booster-page-shell__header ran-booster-extensions__header">
-		<h2 id="ran-booster-extensions-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Extensions', 'ran-booster' ); ?></h2>
-		<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Add focused capabilities to Booster.', 'ran-booster' ); ?></p>
+	<header class="ran-booster-page-shell__header ran-booster-extensions__header ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'extensions' ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 id="ran-booster-extensions-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Extensions', 'ran-booster' ); ?></h2>
+		</div>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Add focused capabilities to Booster.', 'ran-booster' ); ?></p>
 	</header>
 	<div class="ran-booster-page-shell__body ran-booster-extensions__body">
 		<?php if ( null !== $result_extension && isset( $result_messages[ $result ] ) ) : ?>

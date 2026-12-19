@@ -1814,7 +1814,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 				page.getByRole('group', { name: 'Plugins' })
 			).toContainText('2');
 			const recentActivityRegion = page.getByRole('region', {
-				name: 'Recent Activity',
+				name: 'Recent activity',
 			});
 			await expect(recentActivityRegion).toBeVisible();
 			await expect(

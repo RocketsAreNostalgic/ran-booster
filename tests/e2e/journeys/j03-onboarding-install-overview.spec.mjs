@@ -476,7 +476,7 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			.getByRole('link', { name: 'Install a plugin', exact: true })
 			.click();
 		await expect(
-			page.getByRole('heading', { name: 'Install New Plugin', level: 2 })
+			page.getByRole('heading', { name: 'Install new plugin', level: 2 })
 		).toBeVisible();
 		await assertNoHorizontalOverflow(page, 'J03 install plugin initial');
 		await scanBoosterAccessibility(page, {
@@ -536,7 +536,7 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			page.getByRole('group', { name: 'Plugins' })
 		).toContainText('1');
 		const recentActivityRegion = page.getByRole('region', {
-			name: 'Recent Activity',
+			name: 'Recent activity',
 		});
 		await expect(recentActivityRegion).toBeVisible();
 		const freshInstallActivityRow = recentActivityRegion

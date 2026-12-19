@@ -507,7 +507,7 @@ final class RepeatPackageViewTest extends TestCase {
 		// Each Install button names the warning, so a screen reader can tell why the script disabled it.
 		self::assertSame( 2, preg_match_all( '/<button type="submit"[^>]*aria-describedby="[^"]*\bran-booster-branch-paused-warning"/', $html ) );
 		self::assertMatchesRegularExpression( '/aria-describedby="ran-booster-branch-paused-warning" data-ran-booster-install-submit="primary"/', $html );
-		self::assertStringContainsString( 'Install New ' . $package_view->get_singular_label(), $html );
+		self::assertStringContainsString( 'Install new ' . $package_view->get_type(), $html );
 		self::assertStringContainsString( 'data-ran-booster-source-choice="branch"', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-source-choice="branch" aria-disabled', $html, 'The cards stay as they are.' );
 		unset( $explicit_provider, $open_repository_picker );
@@ -544,11 +544,15 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-page-shell', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-settings__back', $html );
 		self::assertStringContainsString(
-			'<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">',
+			'<header class="ran-booster-package-settings__heading ran-booster-identity-header">',
 			$html
 		);
 		self::assertStringContainsString(
-			'<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title">Install New ' . $package_view->get_singular_label() . '</h2>',
+			'<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title">Install new ' . $package_view->get_type() . '</h2>',
+			$html
+		);
+		self::assertStringContainsString(
+			'<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">Install a plugin or theme directly from a Git repository.</p>',
 			$html
 		);
 		self::assertStringNotContainsString( 'ran-booster-package-settings__intro', $html );

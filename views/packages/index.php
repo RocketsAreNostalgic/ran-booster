@@ -95,16 +95,16 @@ $package_show_empty_state = count( $packages ) < 1 && $package_list_total < 1 &&
 $unavailable_packages     = isset( $unavailable_packages ) && is_array( $unavailable_packages ) ? $unavailable_packages : array();
 $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_type() . 's' );
 
-?><header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row ran-booster-identity-header">
+?><header class="ran-booster-package-heading-row ran-booster-identity-header">
 	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $is_plugin_list ? 'blocks' : 'site-frame' ); ?>
 	<div class="ran-booster-identity-header__title-row">
-		<h2 class="wp-heading-inline ran-booster-package-heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?></h2>
+		<h2 class="ran-booster-package-heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?></h2>
 		<?php if ( $package_list_total > 0 ) { ?>
-			<a class="page-title-action" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
+			<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 		<?php } ?>
 	</div>
 	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">
-		<?php esc_html_e( 'Review package health, deploy saved branches and hand published releases to WordPress. Manual deployments run only when an administrator requests one.', 'ran-booster' ); ?>
+		<?php esc_html_e( 'Review package health, deploy saved branches and hand published releases to WordPress.', 'ran-booster' ); ?>
 	</p>
 </header>
 
@@ -420,7 +420,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			<td class="column-primary ran-booster-package-row__identity">
 				<h3 class="ran-booster-package-row__title">
 					<span class="ran-booster-package-row__name"><?php echo esc_html( $package->name ); ?></span>
-					<span class="ran-booster-package-row__repo"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 13, true ); ?><span><?php echo esc_html( (string) $package->repository ); ?></span></span>
+					<span class="ran-booster-package-row__repo"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php echo esc_html( (string) $package->repository ); ?></span></span>
 				</h3>
 				<div class="ran-booster-package-row__states">
 					<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">
@@ -432,9 +432,9 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
 						<?php if ( true === $row['awaiting_first_push'] ) { ?>
 							<?php if ( is_string( $row['push_setup_url'] ) ) { ?>
-								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
 							<?php } else { ?>
-								<span class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span></span>
+								<span class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span></span>
 							<?php } ?>
 						<?php } ?>
 						<?php if ( true === $row['paused'] ) { ?>
@@ -462,7 +462,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					?>
 				<?php } ?>
 				<p class="ran-booster-package-row__management">
-					<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $row_source_icon, 'ran-booster-icon--muted', 13 ); ?><span><?php echo esc_html( (string) $row['management_line'] ); ?></span></span>
+					<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $row_source_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( (string) $row['management_line'] ); ?></span></span>
 					<?php
 					if ( '' !== (string) $row['subdirectory_pill'] ) {
 						echo ' ';

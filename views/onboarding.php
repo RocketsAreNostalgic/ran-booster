@@ -89,22 +89,23 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 ?>
 <section class="ran-booster-page-shell ran-booster-onboarding<?php echo 'onboarding' === $overview_view ? ' ran-booster-onboarding--setup' : ''; ?>" aria-labelledby="ran-booster-onboarding-heading">
 	<?php if ( 'dashboard' === $overview_view ) { ?>
-		<header class="ran-booster-page-shell__header ran-booster-onboarding__header">
-			<div>
+		<header class="ran-booster-page-shell__header ran-booster-onboarding__header ran-booster-identity-header">
+			<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'home' ); ?>
+			<div class="ran-booster-identity-header__title-row">
 				<h2 id="ran-booster-onboarding-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Overview', 'ran-booster' ); ?></h2>
-				<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Review recent activity, managed packages and your site’s configuration.', 'ran-booster' ); ?></p>
+				<?php if ( current_user_can( 'manage_options' ) ) { ?>
+					<form method="post" action="<?php echo esc_url( $overview_url ); ?>">
+						<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-overview-presentation' ); ?>
+						<input type="hidden" name="ran_booster[action]" value="overview-presentation">
+						<input type="hidden" name="ran_booster[presentation]" value="onboarding">
+						<span data-ran-booster-ui-button="overview-presentation">
+							<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Return to onboarding', 'ran-booster' ); ?></button>
+							<span data-ran-booster-ui-button-mount></span>
+						</span>
+					</form>
+				<?php } ?>
 			</div>
-			<?php if ( current_user_can( 'manage_options' ) ) { ?>
-				<form method="post" action="<?php echo esc_url( $overview_url ); ?>">
-					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-overview-presentation' ); ?>
-					<input type="hidden" name="ran_booster[action]" value="overview-presentation">
-					<input type="hidden" name="ran_booster[presentation]" value="onboarding">
-					<span data-ran-booster-ui-button="overview-presentation">
-						<button type="submit" class="button" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Return to onboarding', 'ran-booster' ); ?></button>
-						<span data-ran-booster-ui-button-mount></span>
-					</span>
-				</form>
-			<?php } ?>
+			<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Review recent activity, managed packages and your site’s configuration.', 'ran-booster' ); ?></p>
 		</header>
 		<?php $render_security_advisories(); ?>
 	<?php } ?>
@@ -147,7 +148,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 					<input type="hidden" name="ran_booster[action]" value="overview-presentation">
 					<input type="hidden" name="ran_booster[presentation]" value="dashboard">
 					<span data-ran-booster-ui-button="overview-presentation">
-						<button type="submit" class="button" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Skip onboarding', 'ran-booster' ); ?></button>
+						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-ui-button-fallback><?php esc_html_e( 'Skip onboarding', 'ran-booster' ); ?></button>
 						<span data-ran-booster-ui-button-mount></span>
 					</span>
 				</form>
@@ -305,7 +306,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 								</p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></span></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></span></a>
 							</p>
 						</li>
 						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="migration" data-ran-booster-onboarding-state="optional">
@@ -445,7 +446,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 				?>
 				<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-storage-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 					<div class="ran-booster-settings-section__header ran-booster-onboarding__storage-heading">
-						<h3 id="ran-booster-onboarding-storage-heading"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--subtle', 15 ); ?><span><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></span></span></h3>
+						<h3 id="ran-booster-onboarding-storage-heading"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'lock', 'ran-booster-icon--muted', 16 ); ?><span><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></span></span></h3>
 						<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
 						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 					</div>

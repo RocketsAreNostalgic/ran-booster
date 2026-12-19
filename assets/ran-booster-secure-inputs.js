@@ -171,15 +171,15 @@
 		button.classList.remove('is-copied');
 		state.status.textContent = '';
 		state.status.classList.remove('screen-reader-text');
-		for (const [name, value] of [
-			['aria-label', state.label],
-			['title', state.title],
-		]) {
-			if (value === null) {
-				button.removeAttribute(name);
-			} else {
-				button.setAttribute(name, value);
-			}
+		if (state.label === null) {
+			button.removeAttribute('aria-label');
+		} else {
+			button.setAttribute('aria-label', state.label);
+		}
+		if (state.title === null) {
+			button.removeAttribute('title');
+		} else {
+			button.setAttribute('title', state.title);
 		}
 	}
 
@@ -804,7 +804,7 @@
 	}
 
 	function resetWebhookSecretTools(root) {
-		webhookSecretToolResets.get(root)?.();
+		webhookSecretToolResets.get(root)?.reset();
 	}
 
 	/**
@@ -882,7 +882,11 @@
 			.split(/\s+/)
 			.filter((token) => token && token !== id);
 		if (add) {
-			tokens[prepend ? 'unshift' : 'push'](id);
+			if (prepend) {
+				tokens.unshift(id);
+			} else {
+				tokens.push(id);
+			}
 		}
 		if (tokens.length) {
 			control.setAttribute?.('aria-describedby', tokens.join(' '));
@@ -1123,8 +1127,17 @@
 					tools.reset();
 					updateVisibilityState();
 				}
-				reset.generate = (opts) => tools.generate(opts);
-				webhookSecretToolResets.set(toolRoot, reset);
+				function generateSecretValue(options) {
+					const ok = tools.generate(options);
+					if (!ok) {
+						updateVisibilityState();
+					}
+					return ok;
+				}
+				webhookSecretToolResets.set(toolRoot, {
+					reset,
+					generate: generateSecretValue,
+				});
 				reset();
 
 				const form = toolRoot.closest('form');
@@ -1502,20 +1515,22 @@
 			: [];
 	}
 
-	const validateDeleteCredentialForm = (form) =>
-		validateReplacementSelect(
+	function validateDeleteCredentialForm(form) {
+		return validateReplacementSelect(
 			form,
 			__('Choose a replacement before deleting.', 'ran-booster')
 		);
+	}
 
-	const validateSwapCredentialForm = (form) =>
-		validateReplacementSelect(
+	function validateSwapCredentialForm(form) {
+		return validateReplacementSelect(
 			form,
 			__(
 				'Choose a replacement credential before swapping.',
 				'ran-booster'
 			)
 		);
+	}
 
 	function bindFieldErrorValidation(form, errorId, validate) {
 		if (!form || form.dataset?.ranBoosterValidationBound === 'true') {
@@ -1897,16 +1912,19 @@
 			if (!trigger) {
 				return;
 			}
-			for (const attr of ['aria-busy', 'aria-disabled']) {
-				if (busy) {
-					trigger.setAttribute(attr, 'true');
-				} else {
-					trigger.removeAttribute(attr);
-				}
+			if (busy) {
+				trigger.setAttribute('aria-busy', 'true');
+				trigger.setAttribute('aria-disabled', 'true');
+				trigger.classList.add(
+					'ran-booster-enhanced-mutation__submitter--busy'
+				);
+			} else {
+				trigger.removeAttribute('aria-busy');
+				trigger.removeAttribute('aria-disabled');
+				trigger.classList.remove(
+					'ran-booster-enhanced-mutation__submitter--busy'
+				);
 			}
-			trigger.classList[busy ? 'add' : 'remove'](
-				'ran-booster-enhanced-mutation__submitter--busy'
-			);
 		};
 
 		const errorId = 'ran-booster-delete-access-profile-error';
@@ -3161,7 +3179,7 @@
 				if (generateNow) {
 					webhookSecretToolResets
 						.get(toolRoot)
-						?.generate?.({ resetVisibility: true });
+						?.generate({ resetVisibility: true });
 				} else {
 					secretInput.value = '';
 					resetWebhookSecretTools(toolRoot);

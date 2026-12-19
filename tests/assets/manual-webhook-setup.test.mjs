@@ -102,6 +102,8 @@ function setupManualSetupFixture({
 	readOnly = false,
 	serverSecretError = '',
 	secretFormat = '',
+	includeDeleteSwapModals = false,
+	failGenerate = false,
 	options = [
 		{ value: 'saved:wh_1', dataset: {} },
 		{
@@ -292,6 +294,16 @@ function setupManualSetupFixture({
 		sel === '[data-webhook-secret-tools]' && toolRoot ? [toolRoot] : [];
 
 	const docListeners = new Map();
+	const makeCredentialModal = () => {
+		const modal = createElement('div');
+		const modalForm = createElement('form');
+		modalForm.elements = {};
+		modal.querySelector = (sel) => (sel === 'form' ? modalForm : null);
+		return modal;
+	};
+	const deleteModal = includeDeleteSwapModals ? makeCredentialModal() : null;
+	const swapModal = includeDeleteSwapModals ? makeCredentialModal() : null;
+
 	const document = {
 		readyState: 'complete',
 		addEventListener(type, fn) {
@@ -308,7 +320,13 @@ function setupManualSetupFixture({
 		getElementById(id) {
 			return id === errorIndicator.id ? errorIndicator : null;
 		},
-		querySelector() {
+		querySelector(sel) {
+			if (sel === '[data-credential-delete-modal]') {
+				return deleteModal;
+			}
+			if (sel === '[data-credential-swap-modal]') {
+				return swapModal;
+			}
 			return null;
 		},
 		querySelectorAll(sel) {
@@ -337,6 +355,9 @@ function setupManualSetupFixture({
 		},
 		crypto: {
 			getRandomValues(bytes) {
+				if (failGenerate) {
+					throw new Error('CSPRNG unavailable');
+				}
 				for (let i = 0; i < bytes.length; i++) {
 					bytes[i] = (i * 7 + 13) % 256;
 				}
@@ -407,6 +428,8 @@ function setupManualSetupFixture({
 	return {
 		openButton,
 		content,
+		deleteModal,
+		swapModal,
 		form,
 		select,
 		savedHint,
@@ -749,4 +772,36 @@ test('Manual setup auto-generates canonical whsec_ standard base64 secret for st
 	assert.match(fixture.secretInput.value, /^whsec_[A-Za-z0-9+/]{43}=$/);
 	assert.equal(fixture.copyButton.disabled, false);
 	assert.equal(fixture.visibility.hidden, false);
+});
+
+test('Synchronous wp.domReady initializes delete and swap credential modals without TDZ ReferenceError', () => {
+	const fixture = setupManualSetupFixture({
+		inline: false,
+		includeDeleteSwapModals: true,
+	});
+
+	assert.equal(fixture.deleteModal.dataset.bound, 'true');
+	assert.equal(fixture.swapModal.dataset.bound, 'true');
+	assert.equal(fixture.content.dataset.ranBoosterManualSetupBound, 'true');
+});
+
+test('Manual setup hides and disables the visibility toggle when secret generation fails', () => {
+	const fixture = setupManualSetupFixture({
+		inline: false,
+		initialValue: 'saved:wh_1',
+		failGenerate: true,
+	});
+
+	fixture.openButton.dispatchEvent({ type: 'click' });
+	fixture.secretInput.value = 'stale-secret-value';
+	fixture.visibility.hidden = false;
+	fixture.visibility.disabled = false;
+
+	fixture.select.value = '__replace__';
+	fixture.select.dispatchEvent({ type: 'change' });
+
+	assert.equal(fixture.secretInput.value, '');
+	assert.equal(fixture.visibility.hidden, true);
+	assert.equal(fixture.visibility.disabled, true);
+	assert.equal(fixture.status.textContent, 'Generation failed.');
 });

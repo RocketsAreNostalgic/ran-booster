@@ -3,6 +3,24 @@
 This directory is an independent nested Git repository. Run commands from here and preserve
 unrelated work.
 
+## Critical: nothing from a local machine goes public
+
+Treat everything on GitHub as public: PR and issue titles and bodies, comments, reviews, commit
+messages, branch names, release notes, source, and docs. Editing a post doesn't remove the old text.
+
+- **Never include** a local path (`/Users/...`, `/home/<name>/...`, `file://...`), a computer name or
+  login name (GitHub usernames are fine), a local site name or URL, a worktree path, or a link that
+  only opens on one machine (such as `t3-thread://...`). This includes pasted commands, test output,
+  and screenshots.
+- **Write instead** `/path/to/ran-booster` for a path, and a full `https://github.com/...` link for a
+  file. Link files in a PR at the head commit, so the link still works after the branch is deleted.
+- **Check before posting or committing:** search the exact text for your own home folder and login
+  name, then run `grep -nE '/Users/|/home/|file://|t3-thread:|Local Sites'` on it. Don't post until
+  each match is gone or is a made-up example. Reviewers check the PR title, body, comments, and
+  commit messages as well as the diff.
+- **If something is already public,** replace it and tell the owner, because the old text stays in the
+  edit history. Pass this rule on to every agent you brief.
+
 ## Working model: one primary checkout, owner-named lanes
 
 - **Default single lane:** Runs inside a local WordPress dev site (PHP/CSS apply immediately; JS

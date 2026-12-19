@@ -19,5 +19,6 @@ List the focused checks you ran and their results.
 - [ ] For non-trivial changes (`> ~100` changed lines or touching a `>500`-line file), I ran a scoped `.agents/skills/code-simplification/SKILL.md` pass on the diff before opening the PR.
 - [ ] Every PR review runs `.agents/skills/code-review/SKILL.md` + `.agents/skills/code-review/references/booster-code-smells.md`.
 - [ ] I updated public documentation when behavior or support expectations changed.
+- [ ] This title, description, and every commit message are free of local paths, computer or login names, local site names, and links that only open on one machine.
 - [ ] I did not include generated release ZIPs, credentials, secrets, signed URLs, WordPress runtime state, customer data, private source, private repository or site identities, private workbench material, Dex identifiers, vulnerability details, exploit steps, or sensitive reproduction traces.
 - [ ] I understand that review does not guarantee merge or release; a maintainer makes those decisions separately.

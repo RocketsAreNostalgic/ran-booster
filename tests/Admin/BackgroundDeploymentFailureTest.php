@@ -387,7 +387,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertSame( '[Example & Site] A RAN Booster update failed', $sent['subject'] );
 		self::assertStringContainsString( 'RAN Booster could not deploy example (plugin) from GH.', $sent['message'] );
 		self::assertStringContainsString( 'Git provider rejected', $sent['message'] );
-		self::assertStringContainsString( 'Reference:', $sent['message'] );
+		self::assertStringContainsString( 'Activity ID:', $sent['message'] );
 		self::assertStringContainsString( 'Review deployment activity:', $sent['message'] );
 		self::assertStringNotContainsString( 'profile_123', $sent['message'] );
 		self::assertStringNotContainsString( 'secret-canary', $sent['message'] );

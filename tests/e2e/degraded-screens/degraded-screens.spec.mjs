@@ -625,7 +625,7 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
-	test('Category 2: Adopt existing authenticated sibling storage offer', async ({
+	test('Category 2: Reconnect existing authenticated sibling storage offer', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

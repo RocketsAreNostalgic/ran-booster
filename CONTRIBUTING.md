@@ -51,17 +51,22 @@ Modified redistributions of RAN Booster must rename the plugin, remove RAN logos
 
 ## PHPStan result cache
 
-Production analysis uses PHPStan's native result cache in
-`vendor/.phpstan-cache/production`, outside maintained-source discovery and the
-runtime archive. The analyser still runs on every check. CI restores and saves
-only this directory, with separate namespaces for each Git ref, PHP environment
-and dependency lock; cache failures fall back to ordinary analysis. PR cache
-state is not restored by main or the publisher. Unique run/attempt keys allow
-new results to be saved without overwriting older entries.
+Production analysis uses PHPStan's native result caches in
+`vendor/.phpstan-cache/production` (`phpstan.neon`, Level 8 across all shipped
+Core PHP) and `vendor/.phpstan-cache/level9` (`phpstan-level9.neon`, selective
+Level 9 across Core's four trust-boundary directories), both outside
+maintained-source discovery and the runtime archive. The analyser still runs on
+every check. CI restores and saves only these two directories, with separate
+namespaces for each Git ref, PHP environment and dependency/config lock
+(`composer.lock`, `phpstan.neon`, and `phpstan-level9.neon`); cache failures
+fall back to ordinary analysis. PR cache state is not restored by main or the
+publisher. Unique run/attempt keys allow new results to be saved without
+overwriting older entries.
 
 Production analysis retains one worker to bound memory. For a cold diagnostic
 run, use `vendor/bin/phpstan analyse --configuration=phpstan.neon --no-progress
---debug --memory-limit=2G`; `--debug` disables result-cache use and saving. Use
+--debug --memory-limit=2G` (or `--configuration=phpstan-level9.neon` for the
+selective Level 9 pass); `--debug` disables result-cache use and saving. Use
 `-vv` without `--debug` to inspect normal cache reuse and invalidation.
 Dependency updates must use Composer and update the committed lock. The locked
 PHPStan does not reliably invalidate in-place edits of installed vendor source
@@ -74,14 +79,23 @@ worlds remain separate processes as described below.
 
 ## Production PHP analysis coverage
 
-`composer analyze` is blocking PHPStan level 8. Its production profile defaults to the repository root, with root-relative
+`composer analyze:production` (run by `composer analyze`, `composer check`, and
+CI `composer check:repository`) runs blocking PHPStan Level 8 across all shipped
+Core PHP (`phpstan.neon`) plus selective Level 9 (`phpstan-level9.neon`, also
+runnable via `composer analyze:level9`) across Core's four untrusted-input,
+cryptographic, and wire-contract trust boundaries (`RAN/Secrets/`,
+`RAN/Webhook/`, `RAN/RepositoryProvider/`, and `RAN/Portability/`) with zero
+baselines and zero `ignoreErrors`, per
+[docs/php-standards-coverage.md](docs/php-standards-coverage.md). Its Level 8
+production profile defaults to the repository root, with root-relative
 exclusions for development, dependencies and disposable output. New production
-roots enter automatically, including views and the immutable generated Admin Shell. At the #167 coverage checkpoint this is 345 shipped Core
-PHP files. Dependency `scanDirectories` supplies symbols; it is not direct
-analysis of dependency bodies. Tests and maintenance scripts retain syntax,
-standards and their behavioural gates, rather than being counted as production
-analysis coverage. This gate does not imply
-maximum analysis depth or complete retained-exception acceptance.
+roots enter automatically, including views and the immutable generated Admin
+Shell. At the #167 coverage checkpoint this is 345 shipped Core PHP files.
+Dependency `scanDirectories` supplies symbols; it is not direct analysis of
+dependency bodies. Tests and maintenance scripts retain syntax, standards and
+their behavioural gates, rather than being counted as production analysis
+coverage. This gate does not imply repository-wide Level 9, maximum analysis
+depth, or complete retained-exception acceptance.
 
 The ordinary PHPUnit suite also runs `TypeContractRegressionTest`
 through the locked PHPStan at Level 9, retaining `treatPhpDocTypesAsCertain: false`.
@@ -89,10 +103,11 @@ They exercise actual transaction and secrets callback results, validated secrets
 documents and credential presenter forwarding with typed consumers. Deliberately
 invalid consumers prove that the analyzer rejects incompatible results and unsafe
 optional-field access. The fixtures are analyzed, not executed. These checks
-protect specific guarantees; they do not certify their containing files or every
-future feature as Level 9 compliant. Keep them alongside the behavioural tests
-when changing these contracts. Broad automatic Level 8 coverage is unchanged,
-and Level 10 remains diagnostic.
+protect specific guarantees outside the four selective Level 9 directories; they
+do not certify every containing file or future feature as Level 9 compliant.
+Keep them alongside the behavioural tests when changing these contracts. Broad
+automatic Level 8 coverage is unchanged, and repository-wide Level 9 and
+Level 10 remain outside this programme.
 
 Two exact `property.notFound` allowances retain WordPress's mutable foreign
 update-transient contract: the plugin/theme
@@ -351,7 +366,10 @@ existing positional calls; installed WordPress proof exercises the theme factory
 
 The inherited profile is WordPress-Extra plus PHPCompatibilityWP and the RAN
 syntax baseline, not every WordPress-Docs rule. Full PHPStan path coverage is
-enforced at level 8; it does not imply maximum analysis depth. The [standards scope inventory](docs/php-standards-coverage.md)
+enforced at level 8, with selective level 9 across `RAN/Secrets/`,
+`RAN/Webhook/`, `RAN/RepositoryProvider/`, and `RAN/Portability/` via
+`phpstan-level9.neon`; it does not imply repository-wide level 9 or maximum
+analysis depth. The [standards scope inventory](docs/php-standards-coverage.md)
 records the remaining specific exclusions and their rationale. The former blanket
 exemptions in 29 test/harness files are removed; a token-aware guard rejects new
 whole-file or all-rule suppressions. Specific native/runtime fixture exceptions

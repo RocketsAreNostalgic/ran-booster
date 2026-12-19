@@ -487,7 +487,9 @@
 		fill: CanvasText;
 	}
 
-	.ran-booster-extension-card__compatibility > svg {
+	/* Match > svg.is-success / > svg.is-error specificity so forced-colors overrides status tints. */
+	.ran-booster-extension-card__compatibility
+		> svg:is(.is-success, .is-error) {
 		color: CanvasText;
 	}
 }

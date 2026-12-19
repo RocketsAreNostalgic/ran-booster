@@ -584,6 +584,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$root . '/RAN/Portability',
 		);
 		$container = $this->analysis_container( $root . '/phpstan-level9.neon', 9 );
+		self::assertTrue( $container->getParameter( 'checkExplicitMixed' ), 'Selective Level 9 must enforce explicit mixed checking.' );
 		self::assertSame( $expected, $container->getParameter( 'paths' ), 'Selective Level 9 must target only the four reviewed trust boundaries.' );
 		$analysed = $container->getService( 'fileFinderAnalyse' )->findFiles( $container->getParameter( 'paths' ) )->getFiles();
 		$shipped  = array_values(
@@ -607,8 +608,9 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		$paths   = array();
 		try {
 			foreach ( array(
-				'Production PHP requires at least level 9.' => "\tlevel: 8\n",
-				'Production analysis cannot hide diagnostics.' => "\tignoreErrors:\n\t\t- '#unreviewed suppression#'\n",
+				'Production PHP requires at least level 9.'      => "\tlevel: 8\n",
+				'Selective Level 9 requires checkExplicitMixed.' => "\tcheckExplicitMixed: false\n",
+				'Production analysis cannot hide diagnostics.'   => "\tignoreErrors:\n\t\t- '#unreviewed suppression#'\n",
 			) as $expected_error => $mutation ) {
 				$path    = $fixture . '-' . count( $paths ) . '.neon';
 				$paths[] = $path;
@@ -923,14 +925,22 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 	}
 
 	private function analysis_container( ?string $config = null, int $minimum_level = 8 ): Container {
+		$phar = realpath( $this->root() . '/vendor/phpstan/phpstan/phpstan.phar' );
+		self::assertIsString( $phar );
 		$container = ( new ContainerFactory( $this->root() ) )->create(
 			$this->root() . '/.phpunit.cache/analysis-coverage',
-			array( $config ?? $this->root() . '/phpstan.neon' ),
+			array(
+				'phar://' . $phar . '/conf/config.level' . $minimum_level . '.neon',
+				$config ?? $this->root() . '/phpstan.neon',
+			),
 			array()
 		);
 		$this->assert_analysis_bootstraps( $container );
 		$level = $container->getParameter( 'level' );
 		self::assertTrue( 'max' === $level || (int) $level >= $minimum_level, sprintf( 'Production PHP requires at least level %d.', $minimum_level ) );
+		if ( $minimum_level >= 9 ) {
+			self::assertTrue( $container->getParameter( 'checkExplicitMixed' ), 'Selective Level 9 requires checkExplicitMixed.' );
+		}
 		self::assertSame( array(), $container->getParameter( 'ignoreErrors' ), 'Production analysis cannot hide diagnostics.' );
 		// @phpstan-ignore phpstanApi.constructor (Use the locked analyzer's real stub matching instead of counting scanned declarations as analyzed bodies.)
 		$stubs = new FileExcluder( $container->getByType( FileHelper::class ), $container->getParameter( 'stubFiles' ) );

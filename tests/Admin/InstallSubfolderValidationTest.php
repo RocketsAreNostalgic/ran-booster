@@ -495,7 +495,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertIsArray( $messages[0] );
 		self::assertSame( 'ran_booster_deployment_failed', $messages[0]['code'] ?? null );
 		self::assertIsString( $messages[0]['message'] ?? null );
-		self::assertStringStartsWith( $expected . ' Reference: <code>', $messages[0]['message'] );
+		self::assertStringStartsWith( $expected . ' Activity ID: <code>', $messages[0]['message'] );
 		self::assertStringNotContainsString( 'has no ' . $type . ' header', $messages[0]['message'] );
 	}
 

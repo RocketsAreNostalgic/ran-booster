@@ -670,7 +670,7 @@ not offered. Hidden inputs carry the saved values so a save still validates
 them. Credential, branch, subdirectory and update settings stay editable, and
 release-managed packages keep their existing locks. Install Plugin/Theme keeps
 both fields editable. To use a different provider or repository, choose
-**Stop managing** in the Danger zone, then install or adopt the package again.
+**Stop managing** in the Danger zone, then install or connect the package again.
 A save that still names a different provider or repository is refused with
 HTTP 409 and a notice saying the same.
 
@@ -2422,7 +2422,7 @@ provider webhook capability. **Push-to-Deploy** holds, in order: site webhook
 delivery readiness, the `WebhookReadiness` readiness roll-up and verified Branch
 repository counts, the shared receiver setup card (or the provider-unavailable
 guidance fallback), the **Webhook secrets** overview card, and the standalone
-**View Activity** link row (not duplicated above the tabs). Every provider link
+**View activity** link row (not duplicated above the tabs). Every provider link
 and list form uses the network-aware admin base (`is_multisite() ?
 network_admin_url() : admin_url()`). Both tabs remain plain links when
 JavaScript is disabled and move focus to the active tab on HTMX swaps per

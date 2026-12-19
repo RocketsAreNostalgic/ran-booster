@@ -85,8 +85,8 @@ class BackgroundDeploymentFailureEmail implements DeploymentFailureNotifier {
 				),
 				DeploymentOutcome::message_for_code( (string) $data['outcome_code'] ),
 				sprintf(
-					/* translators: %s is a random reference. */
-					__( 'Reference: %s', 'ran-booster' ),
+					/* translators: %s is an activity ID. */
+					__( 'Activity ID: %s', 'ran-booster' ),
 					(string) $data['correlation_id']
 				),
 				sprintf(

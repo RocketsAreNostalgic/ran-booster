@@ -452,13 +452,13 @@ use today, and the owner is told.
 - **Bulk update final result (R9).** The queue summary stays the live update
   progress notice (`ran-booster-packages.js`). Queue acceptance is covered:
   the notice carries the key `bulk_update_queue`. When nothing is skipped, the
-  host shows the summary as a success snackbar with a View Activity action and
+  host shows the summary as a success snackbar with a View activity action and
   strips the result query arguments from the address. When any package is
   skipped (R12), Core renders a separate short title on the notice (for
   example, `"2 plugins skipped."`) distinct from the live progress paragraph;
   the host shows that short title in the warning snackbar pointer with **Show
   details**, while the inline notice preserves the full sentence, skip reasons,
-  and View Activity link, and leaves the result query arguments intact across
+  and View activity link, and leaves the result query arguments intact across
   reload. The notice stays because it is the progress region, and the poller
   rewrites its paragraph as soon as the page loads.
 - **Settings and provider save feedback (R7, R12, R14).** General Settings

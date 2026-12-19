@@ -228,7 +228,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 		$result = $service->apply( $blueprint, 0, 'install', array(), null, false, true, null );
 		self::assertSame( $status, $result['status'] );
-		self::assertSame( $message . ' Reference: ' . $reference . '.', $result['message'] );
+		self::assertSame( $message . ' Activity ID: ' . $reference . '.', $result['message'] );
 	}
 
 	/** @return iterable<string,array{string,string,string}> */

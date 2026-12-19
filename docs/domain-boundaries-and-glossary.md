@@ -52,8 +52,7 @@ Connecting an already-installed plugin or theme starts from the optional
 `"Connect an installed plugin"` / `"Connect an installed theme"` select on
 **Add a plugin** / **Add a theme** (owner decisions, 2026-12-07 and 2026-12-08;
 tracked under `#894`, `#1424`, `#1230`, `#1557`, `#1587`, `#1589` and `#1591`).
-**Wording map:** the UI uses `"Connect"`; `"adopt"` and `"link"` remain
-internal terms.
+**Wording map:** the UI uses `"Connect"`; `"adopt"` remains an internal term.
 
 | Path | Behaviour | Disk files | Key constraints and operator clarity |
 | --- | --- | --- | --- |

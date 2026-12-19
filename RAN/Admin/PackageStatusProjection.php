@@ -2391,7 +2391,7 @@ final class PackageStatusProjection {
 					__( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended release updates.', 'ran-booster' ),
 					$configured_fs_method
 				),
-				'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting' ) : null,
+				'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ) : null,
 				'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
 			);
 		}

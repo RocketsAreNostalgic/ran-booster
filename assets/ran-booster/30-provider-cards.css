@@ -684,7 +684,6 @@
 	> tr
 	> .ran-booster-provider-management-table__details-cell {
 	padding-block: 0 var(--ran-booster-space-10);
-	padding-inline: var(--ran-booster-table-cell-padding-inline);
 	border-block-start: 0;
 	vertical-align: top;
 }
@@ -786,6 +785,37 @@
 	.ran-booster-provider-management-table__actions
 	:is(.button, .ran-wp-ui-button) {
 	white-space: nowrap;
+}
+
+/*
+ * Keep Webhook secrets' 1-2 buttons on one line above mobile, and give
+ * Credentials' actions column enough desktop room for 2-3 buttons on one line
+ * while 4-5 buttons wrap cleanly into two right-aligned rows without clipping.
+ */
+
+@media screen and (min-width: 783px) {
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		.ran-booster-provider-management-table__actions {
+		inline-size: 1%;
+		white-space: nowrap;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions {
+		flex-wrap: nowrap;
+		white-space: nowrap;
+	}
+}
+
+@media screen and (min-width: 1101px) {
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		.ran-booster-provider-management-table__actions {
+		min-inline-size: 16rem;
+	}
 }
 
 .ran-booster-admin .ran-booster-usage-list__locator {

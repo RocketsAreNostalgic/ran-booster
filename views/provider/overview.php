@@ -478,7 +478,7 @@ if ( ! $repository_integration_available ) {
 						</div></div></section>
 					<?php } ?>
 				<?php } ?>
-				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
+				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?></a></p>
 			</section>
 			<?php } else { ?>
 			<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">

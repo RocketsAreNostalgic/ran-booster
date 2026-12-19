@@ -39,7 +39,10 @@ import {
 	validateExtensionCardCompatibility,
 } from '../unit/j02-extension-compat.mjs';
 
-const EXPECTED_EXTENSION_NAMES = ['Bitbucket Cloud', 'WP Pusher Migrator'];
+const EXPECTED_EXTENSION_NAMES = [
+	'RAN Booster for Bitbucket Cloud',
+	'RAN Booster Migrator for WP Pusher',
+];
 const COMPAT_ALLOWLIST_PATH = path.join(
 	REPO_ROOT,
 	'scripts/listed-extension-compat-allowlist.json'
@@ -83,7 +86,7 @@ function readExpectedExtensionCards() {
 			$is_installed = is_array( $installed ) && array_key_exists( $declaration['plugin'], $installed );
 			$cards[]      = array(
 				'id'                  => is_string( $declaration['id'] ?? null ) ? $declaration['id'] : '',
-				'name'                => $declaration['name'],
+				'name'                => $declaration['title'] ?? $declaration['name'],
 				'expectInstallButton' => $compatible && ! $is_installed,
 				'requiredApisCount'   => count( $required_apis ),
 				'mismatchedApis'      => $mismatched_apis,
@@ -99,7 +102,7 @@ function readExpectedExtensionCards() {
 	const { coreVersion, cards } = JSON.parse(raw);
 	expect(
 		cards.map((card) => card.name),
-		'Expected fixed extension catalogue to contain Bitbucket Cloud and WP Pusher Migrator.'
+		'Expected fixed extension catalogue to contain RAN Booster for Bitbucket Cloud and RAN Booster Migrator for WP Pusher.'
 	).toEqual(EXPECTED_EXTENSION_NAMES);
 
 	const allowlistIndex = loadListedExtensionCompatAllowlist(
@@ -249,7 +252,9 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 		// Return to desktop to verify Details dialog keyboard contract + focus return.
 		await page.setViewportSize(VIEWPORTS.desktop);
 		const detailsTrigger = page
-			.getByRole('link', { name: 'More details about Bitbucket Cloud' })
+			.getByRole('link', {
+				name: 'More details about RAN Booster for Bitbucket Cloud',
+			})
 			.last();
 		await detailsTrigger.focus();
 		await page.keyboard.press('Enter');
@@ -257,7 +262,9 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 		const dialog = page.getByRole('dialog');
 		await expect(dialog).toBeVisible();
 		await expect(
-			dialog.getByRole('heading', { name: 'Bitbucket Cloud' })
+			dialog.getByRole('heading', {
+				name: 'RAN Booster for Bitbucket Cloud',
+			})
 		).toBeVisible();
 		await scanBoosterAccessibility(page, {
 			journey: 'J02',
@@ -377,7 +384,9 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 		// Native :target anchor reveals the server-rendered details section in place.
 		await page.setViewportSize(VIEWPORTS.desktop);
 		const detailsLink = page
-			.getByRole('link', { name: 'More details about Bitbucket Cloud' })
+			.getByRole('link', {
+				name: 'More details about RAN Booster for Bitbucket Cloud',
+			})
 			.last();
 		await detailsLink.click();
 		await expect(page).toHaveURL(

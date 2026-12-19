@@ -95,7 +95,7 @@ final class FeedbackFlash {
 	): string {
 		$link_label      = null !== $action_label && '' !== trim( $action_label )
 			? trim( $action_label )
-			: __( 'View Activity', 'ran-booster' );
+			: __( 'View activity', 'ran-booster' );
 		$activity        = null !== $activity_url && '' !== $activity_url
 			? ' <a class="ran-booster-feedback__activity" href="' . esc_url( $activity_url ) . '">' . esc_html( $link_label ) . '</a>'
 			: '';
@@ -213,7 +213,7 @@ final class FeedbackFlash {
 		};
 	}
 
-	/** @return array{0: 'success'|'info'|'warning', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
+	/** @return array{0: 'success'|'info'|'warning', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View activity link flag for a closed code. */
 	private static function definition( string $code ): ?array {
 		$operation = self::release_operation_success( $code );
 		if ( null !== $operation ) {

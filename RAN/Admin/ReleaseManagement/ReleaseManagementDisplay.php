@@ -2815,7 +2815,7 @@ final class ReleaseManagementDisplay {
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				</div>
 				<div hidden data-ran-booster-return-dialog-host></div>
-				<template data-ran-booster-return-dialog-template data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to Branch?', 'ran-booster' ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>">
+				<template data-ran-booster-return-dialog-template data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to branch?', 'ran-booster' ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>">
 					<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation data-ran-booster-dialog-body>
 						<?php
 						self::render_transition_card(
@@ -2914,7 +2914,7 @@ final class ReleaseManagementDisplay {
 			</div>
 			<div class="ran-booster-switch-confirmation__summary">
 				<div class="ran-booster-switch-confirmation__overview">
-					<h4 id="ran-booster-return-confirmation-heading" class="ran-booster-switch-confirmation__title" tabindex="-1"><?php esc_html_e( 'Switch to Branch?', 'ran-booster' ); ?></h4>
+					<h4 id="ran-booster-return-confirmation-heading" class="ran-booster-switch-confirmation__title" tabindex="-1"><?php esc_html_e( 'Switch to branch?', 'ran-booster' ); ?></h4>
 					<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
 				</div>
 				<div class="ran-booster-switch-confirmation__changes">

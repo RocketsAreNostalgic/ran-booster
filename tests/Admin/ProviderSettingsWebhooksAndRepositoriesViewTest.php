@@ -477,10 +477,10 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
 		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
-		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a></p>', $html );
-		self::assertGreaterThan( (int) strpos( $html, 'id="ran-booster-provider-task-panel"' ), (int) strpos( $html, 'View Activity' ) );
-		self::assertStringNotContainsString( 'View Activity', $panels['repositories'] );
+		self::assertSame( 1, substr_count( $html, 'View activity' ) );
+		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View activity</a></p>', $html );
+		self::assertGreaterThan( (int) strpos( $html, 'id="ran-booster-provider-task-panel"' ), (int) strpos( $html, 'View activity' ) );
+		self::assertStringNotContainsString( 'View activity', $panels['repositories'] );
 		self::assertStringContainsString( 'notice-warning', $html );
 		self::assertStringNotContainsString( 'notice-info', $html );
 		self::assertStringNotContainsString( 'Review repositories', $html );
@@ -513,7 +513,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading"', $ready_html );
 		self::assertLessThan( (int) strpos( $ready_html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $ready_html, 'data-ran-booster-receiver-setup' ) );
 		self::assertLessThan( (int) strpos( $ready_html, 'ran-booster-standalone-link-row' ), (int) strpos( $ready_html, 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 1, substr_count( $ready_html, 'View Activity' ) );
+		self::assertSame( 1, substr_count( $ready_html, 'View activity' ) );
 	}
 
 	public function test_provider_settings_explains_blocked_local_assisted_hook_setup(): void {
@@ -1133,7 +1133,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringNotContainsString( 'Release packages recorded', $push_html );
 		self::assertStringNotContainsString( 'Release workflow observations', $push_html );
 		self::assertStringNotContainsString( '0 workflows need review', $push_html );
-		self::assertSame( 1, substr_count( $push_html, 'View Activity' ) );
+		self::assertSame( 1, substr_count( $push_html, 'View activity' ) );
 
 		$provider_task           = 'repositories';
 		$requested_repository_id = 'release-42';
@@ -1329,7 +1329,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringNotContainsString( 'id="ran-booster-webhook-instructions-heading"', $html );
 		self::assertStringContainsString( 'Push-to-Deploy guidance is unavailable for this provider.', $html );
 		self::assertStringNotContainsString( 'Payload URL', $html );
-		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
+		self::assertSame( 1, substr_count( $html, 'View activity' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'Push-to-Deploy guidance is unavailable for this provider.' ) );
 	}
 }

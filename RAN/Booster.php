@@ -515,6 +515,7 @@ class Booster {
 				'provider_code'           => 'bb',
 				'provider_implementation' => 'RAN\\Booster\\Bitbucket\\BitbucketProvider',
 				'name'                    => 'Bitbucket Cloud',
+				'title'                   => 'RAN Booster for Bitbucket Cloud',
 				'description'             => self::text( $translated, static fn (): string => __( 'Deploy from Bitbucket Cloud repositories.', 'ran-booster' ) ),
 				'details'                 => '',
 				'features'                => array(),
@@ -545,6 +546,7 @@ class Booster {
 			array(
 				'id'                   => 'ran-booster-wp-pusher-migrator',
 				'name'                 => 'WP Pusher Migrator',
+				'title'                => 'RAN Booster Migrator for WP Pusher',
 				'description'          => self::text( $translated, static fn (): string => __( 'Move WP Pusher packages into Booster without reinstalling.', 'ran-booster' ) ),
 				'details'              => self::text( $translated, static fn (): string => __( 'Adopted packages start with deployments disabled.', 'ran-booster' ) ),
 				'features'             => self::texts(

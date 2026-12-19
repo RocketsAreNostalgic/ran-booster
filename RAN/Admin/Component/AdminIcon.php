@@ -31,8 +31,9 @@ final class AdminIcon {
 	public const string FALLBACK_MIGRATOR = 'migrator';
 	public const string FALLBACK_ADDON    = 'extensions';
 
-	private const float MIN_NON_TEXT_CONTRAST     = 3.0;
-	private const float CANVAS_RELATIVE_LUMINANCE = 0.871963150;
+	private const float MIN_NON_TEXT_CONTRAST        = 3.0;
+	private const float CANVAS_RELATIVE_LUMINANCE    = 0.871963150;
+	private const string EXTENSION_TILE_FALLBACK_HEX = '#10364e';
 
 	/**
 	 * Icon keys emitted in the per-page toggle template for JS-managed controls.
@@ -311,6 +312,50 @@ final class AdminIcon {
 		bool $use_brand_color = false
 	): void {
 		echo self::identity_mark( $subject, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
+	}
+
+	/**
+	 * Returns the RAN-owned 128x128 Git-diamond + concentric-ring tile for an active
+	 * extension, tinted from ExtensionMetadata::$primary_color after WCAG >= 3:1
+	 * non-text contrast verification (falling back to Booster Navy #10364e).
+	 *
+	 * Never renders third-party ExtensionMetadata::$icon_paths at 128x128.
+	 */
+	public static function extension_tile_markup(
+		?ExtensionMetadata $extension,
+		string $class_name = 'ran-booster-extension-tile'
+	): string {
+		$primary_color = $extension?->primary_color;
+		$accent        = null !== $primary_color && self::meets_light_surface_contrast( $primary_color )
+			? $primary_color
+			: self::EXTENSION_TILE_FALLBACK_HEX;
+		$trimmed       = trim( $class_name );
+		$classes       = '' === $trimmed
+			? 'ran-booster-extension-tile'
+			: ( str_contains( ' ' . $trimmed . ' ', ' ran-booster-extension-tile ' ) ? $trimmed : $trimmed . ' ran-booster-extension-tile' );
+		$diamond_path  = self::FILLED_16_PATHS['repo'][0];
+
+		return '<svg class="' . esc_attr( $classes ) . '" style="--ran-ext-accent: ' . esc_attr( $accent ) . ';" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" aria-hidden="true" focusable="false">'
+			. '<g class="ran-booster-extension-tile__rings" fill="none" stroke-opacity="0.12">'
+			. '<circle cx="64" cy="64" r="54" stroke-width="1.6"/>'
+			. '<circle cx="66.6" cy="61.4" r="42.6" stroke-width="1.3"/>'
+			. '<circle cx="69.2" cy="58.8" r="31.3" stroke-width="1.1"/>'
+			. '<circle cx="71.8" cy="56.2" r="20.5" stroke-width="0.9"/>'
+			. '</g>'
+			. '<g class="ran-booster-extension-tile__mark" transform="translate(36 36) scale(3.5)">'
+			. '<path d="' . esc_attr( $diamond_path ) . '"/>'
+			. '</g>'
+			. '</svg>';
+	}
+
+	/**
+	 * Prints the RAN-owned 128x128 extension tile markup.
+	 */
+	public static function print_extension_tile(
+		?ExtensionMetadata $extension,
+		string $class_name = 'ran-booster-extension-tile'
+	): void {
+		echo self::extension_tile_markup( $extension, $class_name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- extension_tile_markup() escapes dynamic classes, accent, and path data; the remaining SVG structure is constant.
 	}
 
 	/**

@@ -79,7 +79,7 @@ foreach ( $notice_messages as $message ) {
 		}
 		$description = '<p' . ( $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : '' ) . '>' . wp_kses_post( $message['message'] ) . '</p>';
 		$actions     = $is_bulk_queue_notice
-			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ) . '">' . esc_html__( 'View Activity', 'ran-booster' ) . '</a>'
+			? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ) . '">' . esc_html__( 'View activity', 'ran-booster' ) . '</a>'
 			: '';
 		\RAN\Admin\Component\AdminNotice::print(
 			$notice_intent,

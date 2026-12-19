@@ -191,7 +191,7 @@ final class FeedbackFlashTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-key="' . $code . '" data-intent="' . $expected_intent . '" role="status">', $html );
 		self::assertStringContainsString( $expected_copy, $html );
 		if ( $expects_activity_link ) {
-			self::assertStringContainsString( '<a class="ran-booster-feedback__activity" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a>', $html );
+			self::assertStringContainsString( '<a class="ran-booster-feedback__activity" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View activity</a>', $html );
 		} else {
 			self::assertStringNotContainsString( 'ran-booster-feedback__activity', $html );
 		}
@@ -203,7 +203,7 @@ final class FeedbackFlashTest extends TestCase {
 
 		self::assertStringContainsString( 'data-feedback-key="deployment_runner_spawn_failed" data-intent="warning" data-feedback-standalone="1" role="status">', $html );
 		self::assertStringContainsString( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately.', $html );
-		self::assertStringContainsString( 'View Activity</a>', $html );
+		self::assertStringContainsString( 'View activity</a>', $html );
 	}
 
 	public function test_enqueue_records_the_current_site_and_keeps_one_of_each_code(): void {

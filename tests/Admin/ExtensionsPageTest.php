@@ -123,6 +123,10 @@ final class ExtensionsPageTest extends TestCase {
 		$this->define_apis( 15, 17, 5, 3 );
 
 		$output = $this->render();
+		self::assertStringContainsString( 'RAN Booster for Bitbucket Cloud', $output );
+		self::assertStringContainsString( 'RAN Booster Migrator for WP Pusher', $output );
+		self::assertStringContainsString( 'ran-booster-extension-card__compatibility--compatible', $output );
+		self::assertStringNotContainsString( 'compatibility-compatible', $output );
 		self::assertStringContainsString( 'name="action" value="ran_booster_extension_install"', $output );
 		self::assertStringContainsString( 'name="_wpnonce" value="ran_booster_extension_install_ran-booster-bitbucket"', $output );
 		self::assertStringContainsString( 'name="_wpnonce" value="ran_booster_extension_install_ran-booster-wp-pusher-migrator"', $output );
@@ -216,8 +220,8 @@ final class ExtensionsPageTest extends TestCase {
 				3,
 				array(),
 				array(),
-				array( 'name="extension_id" value="ran-booster-bitbucket"', 'class="compatibility-incompatible"' ),
-				array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"' ),
+				array( 'name="extension_id" value="ran-booster-bitbucket"', 'ran-booster-extension-card__compatibility--incompatible' ),
+				array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"', 'compatibility-incompatible' ),
 			),
 			'older installed migrator is not presented as selected' => array(
 				15,
@@ -302,12 +306,13 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringNotContainsString( 'plugin-card', $output );
 	}
 
-	public function test_active_provider_extension_keeps_booster_owned_listing_artwork_and_banner(): void {
+	public function test_active_provider_extension_renders_contrast_guarded_booster_tile_without_vendor_paths(): void {
 		$extensions          = array(
 			array(
 				'id'                            => 'ran-booster-bitbucket',
 				'provider_code'                 => 'bb',
 				'name'                          => 'Bitbucket Cloud',
+				'title'                         => 'RAN Booster for Bitbucket Cloud',
 				'description'                   => 'Deploy from Bitbucket Cloud repositories.',
 				'details'                       => '',
 				'features'                      => array(),
@@ -343,10 +348,33 @@ final class ExtensionsPageTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/extensions.php';
 		$active_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">', $active_html );
-		self::assertStringContainsString( '<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">', $active_html );
+		self::assertStringContainsString( '<svg class="plugin-icon ran-booster-extension-tile" style="--ran-ext-accent: #0052cc;"', $active_html );
+		self::assertStringContainsString( '<svg class="ran-booster-extension-banner__icon ran-booster-extension-tile" style="--ran-ext-accent: #0052cc;"', $active_html );
+		self::assertStringContainsString( 'RAN Booster for Bitbucket Cloud', $active_html );
 		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $active_html );
 		self::assertStringNotContainsString( 'ran-booster-extension-icon--live', $active_html );
+
+		// Low-contrast primary_color falls back to Booster Navy (#10364e).
+		$provider_extensions = array(
+			'bb' => new \RAN\Extension\ExtensionMetadata(
+				primary_color: '#facc15',
+				icon_view_box: '0 0 16 16',
+				icon_paths: array( 'M1 2h14v12H1z' ),
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/extensions.php';
+		$fallback_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<svg class="plugin-icon ran-booster-extension-tile" style="--ran-ext-accent: #10364e;"', $fallback_html );
+		self::assertStringNotContainsString( '#facc15', $fallback_html );
+
+		// Inactive extensions keep the bundled static 128x128 SVG artwork.
+		$extensions[0]['active'] = false;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/extensions.php';
+		$inactive_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">', $inactive_html );
+		self::assertStringContainsString( '<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">', $inactive_html );
 	}
 
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {

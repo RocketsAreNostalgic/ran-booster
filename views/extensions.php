@@ -5,16 +5,32 @@
  *
  * @var list<array<string, mixed>> $extensions
  * @var string $plugins_url
+ * @var array<string, \RAN\Extension\ExtensionMetadata> $provider_extensions
  */
 
 defined( 'ABSPATH' ) || exit;
 
-$extension_state_intents = array(
+$extension_provider_extensions = isset( $provider_extensions ) && is_array( $provider_extensions ) ? $provider_extensions : array();
+$extension_metadata_for        = static function ( array $extension ) use ( $extension_provider_extensions ): ?\RAN\Extension\ExtensionMetadata {
+	$provider_code = is_string( $extension['provider_code'] ?? null ) ? $extension['provider_code'] : '';
+	if ( empty( $extension['active'] ) || '' === $provider_code ) {
+		return null;
+	}
+	$extension_metadata = $extension_provider_extensions[ $provider_code ] ?? null;
+
+	return $extension_metadata instanceof \RAN\Extension\ExtensionMetadata ? $extension_metadata : null;
+};
+$extension_display_title       = static function ( array $extension ): string {
+	return is_string( $extension['title'] ?? null ) && '' !== $extension['title']
+		? $extension['title']
+		: (string) $extension['name'];
+};
+$extension_state_intents       = array(
 	'neutral' => 'none',
 	'ok'      => 'stable',
 	'error'   => 'high',
 );
-$extension_state_labels  = array(
+$extension_state_labels        = array(
 	'Not installed'       => __( 'Not installed', 'ran-booster' ),
 	'Incompatible'        => __( 'Incompatible', 'ran-booster' ),
 	'Active'              => __( 'Active', 'ran-booster' ),
@@ -90,20 +106,26 @@ foreach ( $extensions as $candidate ) {
 			$manual_install_url   = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
 			$release_version      = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
 			$release_is_installed = (bool) ( $extension['selected_release_is_installed'] ?? true );
+			$extension_title      = $extension_display_title( $extension );
+			$extension_metadata   = $extension_metadata_for( $extension );
 			$compatibility_label  = $extension['compatibility_label'];
 			$more_details_label   = sprintf(
 				/* translators: %s: Extension name. */
 				__( 'More details about %s', 'ran-booster' ),
-				$extension['name']
+				$extension_title
 			);
 			?>
 			<div class="plugin-card plugin-card-<?php echo esc_attr( $extension['id'] ); ?> ran-booster-extension-card ran-booster-card" data-extension="<?php echo esc_attr( $extension['id'] ); ?>" data-ran-booster-card="extensions"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<div class="plugin-card-top">
 					<div class="name column-name">
 						<h3>
-							<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension['name'] ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>">
-								<?php echo esc_html( $extension['name'] ); ?>
-								<img class="plugin-icon" src="<?php echo esc_url( $extension['image_url'] ); ?>" alt="">
+							<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension_title ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>">
+								<?php echo esc_html( $extension_title ); ?>
+								<?php if ( null !== $extension_metadata ) : ?>
+									<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata, 'plugin-icon ran-booster-extension-tile' ); ?>
+								<?php else : ?>
+									<img class="plugin-icon" src="<?php echo esc_url( $extension['image_url'] ); ?>" alt="">
+								<?php endif; ?>
 							</a>
 						</h3>
 					</div>
@@ -119,7 +141,7 @@ foreach ( $extensions as $candidate ) {
 										<input type="hidden" name="action" value="ran_booster_extension_activate">
 										<input type="hidden" name="extension_id" value="<?php echo esc_attr( $extension['id'] ); ?>">
 										<?php \RAN\Admin\Component\NonceField::print( 'activate-plugin_' . $extension['plugin'] ); ?>
-										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Activating…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Activate %s', 'extension action', 'ran-booster' ), $extension['name'] ) ); ?>"><?php esc_html_e( 'Activate', 'ran-booster' ); ?></button>
+										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Activating…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Activate %s', 'extension action', 'ran-booster' ), $extension_title ) ); ?>"><?php esc_html_e( 'Activate', 'ran-booster' ); ?></button>
 									</form>
 								<?php elseif ( $extension['installed'] ) : ?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Inactive', 'ran-booster' ); ?></button>
@@ -129,16 +151,16 @@ foreach ( $extensions as $candidate ) {
 										<input type="hidden" name="action" value="ran_booster_extension_install">
 										<input type="hidden" name="extension_id" value="<?php echo esc_attr( $extension['id'] ); ?>">
 										<?php \RAN\Admin\Component\NonceField::print( 'ran_booster_extension_install_' . $extension['id'] ); ?>
-										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Installing…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Install %s', 'extension action', 'ran-booster' ), $extension['name'] ) ); ?>"><?php esc_html_e( 'Install', 'ran-booster' ); ?></button>
+										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Installing…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Install %s', 'extension action', 'ran-booster' ), $extension_title ) ); ?>"><?php esc_html_e( 'Install', 'ran-booster' ); ?></button>
 									</form>
 								<?php elseif ( $extension['compatible'] && '' !== $manual_install_url ) : ?>
 									<span class="description"><?php esc_html_e( 'You do not have permission to install plugins.', 'ran-booster' ); ?></span>
 								<?php endif; ?>
 								</div></li>
 								<li>
-									<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension['name'] ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>"><?php esc_html_e( 'More details', 'ran-booster' ); ?></a>
+									<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension_title ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>"><?php esc_html_e( 'More details', 'ran-booster' ); ?></a>
 								<?php if ( $extension['installed'] ) : ?>
-									<br><a href="<?php echo esc_url( add_query_arg( 's', $extension['installed_name'], $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension['name'] ); ?></span></a>
+									<br><a href="<?php echo esc_url( add_query_arg( 's', $extension['installed_name'], $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension_title ); ?></span></a>
 								<?php endif; ?>
 								</li>
 						</ul>
@@ -150,7 +172,7 @@ foreach ( $extensions as $candidate ) {
 								<?php esc_html_e( 'By', 'ran-booster' ); ?>
 								<a href="https://github.com/RocketsAreNostalgic">Rockets Are Nostalgic</a>
 								<span aria-hidden="true"> · </span>
-								<a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension['name'] ); ?></span></a>
+								<a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension_title ); ?></span></a>
 							</cite>
 						</p>
 						<?php if ( $extension['active'] && ! $extension['compatible'] ) : ?>
@@ -176,17 +198,21 @@ foreach ( $extensions as $candidate ) {
 					</div>
 					<div class="column-compatibility">
 					<?php if ( $extension['compatible'] ) : ?>
-						<span class="compatibility-compatible">
-						<?php
-						if ( $release_is_installed ) :
-							?>
-							<strong><?php esc_html_e( 'Compatible', 'ran-booster' ); ?></strong> <?php esc_html_e( 'with your version of Booster', 'ran-booster' ); ?>
-							<?php
-else :
-	?>
-							<?php echo esc_html( $compatibility_label ); ?><?php endif; ?></span>
+						<span class="ran-booster-extension-card__compatibility ran-booster-extension-card__compatibility--compatible">
+							<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( 'success', '', 16 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- status_markup() escapes the class and path data; the remaining SVG structure is constant. ?>
+							<span>
+							<?php if ( $release_is_installed ) : ?>
+								<strong><?php esc_html_e( 'Compatible', 'ran-booster' ); ?></strong> <?php esc_html_e( 'with your version of Booster', 'ran-booster' ); ?>
+							<?php else : ?>
+								<?php echo esc_html( $compatibility_label ); ?>
+							<?php endif; ?>
+							</span>
+						</span>
 					<?php else : ?>
-						<span id="<?php echo esc_attr( $compatibility_id ); ?>" class="compatibility-incompatible"><?php echo esc_html( $compatibility_label ); ?></span>
+						<span id="<?php echo esc_attr( $compatibility_id ); ?>" class="ran-booster-extension-card__compatibility ran-booster-extension-card__compatibility--incompatible">
+							<?php echo \RAN\Admin\Component\NoticeIcon::status_markup( 'error', '', 16 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- status_markup() escapes the class and path data; the remaining SVG structure is constant. ?>
+							<span><?php echo esc_html( $compatibility_label ); ?></span>
+						</span>
 					<?php endif; ?>
 					</div>
 				</div>
@@ -207,6 +233,8 @@ else :
 			<?php
 			$details_id          = 'ran-booster-extension-details-' . $extension['id'];
 			$details_title_id    = $details_id . '-title';
+			$extension_title     = $extension_display_title( $extension );
+			$extension_metadata  = $extension_metadata_for( $extension );
 			$state_label         = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
 			$compatibility_label = $extension['compatibility_label'];
 			$banner_url          = is_string( $extension['banner_url'] ?? null ) ? $extension['banner_url'] : '';
@@ -220,11 +248,13 @@ else :
 				<div id="<?php echo esc_attr( $details_id . '-banner' ); ?>" class="ran-booster-extension-banner<?php echo '' === $banner_url ? ' ran-booster-extension-banner--fallback' : ''; ?>">
 				<?php if ( '' !== $banner_url ) : ?>
 					<img class="ran-booster-extension-banner__image" src="<?php echo esc_url( $banner_url ); ?>"<?php echo '' !== $banner_2x_url ? ' srcset="' . esc_attr( esc_url( $banner_url ) . ' 1x, ' . esc_url( $banner_2x_url ) . ' 2x' ) . '"' : ''; ?> width="772" height="250" alt="" decoding="async">
+				<?php elseif ( null !== $extension_metadata ) : ?>
+					<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata, 'ran-booster-extension-banner__icon ran-booster-extension-tile' ); ?>
 				<?php else : ?>
 					<img class="ran-booster-extension-banner__icon" src="<?php echo esc_url( $extension['image_url'] ); ?>" width="128" height="128" alt="">
 				<?php endif; ?>
 				</div>
-				<h2 id="<?php echo esc_attr( $details_title_id ); ?>" class="ran-booster-extension-details-host__title"><?php echo esc_html( $extension['name'] ); ?></h2>
+				<h2 id="<?php echo esc_attr( $details_title_id ); ?>" class="ran-booster-extension-details-host__title"><?php echo esc_html( $extension_title ); ?></h2>
 				<p class="ran-booster-extension-details-host__description"><?php echo esc_html( $extension['description'] ); ?></p>
 				<div id="<?php echo esc_attr( $details_id . '-content' ); ?>" class="ran-booster-extension-details">
 					<div class="ran-booster-extension-details__main">

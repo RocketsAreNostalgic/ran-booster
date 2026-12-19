@@ -1053,7 +1053,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		const snackbars = page.locator('.components-snackbar');
 
 		// Case 1: Qualified release save whose post-save check includes an Activity link (`refresh_rejected`)
-		// renders strictly 1 amber Snackbar with the View Activity action and 0 duplicate static inline notices.
+		// renders strictly 1 amber Snackbar with the View activity action and 0 duplicate static inline notices.
 		writeStubManifest({
 			repositories: {
 				[MANAGED_REPO]: {
@@ -1094,7 +1094,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(snackbars).toHaveCount(1, { timeout: 15_000 });
 		await expect(snackbars.first()).toContainText('Plugin saved.');
 		await expect(snackbars.first()).not.toContainText('saved, but The');
-		await expect(snackbars.first()).toContainText('View Activity');
+		await expect(snackbars.first()).toContainText('View activity');
 		await expect(
 			page.locator(
 				'[data-ran-booster-ui-notice][data-feedback-key="package_release_check"]'

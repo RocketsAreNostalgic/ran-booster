@@ -575,7 +575,14 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		});
 		expect(hostOutsideForm).toBe(true);
 
-		// S3: dialog renders actual package name, provider label, and version.
+		// S3: dialog renders actual package name, provider label, and version inside transition card with mist header band.
+		await expect(dialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			'mist'
+		);
+		await expect(
+			dialog.locator('[data-ran-booster-transition-card]')
+		).toBeVisible();
 		await expect(dialog).toContainText(CONNECT_NAME);
 		await expect(dialog).toContainText('GitHub');
 		await expect(dialog).toContainText('v2.0.0');
@@ -729,6 +736,13 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		const returnDialog = page.getByRole('dialog');
 		await expect(returnDialog).toBeVisible({ timeout: 15_000 });
+		await expect(returnDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			/^(mist|amber)$/
+		);
+		await expect(
+			returnDialog.locator('[data-ran-booster-transition-card]')
+		).toBeVisible();
 		await assertFocusInsideDialog(page, 'Return to branch dialog');
 		await scanBoosterAccessibility(page, {
 			journey: 'J15',
@@ -788,6 +802,13 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		const releasesDialog = page.getByRole('dialog');
 		await expect(releasesDialog).toBeVisible({ timeout: 15_000 });
+		await expect(releasesDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			/^(mist|amber)$/
+		);
+		await expect(
+			releasesDialog.locator('[data-ran-booster-transition-card]')
+		).toBeVisible();
 		await assertFocusInsideDialog(page, 'Switch to releases dialog');
 		await scanBoosterAccessibility(page, {
 			journey: 'J15',
@@ -832,6 +853,13 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		const branchDialog = page.getByRole('dialog');
 		await expect(branchDialog).toBeVisible({ timeout: 15_000 });
+		await expect(branchDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			/^(mist|amber)$/
+		);
+		await expect(
+			branchDialog.locator('[data-ran-booster-transition-card]')
+		).toBeVisible();
 		await assertFocusInsideDialog(page, 'Direct branch switch dialog');
 		await scanBoosterAccessibility(page, {
 			journey: 'J15',

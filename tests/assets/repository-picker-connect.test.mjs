@@ -2061,3 +2061,136 @@ test('initConnectSelect keeps subfolder install discoverable when root package i
 	);
 	assert.equal(dom.announcements.length, announcesBeforeChange + 1);
 });
+
+test('Branch Connect unifies replace and working-copy modals with transition cards and confirmAction forwards warning intent', () => {
+	// 1. Branch Connect Replace opens with mist header tone and transition card.
+	const replaceDom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+	const replaceClick = new replaceDom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	replaceDom.primary.dispatchEvent(replaceClick);
+	assert.equal(replaceClick.defaultPrevented, true);
+	assert.equal(replaceDom.dialogs.length, 1);
+	assert.equal(replaceDom.dialogs[0].options.headerTone, 'mist');
+	const replaceCard = replaceDom.dialogs[0].body.querySelector(
+		'[data-ran-booster-transition-card]'
+	);
+	assert.ok(replaceCard);
+	assert.equal(
+		replaceCard.getAttribute('data-ran-booster-transition-tone'),
+		'mist'
+	);
+
+	// 2. Branch Connect Working Copy (.git) opens with sage tone, lock connector, zero consent checkboxes, and enabled confirm CTA.
+	const workingDom = buildConnectDom({
+		withDialog: true,
+		widgetWorkingCopy: '.git',
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+	const workingClick = new workingDom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	workingDom.primary.dispatchEvent(workingClick);
+	assert.equal(workingClick.defaultPrevented, true);
+	assert.equal(workingDom.dialogs.length, 1);
+	assert.equal(workingDom.dialogs[0].options.headerTone, 'sage');
+	assert.equal(
+		workingDom.dialogs[0].title,
+		'Connect Widget without changing files?'
+	);
+	assert.equal(workingDom.dialogs[0].checkbox, null);
+	assert.equal(workingDom.dialogs[0].confirmButton.disabled, false);
+	assert.equal(
+		workingDom.dialogs[0].confirmButton.textContent,
+		'Connect plugin'
+	);
+	const workingCard = workingDom.dialogs[0].body.querySelector(
+		'[data-ran-booster-transition-card]'
+	);
+	assert.ok(workingCard);
+	assert.equal(
+		workingCard.getAttribute('data-ran-booster-transition-tone'),
+		'sage'
+	);
+	workingDom.dialogs[0].onConfirm();
+	assert.equal(workingDom.submissions.length, 1);
+
+	// 3. confirmAction in ran-booster-dialog.js forwards intent: 'warning'.
+	const renderedProps = [];
+	const mockBody = {
+		children: [],
+		append() {},
+	};
+	const mockDoc = {
+		body: mockBody,
+		createElement() {
+			return {
+				className: '',
+				remove() {},
+			};
+		},
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const confirmAction = Function(
+		'window',
+		'confirming',
+		'confirmSequence',
+		`"use strict";
+		${loadFunctionFrom(dialogSource, 'confirmAction')}
+		return confirmAction;`
+	)(
+		{
+			ranBoosterUI: {
+				version: '0.26.0',
+				AlertDialog: {
+					Root: 'AlertRoot',
+					Popup: 'AlertPopup',
+				},
+			},
+			wp: {
+				element: {
+					createElement(type, props, ...children) {
+						if (type === 'AlertPopup') {
+							renderedProps.push(props);
+						}
+						return { type, props, children };
+					},
+					createRoot() {
+						return { render() {}, unmount() {} };
+					},
+					flushSync(fn) {
+						fn();
+					},
+				},
+			},
+		},
+		false,
+		0
+	);
+	assert.equal(
+		confirmAction(
+			{ ownerDocument: mockDoc, isConnected: true, focus() {} },
+			'Caution',
+			'Proceed?',
+			() => {},
+			() => {},
+			{ intent: 'warning', confirmButtonText: 'Discard' }
+		),
+		true
+	);
+	assert.equal(renderedProps.length, 1);
+	assert.equal(renderedProps[0].intent, 'warning');
+	assert.equal(
+		renderedProps[0]['data-ran-booster-confirm-intent'],
+		'warning'
+	);
+	assert.equal(renderedProps[0].confirmButtonText, 'Discard');
+});

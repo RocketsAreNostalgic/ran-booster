@@ -1001,8 +1001,14 @@ final class ReleaseManagementControls {
 			true
 		);
 		wp_set_script_translations( 'ran-booster-release-management', 'ran-booster', $plugin_root . '/languages' );
+		$style_path = $asset_root . '/ran-booster-release-management.css';
+		wp_enqueue_style(
+			'ran-booster-release-management',
+			plugins_url( 'assets/ran-booster-release-management.css', $plugin_root . '/ran-booster.php' ),
+			array( 'ran-booster-styles' ),
+			is_file( $style_path ) ? (string) filemtime( $style_path ) : '1'
+		);
 		if ( $package_page ) {
-			wp_enqueue_style( 'ran-booster-release-management', plugins_url( 'assets/ran-booster-release-management.css', $plugin_root . '/ran-booster.php' ), array( 'ran-booster-styles' ), is_file( $asset_root . '/ran-booster-release-management.css' ) ? (string) filemtime( $asset_root . '/ran-booster-release-management.css' ) : '1' );
 			return;
 		}
 		$expected_create_page = 'theme' === $type ? 'ran-booster-themes-create' : 'ran-booster-plugins-create';
@@ -1038,7 +1044,6 @@ final class ReleaseManagementControls {
 		}
 		$supported_providers     = $projection['providers'];
 		$one_shot_providers      = $projection['one_shot_providers'];
-		$style_path              = $asset_root . '/ran-booster-release-management.css';
 		$nonce_actions           = $projection['nonces'];
 		$install_one_shot_nonces = array();
 		foreach ( $projection['one_shot_nonces'] as $policy_value => $nonce_action ) {
@@ -1046,12 +1051,6 @@ final class ReleaseManagementControls {
 				$install_one_shot_nonces[ $policy_value ] = wp_create_nonce( $nonce_action );
 			}
 		}
-		wp_enqueue_style(
-			'ran-booster-release-management',
-			plugins_url( 'assets/ran-booster-release-management.css', $plugin_root . '/ran-booster.php' ),
-			array( 'ran-booster-styles' ),
-			is_file( $style_path ) ? (string) filemtime( $style_path ) : '1'
-		);
 		wp_localize_script(
 			'ran-booster-release-management',
 			'ranBoosterReleaseManagement',

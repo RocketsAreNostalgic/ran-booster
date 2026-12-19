@@ -1662,23 +1662,23 @@ final class PackageAdminController {
 
 		$resets_to_manual = true === ( $data['resets_to_manual'] ?? false );
 		$subdir_unver     = true === ( $data['subdirectory_unverified'] ?? false );
-		$version_line     = '' !== $short_commit
-			/* translators: 1: current branch, 2: target branch, 3: 7-character commit SHA. */
-			? sprintf( __( 'Current branch %1$s → Branch %2$s @ %3$s.', 'ran-booster' ), $current_branch, $target_branch, $short_commit )
-			/* translators: 1: current branch, 2: target branch. */
-			: sprintf( __( 'Current branch %1$s → Branch %2$s.', 'ran-booster' ), $current_branch, $target_branch );
-		$notice_parts = array( __( 'Changing the branch replaces the code, but it cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' ) );
+		$is_older         = true === ( $data['is_older'] ?? false );
+		$dialog_tone      = $is_older ? 'amber' : 'mist';
+		$notice_parts     = array( __( 'Changing the branch replaces the code, but it cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' ) );
 		if ( $resets_to_manual ) {
 			$notice_parts[] = __( 'Existing repository Push-to-Deploy webhook configuration will not be changed.', 'ran-booster' );
 		}
-		$primary_class = Component\ButtonClasses::primary();
+		$primary_class = Component\ButtonClasses::primary() . ( $is_older ? ' ran-booster-button--caution' : '' );
 		$outline_class = Component\ButtonClasses::for( 'neutral', 'outline' );
+		$current_label = '' !== $current_branch ? $current_branch : __( 'Repository default', 'ran-booster' );
+		$target_label  = '' !== $short_commit ? sprintf( '%1$s @ %2$s', $target_branch, $short_commit ) : $target_branch;
 
 		ob_start();
 		?>
 		<div
 			data-ran-booster-branch-switch-dialog-fragment
 			data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch branch?', 'ran-booster' ); ?>"
+			data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>"
 			data-target-branch="<?php echo esc_attr( $target_branch ); ?>"
 			data-target-commit="<?php echo esc_attr( $target_commit ); ?>"
 			data-target-subdirectory="<?php echo esc_attr( $target_subdirectory ); ?>"
@@ -1686,32 +1686,43 @@ final class PackageAdminController {
 			data-resets-to-manual="<?php echo $resets_to_manual ? '1' : '0'; ?>"
 		>
 			<div class="ran-booster-switch-confirmation" data-ran-booster-dialog-body>
-				<div class="ran-booster-switch-confirmation__summary">
-					<div class="ran-booster-switch-confirmation__overview">
-						<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
-					</div>
-					<div class="ran-booster-switch-confirmation__changes">
-						<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
-						<ul>
-							<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
-							<li>
-								<?php
-								echo esc_html(
-									$resets_to_manual
-										? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
-										: __( 'Updates remain set to Manual.', 'ran-booster' )
-								);
-								?>
-							</li>
-							<?php if ( $subdir_unver ) { ?>
-								<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
-							<?php } ?>
-						</ul>
-					</div>
+				<?php
+				ReleaseManagement\ReleaseManagementDisplay::render_transition_card(
+					array(
+						'tone'          => $dialog_tone,
+						'current_icon'  => 'git-branch',
+						'current_value' => $current_label,
+						'current_meta'  => __( 'Current branch', 'ran-booster' ),
+						'connector'     => 'arrow',
+						'target_icon'   => 'git-branch',
+						'target_value'  => $target_label,
+						'target_meta'   => $resets_to_manual
+							? __( 'Target branch · Updates: Manual', 'ran-booster' )
+							: __( 'Target branch', 'ran-booster' ),
+					)
+				);
+				?>
+				<div class="ran-booster-switch-confirmation__changes">
+					<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+					<ul>
+						<li><?php esc_html_e( 'Installs the selected branch immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+						<li>
+							<?php
+							echo esc_html(
+								$resets_to_manual
+									? __( 'Updates will be reset from Automatic to Manual so you can opt back in intentionally.', 'ran-booster' )
+									: __( 'Updates remain set to Manual.', 'ran-booster' )
+							);
+							?>
+						</li>
+						<?php if ( $subdir_unver ) { ?>
+							<li><?php esc_html_e( 'Booster could not verify the configured subdirectory ahead of time; it will be checked during deployment.', 'ran-booster' ); ?></li>
+						<?php } ?>
+					</ul>
 				</div>
 				<?php
 				Component\AdminNotice::print_text(
-					'info',
+					$is_older ? 'warning' : 'info',
 					implode( ' ', $notice_parts ),
 					array(
 						'classes'    => array( 'ran-booster-switch-confirmation__note' ),

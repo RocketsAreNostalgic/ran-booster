@@ -1074,7 +1074,7 @@ test('branch reinstall falls back to window.confirm with title and description w
 });
 
 test('package-page reinstall reads live edited branch input so dirty branch names are truthful', () => {
-	const branchInput = { value: '  develop  ' };
+	const branchInput = { value: 'main', defaultValue: 'main' };
 	const button = element({
 		'data-ran-booster-settings-reinstall': '',
 		'data-reinstall-confirm-title': 'Reinstall from main?',
@@ -1113,12 +1113,18 @@ test('package-page reinstall reads live edited branch input so dirty branch name
 		);
 
 		assert.equal(confirmReinstall(button), 'dialog');
-		assert.equal(dialogs[0].title, 'Reinstall from develop?');
+		assert.equal(dialogs[0].title, 'Reinstall from main?');
 		assert.equal(dialogs[0].options.context, 'Installed: main @ a1b2c3d');
+
+		branchInput.value = '  develop  ';
+		assert.equal(confirmReinstall(button), 'dialog');
+		assert.equal(dialogs[1].title, 'Reinstall from develop?');
+		assert.equal(dialogs[1].options.context, '');
 
 		branchInput.value = '   ';
 		assert.equal(confirmReinstall(button), 'dialog');
-		assert.equal(dialogs[1].title, 'Reinstall from the default branch?');
+		assert.equal(dialogs[2].title, 'Reinstall from the default branch?');
+		assert.equal(dialogs[2].options.context, '');
 	} finally {
 		delete globalThis.window;
 	}

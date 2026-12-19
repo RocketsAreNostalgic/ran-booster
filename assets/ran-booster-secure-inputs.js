@@ -105,9 +105,10 @@
 		const title = button.getAttribute('data-confirm-title') || '';
 		const confirmButtonText =
 			button.getAttribute('data-confirm-action') || '';
+		const rawIntent = button.getAttribute('data-confirm-intent');
 		const intent =
-			button.getAttribute('data-confirm-intent') === 'irreversible'
-				? 'irreversible'
+			rawIntent === 'irreversible' || rawIntent === 'warning'
+				? rawIntent
 				: 'default';
 		const opened =
 			Boolean(title) &&
@@ -1794,6 +1795,9 @@
 							},
 							() => {
 								confirmationPending = false;
+							},
+							{
+								confirmButtonText: __('Discard', 'ran-booster'),
 							}
 						);
 						if (opened) {

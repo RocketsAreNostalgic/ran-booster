@@ -88,7 +88,10 @@
 		if (!message) {
 			return 'proceed';
 		}
-		let title = button.getAttribute('data-reinstall-confirm-title') || '';
+		const initialTitle =
+			button.getAttribute('data-reinstall-confirm-title') || '';
+		let title = initialTitle;
+		let branchChanged = false;
 		if (button.hasAttribute?.('data-ran-booster-settings-reinstall')) {
 			const branchInput = button.ownerDocument?.querySelector?.(
 				'#ran-booster-repository-branch'
@@ -106,10 +109,21 @@
 								'Reinstall from the default branch?',
 								'ran-booster'
 							);
+				const hasSavedBranch =
+					typeof branchInput.defaultValue === 'string' ||
+					typeof branchInput.getAttribute === 'function';
+				const savedBranch =
+					typeof branchInput.defaultValue === 'string'
+						? branchInput.defaultValue.trim()
+						: (branchInput.getAttribute?.('value') || '').trim();
+				branchChanged = hasSavedBranch
+					? liveBranch !== savedBranch
+					: title !== initialTitle;
 			}
 		}
-		const context =
-			button.getAttribute('data-reinstall-confirm-context') || '';
+		const context = branchChanged
+			? ''
+			: button.getAttribute('data-reinstall-confirm-context') || '';
 		const confirmButtonText =
 			button.getAttribute('data-reinstall-confirm-action') || '';
 		if (

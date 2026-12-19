@@ -1077,6 +1077,7 @@ final class ReleaseManagementDisplay {
 		foreach ( $choices as $index => $choice ) {
 			$choice_relationship = $choice['relationship'];
 			$choice_version      = ReleaseDiagnosticPresenter::bounded_string( $choice['release_version'], 64 );
+			$choice_bare         = ltrim( $choice_version, 'vV' );
 			if ( 'same' === $choice_relationship ) {
 				/* translators: %s: release version to install. */
 				$label = __( 'Install the %s release', 'ran-booster' );
@@ -1101,6 +1102,19 @@ final class ReleaseManagementDisplay {
 			if ( ! empty( $choice['confirmed_installed_version'] ) ) {
 				$hidden['confirmed_installed_version'] = $choice['confirmed_installed_version'];
 			}
+			$choice_older_field  = 'older' === $choice_relationship ? 'confirm_older_release' : '';
+			$choice_notice_parts = array_filter(
+				array(
+					trim( $confirmation['fallback_message'] ),
+					$this->switch_relationship_note( $choice_relationship, false ),
+				)
+			);
+			$choice_meta         = match ( true ) {
+				0 === $index && $is_latest    => __( 'Latest eligible release', 'ran-booster' ),
+				'same' === $choice_relationship  => __( 'Matches installed version', 'ran-booster' ),
+				'older' === $choice_relationship => __( 'Older release', 'ran-booster' ),
+				default                          => __( 'Selected release', 'ran-booster' ),
+			};
 			$forms[] = array(
 				'nonce'          => $nonce_action,
 				'primary'        => 0 === $index,
@@ -1113,9 +1127,15 @@ final class ReleaseManagementDisplay {
 					'confirmed_release_nonce'    => $choice['confirmed_release_nonce'],
 					'confirmed_release_older'    => 'older' === $choice_relationship ? '1' : '0',
 				),
-				'older_checkbox' => 'older' === $choice_relationship ? 'confirm_older_release' : '',
+				'older_checkbox' => $choice_older_field,
 				'target_note'    => $target_note,
 				'label'          => sprintf( $label, $choice_version ),
+				'version'        => '' !== $choice_bare ? 'v' . $choice_bare : $choice_version,
+				'choice_meta'    => $choice_meta,
+				'relationship'   => $choice_relationship,
+				'notice'         => implode( ' ', $choice_notice_parts ),
+				'notice_intent'  => ( 'older' === $choice_relationship || '' !== trim( $confirmation['fallback_message'] ) ) ? 'warning' : 'info',
+				'consent_label'  => $this->switch_consent_label( $choice_older_field, false ),
 			);
 		}
 		$fallback_message = trim( $confirmation['fallback_message'] );
@@ -1126,19 +1146,43 @@ final class ReleaseManagementDisplay {
 			)
 		);
 		$notice_intent    = 'older' === $relationship || '' !== $fallback_message ? 'warning' : 'info';
+		$current_value    = '' !== $branch
+			? ( '' !== $commit ? sprintf( '%1$s @ %2$s', $branch, $commit ) : $branch )
+			: ( '' !== $commit
+				/* translators: %s: short deployed commit hash. */
+				? sprintf( __( 'Tracked branch @ %s', 'ran-booster' ), $commit )
+				: __( 'Tracked branch', 'ran-booster' ) );
+		$current_meta = '' !== $installed
+			/* translators: %s: currently installed package version. */
+			? sprintf( __( 'Installed: %s', 'ran-booster' ), $installed )
+			: __( 'Branch updates', 'ran-booster' );
+		$dialog_changes = array(
+			'' !== $branch
+				? sprintf(
+					/* translators: %s: tracked branch name. */
+					__( 'Pushes to %s are ignored on this site.', 'ran-booster' ),
+					$branch
+				)
+				: __( 'Pushes to the tracked branch are ignored on this site.', 'ran-booster' ),
+			__( 'Updates will be set to Manual.', 'ran-booster' ),
+		);
 		$this->render_source_switch_confirmation(
 			$package,
 			$status,
 			'enable',
 			$cancel_url,
 			array(
-				'heading_id'    => 'ran-booster-switch-confirmation-heading',
-				'heading'       => __( 'Switch to releases?', 'ran-booster' ),
-				'version_line'  => $version_line,
-				'what_changes'  => $what_changes,
-				'notice'        => implode( ' ', $notice_parts ),
-				'notice_intent' => $notice_intent,
-				'busy_message'  => __( 'Switching to published releases. This can take a few seconds.', 'ran-booster' ),
+				'heading_id'     => 'ran-booster-switch-confirmation-heading',
+				'heading'        => __( 'Switch to releases?', 'ran-booster' ),
+				'version_line'   => $version_line,
+				'what_changes'   => $what_changes,
+				'dialog_changes' => $dialog_changes,
+				'current_value'  => $current_value,
+				'current_meta'   => $current_meta,
+				'is_latest'      => $is_latest,
+				'notice'         => implode( ' ', $notice_parts ),
+				'notice_intent'  => $notice_intent,
+				'busy_message'   => __( 'Switching to published releases. This can take a few seconds.', 'ran-booster' ),
 			),
 			$forms,
 			$dialog_mode
@@ -1146,10 +1190,75 @@ final class ReleaseManagementDisplay {
 	}
 
 	/**
+	 * Renders the equal-height Current -> After transition card shared by Tier 1 switch and connect dialogs.
+	 *
+	 * @internal
+	 * @param array{
+	 *   tone: 'mist'|'sage'|'amber',
+	 *   current_icon: string,
+	 *   current_label?: string,
+	 *   current_value: string,
+	 *   current_meta?: string,
+	 *   connector?: 'arrow'|'lock',
+	 *   target_icon: string,
+	 *   target_label?: string,
+	 *   target_value?: string,
+	 *   target_meta?: string,
+	 *   target_body_html?: string,
+	 * } $spec
+	 */
+	public static function render_transition_card( array $spec ): void {
+		$tone             = in_array( $spec['tone'], array( 'mist', 'sage', 'amber' ), true ) ? $spec['tone'] : 'mist';
+		$connector        = 'lock' === ( $spec['connector'] ?? 'arrow' ) ? 'lock' : 'arrow';
+		$current_label    = $spec['current_label'] ?? __( 'Current', 'ran-booster' );
+		$target_label     = $spec['target_label'] ?? __( 'After', 'ran-booster' );
+		$current_meta     = $spec['current_meta'] ?? '';
+		$target_value     = $spec['target_value'] ?? '';
+		$target_meta      = $spec['target_meta'] ?? '';
+		$target_body_html = $spec['target_body_html'] ?? '';
+		$current_svg      = \RAN\Admin\Component\AdminIcon::markup( $spec['current_icon'], 'ran-booster-icon', 18 );
+		$target_svg       = \RAN\Admin\Component\AdminIcon::markup( $spec['target_icon'], 'ran-booster-icon', 18 );
+		$connector_svg    = 'lock' === $connector
+			? \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon', 16 )
+			: '<svg class="ran-booster-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"></path></svg>';
+		?>
+		<div class="ran-booster-transition-card is-tone-<?php echo esc_attr( $tone ); ?>" data-ran-booster-transition-card data-ran-booster-transition-tone="<?php echo esc_attr( $tone ); ?>">
+			<div class="ran-booster-transition-card__side ran-booster-transition-card__side--current">
+				<div class="ran-booster-transition-card__side-head">
+					<div class="ran-booster-transition-card__icon" aria-hidden="true"><?php echo $current_svg; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from AdminIcon::markup(). ?></div>
+					<div class="ran-booster-transition-card__label"><?php echo esc_html( $current_label ); ?></div>
+				</div>
+				<div class="ran-booster-transition-card__value"><?php echo esc_html( $spec['current_value'] ); ?></div>
+				<?php if ( '' !== $current_meta ) { ?>
+					<div class="ran-booster-transition-card__meta"><?php echo esc_html( $current_meta ); ?></div>
+				<?php } ?>
+			</div>
+			<div class="ran-booster-transition-card__connector ran-booster-transition-card__connector--<?php echo esc_attr( $connector ); ?>" aria-hidden="true"><?php echo $connector_svg; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from AdminIcon::markup() or fixed arrow path. ?></div>
+			<div class="ran-booster-transition-card__side ran-booster-transition-card__side--after">
+				<div class="ran-booster-transition-card__side-head">
+					<div class="ran-booster-transition-card__icon ran-booster-transition-card__icon--target" aria-hidden="true"><?php echo $target_svg; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from AdminIcon::markup(). ?></div>
+					<div class="ran-booster-transition-card__label"><?php echo esc_html( $target_label ); ?></div>
+				</div>
+				<?php if ( '' !== $target_body_html ) { ?>
+					<?php echo $target_body_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped target radio group built by caller. ?>
+				<?php } else { ?>
+					<?php if ( '' !== $target_value ) { ?>
+						<div class="ran-booster-transition-card__value"><?php echo esc_html( $target_value ); ?></div>
+					<?php } ?>
+					<?php if ( '' !== $target_meta ) { ?>
+						<div class="ran-booster-transition-card__meta"><?php echo esc_html( $target_meta ); ?></div>
+					<?php } ?>
+				<?php } ?>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
 	 * Inline fallback or Dialog-fragment confirmation region for a Branch->Releases switch.
 	 *
-	 * @param array{heading_id:string,heading:string,version_line:string,what_changes:list<string>,notice:string,notice_intent:'info'|'warning',busy_message:string} $copy
-	 * @param list<array{nonce:string,primary:bool,hidden:array<string,string>,older_checkbox:string,target_note?:string,label:string}> $forms
+	 * @param array{heading_id:string,heading:string,version_line:string,what_changes:list<string>,dialog_changes:list<string>,current_value:string,current_meta:string,is_latest:bool,notice:string,notice_intent:'info'|'warning',busy_message:string} $copy
+	 * @param list<array{nonce:string,primary:bool,hidden:array<string,string>,older_checkbox:string,target_note?:string,label:string,version:string,choice_meta:string,relationship:'newer'|'same'|'older',notice:string,notice_intent:'info'|'warning',consent_label:string}> $forms
 	 */
 	private function render_source_switch_confirmation( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status, string $operation, string $cancel_url, array $copy, array $forms, bool $dialog_mode = false ): void {
 		$outline_link_class   = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true );
@@ -1165,50 +1274,106 @@ final class ReleaseManagementDisplay {
 			}
 		}
 		if ( $dialog_mode ) {
-			$primary_form    = $footer_forms[0] ?? null;
+			$primary_form    = $forms[0] ?? null;
 			$primary_form_id = 'ran-booster-switch-dialog-form';
+			$has_matching    = count( $forms ) > 1;
+			$initial_older   = null !== $primary_form && '' !== $primary_form['older_checkbox'];
+			$initial_tone    = $initial_older ? 'amber' : 'mist';
+			$confirm_classes = $primary_button_class . ( $initial_older ? ' ran-booster-button--caution' : '' );
+			$target_body     = '';
+			if ( $has_matching ) {
+				ob_start();
+				?>
+				<fieldset class="ran-booster-transition-card__choices" data-ran-booster-switch-target-radios>
+					<legend class="screen-reader-text"><?php esc_html_e( 'Choose release to install', 'ran-booster' ); ?></legend>
+					<?php foreach ( $forms as $choice_index => $choice_form ) { ?>
+						<?php $choice_tone = '' !== $choice_form['older_checkbox'] ? 'amber' : 'mist'; ?>
+						<label class="ran-booster-transition-card__choice">
+							<input
+								type="radio"
+								name="ran_booster_switch_dialog_target"
+								value="<?php echo esc_attr( (string) $choice_index ); ?>"
+								<?php checked( 0 === $choice_index ); ?>
+								data-ran-booster-switch-target-radio="<?php echo esc_attr( (string) $choice_index ); ?>"
+								data-choice-label="<?php echo esc_attr( $choice_form['label'] ); ?>"
+								data-choice-tone="<?php echo esc_attr( $choice_tone ); ?>"
+								data-choice-older-field="<?php echo esc_attr( $choice_form['older_checkbox'] ); ?>"
+								data-choice-consent-label="<?php echo esc_attr( $choice_form['consent_label'] ); ?>"
+							>
+							<span class="ran-booster-transition-card__choice-body">
+								<strong class="ran-booster-transition-card__choice-version"><?php echo esc_html( $choice_form['version'] ); ?></strong>
+								<?php if ( '' !== $choice_form['choice_meta'] ) { ?>
+									<span class="ran-booster-transition-card__choice-meta"><?php echo esc_html( $choice_form['choice_meta'] ); ?></span>
+								<?php } ?>
+							</span>
+						</label>
+					<?php } ?>
+				</fieldset>
+				<?php
+				$target_body = (string) ob_get_clean();
+			}
 			?>
-			<div data-ran-booster-switch-dialog-fragment data-ran-booster-dialog-title="<?php echo esc_attr( $copy['heading'] ); ?>">
+			<div data-ran-booster-switch-dialog-fragment data-ran-booster-dialog-title="<?php echo esc_attr( $copy['heading'] ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $initial_tone ); ?>">
 				<div class="ran-booster-switch-confirmation" data-ran-booster-switch-confirmation data-ran-booster-dialog-body>
-					<div class="ran-booster-switch-confirmation__summary">
-						<div class="ran-booster-switch-confirmation__overview">
-							<?php if ( '' !== $copy['version_line'] ) { ?>
-								<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $copy['version_line'] ); ?></p>
-							<?php } ?>
+					<?php
+					self::render_transition_card(
+						array(
+							'tone'             => $initial_tone,
+							'current_icon'     => 'git-branch',
+							'current_value'    => $copy['current_value'],
+							'current_meta'     => $copy['current_meta'],
+							'connector'        => 'arrow',
+							'target_icon'      => 'tag',
+							'target_value'     => null !== $primary_form ? $primary_form['version'] : '',
+							'target_meta'      => $copy['is_latest']
+								? __( 'Latest eligible release · built ZIP', 'ran-booster' )
+								: __( 'Selected release · built ZIP', 'ran-booster' ),
+							'target_body_html' => $target_body,
+						)
+					);
+					?>
+					<?php if ( array() !== $copy['dialog_changes'] ) { ?>
+						<div class="ran-booster-switch-confirmation__changes">
+							<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+							<ul>
+								<?php foreach ( $copy['dialog_changes'] as $change_line ) { ?>
+									<li><?php echo esc_html( $change_line ); ?></li>
+								<?php } ?>
+							</ul>
 						</div>
-						<?php if ( array() !== $copy['what_changes'] ) { ?>
-							<div class="ran-booster-switch-confirmation__changes">
-								<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
-								<ul>
-									<?php foreach ( $copy['what_changes'] as $change_line ) { ?>
-										<li><?php echo esc_html( $change_line ); ?></li>
-									<?php } ?>
-								</ul>
-							</div>
-						<?php } ?>
-					</div>
-					<?php $this->render_switch_notice( $copy['notice'], $copy['notice_intent'] ); ?>
+					<?php } ?>
+					<?php
+					echo '<div class="ran-booster-switch-confirmation__notice-slot" data-ran-booster-switch-notice-slot' . ( $has_matching ? ' aria-live="polite"' : '' ) . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static markup and fixed attribute string; keeps container strictly :empty when no notice renders.
+					if ( null !== $primary_form ) {
+						$this->render_switch_notice( $primary_form['notice'], $primary_form['notice_intent'] );
+					}
+					echo '</div>';
+					?>
 					<?php if ( null !== $primary_form ) { ?>
 						<form id="<?php echo esc_attr( $primary_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
 							<?php $this->admin_post_fields( $operation, $package, $primary_form['nonce'] ); ?>
-							<?php foreach ( $primary_form['hidden'] as $name => $value ) { ?>
-								<?php $escaped_hidden_value = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
-								<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo $escaped_hidden_value; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like release, tag, or artifact identities survive browser attribute round-trip. ?>">
-							<?php } ?>
+							<div data-ran-booster-switch-choice-hidden>
+								<?php $this->render_double_encoded_hidden_inputs( $primary_form['hidden'] ); ?>
+							</div>
 							<?php $this->render_switch_consent( $primary_form['older_checkbox'], false ); ?>
 							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 						</form>
 					<?php } ?>
-					<?php foreach ( $target_forms as $form ) { ?>
-						<div class="ran-booster-switch-confirmation__older-target" data-ran-booster-switch-older-target>
-							<?php $this->render_switch_confirmation_form( $package, $operation, $form, $outline_button_class, $copy['busy_message'], '', true ); ?>
-						</div>
+					<?php if ( $has_matching ) { ?>
+						<?php foreach ( $forms as $choice_index => $choice_form ) { ?>
+							<template data-ran-booster-switch-choice-fields="<?php echo esc_attr( (string) $choice_index ); ?>">
+								<?php $this->render_double_encoded_hidden_inputs( $choice_form['hidden'] ); ?>
+							</template>
+							<template data-ran-booster-switch-choice-notice="<?php echo esc_attr( (string) $choice_index ); ?>">
+								<?php $this->render_switch_notice( $choice_form['notice'], $choice_form['notice_intent'] ); ?>
+							</template>
+						<?php } ?>
 					<?php } ?>
 				</div>
 				<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 					<?php if ( null !== $primary_form ) { ?>
-						<button type="submit" form="<?php echo esc_attr( $primary_form_id ); ?>" class="<?php echo esc_attr( $primary_button_class ); ?>" data-ran-booster-switch-confirm data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $copy['busy_message'] ); ?>" disabled><?php echo esc_html( $primary_form['label'] ); ?></button>
+						<button type="submit" form="<?php echo esc_attr( $primary_form_id ); ?>" class="<?php echo esc_attr( $confirm_classes ); ?>" data-ran-booster-switch-confirm data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $copy['busy_message'] ); ?>" disabled><?php echo esc_html( $primary_form['label'] ); ?></button>
 					<?php } ?>
 				</div>
 			</div>
@@ -1256,6 +1421,20 @@ final class ReleaseManagementDisplay {
 	}
 
 	/**
+	 * Renders double-encoded hidden inputs so literal entity-like release identities survive round-trip.
+	 *
+	 * @param array<string, string> $hidden
+	 */
+	private function render_double_encoded_hidden_inputs( array $hidden ): void {
+		foreach ( $hidden as $name => $value ) {
+			$escaped_hidden_value = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
+			?>
+			<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo $escaped_hidden_value; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like release, tag, or artifact identities survive browser attribute round-trip. ?>">
+			<?php
+		}
+	}
+
+	/**
 	 * The single switch notice: info for non-destructive notes, warning for downgrades or fallbacks.
 	 *
 	 * @param 'info'|'warning' $intent
@@ -1270,24 +1449,28 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
+	private function switch_consent_label( string $older_field, bool $branch ): string {
+		if ( '' !== $older_field ) {
+			return $branch
+				? __( 'I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won\'t be rolled back.', 'ran-booster' )
+				: __( 'I understand this will immediately replace the installed files with the older release, Updates will be set to Manual, and the database won\'t be rolled back.', 'ran-booster' );
+		}
+
+		return $branch
+			? __( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' )
+			: __( 'I understand this will immediately replace the installed files with the release build. Updates will be set to Manual.', 'ran-booster' );
+	}
+
 	/**
 	 * The checkbox every source switch needs before its button installs anything. A downgrade
 	 * names the signed older-consent field the server enforces; any other switch is gated here only.
 	 */
 	private function render_switch_consent( string $older_field, bool $branch, string $form_id = '' ): void {
-		if ( '' !== $older_field ) {
-			$label = $branch
-				? __( 'I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won\'t be rolled back.', 'ran-booster' )
-				: __( 'I understand this will immediately replace the installed files with the older release, Updates will be set to Manual, and the database won\'t be rolled back.', 'ran-booster' );
-		} else {
-			$label = $branch
-				? __( 'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.', 'ran-booster' )
-				: __( 'I understand this will immediately replace the installed files with the release build. Updates will be set to Manual.', 'ran-booster' );
-		}
+		$label = $this->switch_consent_label( $older_field, $branch );
 		?>
 		<label class="ran-booster-switch-confirmation__consent">
 			<input type="checkbox"<?php echo '' !== $older_field ? ' name="' . esc_attr( $older_field ) . '" value="1"' : ''; ?><?php echo '' !== $form_id ? ' form="' . esc_attr( $form_id ) . '"' : ''; ?> required data-ran-booster-switch-consent>
-			<span><?php echo esc_html( $label ); ?></span>
+			<span data-ran-booster-switch-consent-label><?php echo esc_html( $label ); ?></span>
 		</label>
 		<?php
 	}
@@ -2571,7 +2754,16 @@ final class ReleaseManagementDisplay {
 		);
 		$return_nonce_value   = $confirmation['return_nonce'] ?? '';
 		if ( $dialog_mode ) {
-			$dialog_form_id = 'ran-booster-return-dialog-form';
+			$dialog_form_id    = 'ran-booster-return-dialog-form';
+			$dialog_tone       = $is_older ? 'amber' : 'mist';
+			$confirm_classes   = $primary_class . ( $is_older ? ' ran-booster-button--caution' : '' );
+			$bare_installed    = ltrim( $installed, 'vV' );
+			$current_val       = '' !== $bare_installed ? 'v' . $bare_installed : __( 'Published release', 'ran-booster' );
+			$target_val        = '' !== $short_commit ? sprintf( '%1$s @ %2$s', $branch, $short_commit ) : $branch;
+			$target_meta_label = '' !== $branch_ver
+				/* translators: %s: branch package version. */
+				? sprintf( __( 'Version %s · Updates: Manual', 'ran-booster' ), $branch_ver )
+				: __( 'Branch build · Updates: Manual', 'ran-booster' );
 			?>
 			<div data-ran-booster-return-step-fragment>
 				<div class="ran-booster-return-readiness">
@@ -2623,19 +2815,28 @@ final class ReleaseManagementDisplay {
 					<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				</div>
 				<div hidden data-ran-booster-return-dialog-host></div>
-				<template data-ran-booster-return-dialog-template data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to Branch?', 'ran-booster' ); ?>">
+				<template data-ran-booster-return-dialog-template data-ran-booster-dialog-title="<?php esc_attr_e( 'Switch to Branch?', 'ran-booster' ); ?>" data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>">
 					<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation data-ran-booster-dialog-body>
-						<div class="ran-booster-switch-confirmation__summary">
-							<div class="ran-booster-switch-confirmation__overview">
-								<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
-							</div>
-							<div class="ran-booster-switch-confirmation__changes">
-								<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
-								<ul>
-									<li><?php esc_html_e( 'Installs the branch build immediately and replaces the current package files.', 'ran-booster' ); ?></li>
-									<li><?php esc_html_e( 'New releases are no longer offered as updates on this site.', 'ran-booster' ); ?></li>
-								</ul>
-							</div>
+						<?php
+						self::render_transition_card(
+							array(
+								'tone'          => $dialog_tone,
+								'current_icon'  => 'tag',
+								'current_value' => $current_val,
+								'current_meta'  => __( 'Published release', 'ran-booster' ),
+								'connector'     => 'arrow',
+								'target_icon'   => 'git-branch',
+								'target_value'  => $target_val,
+								'target_meta'   => $target_meta_label,
+							)
+						);
+						?>
+						<div class="ran-booster-switch-confirmation__changes">
+							<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+							<ul>
+								<li><?php esc_html_e( 'Installs the branch build immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+								<li><?php esc_html_e( 'New releases are no longer offered as updates on this site.', 'ran-booster' ); ?></li>
+							</ul>
 						</div>
 						<?php $this->render_switch_notice( $notice, $notice_intent ); ?>
 						<form id="<?php echo esc_attr( $dialog_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
@@ -2658,7 +2859,7 @@ final class ReleaseManagementDisplay {
 					</div>
 					<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
 						<button type="button" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
-						<button type="submit" form="<?php echo esc_attr( $dialog_form_id ); ?>" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php echo esc_html( $confirm_label ); ?></button>
+						<button type="submit" form="<?php echo esc_attr( $dialog_form_id ); ?>" class="<?php echo esc_attr( $confirm_classes ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php esc_attr_e( 'Switching…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ); ?>" disabled><?php echo esc_html( $confirm_label ); ?></button>
 					</div>
 				</template>
 			</div>
@@ -3336,15 +3537,52 @@ final class ReleaseManagementDisplay {
 					$confirm_label = $working_copy
 						? ( $is_theme ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) )
 						: __( 'Replace files and connect', 'ran-booster' );
-					$primary_class = \RAN\Admin\Component\ButtonClasses::primary();
+					$dialog_tone   = $working_copy ? 'sage' : ( $is_older ? 'amber' : 'mist' );
+					$primary_class = \RAN\Admin\Component\ButtonClasses::primary() . ( $is_older ? ' ran-booster-button--caution' : '' );
 					$outline_class = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' );
+					if ( $working_copy ) {
+						/* translators: %s: version-control folder such as .git. */
+						$current_meta = sprintf( __( 'Working copy (%s)', 'ran-booster' ), $safe_marker );
+					} elseif ( '' !== $installed_version ) {
+						$current_meta = sprintf(
+							$is_theme
+								/* translators: %s: currently installed version. */
+								? __( 'Installed theme · %s', 'ran-booster' )
+								/* translators: %s: currently installed version. */
+								: __( 'Installed plugin · %s', 'ran-booster' ),
+							$installed_version
+						);
+					} else {
+						$current_meta = $is_theme ? __( 'Installed theme', 'ran-booster' ) : __( 'Installed plugin', 'ran-booster' );
+					}
+					/* translators: %s: release version such as v1.2.3. */
+					$target_value = sprintf( __( 'Release %s', 'ran-booster' ), $version_label );
+					$target_meta  = $working_copy
+						/* translators: %s: Git provider label. */
+						? sprintf( __( '%s · Updates: Disabled', 'ran-booster' ), $safe_provider )
+						: $safe_provider;
 					?>
 					<template
 						data-ran-booster-connect-dialog-template
 						data-ran-booster-dialog-title="<?php echo esc_attr( $title ); ?>"
 						data-ran-booster-dialog-description="<?php echo esc_attr( $description ); ?>"
+						data-ran-booster-dialog-tone="<?php echo esc_attr( $dialog_tone ); ?>"
 					>
 						<div class="ran-booster-switch-confirmation" data-ran-booster-dialog-body>
+							<?php
+							self::render_transition_card(
+								array(
+									'tone'          => $dialog_tone,
+									'current_icon'  => $is_theme ? 'site-frame' : 'blocks',
+									'current_value' => $package_name,
+									'current_meta'  => $current_meta,
+									'connector'     => $working_copy ? 'lock' : 'arrow',
+									'target_icon'   => 'repo',
+									'target_value'  => $target_value,
+									'target_meta'   => $target_meta,
+								)
+							);
+							?>
 							<p><?php echo esc_html( $summary ); ?></p>
 							<?php if ( $working_copy && '' !== $connect_docs_url ) { ?>
 								<p><a href="<?php echo esc_url( $connect_docs_url ); ?>"><?php esc_html_e( 'Learn about connecting working copies', 'ran-booster' ); ?></a></p>
@@ -3357,12 +3595,7 @@ final class ReleaseManagementDisplay {
 								);
 								?>
 							<?php } ?>
-							<?php if ( $working_copy ) { ?>
-								<label class="ran-booster-switch-confirmation__consent">
-									<input type="checkbox" value="working" data-ran-booster-connect-release-consent="working">
-									<span><?php esc_html_e( "I understand Booster will connect this working copy with Updates set to Disabled and won't change its files.", 'ran-booster' ); ?></span>
-								</label>
-							<?php } else { ?>
+							<?php if ( ! $working_copy ) { ?>
 								<label class="ran-booster-switch-confirmation__consent">
 									<input type="checkbox" value="replace" data-ran-booster-connect-release-consent="replace">
 									<span><?php esc_html_e( 'I understand this will replace the installed files.', 'ran-booster' ); ?></span>
@@ -3377,7 +3610,7 @@ final class ReleaseManagementDisplay {
 						</div>
 						<div class="ran-booster-switch-dialog__actions" data-ran-booster-dialog-footer>
 							<button type="button" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-switch-dialog-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
-							<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-connect-release-confirm disabled><?php echo esc_html( $confirm_label ); ?></button>
+							<button type="button" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-connect-release-confirm<?php echo $working_copy ? '' : ' disabled'; ?>><?php echo esc_html( $confirm_label ); ?></button>
 						</div>
 					</template>
 				<?php } ?>

@@ -1052,6 +1052,109 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertContains( SwitchToReleasesCheckStore::OPTION_NAME, $options );
 	}
 
+	public function test_tier_one_transition_dialogs_render_tinted_cards_inline_matching_radios_and_caution_cta(): void {
+		$display = new ReleaseManagementDisplay();
+		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' );
+
+		// 1. Connect Working Copy (.git) renders sage tone, lock connector, zero consent checkboxes, and enabled CTA.
+		ob_start();
+		$display->render_prospective_inspect_fragment(
+			array(
+				'type'       => 'plugin',
+				'identifier' => 'example/example.php',
+				'code'       => 'release_ready',
+				'successful' => true,
+				'data'       => array(
+					'release_id'        => 'rel-1',
+					'tag'               => 'v1.0.0',
+					'fingerprint'       => str_repeat( 'a', 64 ),
+					'install_nonce'     => 'nonce-install',
+					'working_copy'      => true,
+					'is_older'          => false,
+					'installed_version' => '1.0.0',
+				),
+			),
+			'plugin',
+			'v1.0.0',
+			false,
+			true,
+			'Example Plugin',
+			'GitHub',
+			'.git',
+			'https://example.test/docs',
+			''
+		);
+		$working_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="sage"', $working_html );
+		self::assertStringContainsString( 'ran-booster-transition-card__connector--lock', $working_html );
+		self::assertStringNotContainsString( 'type="checkbox"', $working_html );
+		self::assertStringContainsString( 'data-ran-booster-connect-release-confirm>Connect plugin</button>', $working_html );
+
+		// 2. Branch -> Releases with hasMatching renders inline target radio group in Target card, one consent checkbox, one form, and zero stacked duplicate older-target blocks.
+		ob_start();
+		$display->render_switch_confirmation_dialog(
+			$package,
+			array(
+				'relationship'            => 'newer',
+				'channel'                 => 'stable',
+				'installed_version'       => '1.5.0',
+				'release_version'         => '2.0.0',
+				'release_identity'        => 'rel-2.0.0',
+				'release_tag'             => 'v2.0.0',
+				'artifact_identity'       => 'asset-2.0.0',
+				'artifact_sha256'         => str_repeat( 'b', 64 ),
+				'confirmed_release_nonce' => 'nonce-2.0.0',
+				'fallback_message'        => '',
+				'matching_release'        => array(
+					'relationship'                => 'older',
+					'release_version'             => '1.3.0',
+					'release_identity'            => 'rel-1.3.0',
+					'release_tag'                 => 'v1.3.0',
+					'artifact_identity'           => 'asset-1.3.0',
+					'artifact_sha256'             => str_repeat( 'c', 64 ),
+					'confirmed_release_nonce'     => 'nonce-1.3.0',
+					'confirmed_installed_version' => '1.5.0',
+				),
+			),
+			'nonce-enable',
+			true
+		);
+		$switch_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $switch_html );
+		self::assertStringContainsString( 'data-ran-booster-switch-target-radios', $switch_html );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-older-target', $switch_html );
+		self::assertSame( 1, substr_count( $switch_html, '<form id="ran-booster-switch-dialog-form"' ) );
+		self::assertSame( 1, substr_count( $switch_html, 'type="checkbox"' ) );
+		self::assertSame( 1, substr_count( $switch_html, 'data-ran-booster-switch-consent>' ) );
+		self::assertStringContainsString( 'data-ran-booster-switch-choice-fields="1"', $switch_html );
+		self::assertStringContainsString( 'data-ran-booster-switch-choice-notice="1"', $switch_html );
+
+		// 3. Releases -> Branch downgrade renders warm amber wash, warning notice, and amber caution CTA.
+		$release_package = new PackageProjection( 'release_asset', 'plugin', 3, '', '', '' );
+		ob_start();
+		$display->render_return_readiness_step_fragment(
+			$release_package,
+			array(
+				'branch'                 => 'main',
+				'commit'                 => str_repeat( 'd', 40 ),
+				'short_commit'           => 'ddddddd',
+				'branch_version'         => '1.0.0',
+				'installed_version'      => '2.0.0',
+				'relationship'           => 'older',
+				'version_relationship'   => 'older',
+				'is_older'               => true,
+				'return_nonce'           => 'nonce-return-action',
+				'confirmed_return_nonce' => 'nonce-return',
+			),
+			'nonce-return-action',
+			$release_package->settings_url()
+		);
+		$return_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="amber"', $return_html );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $return_html );
+		self::assertStringContainsString( 'ran-booster-button--caution', $return_html );
+	}
+
 	/** @return list<array{key:string,label:string,state:'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',passed:bool,message:string,fix_url:?string,fix_label:?string}> */
 	private static function sample_gates( int $passed ): array {
 		$gates = array();

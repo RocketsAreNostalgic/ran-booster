@@ -266,6 +266,9 @@ const openFragmentDialog = (trigger, host, fragment, options = {}) => {
 			options.description ??
 			(fragment.getAttribute?.('data-ran-booster-dialog-description') ||
 				''),
+		headerTone:
+			options.headerTone ??
+			(fragment.getAttribute?.('data-ran-booster-dialog-tone') || ''),
 		footer: footer || undefined,
 		size: options.size || 'medium',
 		className: options.className || 'ran-booster-switch-dialog',
@@ -2876,6 +2879,112 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'form.ran-booster-switch-confirmation__form'
 			) || []
 		);
+		const targetRadios = Array.from(
+			dialog.body.querySelectorAll?.(
+				'[data-ran-booster-switch-target-radio]'
+			) || []
+		);
+		if (targetRadios.length > 0 && forms[0]) {
+			const primaryForm = forms[0];
+			const hiddenHost = primaryForm.querySelector?.(
+				'[data-ran-booster-switch-choice-hidden]'
+			);
+			const noticeSlot = dialog.body.querySelector?.(
+				'[data-ran-booster-switch-notice-slot]'
+			);
+			const consent = primaryForm.querySelector?.(
+				'[data-ran-booster-switch-consent]'
+			);
+			const consentLabel = primaryForm.querySelector?.(
+				'[data-ran-booster-switch-consent-label]'
+			);
+			const submitBtn = primaryForm.id
+				? dialog.footer?.querySelector?.(
+						`button[type="submit"][form="${primaryForm.id}"]`
+					)
+				: null;
+			const transitionCard = dialog.body.querySelector?.(
+				'[data-ran-booster-transition-card]'
+			);
+			const applyChoice = (radio) => {
+				const index =
+					radio.getAttribute(
+						'data-ran-booster-switch-target-radio'
+					) ||
+					radio.value ||
+					'0';
+				const label = radio.getAttribute('data-choice-label') || '';
+				const tone = radio.getAttribute('data-choice-tone') || 'mist';
+				const olderField =
+					radio.getAttribute('data-choice-older-field') || '';
+				const consentText =
+					radio.getAttribute('data-choice-consent-label') || '';
+				const fieldsTpl = dialog.body.querySelector?.(
+					`template[data-ran-booster-switch-choice-fields="${index}"]`
+				);
+				if (hiddenHost && fieldsTpl?.content) {
+					hiddenHost.replaceChildren(
+						fieldsTpl.content.cloneNode(true)
+					);
+				}
+				const noticeTpl = dialog.body.querySelector?.(
+					`template[data-ran-booster-switch-choice-notice="${index}"]`
+				);
+				if (noticeSlot && noticeTpl?.content) {
+					const hasNotice =
+						(noticeTpl.content.children?.length || 0) > 0;
+					noticeSlot.replaceChildren(
+						...(hasNotice
+							? [noticeTpl.content.cloneNode(true)]
+							: [])
+					);
+				}
+				if (consent) {
+					consent.checked = false;
+					if (olderField) {
+						consent.setAttribute('name', olderField);
+						consent.setAttribute('value', '1');
+					} else {
+						consent.removeAttribute('name');
+						consent.removeAttribute('value');
+					}
+				}
+				if (consentLabel && consentText) {
+					consentLabel.textContent = consentText;
+				}
+				if (submitBtn) {
+					if (label) {
+						submitBtn.textContent = label;
+					}
+					submitBtn.classList?.toggle(
+						'ran-booster-button--caution',
+						tone === 'amber'
+					);
+					submitBtn.disabled = true;
+					submitBtn.setAttribute('aria-disabled', 'true');
+				}
+				if (transitionCard) {
+					transitionCard.classList?.remove(
+						'is-tone-mist',
+						'is-tone-sage',
+						'is-tone-amber'
+					);
+					transitionCard.classList?.add(`is-tone-${tone}`);
+					transitionCard.setAttribute(
+						'data-ran-booster-transition-tone',
+						tone
+					);
+				}
+				dialog.handle?.setTone?.(tone);
+			};
+			targetRadios.forEach((radio) => {
+				radio.addEventListener('change', () => {
+					if (radio.checked) {
+						applyChoice(radio);
+					}
+				});
+			});
+		}
 		forms.forEach((dialogForm) => {
 			const submitBtn =
 				(dialogForm.id
@@ -2908,7 +3017,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					}
 					const otherButtons = Array.from(
 						dialog.body.querySelectorAll?.(
-							'button[type="submit"], [data-ran-booster-switch-consent]'
+							'button[type="submit"], [data-ran-booster-switch-consent], [data-ran-booster-switch-target-radio]'
 						) || []
 					).concat([cancelBtn]);
 					holdSwitchProgress(dialogForm, submitBtn, {
@@ -3407,6 +3516,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			clone.setAttribute(
 				'data-ran-booster-dialog-title',
 				dialogTpl.getAttribute('data-ran-booster-dialog-title') || ''
+			);
+			clone.setAttribute(
+				'data-ran-booster-dialog-tone',
+				dialogTpl.getAttribute('data-ran-booster-dialog-tone') || ''
 			);
 			clone.append(dialogTpl.content.cloneNode(true));
 			const dialog = openFragmentDialog(review, host, clone, {
@@ -7707,6 +7820,10 @@ function initializeCreateReleaseWorkflow() {
 			clone.setAttribute(
 				'data-ran-booster-dialog-description',
 				tpl.getAttribute('data-ran-booster-dialog-description') || ''
+			);
+			clone.setAttribute(
+				'data-ran-booster-dialog-tone',
+				tpl.getAttribute('data-ran-booster-dialog-tone') || ''
 			);
 			clone.append(tpl.content.cloneNode(true));
 			let connectHandle = null;

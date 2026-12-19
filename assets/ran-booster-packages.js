@@ -1502,6 +1502,43 @@
 				if (field.dataset) {
 					field.dataset.ranBoosterOperationControlsBound = 'true';
 				}
+				const branchInput = document.querySelector?.(
+					'#ran-booster-repository-branch'
+				);
+				if (
+					reinstall &&
+					branchInput &&
+					branchInput.dataset?.ranBoosterReinstallContextBound !==
+						'true'
+				) {
+					if (branchInput.dataset) {
+						branchInput.dataset.ranBoosterReinstallContextBound =
+							'true';
+					}
+					const savedBranch = (
+						typeof branchInput.defaultValue === 'string'
+							? branchInput.defaultValue
+							: branchInput.getAttribute?.('value') || ''
+					).trim();
+					const savedContext =
+						reinstall.getAttribute(
+							'data-reinstall-confirm-context'
+						) || '';
+					const syncReinstallContext = function () {
+						const liveBranch = String(
+							branchInput.value || ''
+						).trim();
+						reinstall.setAttribute(
+							'data-reinstall-confirm-context',
+							liveBranch === savedBranch ? savedContext : ''
+						);
+					};
+					branchInput.addEventListener('input', syncReinstallContext);
+					branchInput.addEventListener(
+						'change',
+						syncReinstallContext
+					);
+				}
 				select.addEventListener('change', sync);
 				if (window.ranBoosterReasonTooltipInitialized !== true) {
 					document.addEventListener(

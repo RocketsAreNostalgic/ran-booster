@@ -220,8 +220,15 @@
 			) {
 				popupProps.cancelButtonText = options.cancelButtonText;
 			}
-			if (options?.intent === 'irreversible') {
-				popupProps.intent = 'irreversible';
+			if (
+				options?.intent === 'irreversible' ||
+				options?.intent === 'warning'
+			) {
+				popupProps.intent = options.intent;
+				if (options.intent === 'warning') {
+					popupProps.className = `${popupProps.className} is-warning`;
+					popupProps['data-ran-booster-confirm-intent'] = 'warning';
+				}
 			}
 			element.flushSync(() => {
 				root.render(
@@ -358,6 +365,11 @@
 			listeners.abort();
 			return null;
 		}
+		const normalizeTone = (value) =>
+			value === 'mist' || value === 'sage' || value === 'amber'
+				? value
+				: '';
+		let tone = normalizeTone(options.headerTone);
 		// Everything else on the page is inert while the dialog is open,
 		// including skip links and other siblings of the admin wrapper that
 		// the library does not cover. Live regions stay announceable, and only
@@ -554,6 +566,20 @@
 		}
 
 		function render() {
+			const popupClassName = [
+				options.className,
+				tone ? `ran-booster-transition-dialog is-tone-${tone}` : '',
+			]
+				.filter(Boolean)
+				.join(' ');
+			let headerProps = null;
+			if (banner) {
+				headerProps = { className: 'ran-booster-ui-dialog__banner' };
+			} else if (tone) {
+				headerProps = {
+					className: `ran-booster-transition-dialog__header is-tone-${tone}`,
+				};
+			}
 			flushSync(function () {
 				root.render(
 					createElement(
@@ -576,9 +602,11 @@
 						createElement(
 							dialog.Popup,
 							{
-								className: options.className,
+								className: popupClassName || undefined,
 								size: options.size || 'medium',
 								'aria-modal': 'true',
+								'data-ran-booster-dialog-tone':
+									tone || undefined,
 								portal: createElement(dialog.Portal, {
 									container: portal,
 								}),
@@ -588,12 +616,7 @@
 							},
 							createElement(
 								dialog.Header,
-								banner
-									? {
-											className:
-												'ran-booster-ui-dialog__banner',
-										}
-									: null,
+								headerProps,
 								banner
 									? slot(
 											'ran-booster-ui-dialog__banner-media',
@@ -641,6 +664,13 @@
 			setTitle(nextTitle) {
 				if (open && nextTitle && nextTitle !== title) {
 					title = nextTitle;
+					render();
+				}
+			},
+			setTone(nextTone) {
+				const normalized = normalizeTone(nextTone);
+				if (open && normalized !== tone) {
+					tone = normalized;
 					render();
 				}
 			},
@@ -737,6 +767,179 @@
 		const body = doc.createElement('div');
 		body.className =
 			options.bodyClassName || 'ran-booster-connect-release-dialog';
+		const buildSvgIcon = function (name, size = 18) {
+			if (typeof doc.createElementNS !== 'function') {
+				return null;
+			}
+			const ns = 'http://www.w3.org/2000/svg';
+			const filled16 = {
+				repo: 'M15.698 7.287L8.712.302a1.03 1.03 0 0 0-1.457 0l-1.45 1.45l1.84 1.84a1.223 1.223 0 0 1 1.55 1.56l1.773 1.774a1.224 1.224 0 0 1 1.267 2.025a1.226 1.226 0 0 1-2.001-1.334L8.579 5.963v4.353q.177.085.324.231a1.226 1.226 0 1 1-1.332-.267V5.887a1.226 1.226 0 0 1-.666-1.608L5.093 2.465l-4.79 4.79a1.03 1.03 0 0 0 0 1.457l6.986 6.986a1.03 1.03 0 0 0 1.457 0l6.953-6.953a1.03 1.03 0 0 0 0-1.458',
+				lock: 'M4 4a4 4 0 0 1 8 0v2h.25c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-5.5C2 6.784 2.784 6 3.75 6H4Zm8.25 3.5h-8.5a.25.25 0 0 0-.25.25v5.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25ZM10.5 6V4a2.5 2.5 0 1 0-5 0v2Z',
+				arrow: 'M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z',
+			};
+			const svg = doc.createElementNS(ns, 'svg');
+			svg.setAttribute('class', 'ran-booster-icon');
+			svg.setAttribute('width', String(size));
+			svg.setAttribute('height', String(size));
+			svg.setAttribute('aria-hidden', 'true');
+			svg.setAttribute('focusable', 'false');
+			if (filled16[name]) {
+				svg.setAttribute('viewBox', '0 0 16 16');
+				svg.setAttribute('fill', 'currentColor');
+				const path = doc.createElementNS(ns, 'path');
+				path.setAttribute('d', filled16[name]);
+				svg.appendChild(path);
+				return svg;
+			}
+			svg.setAttribute('viewBox', '0 0 24 24');
+			svg.setAttribute('fill', 'none');
+			svg.setAttribute('stroke', 'currentColor');
+			svg.setAttribute('stroke-width', '1.8');
+			const shapes =
+				name === 'site-frame'
+					? [
+							[
+								'rect',
+								{
+									x: '3',
+									y: '4',
+									width: '18',
+									height: '16',
+									rx: '2',
+								},
+							],
+							['line', { x1: '3', y1: '9', x2: '21', y2: '9' }],
+							[
+								'line',
+								{ x1: '9.5', y1: '9', x2: '9.5', y2: '20' },
+							],
+						]
+					: [
+							[
+								'rect',
+								{
+									x: '3.5',
+									y: '13.5',
+									width: '7',
+									height: '7',
+									rx: '1.2',
+								},
+							],
+							[
+								'rect',
+								{
+									x: '13.5',
+									y: '13.5',
+									width: '7',
+									height: '7',
+									rx: '1.2',
+								},
+							],
+							[
+								'rect',
+								{
+									x: '3.5',
+									y: '3.5',
+									width: '7',
+									height: '7',
+									rx: '1.2',
+								},
+							],
+							[
+								'rect',
+								{
+									x: '14.5',
+									y: '2.5',
+									width: '7',
+									height: '7',
+									rx: '1.2',
+								},
+							],
+						];
+			shapes.forEach(function ([tag, attrs]) {
+				const shape = doc.createElementNS(ns, tag);
+				Object.entries(attrs).forEach(function ([key, value]) {
+					shape.setAttribute(key, value);
+				});
+				svg.appendChild(shape);
+			});
+			return svg;
+		};
+		if (options.transition && typeof options.transition === 'object') {
+			const spec = options.transition;
+			const tone =
+				spec.tone === 'sage' || spec.tone === 'amber'
+					? spec.tone
+					: 'mist';
+			const connectorKind = spec.connector === 'lock' ? 'lock' : 'arrow';
+			const card = doc.createElement('div');
+			card.className = `ran-booster-transition-card is-tone-${tone}`;
+			card.setAttribute('data-ran-booster-transition-card', '');
+			card.setAttribute('data-ran-booster-transition-tone', tone);
+			const buildSide = function (kind, iconName, label, title, meta) {
+				const side = doc.createElement('div');
+				side.className = `ran-booster-transition-card__side ran-booster-transition-card__side--${kind}`;
+				const header = doc.createElement('div');
+				header.className = 'ran-booster-transition-card__side-head';
+				const iconBox = doc.createElement('div');
+				iconBox.className =
+					kind === 'after'
+						? 'ran-booster-transition-card__icon ran-booster-transition-card__icon--target'
+						: 'ran-booster-transition-card__icon';
+				iconBox.setAttribute('aria-hidden', 'true');
+				const svg = buildSvgIcon(iconName, 18);
+				if (svg) {
+					iconBox.appendChild(svg);
+				}
+				const kicker = doc.createElement('div');
+				kicker.className = 'ran-booster-transition-card__label';
+				kicker.textContent = label || '';
+				header.appendChild(iconBox);
+				header.appendChild(kicker);
+				side.appendChild(header);
+				if (title) {
+					const primaryLine = doc.createElement('div');
+					primaryLine.className =
+						'ran-booster-transition-card__value';
+					primaryLine.textContent = title;
+					side.appendChild(primaryLine);
+				}
+				if (meta) {
+					const metaLine = doc.createElement('div');
+					metaLine.className = 'ran-booster-transition-card__meta';
+					metaLine.textContent = meta;
+					side.appendChild(metaLine);
+				}
+				return side;
+			};
+			card.appendChild(
+				buildSide(
+					'current',
+					spec.currentIcon || 'blocks',
+					spec.currentLabel || 'Current',
+					spec.currentTitle || '',
+					spec.currentMeta || ''
+				)
+			);
+			const connector = doc.createElement('div');
+			connector.className = `ran-booster-transition-card__connector ran-booster-transition-card__connector--${connectorKind}`;
+			connector.setAttribute('aria-hidden', 'true');
+			const connectorIcon = buildSvgIcon(connectorKind, 16);
+			if (connectorIcon) {
+				connector.appendChild(connectorIcon);
+			}
+			card.appendChild(connector);
+			card.appendChild(
+				buildSide(
+					'after',
+					spec.targetIcon || 'repo',
+					spec.targetLabel || 'After',
+					spec.targetTitle || '',
+					spec.targetMeta || ''
+				)
+			);
+			body.appendChild(card);
+		}
 		if (options.summaryText) {
 			const summary = doc.createElement('p');
 			summary.textContent = options.summaryText;
@@ -780,7 +983,9 @@
 		const confirmButton = doc.createElement('button');
 		confirmButton.type = 'button';
 		confirmButton.className =
-			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
+			options.confirmTone === 'warning'
+				? 'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid ran-booster-button--caution'
+				: 'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
 		confirmButton.disabled = checkboxes.length > 0;
 		confirmButton.setAttribute(
 			'aria-disabled',
@@ -839,6 +1044,7 @@
 			size: options.size || 'medium',
 			footer,
 			className: options.className,
+			headerTone: options.headerTone || '',
 			disablePointerDismissal: true,
 			onClose() {
 				dialogHost?.replaceChildren?.();

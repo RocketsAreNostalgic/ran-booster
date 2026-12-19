@@ -1164,6 +1164,30 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 				$GLOBALS['wpdb'] = $previous_wpdb;
 			}
 		}
+		// 6. Recorded last worker wake-up timestamp satisfies recent-tick visibility even with empty attempts history.
+		$empty_attempts_db                      = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$wakeup_only                            = new LocalTroubleshootingServiceFixture(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			$this->temporary_directory,
+			$this->plugin_directory,
+			$this->theme_directory,
+			new DeploymentAttemptRepository( $empty_attempts_db, 'wp_ran_booster_deployment_attempts' )
+		);
+		$wakeup_only->use_deployment_dependency = true;
+		$wakeup_only->disable_wp_cron           = true;
+		$wakeup_only->now                       = $now;
+		$wakeup_only->last_worker_wakeup_at     = $now - 120;
+		$wakeup_only->worker_inspection         = array(
+			'status'       => 'scheduled',
+			'scheduled_at' => $now - 30,
+		);
+		$wakeup_worker                          = $wakeup_only->diagnose()['results'][4];
+		self::assertSame( 'local.deployment_worker.ready', $wakeup_worker->code );
+		self::assertStringContainsString( 'last worker activity 2026-09-03T09:58:00Z', $wakeup_worker->message );
+		self::assertSame( 0, $wakeup_only->loopback_probe_calls );
+
+		// Passive wp_cron_status() exposes the last_worker_wakeup_at key without triggering loopback HTTP.
+		self::assertArrayHasKey( 'last_worker_wakeup_at', LocalTroubleshootingService::wp_cron_status() );
 	}
 
 	public function test_loopback_probe_runs_only_on_explicit_diagnose_and_never_leaks_secrets_or_bodies(): void {

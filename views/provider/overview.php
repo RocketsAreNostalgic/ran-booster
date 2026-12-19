@@ -99,7 +99,7 @@ if ( ! empty( $provider['credential_kinds'] ) ) {
 				static function () use ( $credential_row_count, $credentials_url, $has_credential_settings, $credential_authority_held, $storage_unavailable, $render_add_profile_action ): void {
 					if ( 0 === $credential_row_count && $has_credential_settings && $credential_authority_held ) {
 						$render_add_profile_action( 'access', false );
-					} elseif ( ! $storage_unavailable ) {
+					} elseif ( ! $storage_unavailable || 0 < $credential_row_count ) {
 						?>
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $credentials_url ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
 						<?php

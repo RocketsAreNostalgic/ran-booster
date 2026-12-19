@@ -6,6 +6,7 @@
  *
  * @var bool $credential_authority_held
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $credential_list
+ * @var int $credential_row_count
  * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string} $credential_pagination
  * @var list<array{id: string, label: string}> $credential_replacement_options
  * @var string|null $credential_return_url
@@ -16,6 +17,7 @@
  * @var string $credentials_url
  * @var string $file_mods_notice_id
  * @var bool $has_credential_settings
+ * @var bool $storage_unavailable
  * @var array<string, string> $package_type_labels
  * @var array<string, mixed> $provider
  * @var string $provider_list_action_url
@@ -29,7 +31,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-if ( ! $has_credential_settings ) {
+if ( ! $has_credential_settings && 0 === $credential_row_count ) {
 	return;
 }
 
@@ -117,7 +119,7 @@ $confirm_package_labels = static function ( array $packages ) use ( $package_typ
 $credential_delete_base = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $confirm_package_labels ): void {
+$render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $storage_unavailable, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $confirm_package_labels ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -242,7 +244,7 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		$credential_replacement_options,
 		static fn ( array $candidate ): bool => ( $candidate['id'] ?? '' ) !== ( $profile['id'] ?? '' )
 	);
-	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && $usage_available
+	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && ! $storage_unavailable && $usage_available
 		&& $has_other_credential && ( $usage_total > 0 || $holds_public_lookup );
 	$expiry_stage         = is_array( $profile['expiry_status'] ?? null ) && is_string( $profile['expiry_status']['stage'] ?? null )
 		? $profile['expiry_status']['stage']

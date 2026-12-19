@@ -52,6 +52,7 @@ class LocalDataRemover {
 		\RAN\WordPress\WordPressUpdaterLock::OWNER_OPTION,
 		\RAN\Admin\GitHubSupplierNotice::OPTION,
 		\RAN\Advisories\AdvisoryService::OPTION_NAME,
+		\RAN\Deployment\DeploymentCoordinator::LAST_WORKER_WAKEUP_OPTION,
 	);
 
 	private const USER_META_KEYS = array(

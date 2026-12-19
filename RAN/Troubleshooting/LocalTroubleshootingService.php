@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
@@ -590,7 +591,7 @@ class LocalTroubleshootingService {
 	 *
 	 * Never schedules events, mutates transients/options, or performs loopback HTTP calls.
 	 *
-	 * @return array{disable_wp_cron: bool, cron_array_available: bool, worker_scheduled_at: ?int, doing_cron_age_seconds: ?int, doing_cron_stuck: bool, overdue_other_count: int, overdue_other_oldest_age_seconds: ?int, auto_update_due: bool, auto_update_hooks: list<'wp_maybe_auto_update'|'wp_version_check'>}
+	 * @return array{disable_wp_cron: bool, cron_array_available: bool, worker_scheduled_at: ?int, doing_cron_age_seconds: ?int, doing_cron_stuck: bool, overdue_other_count: int, overdue_other_oldest_age_seconds: ?int, auto_update_due: bool, auto_update_hooks: list<'wp_maybe_auto_update'|'wp_version_check'>, last_worker_wakeup_at: ?int}
 	 */
 	public static function wp_cron_status(): array {
 		return self::analyze_wp_cron(
@@ -599,6 +600,8 @@ class LocalTroubleshootingService {
 			function_exists( 'get_transient' ) ? get_transient( 'doing_cron' ) : false,
 			time(),
 			self::default_cron_lock_timeout()
+		) + array(
+			'last_worker_wakeup_at' => DeploymentCoordinator::last_worker_wakeup_at(),
 		);
 	}
 
@@ -933,7 +936,7 @@ class LocalTroubleshootingService {
 		return 'connection';
 	}
 
-	private static function response_status_code( mixed $response ): ?int {
+	private static function response_status_code( #[SensitiveParameter] mixed $response ): ?int {
 		if ( ! is_array( $response ) || ! is_array( $response['response'] ?? null ) || ! is_numeric( $response['response']['code'] ?? null ) ) {
 			return null;
 		}
@@ -1140,12 +1143,23 @@ class LocalTroubleshootingService {
 	}
 
 	/**
-	 * Derive the latest UTC worker activity timestamp from existing deployment attempts.
+	 * Derive the latest UTC worker activity timestamp from the recorded worker wake-up option
+	 * and existing deployment attempts.
 	 *
 	 * Queries the attempts table directly via $wpdb when available so a large backlog of queued
 	 * rows cannot crowd out recent worker activity, with paginated repository fallback for isolated tests.
 	 */
 	protected function last_worker_activity_timestamp(): ?int {
+		$recorded_wakeup = $this->last_worker_wakeup_timestamp();
+		$attempt_latest  = $this->latest_attempt_activity_timestamp();
+		if ( null !== $recorded_wakeup && null !== $attempt_latest ) {
+			return max( $recorded_wakeup, $attempt_latest );
+		}
+
+		return $recorded_wakeup ?? $attempt_latest;
+	}
+
+	private function latest_attempt_activity_timestamp(): ?int {
 		if ( null === $this->deployment_attempts ) {
 			return null;
 		}
@@ -1181,6 +1195,10 @@ class LocalTroubleshootingService {
 		} catch ( Throwable ) {
 			return null;
 		}
+	}
+
+	protected function last_worker_wakeup_timestamp(): ?int {
+		return DeploymentCoordinator::last_worker_wakeup_at();
 	}
 
 	/**

@@ -533,6 +533,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		yield 'scheduled' => array( 'scheduled', 'deployment_runner_requested' );
 		yield 'already scheduled' => array( 'already_scheduled', 'deployment_runner_already_scheduled' );
 		yield 'not required' => array( 'not_required', 'deployment_runner_not_required' );
+		yield 'spawn failed' => array( 'spawn_failed', 'deployment_runner_spawn_failed' );
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'runner_status_flash_cases' )]

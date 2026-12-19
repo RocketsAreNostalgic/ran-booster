@@ -1037,6 +1037,45 @@ material. An invalid bounded failure or any other exception collapses to Core's
 one generic administrator-safe message. Core reconstructs an accepted failure
 at its secret-custody boundary, so provider exception arguments never cross it.
 
+### Deployment credential constants
+
+Providers that support a `wp-config.php` / environment-variable escape hatch for
+immutable deployments or hosts where encrypted sidecar storage is unavailable
+follow one canonical cross-provider constant convention:
+
+- **Constant naming (`RAN_BOOSTER_<CODE>_TOKEN`):** Derive `<CODE>` directly
+  from the provider's `ProviderCode` in uppercase ASCII with hyphens mapped to
+  underscores (for example `RAN_BOOSTER_GH_TOKEN` for `gh`,
+  `RAN_BOOSTER_BB_TOKEN` for `bb`, `RAN_BOOSTER_GL_TOKEN` for `gl`, or
+  `RAN_BOOSTER_SELF_HOSTED_TOKEN` for `self-hosted`). Core admits declared
+  constant names matching `/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D` via
+  `ProviderCredentialPolicy::get_constant_names()`.
+- **Uniform value shape (`string | array`):** Core's
+  `SecretsDocumentCodec::declared_constants()` passes each declared constant's
+  value through as `mixed` to
+  `ProviderCredentialPolicy::credential_from_constants()`. Providers accept:
+  - a non-empty `string` shorthand for simple single-secret tokens; or
+  - an associative `array` for structured credentials that pair a secret with
+    non-secret configuration (for example, a GitHub fine-grained PAT with
+    `owner`, Bitbucket with `workspace` / `email` / `token`, or self-hosted
+    GitLab / Forgejo with `base_url`).
+- **One constant profile per provider (1.0 invariant):** Each provider projects
+  at most one read-only constant overlay under `SecretsFile::CONSTANT_PROFILE`
+  (`'constant'`). Sites that need multiple credential profiles for a provider
+  manage them in Booster's encrypted Credentials screen.
+- **Storage-unavailable readback parity:** When encrypted sidecar storage is
+  unavailable, a provider's valid constant profile remains visible in display
+  readbacks (`SecretsFile::credential_profiles()` / package credential pickers),
+  resolves through `SecretsFile::credential_material( $provider, null )` and
+  `SecretsFile::credential_material( $provider, 'constant' )`, and supports
+  read-only credential validation with zero sidecar writes, while the
+  storage-unavailable notice stays visible and encrypted-storage write actions
+  (`Add`, `Edit`, `Delete`) remain gated.
+- **Diagnostics privacy:** Core's Troubleshooting installation facts report
+  registered providers' declared credential constant names with boolean
+  presence only (`Configured; value withheld` or `Undefined`), never reading or
+  exporting constant values, token prefixes, or array keys.
+
 ### Provider API host boundary
 
 A provider's API host must either be fixed in provider code (with HTTP

@@ -13,6 +13,7 @@ use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Booster;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\SecretsFile;
@@ -483,11 +484,48 @@ final class InstallationFacts {
 			$mode                                 = is_string( $raw ) ? strtolower( trim( $raw ) ) : '';
 			$rows['RAN_BOOSTER_SELF_UPDATE_MODE'] = in_array( $mode, array( 'auto', 'enabled', 'disabled' ), true ) ? $mode . '; source=code; locked' : 'Invalid; source=code; locked';
 		}
-		foreach ( array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $name ) {
+		$rows['RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'] = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+			? 'Configured; value withheld'
+			: 'Undefined';
+		foreach ( $this->declared_provider_credential_constants() as $name ) {
+			if ( isset( $rows[ $name ] ) ) {
+				continue;
+			}
 			$rows[ $name ] = defined( $name ) ? 'Configured; value withheld' : 'Undefined';
 		}
 		$rows['Secure storage location'] = (string) self::storage_location_kind_label( $this->storage_location_kind() );
 		return $rows;
+	}
+
+	/**
+	 * Collect validated `RAN_BOOSTER_*` credential constant names declared by registered providers without reading values.
+	 *
+	 * @return list<string>
+	 */
+	private function declared_provider_credential_constants(): array {
+		$names = array();
+		$all   = $this->providers->all();
+		foreach ( $this->providers->ordered_metadata() as $metadata ) {
+			$provider = $all[ $metadata->code->value ] ?? null;
+			if ( ! $provider instanceof ProviderCredentialPolicySupplier ) {
+				continue;
+			}
+			try {
+				$declared = $provider->get_credential_policy()->get_constant_names();
+			} catch ( Throwable ) {
+				continue;
+			}
+			foreach ( $declared as $name ) {
+				if ( is_string( $name ) && 1 === preg_match( '/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D', $name ) ) {
+					$names[ $name ] = true;
+					if ( count( $names ) >= 32 ) {
+						break 2;
+					}
+				}
+			}
+		}
+
+		return array_keys( $names );
 	}
 
 	/** Constant-only observation of RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS without option reads. */

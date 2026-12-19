@@ -281,6 +281,20 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 			'Primary Adopt existing storage button with What this check proves popover',
 		]),
 	}),
+	Object.freeze({
+		id: 'cat2-storage-unavailable-constant-credential',
+		categoryId: 2,
+		title: 'Encrypted storage unavailable with constant credential configured',
+		screen: 'GitHub -> Credentials & Plugins -> Install Plugin',
+		description:
+			'Seeds storage_key_present_without_path while configuring the provider constant credential in wp-config.php. Verifies GitHub -> Credentials keeps the storage-unavailable notice visible and write actions (Add/Edit/Delete) gated while rendering the read-only constant profile, completing read-only Validate with zero sidecar writes, and exposing the constant option in Install Plugin.',
+		expectedSignals: Object.freeze([
+			'Storage-unavailable notice [data-ran-booster-provider-storage-notice] remains visible',
+			'Write actions (Add credential, Edit, Delete) remain gated / absent',
+			'Read-only constant credential row renders with Managed by deployment configuration copy and working Validate action',
+			'Install Plugin Repository access select exposes the constant profile option with zero horizontal overflow and zero Axe violations',
+		]),
+	}),
 
 	// Category 3: Credential lifecycle, validation & authority edge states
 	Object.freeze({

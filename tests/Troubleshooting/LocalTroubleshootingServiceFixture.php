@@ -44,6 +44,7 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	public ?array $cron_array            = null;
 	public mixed $doing_cron_lock        = false;
 	public ?int $last_worker_activity_at = null;
+	public ?int $last_worker_wakeup_at   = null;
 	public ?string $loopback_url         = null;
 	public mixed $loopback_response      = null;
 	/** @var list<array{url: string, args: array<string, mixed>}> */
@@ -174,6 +175,10 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		}
 
 		return $this->last_worker_activity_at;
+	}
+
+	protected function last_worker_wakeup_timestamp(): ?int {
+		return $this->last_worker_wakeup_at;
 	}
 
 	protected function now_timestamp(): int {

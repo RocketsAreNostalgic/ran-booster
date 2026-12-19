@@ -75,20 +75,25 @@ $origin_labels = array(
 	<?php if ( $has_queued ) { ?>
 		<?php
 		// Read WP-Cron state passively only when queued rows render the runner control (never triggers loopback HTTP).
-		$wp_cron_status    = is_array( $deployment_activity['wp_cron_status'] ?? null )
+		$wp_cron_status        = is_array( $deployment_activity['wp_cron_status'] ?? null )
 			? $deployment_activity['wp_cron_status']
 			: \RAN\Troubleshooting\LocalTroubleshootingService::wp_cron_status();
-		$disable_wp_cron   = true === ( $wp_cron_status['disable_wp_cron'] ?? false );
-		$cron_available    = true === ( $wp_cron_status['cron_array_available'] ?? false );
-		$overdue_other     = is_int( $wp_cron_status['overdue_other_count'] ?? null )
+		$disable_wp_cron       = true === ( $wp_cron_status['disable_wp_cron'] ?? false );
+		$cron_available        = true === ( $wp_cron_status['cron_array_available'] ?? false );
+		$overdue_other         = is_int( $wp_cron_status['overdue_other_count'] ?? null )
 			? max( 0, $wp_cron_status['overdue_other_count'] )
 			: 0;
-		$auto_update_due   = true === ( $wp_cron_status['auto_update_due'] ?? false );
-		$auto_update_hooks = is_array( $wp_cron_status['auto_update_hooks'] ?? null )
+		$auto_update_due       = true === ( $wp_cron_status['auto_update_due'] ?? false );
+		$auto_update_hooks     = is_array( $wp_cron_status['auto_update_hooks'] ?? null )
 			? array_values( array_filter( $wp_cron_status['auto_update_hooks'], 'is_string' ) )
 			: array();
-		$cron_intent       = ( $disable_wp_cron || $overdue_other > 0 || $auto_update_due ) ? 'warning' : 'info';
-		$cron_paragraphs   = array(
+		$last_worker_wakeup_at = is_int( $wp_cron_status['last_worker_wakeup_at'] ?? null )
+			&& $wp_cron_status['last_worker_wakeup_at'] > 0
+			&& $wp_cron_status['last_worker_wakeup_at'] <= 253402300799
+			? $wp_cron_status['last_worker_wakeup_at']
+			: null;
+		$cron_intent           = ( $disable_wp_cron || $overdue_other > 0 || $auto_update_due ) ? 'warning' : 'info';
+		$cron_paragraphs       = array(
 			$disable_wp_cron
 				? '<p>' . sprintf(
 					/* translators: %s: DISABLE_WP_CRON constant wrapped in <code> tags. */
@@ -97,6 +102,13 @@ $origin_labels = array(
 				) . '</p>'
 				: '<p>' . esc_html__( 'WP-Cron is enabled (WordPress triggers scheduled events automatically on site visits).', 'ran-booster' ) . '</p>',
 		);
+		if ( null !== $last_worker_wakeup_at ) {
+			$cron_paragraphs[] = '<p>' . sprintf(
+				/* translators: %s: formatted date and time of the last recorded deployment worker wake-up. */
+				esc_html__( 'Last recorded deployment worker wake-up: %s.', 'ran-booster' ),
+				\RAN\Admin\PackageStatusProjection::site_time_html( $last_worker_wakeup_at )
+			) . '</p>';
+		}
 		if ( $cron_available ) {
 			$cron_paragraphs[] = $overdue_other > 0
 				? '<p>' . esc_html(
@@ -452,26 +464,30 @@ $origin_labels = array(
 			</table>
 		</div>
 	<?php } ?>
+	<?php if ( ( ! $unavailable && $has_cursor ) || null !== $next ) { ?>
+		<div class="ran-booster-provider-table-navigation">
+			<?php if ( ! $unavailable && $has_cursor ) { ?>
+				<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $base_url ); ?>"><?php esc_html_e( 'View latest activity', 'ran-booster' ); ?></a></p>
+			<?php } ?>
+			<?php if ( null !== $next ) { ?>
+				<p data-ran-booster-activity-load-older-wrap><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $next ) ); ?>"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
+				<p data-ran-booster-activity-progress hidden><?php esc_html_e( 'Loading older activity…', 'ran-booster' ); ?></p>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'error',
+					__( 'Older activity could not be loaded. Try again.', 'ran-booster' ),
+					array(
+						'attributes' => array(
+							'data-ran-booster-activity-error' => true,
+							'tabindex' => '-1',
+							'hidden'   => true,
+						),
+					)
+				);
+				?>
+				<p class="screen-reader-text" data-ran-booster-activity-announcement role="status" aria-live="polite"></p>
+			<?php } ?>
+		</div>
+	<?php } ?>
 	</div>
-	<?php if ( ! $unavailable && $has_cursor ) { ?>
-		<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $base_url ); ?>"><?php esc_html_e( 'View latest activity', 'ran-booster' ); ?></a></p>
-	<?php } ?>
-	<?php if ( null !== $next ) { ?>
-		<p data-ran-booster-activity-load-older-wrap><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $next ) ); ?>"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
-		<p data-ran-booster-activity-progress hidden><?php esc_html_e( 'Loading older activity…', 'ran-booster' ); ?></p>
-		<?php
-		\RAN\Admin\Component\AdminNotice::print_text(
-			'error',
-			__( 'Older activity could not be loaded. Try again.', 'ran-booster' ),
-			array(
-				'attributes' => array(
-					'data-ran-booster-activity-error' => true,
-					'tabindex'                        => '-1',
-					'hidden'                          => true,
-				),
-			)
-		);
-		?>
-		<p class="screen-reader-text" data-ran-booster-activity-announcement role="status" aria-live="polite"></p>
-	<?php } ?>
 </section>

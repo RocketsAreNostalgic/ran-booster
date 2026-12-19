@@ -160,12 +160,38 @@ class SecretsFile {
 	}
 
 	/**
+	 * Report whether encrypted sidecar storage is blocked by the PHP/WordPress runtime (missing Sodium or multisite).
+	 *
+	 * @internal Used by Core admin presenters to keep storage-unavailable notices visible while surfacing read-only constants.
+	 */
+	public function is_runtime_unavailable(): bool {
+		return ! $this->availability->is_available();
+	}
+
+	/**
 	 * Return display-safe persisted credential profiles for one provider.
+	 *
+	 * When the encrypted-storage runtime is unavailable, returns only the valid
+	 * read-only constant profile (if any) without reading encrypted file records.
 	 *
 	 * @return array<string, CredentialProfile>
 	 */
 	public function credential_profiles( ProviderCode|string $provider ): array {
 		return $this->project_credential_profiles( $provider, false );
+	}
+
+	/**
+	 * Return only the display-safe constant credential profile for one provider without touching encrypted storage.
+	 *
+	 * @internal Used by Core admin presenters and pickers when encrypted sidecar storage is unavailable.
+	 * @return CredentialProfile|null
+	 */
+	public function constant_credential_profile( ProviderCode|string $provider ): ?array {
+		$constant = $this->constant_credential_if_registered( $provider );
+
+		return null === $constant
+			? null
+			: $this->format_credential_profiles( array( self::CONSTANT_PROFILE => $constant ) )[ self::CONSTANT_PROFILE ];
 	}
 
 	/**
@@ -180,12 +206,17 @@ class SecretsFile {
 
 	/** @return array<string, CredentialProfile> */
 	private function project_credential_profiles( ProviderCode|string $provider, bool $include_temporary ): array {
+		$records = array();
 		if ( ! $this->availability->is_available() ) {
-			return array();
+			$constant = $this->constant_credential_if_registered( $provider );
+			if ( null !== $constant ) {
+				$records[ self::CONSTANT_PROFILE ] = $constant;
+			}
+
+			return $this->format_credential_profiles( $records );
 		}
 
 		$provider_code = $this->documents->provider_value( $provider );
-		$records       = array();
 		$constant      = $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
 		if ( null !== $constant ) {
 			$records[ self::CONSTANT_PROFILE ] = $constant;
@@ -202,6 +233,14 @@ class SecretsFile {
 			}
 		}
 
+		return $this->format_credential_profiles( $records );
+	}
+
+	/**
+	 * @param array<string, array<string, mixed>> $records
+	 * @return array<string, CredentialProfile>
+	 */
+	private function format_credential_profiles( #[\SensitiveParameter] array $records ): array {
 		$profiles = array();
 		foreach ( $records as $id => $record ) {
 			$source          = in_array( $record['source'], array( 'constant', 'file', 'temporary' ), true ) ? $record['source'] : 'file';
@@ -222,6 +261,20 @@ class SecretsFile {
 		return $profiles;
 	}
 
+	/** @return ConstantCredential|null */
+	private function constant_credential_if_registered( ProviderCode|string $provider ): ?array {
+		try {
+			$policy = $this->provider_policies->find_credential_policy( $provider );
+		} catch ( RuntimeException ) {
+			return null;
+		}
+		if ( null === $policy ) {
+			return null;
+		}
+
+		return $this->documents->constant_credential( $this->documents->provider_value( $provider ), $policy );
+	}
+
 	public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
 		return null !== $this->credential_material( $provider, $id );
 	}
@@ -232,12 +285,24 @@ class SecretsFile {
 	 * @return array<string, mixed>|null
 	 */
 	public function credential_material( ProviderCode|string $provider, ?string $id = null ): ?array {
-		if ( ! $this->availability->is_available() && self::CONSTANT_PROFILE !== $id ) {
+		$normalized_id = null !== $id ? trim( $id ) : '';
+		if ( ! $this->availability->is_available() ) {
+			if ( self::CONSTANT_PROFILE === $normalized_id ) {
+				$provider_code = $this->documents->provider_value( $provider );
+
+				return $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
+			}
+			if ( '' === $normalized_id ) {
+				$constant = $this->constant_credential_if_registered( $provider );
+				if ( null !== $constant ) {
+					return $constant;
+				}
+			}
+
 			$this->store->assert_available();
 		}
 
 		$provider_code = $this->documents->provider_value( $provider );
-		$normalized_id = null !== $id ? trim( $id ) : '';
 		if ( '' === $normalized_id || self::CONSTANT_PROFILE === $normalized_id ) {
 			return $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
 		}

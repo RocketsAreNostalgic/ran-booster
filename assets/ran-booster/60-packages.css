@@ -37,11 +37,6 @@
 	margin-block-start: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin .ran-booster-package-heading-row .page-title-action {
-	position: static;
-	margin: 0;
-}
-
 .ran-booster-admin .ran-booster-package-list-controls {
 	display: flex;
 	align-items: center;
@@ -150,7 +145,7 @@
 .ran-booster-admin
 	.ran-booster-package-table
 	.ran-booster-package-table__actions-header {
-	inline-size: 420px;
+	inline-size: 380px;
 	text-align: end;
 }
 
@@ -289,7 +284,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-package-table[data-package-type="plugin"]
+	.ran-booster-package-table
 	:is(
 		.ran-booster-package-row__management,
 		.ran-booster-package-row__status-line
@@ -299,7 +294,7 @@
 
 @media screen and (min-width: 783px) {
 	.ran-booster-admin
-		.ran-booster-package-table[data-package-type="plugin"]
+		.ran-booster-package-table
 		:is(
 			.ran-booster-package-row__identity,
 			.ran-booster-package-row__summary,
@@ -309,7 +304,7 @@
 	}
 
 	.ran-booster-admin
-		.ran-booster-package-table[data-package-type="plugin"]
+		.ran-booster-package-table
 		.ran-booster-package-row
 		> .check-column {
 		padding-block-start: var(--ran-booster-space-14);
@@ -382,10 +377,10 @@
 
 .ran-booster-admin .ran-booster-package-row__activity-summary {
 	display: flex;
-	flex-wrap: nowrap;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--ran-booster-space-6);
-	white-space: nowrap;
+	white-space: normal;
 }
 
 .ran-booster-admin .ran-booster-deployment-policy-input {
@@ -445,7 +440,7 @@
 	border-inline-start: 3px solid var(--wpds-color-stroke-interactive-brand);
 }
 
-@media screen and (min-width: 783px) and (max-width: 1200px) {
+@media screen and (min-width: 783px) and (max-width: 1280px) {
 	.ran-booster-admin
 		.ran-booster-package-table
 		.ran-booster-package-table__actions-header {
@@ -616,8 +611,13 @@
 
 	.ran-booster-admin .ran-booster-package-row__details {
 		display: block;
-		grid-column: 2;
 		inline-size: auto;
+		padding-inline: calc(56px + var(--ran-booster-space-10))
+			var(--ran-booster-space-10);
+	}
+
+	.no-js .ran-booster-admin .ran-booster-package-row__details {
+		padding-inline: var(--ran-booster-space-10);
 	}
 
 	.ran-booster-admin .ran-booster-package-row__activity-summary {

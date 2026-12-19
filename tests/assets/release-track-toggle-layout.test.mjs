@@ -156,7 +156,7 @@ test('shared release-track and switch-row rules stack label above an inline togg
 	const switchMountRule = packageSettingsRules.find(
 		(rule) =>
 			rule.selector ===
-			'.ran-booster-admin [data-ran-booster-ui-switch] > [data-ran-booster-ui-switch-mount]'
+			'.ran-booster-admin [data-ran-booster-ui-switch] > [data-ran-booster-ui-switch-mount]:not([hidden])'
 	);
 	assert.ok(switchMountRule, 'switch mount inline-flex rule is missing');
 	assert.match(switchMountRule.body, /display:\s*inline-flex;/);

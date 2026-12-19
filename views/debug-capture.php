@@ -83,7 +83,7 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 
 ?>
 <section id="ran-booster-debug-capture-region" class="ran-booster-debug-capture" aria-labelledby="ran-booster-debug-capture-heading">
-	<div class="ran-booster-debug-capture__header">
+	<div class="ran-booster-troubleshooting__panel-header ran-booster-debug-capture__header">
 		<h3 id="ran-booster-debug-capture-heading" class="ran-booster-section__title"><?php esc_html_e( 'Logging', 'ran-booster' ); ?></h3>
 		<?php echo \RAN\Admin\Component\StatusBadge::markup( $status_labels[ $capture_state ], $status_classes[ $capture_state ] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 		<?php if ( '' !== $deadline_html ) { ?>
@@ -107,7 +107,7 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 	);
 	?>
 
-	<div class="ran-booster-debug-capture__panel ran-booster-panel">
+	<div class="ran-booster-debug-capture__panel">
 		<div class="ran-booster-debug-capture__body">
 			<div class="ran-booster-debug-capture__events">
 				<div class="ran-booster-debug-capture__events-header ran-booster-popover-anchor">

@@ -147,6 +147,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 1, preg_match( '/<fieldset class="ran-booster-portability__credential-row ran-booster-portability__credential-card"[\s\S]+?<\/fieldset>/', $html, $card ) );
 		self::assertTrue( array_key_exists( 0, $card ) );
 		self::assertStringNotContainsString( ' checked=', $card[0] );
+		self::assertStringContainsString( 'ran-booster-icon', $card[0] );
 
 		self::assertStringContainsString( 'Install &quot;&gt;&lt;img src=x onerror=alert(&quot;pkg&quot;)&gt;', $html );
 		self::assertStringContainsString( 'plugin/&quot;&gt;&lt;script&gt;alert(&quot;id&quot;)&lt;/script&gt;.php', $html );
@@ -229,6 +230,7 @@ final class PortabilityViewTest extends TestCase {
 
 		// Storage-unavailable lookup disables import even if submitted as 'import', forces leave checked, and links to Settings.
 		$lookup = '//fieldset[@id="ran-booster-portability-credentials-lookup-0"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup . '//div[@class="ran-booster-portability__credential-heading"]/*[contains(@class,"ran-booster-icon")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup . '//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup . '//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked and not(@disabled)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup . '//a[@href="' . $storage_url . '"])' ) );

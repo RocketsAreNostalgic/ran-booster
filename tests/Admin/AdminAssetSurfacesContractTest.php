@@ -295,7 +295,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		}
 		self::assertSame( $labels, array_values( array_unique( $labels ) ) );
 		self::assertMatchesRegularExpression(
-			'/\.ran-booster-documentation__content pre:focus-visible \{\s+outline: 2px solid var\(--ran-booster-color-blue-300\);\s+outline-offset: 2px;/',
+			'/\.ran-booster-documentation__content pre:focus-visible \{\s+outline: 2px solid var\(--ran-booster-focus-color\);\s+outline-offset: 2px;/',
 			$documentation
 		);
 	}

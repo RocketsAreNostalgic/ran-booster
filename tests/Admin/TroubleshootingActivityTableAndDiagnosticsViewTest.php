@@ -221,6 +221,11 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[attempt_id]" value="7"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"', $detail_html );
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail_html );
+		self::assertStringContainsString( '<h3 class="ran-booster-section__title">Deployment activity details</h3>', $detail_html );
+		self::assertStringContainsString( '<span aria-hidden="true"> · </span>', $detail_html );
+		self::assertStringNotContainsString( '<span aria-hidden="true"> | </span>', $detail_html );
+		self::assertStringContainsString( 'data-ran-booster-badge-intent="high">Needs attention</span>', $detail_html );
+		self::assertStringNotContainsString( '<dd>needs_attention</dd>', $detail_html );
 	}
 
 	public function test_activity_renders_passive_wp_cron_warning_beside_deployment_runner(): void {
@@ -628,6 +633,32 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringNotContainsString( '<img', $html );
 		self::assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $html );
 		self::assertStringContainsString( 'gh&quot; onclick=&quot;alert(1)', $html );
+
+		// Diagnostics table places Check (<th scope="row">) in column 1 and offsets provider tbody striping when local rows are odd.
+		$troubleshooting['results'] = array(
+			array(
+				'status'      => 'pass',
+				'code'        => 'local.runtime',
+				'message'     => 'Runtime ok.',
+				'remediation' => '',
+			),
+			array(
+				'status'      => 'pass',
+				'code'        => 'gh.credential',
+				'message'     => 'Provider ok.',
+				'remediation' => '',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$diag_html = (string) ob_get_clean();
+		$diag_doc  = new \DOMDocument();
+		$diag_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $diag_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$diag_xpath = new \DOMXPath( $diag_doc );
+		self::assertSame( 'Check', trim( (string) $diag_xpath->evaluate( 'string(//table[contains(@class,"ran-booster-troubleshooting__table")]/thead/tr/th[1])' ) ) );
+		self::assertSame( 'Status', trim( (string) $diag_xpath->evaluate( 'string(//table[contains(@class,"ran-booster-troubleshooting__table")]/thead/tr/th[2])' ) ) );
+		self::assertSame( 2.0, $diag_xpath->evaluate( 'count(//table[contains(@class,"ran-booster-troubleshooting__table")]/tbody/tr/th[1][@scope="row"])' ) );
+		self::assertSame( 1.0, $diag_xpath->evaluate( 'count(//tbody[contains(@class,"ran-booster-troubleshooting__provider-results") and @data-stripe-start="even"])' ) );
 	}
 
 	public function test_base_routes_logging_and_activity_failures_inline_beside_matching_controls(): void {

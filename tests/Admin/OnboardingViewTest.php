@@ -628,7 +628,7 @@ final class OnboardingViewTest extends TestCase {
 				'provider_summaries' => array(),
 			)
 		);
-		self::assertStringContainsString( 'No Git provider is available because Booster&#039;s GitHub module could not load.', $bundled_empty );
+		self::assertStringContainsString( 'No Git provider is available because Booster’s GitHub module could not load.', $bundled_empty );
 		self::assertStringContainsString( 'published release ZIP', $bundled_empty );
 		self::assertStringContainsString( '<code>composer install</code>', $bundled_empty );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $bundled_empty );

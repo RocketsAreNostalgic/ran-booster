@@ -313,7 +313,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 
 	<section class="ran-booster-card ran-booster-portability__flow" data-ran-booster-card="transporter" id="ran-booster-portability-export" aria-labelledby="ran-booster-portability-export-heading" hidden><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content ran-booster-card__content--footed">
 		<header class="ran-booster-portability__flow-header ran-booster-popover-anchor">
-			<h3 id="ran-booster-portability-export-heading" tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', 'ran-booster-icon--muted', 18 ); ?><span><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span></span></h3>
+			<h3 id="ran-booster-portability-export-heading" class="ran-booster-section__title" tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-export', 'ran-booster-icon--muted', 18 ); ?><span><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span></span></h3>
 			<?php \RAN\Admin\Component\Popover::print( __( 'About Blueprints', 'ran-booster' ), '<p>' . esc_html__( 'Includes managed plugin and theme settings. Optionally add saved credentials.', 'ran-booster' ) . '</p>' ); ?>
 		</header>
 		<form class="ran-booster-portability__export-form" method="post" action="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" novalidate data-portability-export-form>
@@ -560,7 +560,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 
 	<section class="ran-booster-card ran-booster-portability__flow" data-ran-booster-card="transporter" id="ran-booster-portability-import" aria-labelledby="ran-booster-portability-import-heading"<?php echo $portability_has_native_import_state ? '' : ' hidden'; ?>><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content ran-booster-card__content--footed">
 		<header class="ran-booster-portability__flow-header">
-			<h3 id="ran-booster-portability-import-heading" tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', 'ran-booster-icon--muted', 18 ); ?><span><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span></span></h3>
+			<h3 id="ran-booster-portability-import-heading" class="ran-booster-section__title" tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'blueprint-import', 'ran-booster-icon--muted', 18 ); ?><span><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span></span></h3>
 			<p><?php esc_html_e( 'Nothing changes until you review it.', 'ran-booster' ); ?></p>
 		</header>
 		<form class="ran-booster-portability__upload" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" hx-post="<?php echo esc_url( $portability_ajax_url ); ?>" hx-encoding="multipart/form-data" hx-target="[data-portability-review]" hx-swap="innerHTML" hx-sync="this:replace" aria-labelledby="ran-booster-portability-import-heading">

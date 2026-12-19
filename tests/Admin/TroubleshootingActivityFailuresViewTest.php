@@ -327,7 +327,7 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
 			$detail = (string) ob_get_clean();
 
-			self::assertStringContainsString( '<dt>State</dt><dd>skipped</dd>', $detail );
+			self::assertStringContainsString( '<dt>State</dt><dd><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent ran-booster-deployment-state ran-booster-deployment-state--skipped" data-ran-booster-badge data-ran-booster-badge-intent="none">Skipped</span></dd>', $detail );
 			self::assertStringNotContainsString( 'Failure reason', $detail );
 		} finally {
 			$_GET = array();

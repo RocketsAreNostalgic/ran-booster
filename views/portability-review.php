@@ -11,6 +11,16 @@
 defined( 'WPINC' ) || die;
 
 // This partial receives display-safe rows from the portability controller.
+$portability_provider_extensions       = isset( $provider_extensions ) && is_array( $provider_extensions ) ? $provider_extensions : array();
+$portability_review_provider_extension = static function ( string $provider_code ) use ( $portability_provider_extensions ): ?\RAN\Extension\ExtensionMetadata {
+	if ( '' !== $provider_code
+		&& ( $portability_provider_extensions[ $provider_code ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata ) {
+		return $portability_provider_extensions[ $provider_code ];
+	}
+
+	return null;
+};
+
 $portability_action_labels        = array(
 	'install'   => array( __( 'Ready to install', 'ran-booster' ), __( 'Install package', 'ran-booster' ) ),
 	'adopt'     => array( __( 'Available to adopt', 'ran-booster' ), __( 'Adopt with Booster', 'ran-booster' ) ),
@@ -219,6 +229,12 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<h6 class="ran-booster-portability__credential-name"><?php echo esc_html( (string) ( $credential['label'] ?? '' ) ); ?></h6>
 				<span class="screen-reader-text"><?php esc_html_e( 'Git provider:', 'ran-booster' ); ?> </span>
 				<?php
+				\RAN\Admin\Component\AdminIcon::print_provider(
+					$portability_review_provider_extension( (string) ( $credential['provider'] ?? '' ) ),
+					'ran-booster-icon--muted',
+					14,
+					true
+				);
 				\RAN\Admin\Component\StatusBadge::print_intent( (string) ( $credential['provider_label'] ?? '' ), 'none', array( 'class' => 'ran-booster-portability__credential-provider' ) );
 				?>
 				<?php if ( '' !== (string) ( $credential['kind'] ?? '' ) ) : ?>
@@ -335,6 +351,12 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 				<h6 class="ran-booster-portability__credential-name"><?php esc_html_e( 'Public repository lookup', 'ran-booster' ); ?></h6>
 				<span class="screen-reader-text"><?php esc_html_e( 'Git provider:', 'ran-booster' ); ?> </span>
 				<?php
+				\RAN\Admin\Component\AdminIcon::print_provider(
+					$portability_review_provider_extension( (string) ( $lookup['provider'] ?? '' ) ),
+					'ran-booster-icon--muted',
+					14,
+					true
+				);
 				\RAN\Admin\Component\StatusBadge::print_intent( (string) ( $lookup['provider_label'] ?? '' ), 'none', array( 'class' => 'ran-booster-portability__credential-provider' ) );
 				?>
 			</div>

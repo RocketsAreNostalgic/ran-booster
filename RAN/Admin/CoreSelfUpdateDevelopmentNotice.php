@@ -31,7 +31,7 @@ final class CoreSelfUpdateDevelopmentNotice {
 
 	public function enqueue_style(): void {
 		if ( $this->should_render() || ( BoosterNoticeScope::is_booster_screen( $this->screen_id ) && $this->authorized() ) ) {
-			wp_add_inline_style( 'common', '[data-ran-booster-core-development-notice] { background-color: #e5f3ff; }' );
+			wp_add_inline_style( 'common', '[data-ran-booster-core-development-notice] { background-color: var(--ran-booster-surface-info); }' );
 		}
 	}
 

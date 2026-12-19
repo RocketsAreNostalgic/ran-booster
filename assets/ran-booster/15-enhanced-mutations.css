@@ -305,3 +305,12 @@
 .ran-booster-admin .ran-booster-reason-tooltip__bubble[hidden] {
 	display: none;
 }
+
+@media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-reason-tooltip__bubble {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-control);
+		background: Canvas;
+		color: CanvasText;
+	}
+}

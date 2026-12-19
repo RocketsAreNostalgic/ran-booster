@@ -351,14 +351,15 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					)
 				);
 			} else {
-				wp_admin_notice(
-					'<div data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p></div>',
+				\RAN\Admin\Component\AdminNotice::print(
+					'info',
+					'<p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p>',
 					array(
-						'type'               => 'info',
-						'id'                 => 'ran-booster-general-error',
-						'additional_classes' => array( 'inline' ),
-						'attributes'         => array( 'data-ran-booster-admin-mutation-error' ),
-						'paragraph_wrap'     => false,
+						'id'         => 'ran-booster-general-error',
+						'inline'     => true,
+						'attributes' => array(
+							'data-ran-booster-admin-mutation-error' => true,
+						),
 					)
 				);
 			}

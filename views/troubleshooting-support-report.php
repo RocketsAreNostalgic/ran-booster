@@ -10,8 +10,10 @@ $report_generated   = ! empty( $troubleshooting['report_generated'] );
 $report_json        = $report_generated && is_string( $troubleshooting['report'] ?? null ) ? $troubleshooting['report'] : '';
 $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::plain_text_summary( $report_json ) : '';
 ?>
-<h3 class="ran-booster-section__title"><?php esc_html_e( 'Diagnostic report', 'ran-booster' ); ?></h3>
-<p><?php esc_html_e( 'Generate a local, sanitized report. The report is not transmitted or logged; suitably authorised administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories.', 'ran-booster' ); ?></p>
+<div class="ran-booster-troubleshooting__panel-header">
+	<h3 class="ran-booster-section__title"><?php esc_html_e( 'Diagnostic report', 'ran-booster' ); ?></h3>
+	<p class="ran-booster-section__description"><?php esc_html_e( 'Generate a local, sanitized report. The report is not transmitted or logged; suitably authorized administrators also receive fresh basic diagnostics, which may contact admitted providers without selecting credentials or repositories.', 'ran-booster' ); ?></p>
+</div>
 <form method="post" action="<?php echo esc_url( $troubleshooting_base . '&panel=support-report' ); ?>" data-copy-value-tools data-ran-booster-submit-busy>
 	<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-generate-support-report' ); ?>
 	<input type="hidden" name="ran_booster[action]" value="generate-support-report">

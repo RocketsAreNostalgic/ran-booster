@@ -227,8 +227,8 @@ test('icon brand color outranks muted, subtle icon tone is retired, button icon 
 
 	assert.match(
 		primitives,
-		/:where\(\s*\.ran-booster-admin\s+:is\(\.button,\s*\.ran-wp-ui-button\):has\(>\s*\.ran-booster-icon\):not\(\[hidden\]\)\s*\)\s*\{[^}]*display:\s*inline-flex;/,
-		'Icon-bearing button flex alignment must be wrapped in :where() and exclude [hidden] so .no-js .hide-if-no-js, .no-js .button.ran-booster-copy-value__button, and [hidden] always win.'
+		/:where\(\s*:is\(\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\)\s+:is\(\.button,\s*\.ran-wp-ui-button\):has\(>\s*\.ran-booster-icon\):not\(\[hidden\]\)\s*\)\s*\{[^}]*display:\s*inline-flex;/,
+		'Icon-bearing button flex alignment must be wrapped in :where(), cover both admin and dialog portals, and exclude [hidden] so .no-js .hide-if-no-js, .no-js .button.ran-booster-copy-value__button, and [hidden] always win.'
 	);
 	assert.doesNotMatch(
 		primitives,

@@ -165,8 +165,10 @@ $repository_placeholder = array() === $locator_examples
 		}
 		?>
 	<?php } else { ?>
-		<h3 class="ran-booster-section__title" id="ran-booster-run-diagnostics-heading"><?php esc_html_e( 'Run diagnostics', 'ran-booster' ); ?></h3>
-		<p class="ran-booster-section__description"><?php esc_html_e( 'Choose a Git provider and run a health check.', 'ran-booster' ); ?></p>
+		<div class="ran-booster-troubleshooting__panel-header">
+			<h3 class="ran-booster-section__title" id="ran-booster-run-diagnostics-heading"><?php esc_html_e( 'Run diagnostics', 'ran-booster' ); ?></h3>
+			<p class="ran-booster-section__description"><?php esc_html_e( 'Choose a Git provider and run a health check.', 'ran-booster' ); ?></p>
+		</div>
 
 	<form method="post" action="" class="ran-booster-troubleshooting__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-troubleshooting-diagnostics-error" hx-post="" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:true show:none" hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop">
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-run-troubleshooting' ); ?>
@@ -285,8 +287,8 @@ $repository_placeholder = array() === $locator_examples
 				<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-troubleshooting__table">
 					<caption class="screen-reader-text"><?php esc_html_e( 'Booster diagnostic results', 'ran-booster' ); ?></caption>
 					<thead><tr>
-						<th scope="col"><?php esc_html_e( 'Status', 'ran-booster' ); ?></th>
 						<th scope="col"><?php esc_html_e( 'Check', 'ran-booster' ); ?></th>
+						<th scope="col"><?php esc_html_e( 'Status', 'ran-booster' ); ?></th>
 						<th scope="col"><?php esc_html_e( 'Details', 'ran-booster' ); ?></th>
 						<th scope="col"><?php esc_html_e( 'Action', 'ran-booster' ); ?></th>
 					</tr></thead>
@@ -301,6 +303,7 @@ $repository_placeholder = array() === $locator_examples
 						}
 					}
 
+					$local_count = count( $local_results );
 					foreach ( array(
 						'local'    => $local_results,
 						'provider' => $provider_results,
@@ -308,8 +311,11 @@ $repository_placeholder = array() === $locator_examples
 						if ( array() === $group_results ) {
 							continue;
 						}
+						$stripe_start_attr = 'provider' === $result_group && 1 === $local_count % 2
+							? ' data-stripe-start="even"'
+							: '';
 						?>
-						<tbody class="ran-booster-troubleshooting__<?php echo esc_attr( $result_group ); ?>-results">
+						<tbody class="ran-booster-troubleshooting__<?php echo esc_attr( $result_group ); ?>-results"<?php echo $stripe_start_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed attribute literal. ?>>
 						<?php foreach ( $group_results as $result ) { ?>
 							<?php
 							$diagnostic_status = $result['status'] ?? '';
@@ -319,7 +325,6 @@ $repository_placeholder = array() === $locator_examples
 							$status_intent     = $status_badge_intents[ $diagnostic_status ] ?? 'none';
 							?>
 						<tr>
-							<td data-label="<?php esc_attr_e( 'Status', 'ran-booster' ); ?>"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $status_label, (string) $status_intent, array( 'class' => 'ran-booster-diagnostic-status ran-booster-diagnostic-status--' . $diagnostic_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></td>
 							<th scope="row" data-label="<?php esc_attr_e( 'Check', 'ran-booster' ); ?>">
 							<?php
 								$check_family = explode( '.', $result['code'] )[1] ?? '';
@@ -336,6 +341,7 @@ $repository_placeholder = array() === $locator_examples
 								echo esc_html( $check_labels[ $check_family ] ?? __( 'Git provider check', 'ran-booster' ) );
 								?>
 								<br><code class="description"><?php echo esc_html( $result['code'] ); ?></code></th>
+							<td data-label="<?php esc_attr_e( 'Status', 'ran-booster' ); ?>"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $status_label, (string) $status_intent, array( 'class' => 'ran-booster-diagnostic-status ran-booster-diagnostic-status--' . $diagnostic_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></td>
 							<td data-label="<?php esc_attr_e( 'Details', 'ran-booster' ); ?>"><?php echo esc_html( $result['message'] ); ?></td>
 							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>"><?php echo esc_html( $result['remediation'] ); ?></td>
 						</tr>

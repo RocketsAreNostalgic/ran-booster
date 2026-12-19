@@ -145,7 +145,7 @@ final class BoosterAssetsTest extends TestCase {
 	public function test_extensions_page_receives_the_common_assets_and_the_shared_dialog(): void {
 		$this->booster()->load_scripts( 'booster_page_ran-booster-extensions' );
 
-		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame( array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-extensions' ), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 		self::assertSame( array( 'ran-booster-cards', 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-extensions' ), array_keys( $GLOBALS['ran_booster_asset_test_registered_scripts'] ) );
 		self::assertSame( array( 'ran-booster-ui', 'ran-booster-ui-overlay' ), array_keys( $GLOBALS['ran_booster_asset_test_enqueued_modules'] ) );
@@ -368,8 +368,9 @@ final class BoosterAssetsTest extends TestCase {
 
 		self::assertSame( array( 'ran-booster-menu', 'wp-theme', 'ran-booster-25-admin-primitives' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertArrayHasKey( 'ran-booster-wp-ui-static', $GLOBALS['ran_booster_asset_test_registered_styles'] );
+		self::assertArrayHasKey( 'ran-booster-00-foundations', $GLOBALS['ran_booster_asset_test_registered_styles'] );
 		self::assertSame(
-			array( 'wp-theme', 'ran-booster-wp-ui-static' ),
+			array( 'wp-theme', 'ran-booster-wp-ui-static', 'ran-booster-00-foundations' ),
 			$GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-25-admin-primitives']['dependencies']
 		);
 		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_registered_scripts'] );
@@ -407,7 +408,7 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertContains( 'ran-booster-25-admin-primitives', $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 			self::assertArrayHasKey( 'ran-booster-wp-ui-static', $GLOBALS['ran_booster_asset_test_registered_styles'] );
 			self::assertSame(
-				array( 'ran-booster-wpds-tokens', 'ran-booster-wp-ui-static' ),
+				array( 'ran-booster-wpds-tokens', 'ran-booster-wp-ui-static', 'ran-booster-00-foundations' ),
 				$GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-25-admin-primitives']['dependencies']
 			);
 			self::assertArrayNotHasKey(
@@ -457,9 +458,11 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertArrayNotHasKey( 'ran-booster-notice-compat', $registered );
 		self::assertNotContains( 'ran-booster-notice-compat', $enqueued );
 		if ( 'plugins.php' === $hook ) {
-			self::assertSame( array( $tokens, 'ran-booster-wp-ui-static' ), $registered['ran-booster-25-admin-primitives']['dependencies'] );
+			self::assertSame( array( $tokens, 'ran-booster-wp-ui-static', 'ran-booster-00-foundations' ), $registered['ran-booster-25-admin-primitives']['dependencies'] );
 			self::assertStringEndsWith( '/assets/lib/ran-booster-wp-ui-static.css', $registered['ran-booster-wp-ui-static']['source'] );
-			self::assertSame( array(), $registered['ran-booster-wp-ui-static']['dependencies'] );
+			self::assertSame( array( $tokens ), $registered['ran-booster-wp-ui-static']['dependencies'] );
+			self::assertStringEndsWith( '/assets/ran-booster/00-foundations.css', $registered['ran-booster-00-foundations']['source'] );
+			self::assertSame( array( $tokens, 'ran-booster-wp-ui-static' ), $registered['ran-booster-00-foundations']['dependencies'] );
 			self::assertSame( $theme_registered, in_array( 'wp-theme', $enqueued, true ) );
 			self::assertContains( $tokens, $enqueued, 'The design tokens must load with the global notices.' );
 			self::assertArrayNotHasKey( 'ran-booster-admin-shell', $registered );
@@ -655,7 +658,7 @@ final class BoosterAssetsTest extends TestCase {
 
 		$this->booster()->load_scripts( $hook );
 
-		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		$is_create = str_ends_with( $hook, '-create' );
 		self::assertSame(
 			array_merge(
@@ -852,8 +855,8 @@ final class BoosterAssetsTest extends TestCase {
 			'ran-booster-15-enhanced-mutations'           => '15-enhanced-mutations.css',
 			'ran-booster-20-repository-picker'            => '20-repository-picker.css',
 			'ran-booster-25-admin-primitives'             => '25-admin-primitives.css',
-			'ran-booster-30-provider-cards'               => '30-provider-cards.css',
 			'ran-booster-40-tables-and-pills'             => '40-tables-and-pills.css',
+			'ran-booster-30-provider-cards'               => '30-provider-cards.css',
 			'ran-booster-50-troubleshooting-and-activity' => '50-troubleshooting-and-activity.css',
 			'ran-booster-55-extensions'                   => '55-extensions.css',
 			'ran-booster-60-packages'                     => '60-packages.css',
@@ -875,8 +878,9 @@ final class BoosterAssetsTest extends TestCase {
 				$registered_style['version']
 			);
 			$expected_dependencies = null === $previous_handle ? array() : array( $previous_handle );
-			if ( 'ran-booster-styles' === $handle ) {
+			if ( 'ran-booster-00-foundations' === $handle ) {
 				$expected_dependencies[] = 'ran-booster-wp-ui-static';
+				$expected_dependencies[] = 'wp-components';
 			}
 			self::assertSame( $expected_dependencies, $registered_style['dependencies'] );
 			$previous_handle = $handle;
@@ -918,7 +922,7 @@ final class BoosterAssetsTest extends TestCase {
 		$this->booster()->load_scripts( 'toplevel_page_ran-booster' );
 
 		self::assertSame(
-			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding', 'ran-booster-documentation' ),
+			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles', 'ran-booster-onboarding', 'ran-booster-documentation' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_styles']
 		);
 		self::assertArrayHasKey( 'ran-booster-documentation', $GLOBALS['ran_booster_asset_test_registered_styles'] );
@@ -959,7 +963,7 @@ final class BoosterAssetsTest extends TestCase {
 		$this->booster()->load_scripts( 'booster_page_ran-booster-transporter' );
 
 		self::assertSame(
-			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding' ),
+			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles', 'ran-booster-onboarding' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_styles']
 		);
 		self::assertSame(
@@ -1045,7 +1049,7 @@ final class BoosterAssetsTest extends TestCase {
 		$this->booster()->load_scripts( 'toplevel_page_ran-booster' );
 
 		self::assertSame(
-			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding' ),
+			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles', 'ran-booster-onboarding' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_styles']
 		);
 		self::assertSame(
@@ -1086,7 +1090,7 @@ final class BoosterAssetsTest extends TestCase {
 		$this->booster()->load_scripts( 'toplevel_page_ran-booster' );
 
 		self::assertSame(
-			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding' ),
+			array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles', 'ran-booster-onboarding' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_styles']
 		);
 		self::assertArrayHasKey( 'ran-booster-onboarding', $GLOBALS['ran_booster_asset_test_registered_styles'] );
@@ -1123,7 +1127,7 @@ final class BoosterAssetsTest extends TestCase {
 
 		$this->booster()->load_scripts( 'toplevel_page_ran-booster' );
 
-		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'wp-components', 'ran-booster-styles', 'ran-booster-onboarding' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame(
 			array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-dialog', 'ran-booster-popover', 'ran-booster-notice-preference', 'ran-booster-js', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']

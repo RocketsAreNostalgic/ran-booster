@@ -29,19 +29,19 @@ $card_extra      = '';
 foreach ( $card_attributes as $card_attribute => $card_attribute_value ) {
 	$card_extra .= ' ' . esc_attr( $card_attribute ) . '="' . esc_attr( $card_attribute_value ) . '"';
 }
-$card_classes = trim( 'ran-booster-settings__card ran-booster-troubleshooting__installation-entry ' . $card_modifier );
+$card_classes = trim( 'ran-booster-settings__card ran-booster-disclosure-card ' . $card_modifier );
 if ( '' === trim( $card_body ) ) {
 	?>
-<div id="<?php echo esc_attr( $card_id ); ?>" class="<?php echo esc_attr( $card_classes ); ?> ran-booster-troubleshooting__installation-entry--static"<?php echo $card_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where the attributes are built. ?>>
-	<div class="ran-booster-troubleshooting__entry-header">
-		<div class="ran-booster-troubleshooting__entry-row">
-			<div class="ran-booster-troubleshooting__entry-heading"><h3 class="ran-booster-troubleshooting__entry-title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></h3>
+<div id="<?php echo esc_attr( $card_id ); ?>" class="<?php echo esc_attr( $card_classes ); ?> ran-booster-disclosure-card--static"<?php echo $card_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where the attributes are built. ?>>
+	<div class="ran-booster-disclosure-card__header">
+		<div class="ran-booster-disclosure-card__row">
+			<div class="ran-booster-disclosure-card__heading"><h3 class="ran-booster-disclosure-card__title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></h3>
 			<?php
 			if ( '' !== $card_description ) {
 				?>
-				<span class="ran-booster-troubleshooting__entry-description"><?php echo $card_description; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span><?php } ?></div>
+				<span class="ran-booster-disclosure-card__description"><?php echo $card_description; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span><?php } ?></div>
 			<?php if ( '' !== $card_badge ) { ?>
-				<span class="ran-booster-troubleshooting__entry-meta"><?php echo $card_badge; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
+				<span class="ran-booster-disclosure-card__meta"><?php echo $card_badge; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
 			<?php } ?>
 		</div>
 	</div>
@@ -52,15 +52,15 @@ if ( '' === trim( $card_body ) ) {
 ?>
 <div id="<?php echo esc_attr( $card_id ); ?>" class="<?php echo esc_attr( $card_classes ); ?>" data-ran-booster-ui-disclosure="settings-card" data-ran-booster-ui-disclosure-density="prominent"<?php echo $card_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where the attributes are built. ?>>
 <details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback<?php echo $card_open ? ' open' : ''; ?>>
-<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-troubleshooting__entry-title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span>
+<summary><span class="ran-booster-disclosure-card__heading" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-disclosure-card__title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span>
 <?php
 if ( '' !== $card_description ) {
 	?>
-	<span class="ran-booster-troubleshooting__entry-description"><?php echo $card_description; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span><?php } ?></span>
+	<span class="ran-booster-disclosure-card__description"><?php echo $card_description; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span><?php } ?></span>
 	<?php
 	if ( '' !== $card_badge ) {
 		?>
-	<span class="ran-booster-troubleshooting__entry-meta" data-ran-booster-ui-disclosure-meta><?php echo $card_badge; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span><?php } ?></summary>
+	<span class="ran-booster-disclosure-card__meta" data-ran-booster-ui-disclosure-meta><?php echo $card_badge; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span><?php } ?></summary>
 <div class="<?php echo esc_attr( trim( 'ran-booster-settings__card-body ran-booster-disclosure__body ' . $card_body_class ) ); ?>" data-ran-booster-ui-disclosure-content>
 <?php echo $card_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?>
 </div>

@@ -396,17 +396,13 @@
 		border-block-end: 0;
 	}
 
+	/* Stack label above value in normal block flow so inline text nodes, links, and code never split into separate grid rows. */
 	.ran-booster-admin .ran-booster-data-table > tbody > tr > [data-label] {
-		display: grid;
-		grid-template-columns: minmax(96px, 28%) minmax(0, 1fr);
-		align-items: start;
-		gap: var(--ran-booster-space-12);
+		display: block;
+		min-inline-size: 0;
 	}
 
-	/* Keep stacked cell children bounded to column 2 so copyable code rows shrink cleanly at 390px and 320px. */
 	.ran-booster-admin .ran-booster-data-table > tbody > tr > [data-label] > * {
-		grid-column: 2;
-		justify-self: start;
 		min-inline-size: 0;
 		max-inline-size: 100%;
 	}
@@ -418,6 +414,7 @@
 		> [data-label]::before {
 		content: attr(data-label);
 		display: block;
+		margin-block-end: var(--ran-booster-space-2);
 		color: var(--ran-booster-text-subtle);
 		font-size: var(--ran-booster-font-size-sm);
 		font-weight: 600;

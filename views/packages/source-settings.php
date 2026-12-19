@@ -132,7 +132,7 @@ ob_start();
 			<div data-ran-booster-ui-disclosure="package-branch-advanced" data-ran-booster-ui-disclosure-density="compact">
 				<details id="ran-booster-branch-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_advanced_open ? ' open data-ran-booster-force-open' : ''; ?>>
 					<summary>
-						<span id="ran-booster-branch-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Advanced: branch and subfolder', 'ran-booster' ); ?></span>
+						<span id="ran-booster-branch-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Advanced: branch and subdirectory', 'ran-booster' ); ?></span>
 					</summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
 						<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
@@ -153,14 +153,14 @@ unset( $package_field_form );
 $package_advanced_body = (string) ob_get_clean();
 if ( ! $is_package_edit ) {
 	?>
-	<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section" aria-labelledby="ran-booster-package-source-heading">
+	<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-source-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<header class="ran-booster-settings-section__header">
 			<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></h3>
 		</header>
 		<div class="ran-booster-settings-section__body">
 			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
 		</div>
-	</section>
+	</div></div></section>
 	<?php
 	return;
 }
@@ -239,10 +239,10 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 <div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">
 	<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-disclosure ran-booster-update-source__disclosure" data-ran-booster-ui-disclosure-fallback open>
 		<summary>
-			<span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3">
-				<span id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span>
+			<span class="ran-booster-disclosure-card__heading" data-ran-booster-ui-disclosure-heading="h3">
+				<span id="ran-booster-update-source-heading" class="ran-booster-disclosure-card__title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span>
 				<?php if ( '' !== $update_source_summary_detail ) { ?>
-					<span class="ran-booster-troubleshooting__entry-description ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo wp_kses_post( $update_source_summary_detail ); ?></span>
+					<span class="ran-booster-disclosure-card__description ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo wp_kses_post( $update_source_summary_detail ); ?></span>
 				<?php } ?>
 			</span>
 			<span class="ran-booster-advanced-source-summary" data-ran-booster-advanced-source-summary data-ran-booster-ui-disclosure-meta>

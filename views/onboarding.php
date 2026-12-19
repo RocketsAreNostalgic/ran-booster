@@ -284,7 +284,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 								<div class="ran-booster-onboarding__step-header">
 									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></h4>
 									<?php if ( $onboarding_storage_optional ) { ?>
-										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( "When you're ready", 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'When you’re ready', 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 									<?php } else { ?>
 										<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
 										<?php $onboarding_storage_badge_intent = 'unsupported' === $overview_storage_status ? 'medium' : (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ); ?>
@@ -317,7 +317,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 							<div class="ran-booster-onboarding__step-body">
 								<div class="ran-booster-onboarding__step-header">
 									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Moving to or from another site', 'ran-booster' ); ?></h4>
-									<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( "When you're ready", 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+									<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'When you’re ready', 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 								</div>
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Export or import a Booster Blueprint with Transporter.', 'ran-booster' ); ?></p>
 							</div>
@@ -426,7 +426,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 				<?php } elseif ( $overview_storage_problem ) { ?>
 					<p class="ran-booster-overview-attention__system"><?php echo esc_html( $overview_storage_summary['message'] ?? '' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
 				<?php } ?>
-				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( "Release updates aren't shown here yet.", 'ran-booster' ); ?></p>
+				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( 'Release updates aren’t shown here yet.', 'ran-booster' ); ?></p>
 			</div>
 			</details>
 			</div>

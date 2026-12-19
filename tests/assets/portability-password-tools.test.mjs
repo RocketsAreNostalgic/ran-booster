@@ -378,7 +378,10 @@ test('the inset secret field also works outside the admin shell in the credentia
 		),
 		'utf8'
 	);
-	assert.match(css, /^\.ran-booster-secret-field \{\s*position: relative;/m);
+	assert.match(
+		css,
+		/^\.ran-booster-secret-field:not\(\[hidden\]\) \{\s*position: relative;/m
+	);
 	assert.match(
 		css,
 		/^\.ran-booster-secret-field > button\.wp-hide-pw \{[^}]*position: absolute;[^}]*inline-size: 40px;/m

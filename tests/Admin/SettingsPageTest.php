@@ -424,6 +424,7 @@ final class SettingsPageTest extends TestCase {
 			$GLOBALS['wpdb']->row = 'malformed';
 			$view                 = $this->general_view( $dashboard->get_settings()['data'] );
 			self::assertSame( 0.0, $view->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
+			self::assertSame( 1.0, $view->evaluate( 'count(//*[@id="ran-booster-general-error" and contains(@class,"ran-wp-ui-notice") and contains(@class,"is-info")])' ) );
 			self::assertSame( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', $view->evaluate( 'string(//*[@id="ran-booster-general-error" and not(@data-feedback-key)]//p)' ) );
 		} finally {
 			unset( $_SERVER['QUERY_STRING'], $_SERVER['REQUEST_URI'] );

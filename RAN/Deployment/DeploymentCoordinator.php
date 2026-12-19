@@ -409,7 +409,8 @@ class DeploymentCoordinator {
 		return null;
 	}
 
-	private static function record_worker_wakeup(): void {
+	/** @internal Record the current UTC Unix timestamp for a verified WP-Cron worker wake-up. */
+	public static function record_worker_wakeup(): void {
 		if ( ! function_exists( __NAMESPACE__ . '\\update_option' ) && ! function_exists( 'update_option' ) ) {
 			return;
 		}
@@ -928,7 +929,9 @@ class DeploymentCoordinator {
 		) {
 			return $status;
 		}
-		$context = array(
+		$alternate_cron   = defined( 'ALTERNATE_WP_CRON' ) && (bool) constant( 'ALTERNATE_WP_CRON' );
+		$doing_cron_fresh = self::has_fresh_doing_cron_lock();
+		$context          = array(
 			'step'   => 'deployment_worker',
 			'reason' => 'failed',
 			'state'  => $status,
@@ -940,13 +943,44 @@ class DeploymentCoordinator {
 
 			return 'spawn_failed';
 		}
-		if ( false === $spawned ) {
+		if ( false === $spawned && ! $alternate_cron && ! $doing_cron_fresh ) {
 			BoosterLogger::log( 'deployment worker cron spawn failed', $context );
 
 			return 'spawn_failed';
 		}
 
 		return $status;
+	}
+
+	/**
+	 * Mirror WordPress Core's spawn_cron() lock freshness check (including the 10-minute future-skew guard)
+	 * so a routine in-progress doing_cron lock is never reported as a spawn failure.
+	 */
+	private static function has_fresh_doing_cron_lock(): bool {
+		if ( ! function_exists( __NAMESPACE__ . '\\get_transient' ) && ! function_exists( 'get_transient' ) ) {
+			return false;
+		}
+		try {
+			$raw_lock = get_transient( 'doing_cron' );
+		} catch ( Throwable ) {
+			return false;
+		}
+		if ( ! is_numeric( $raw_lock ) ) {
+			return false;
+		}
+		$lock = (float) $raw_lock;
+		if ( ! is_finite( $lock ) || $lock <= 0.0 ) {
+			return false;
+		}
+		$gmt_time = microtime( true );
+		if ( $lock > $gmt_time + 600.0 ) {
+			return false;
+		}
+		$lock_timeout = defined( 'WP_CRON_LOCK_TIMEOUT' ) && is_numeric( constant( 'WP_CRON_LOCK_TIMEOUT' ) )
+			? (float) constant( 'WP_CRON_LOCK_TIMEOUT' )
+			: 60.0;
+
+		return ( $lock + $lock_timeout ) > $gmt_time;
 	}
 
 	private function request_from_package( Package $package, ?int $user_id, ?string $selected_commit = null ): DeploymentRequest {

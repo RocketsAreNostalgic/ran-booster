@@ -29,6 +29,17 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_option' ) ) {
 	}
 }
 
+if ( ! function_exists( __NAMESPACE__ . '\\get_transient' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function get_transient( string $transient ): mixed {
+		if ( 'doing_cron' === $transient ) {
+			return $GLOBALS['ran_booster_test_doing_cron_lock'] ?? false;
+		}
+
+		return false;
+	}
+}
+
 if ( ! function_exists( __NAMESPACE__ . '\\update_option' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function update_option( string $option, mixed $value, bool|string|null $autoload = null ): bool {

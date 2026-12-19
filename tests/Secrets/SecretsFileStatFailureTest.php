@@ -741,6 +741,11 @@ final class SecretsFileStatFailureTest extends TestCase {
 			$status      = $provisioner->status();
 			self::assertSame( 'storage_directory_unavailable', $status->code() );
 			self::assertStringNotContainsString( $forbidden, $status->message() );
+
+			self::assertTrue( \RAN\Secrets\PosixLockedFile::has_symlink_component( $candidate ) );
+			self::assertNull( \RAN\Secrets\PosixLockedFile::create_exclusive_temporary( $forbidden, '.ran-booster-obd-' ) );
+			self::assertFalse( EncryptedSecretsStore::has_file_at( $candidate ) );
+			self::assertFalse( EncryptedSecretsStore::managed_files_are_absent( $candidate ) );
 		} finally {
 			restore_error_handler();
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Restore PHPUnit's error_reporting mask immediately after warning capture.
@@ -749,7 +754,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 		}
 
 		self::assertSame( array(), $unsilenced, 'open_basedir restrictions in Secrets classes must never emit unsilenced path-bearing warnings.' );
-		self::assertGreaterThanOrEqual( 4, count( $silenced ), 'Real PHP open_basedir warnings must have fired under @ suppression.' );
+		self::assertGreaterThanOrEqual( 7, count( $silenced ), 'Real PHP open_basedir warnings must have fired under @ suppression.' );
 	}
 
 	private function create_provisioner_fixture(

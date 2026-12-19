@@ -199,11 +199,12 @@ function setupManualSetupFixture({
 		},
 	});
 	const inlineActions = createElement('div');
-	const footer = createElement('div');
-	footer.hidden = true;
+	const footer = readOnly ? null : createElement('div');
+	if (footer) {
+		footer.hidden = true;
+	}
 	const dialogCancel = readOnly ? null : createElement('button');
 	const dialogSave = readOnly ? null : createElement('button');
-	const dialogClose = createElement('button');
 	if (dialogCancel) {
 		dialogCancel.hidden =
 			initialValue !== '__new__' && initialValue !== '__replace__';
@@ -212,16 +213,15 @@ function setupManualSetupFixture({
 		dialogSave.hidden =
 			initialValue !== '__new__' && initialValue !== '__replace__';
 	}
-	dialogClose.hidden =
-		initialValue === '__new__' || initialValue === '__replace__';
-	footer.querySelector = (sel) => {
-		const map = {
-			'[data-ran-booster-manual-secret-cancel]': dialogCancel,
-			'[data-ran-booster-manual-secret-save]': dialogSave,
-			'[data-ran-booster-manual-setup-close]': dialogClose,
+	if (footer) {
+		footer.querySelector = (sel) => {
+			const map = {
+				'[data-ran-booster-manual-secret-cancel]': dialogCancel,
+				'[data-ran-booster-manual-secret-save]': dialogSave,
+			};
+			return map[sel] || null;
 		};
-		return map[sel] || null;
-	};
+	}
 
 	const errorIndicator = createElement('p');
 	errorIndicator.id = 'ran-booster-manual-webhook-secret-error';
@@ -422,7 +422,6 @@ function setupManualSetupFixture({
 		footer,
 		dialogCancel,
 		dialogSave,
-		dialogClose,
 		errorIndicator,
 		errorText,
 		dialogCalls,
@@ -431,7 +430,7 @@ function setupManualSetupFixture({
 	};
 }
 
-test('Manual setup opens via ranBoosterOpenDialog with footer showing only Close for saved secrets', () => {
+test('Manual setup opens via ranBoosterOpenDialog with footer actions hidden for saved secrets', () => {
 	const fixture = setupManualSetupFixture();
 
 	// Initial state with saved secret selected: secret editor wrapper hidden, saved-secret hint visible, inline actions hidden.
@@ -455,12 +454,11 @@ test('Manual setup opens via ranBoosterOpenDialog with footer showing only Close
 	assert.equal(call.opts.closeLabel, 'Close');
 	assert.equal(call.opts.footer, fixture.footer);
 	assert.equal(fixture.footer.hidden, false);
-	assert.equal(fixture.dialogClose.hidden, false);
 	assert.equal(fixture.dialogCancel.hidden, true);
 	assert.equal(fixture.dialogSave.hidden, true);
 
-	// Clicking Close closes the dialog and hides the footer again.
-	fixture.dialogClose.dispatchEvent({ type: 'click' });
+	// Closing the dialog hides the footer again.
+	fixture.getDialogHandle().close();
 	assert.equal(fixture.getDialogHandle().closed, true);
 	assert.equal(fixture.footer.hidden, true);
 });
@@ -484,7 +482,6 @@ test('Dialog switches cleanly between saved secret and Replace/New; Cancel and C
 	assert.equal(fixture.inlineActions.hidden, true);
 	assert.equal(fixture.dialogCancel.hidden, false);
 	assert.equal(fixture.dialogSave.hidden, false);
-	assert.equal(fixture.dialogClose.hidden, true);
 	assert.equal(fixture.idInput.value, 'wh_1');
 	assert.equal(fixture.labelInput.value, 'Repo hook');
 	assert.equal(fixture.targetInput.value, 'Owner/Repo');
@@ -494,7 +491,7 @@ test('Dialog switches cleanly between saved secret and Replace/New; Cancel and C
 	assert.equal(fixture.secretInput.type, 'text');
 	assert.equal(fixture.visibility.getAttribute('aria-pressed'), 'true');
 
-	// Switching back to the saved secret hides the editor wrapper, shows saved hint, and restores single Close button.
+	// Switching back to the saved secret hides the editor wrapper, shows saved hint, and hides Cancel + Save.
 	fixture.select.value = 'saved:wh_1';
 	fixture.select.dispatchEvent({ type: 'change' });
 	assert.equal(fixture.toolRoot.hidden, true);
@@ -504,9 +501,8 @@ test('Dialog switches cleanly between saved secret and Replace/New; Cancel and C
 	assert.equal(fixture.copyButton.disabled, true);
 	assert.equal(fixture.dialogCancel.hidden, true);
 	assert.equal(fixture.dialogSave.hidden, true);
-	assert.equal(fixture.dialogClose.hidden, false);
 
-	// Select Replace again, then click Cancel -> discards unsaved secret and returns to saved secret + Close footer.
+	// Select Replace again, then click Cancel -> discards unsaved secret and returns to saved secret.
 	fixture.select.value = '__replace__';
 	fixture.select.dispatchEvent({ type: 'change' });
 	assert.equal(fixture.secretInput.value.length, 64);
@@ -522,7 +518,6 @@ test('Dialog switches cleanly between saved secret and Replace/New; Cancel and C
 	assert.equal(fixture.copyButton.disabled, true);
 	assert.equal(fixture.dialogCancel.hidden, true);
 	assert.equal(fixture.dialogSave.hidden, true);
-	assert.equal(fixture.dialogClose.hidden, false);
 
 	// Generate again, then close the dialog -> onClose also discards the unsaved secret and hides footer.
 	fixture.select.value = '__replace__';
@@ -605,7 +600,6 @@ test('Dialog with no saved secrets starts on New repository secret and Cancel cl
 	assert.equal(fixture.secretInput.value.length, 64);
 	assert.equal(fixture.dialogCancel.hidden, false);
 	assert.equal(fixture.dialogSave.hidden, false);
-	assert.equal(fixture.dialogClose.hidden, true);
 	assert.equal(fixture.inlineActions.hidden, true);
 
 	fixture.dialogCancel.dispatchEvent({ type: 'click' });
@@ -614,7 +608,7 @@ test('Dialog with no saved secrets starts on New repository secret and Cancel cl
 	assert.equal(fixture.footer.hidden, true);
 });
 
-test('Read-only manual setup (Booster-created repository secret) opens dialog with Close footer only', () => {
+test('Read-only manual setup (Booster-created repository secret) opens dialog without footer', () => {
 	const fixture = setupManualSetupFixture({
 		readOnly: true,
 		initialValue: 'saved:wh_assisted',
@@ -623,14 +617,11 @@ test('Read-only manual setup (Booster-created repository secret) opens dialog wi
 
 	fixture.openButton.dispatchEvent({ type: 'click' });
 	assert.equal(fixture.dialogCalls.length, 1);
-	assert.equal(fixture.dialogCalls[0].opts.footer, fixture.footer);
-	assert.equal(fixture.footer.hidden, false);
+	assert.equal(fixture.dialogCalls[0].opts.footer, null);
 	assert.equal(fixture.savedHint.hidden, false);
-	assert.equal(fixture.dialogClose.hidden, false);
 
-	fixture.dialogClose.dispatchEvent({ type: 'click' });
+	fixture.getDialogHandle().close();
 	assert.equal(fixture.getDialogHandle().closed, true);
-	assert.equal(fixture.footer.hidden, true);
 });
 
 test('Manual setup rejects short secrets on submit and keeps eye/copy disabled when emptied', () => {

@@ -103,7 +103,7 @@ class SecretsStorageProvisioner {
 			if ( ! is_string( $configured ) ) {
 				return self::LOCATION_KIND_CUSTOM_DIR;
 			}
-			$base          = $this->automatic_storage_base( $configured );
+			$base          = EncryptedSecretsStore::automatic_storage_base_for( $configured );
 			$expected_base = $this->expected_automatic_storage_base();
 
 			return null !== $base && null !== $expected_base && hash_equals( $expected_base, $base )
@@ -202,7 +202,7 @@ class SecretsStorageProvisioner {
 			);
 		}
 
-		if ( ! $this->supported_automatic_platform() ) {
+		if ( ! $this->supported_local_platform() ) {
 			return SecretsStorageProvisioningResult::unsupported(
 				'local_posix_unavailable',
 				__( 'Automatic secure storage setup requires a direct local POSIX filesystem.', 'ran-booster' )
@@ -213,12 +213,7 @@ class SecretsStorageProvisioner {
 		try {
 			$candidate = $this->resolve_candidate( $discarded );
 		} catch ( Throwable ) {
-			return SecretsStorageProvisioningResult::manual_required(
-				'location_unavailable',
-				__( 'Booster could not determine a safe private storage location. Follow the manual storage instructions.', 'ran-booster' ),
-				null,
-				$discarded
-			);
+			$candidate = null;
 		}
 		if ( null === $candidate ) {
 			return SecretsStorageProvisioningResult::manual_required(
@@ -480,69 +475,52 @@ class SecretsStorageProvisioner {
 		$scan_complete = true;
 		$candidates    = $this->recovery_candidates( $current, $scan_complete );
 		if ( ! $scan_complete ) {
-			return array(
-				'state'          => 'blocked',
-				'message'        => __(
+			return $this->recovery_offer(
+				'blocked',
+				__(
 					'Booster found plausible prior storage material that it could not inspect completely. Restore or review that material manually before resetting credential storage.',
 					'ran-booster'
-				),
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => null,
+				)
 			);
 		}
 		if ( array() === $candidates ) {
 			try {
 				$can_reset_here = $this->can_offer_orphaned_storage_reset( $status, $current );
 				if ( $missing_key && $this->orphaned_ciphertext_reset_available( $current ) ) {
-					if ( ! $can_reset_here ) {
-						return array(
-							'state'          => 'blocked',
-							'message'        => __(
+					return $can_reset_here
+						? $this->recovery_offer(
+							'reset_available',
+							__(
+								'Booster found encrypted credential storage at the configured path without its matching database key. Restore the matching database key if possible, or explicitly reset storage to delete the unauthenticated encrypted file and start over.',
+								'ran-booster'
+							),
+							confirmation: self::RESET_CONFIRMATION
+						)
+						: $this->recovery_offer(
+							'blocked',
+							__(
 								'Booster found encrypted credential storage at this configured path without its matching database key. Because this path is not a Booster-managed default location, resetting storage is refused here. Restore the matching database key or verify the configured path manually.',
 								'ran-booster'
-							),
-							'candidate_path' => null,
-							'token'          => null,
-							'confirmation'   => null,
+							)
 						);
-					}
-
-					return array(
-						'state'          => 'reset_available',
-						'message'        => __(
-							'Booster found encrypted credential storage at the configured path without its matching database key. Restore the matching database key if possible, or explicitly reset storage to delete the unauthenticated encrypted file and start over.',
-							'ran-booster'
-						),
-						'candidate_path' => null,
-						'token'          => null,
-						'confirmation'   => self::RESET_CONFIRMATION,
-					);
 				}
 				if ( $missing_ciphertext && $this->orphaned_key_reset_available( $current ) ) {
-					if ( ! $can_reset_here ) {
-						return array(
-							'state'          => 'blocked',
-							'message'        => __(
-								'Booster found a database encryption key, but no encrypted file was found at this configured path. Because Booster cannot verify whether a custom storage path was moved or mistyped, resetting storage is refused here to protect the existing key. Verify your configured path or restore the matching encrypted file.',
+					return $can_reset_here
+						? $this->recovery_offer(
+							'reset_available',
+							__(
+								'Booster found a database encryption key, but no matching encrypted file was found at the configured path. Restore the matching file if possible, or explicitly reset storage to delete the database encryption key; any matching encrypted file elsewhere will become permanently unreadable.',
 								'ran-booster'
 							),
-							'candidate_path' => null,
-							'token'          => null,
-							'confirmation'   => null,
+							confirmation: self::RESET_CONFIRMATION
+						)
+						: $this->recovery_offer(
+							'blocked',
+							__(
+								'Booster found a database encryption key, but no encrypted file was found at this configured path. Because Booster cannot verify whether a custom storage path was moved or mistyped, resetting storage is refused here to protect the existing key. Verify your configured path or restore the matching encrypted file.',
+								'ran-booster'
+							)
 						);
-					}
-
-					return array(
-						'state'          => 'reset_available',
-						'message'        => __(
-							'Booster found a database encryption key, but no matching encrypted file was found at the configured path. Restore the matching file if possible, or explicitly reset storage to delete the database encryption key; any matching encrypted file elsewhere will become permanently unreadable.',
-							'ran-booster'
-						),
-						'candidate_path' => null,
-						'token'          => null,
-						'confirmation'   => self::RESET_CONFIRMATION,
-					);
 				}
 			} catch ( Throwable ) {
 				return null;
@@ -551,53 +529,42 @@ class SecretsStorageProvisioner {
 			return null;
 		}
 		if ( $missing_key ) {
-			return array(
-				'state'          => 'blocked',
-				'message'        => __(
+			return $this->recovery_offer(
+				'blocked',
+				__(
 					'Booster found prior storage material, but no database key is available to authenticate it. Restore the matching database key before reconnecting or resetting storage.',
 					'ran-booster'
-				),
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => null,
+				)
 			);
 		}
 		if ( 1 !== count( $candidates ) ) {
-			return array(
-				'state'          => 'ambiguous',
-				'message'        => __(
+			return $this->recovery_offer(
+				'ambiguous',
+				__(
 					'Booster found more than one authenticated prior storage set. Choose and configure the correct private location manually.',
 					'ran-booster'
-				),
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => null,
+				)
 			);
 		}
 
 		$candidate = $candidates[0];
 		if ( ! $candidate['safe'] || ! $candidate['fit'] ) {
-			return array(
-				'state'          => 'blocked',
-				'message'        => ! $candidate['safe']
+			return $this->recovery_offer(
+				'blocked',
+				! $candidate['safe']
 					? __( 'Booster authenticated prior credential storage, but its location does not pass the current private-path policy. Move the matching storage set to a verified private location before using it.', 'ran-booster' )
-					: __( 'Booster authenticated prior credential storage, but one or more credentials do not pass their current Git provider policy. Review or restore the matching storage set before using it.', 'ran-booster' ),
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => null,
+					: __( 'Booster authenticated prior credential storage, but one or more credentials do not pass their current Git provider policy. Review or restore the matching storage set before using it.', 'ran-booster' )
 			);
 		}
 
 		$config = $this->loaded_wp_config_path();
 		if ( null === $config || ! $this->wp_config_is_writable( $config ) ) {
-			return array(
-				'state'          => 'manual_required',
-				'message'        => null === $config
+			return $this->recovery_offer(
+				'manual_required',
+				null === $config
 					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' )
 					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' ),
-				'candidate_path' => $candidate['candidate_path'],
-				'token'          => null,
-				'confirmation'   => null,
+				$candidate['candidate_path']
 			);
 		}
 
@@ -611,23 +578,45 @@ class SecretsStorageProvisioner {
 		}
 
 		if ( ! $owned || ! $same_device ) {
-			return array(
-				'state'          => 'blocked',
-				'message'        => ! $owned
+			return $this->recovery_offer(
+				'blocked',
+				! $owned
 					? __( 'Booster authenticated prior credential storage, but the active wp-config.php definition is operator-managed. Configure the verified private path manually.', 'ran-booster' )
-					: __( 'Booster authenticated prior credential storage, but it crosses an unsupported filesystem boundary. Configure the verified private path manually.', 'ran-booster' ),
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => null,
+					: __( 'Booster authenticated prior credential storage, but it crosses an unsupported filesystem boundary. Configure the verified private path manually.', 'ran-booster' )
 			);
 		}
 
+		return $this->recovery_offer(
+			'available',
+			__( 'Booster found one prior storage set that authenticates with this site\'s database key and whose credentials pass their current Git provider policies.', 'ran-booster' ),
+			$candidate['candidate_path'],
+			$candidate['token']
+		);
+	}
+
+	/**
+	 * @param 'available'|'blocked'|'ambiguous'|'manual_required'|'reset_available' $state
+	 * @return array{
+	 *     state: 'available'|'blocked'|'ambiguous'|'manual_required'|'reset_available',
+	 *     message: string,
+	 *     candidate_path: string|null,
+	 *     token: string|null,
+	 *     confirmation: string|null
+	 * }
+	 */
+	private function recovery_offer(
+		string $state,
+		string $message,
+		?string $candidate_path = null,
+		#[\SensitiveParameter] ?string $token = null,
+		#[\SensitiveParameter] ?string $confirmation = null
+	): array {
 		return array(
-			'state'          => 'available',
-			'message'        => __( 'Booster found one prior storage set that authenticates with this site\'s database key and whose credentials pass their current Git provider policies.', 'ran-booster' ),
-			'candidate_path' => $candidate['candidate_path'],
-			'token'          => $candidate['token'],
-			'confirmation'   => null,
+			'state'          => $state,
+			'message'        => $message,
+			'candidate_path' => $candidate_path,
+			'token'          => $token,
+			'confirmation'   => $confirmation,
 		);
 	}
 
@@ -1033,19 +1022,10 @@ class SecretsStorageProvisioner {
 	}
 
 	private function supported_posix_platform(): bool {
-		if ( 'Windows' === PHP_OS_FAMILY
-			|| '\\' === DIRECTORY_SEPARATOR
-			|| ! function_exists( 'flock' )
-			|| ! function_exists( 'posix_geteuid' )
-		) {
-			return false;
-		}
-
-		return true;
-	}
-
-	private function supported_automatic_platform(): bool {
-		return $this->supported_local_platform();
+		return 'Windows' !== PHP_OS_FAMILY
+			&& '\\' !== DIRECTORY_SEPARATOR
+			&& function_exists( 'flock' )
+			&& function_exists( 'posix_geteuid' );
 	}
 
 	private function runtime_failure(): ?SecretsStorageProvisioningResult {
@@ -1089,7 +1069,7 @@ class SecretsStorageProvisioner {
 	 */
 	private function recovery_candidates( string $current, ?bool &$complete = null ): array {
 		$complete = true;
-		$base     = $this->automatic_storage_base( $current );
+		$base     = EncryptedSecretsStore::automatic_storage_base_for( $current );
 		if ( null === $base ) {
 			return array();
 		}
@@ -1175,17 +1155,13 @@ class SecretsStorageProvisioner {
 		if ( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC !== $status->path_source() ) {
 			return false;
 		}
-		$base          = $this->automatic_storage_base( $current );
+		$base          = EncryptedSecretsStore::automatic_storage_base_for( $current );
 		$expected_base = $this->expected_automatic_storage_base();
 		if ( null === $base || null === $expected_base || ! hash_equals( $expected_base, $base ) ) {
 			return false;
 		}
 
 		return $this->has_verified_automatic_definition( $current );
-	}
-
-	private function automatic_storage_base( string $current ): ?string {
-		return EncryptedSecretsStore::automatic_storage_base_for( $current );
 	}
 
 	/**

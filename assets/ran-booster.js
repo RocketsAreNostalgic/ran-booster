@@ -1383,12 +1383,15 @@
 
 		function updateCredentialChoices() {
 			credential
-				.querySelectorAll('option[data-provider]')
-				.forEach(function (option) {
+				.querySelectorAll(
+					'optgroup[data-provider], option[data-provider]'
+				)
+				.forEach(function (choice) {
 					const available =
-						option.dataset.provider === provider.value;
-					option.disabled = !available;
-					option.hidden = !available;
+						provider.value === '' ||
+						choice.dataset.provider === provider.value;
+					choice.disabled = !available;
+					choice.hidden = !available;
 				});
 
 			const selected = credential.options[credential.selectedIndex];

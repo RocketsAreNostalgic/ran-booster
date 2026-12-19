@@ -74,24 +74,38 @@ $status_badge_intents   = array(
 	'fail'           => 'high',
 	'not_configured' => 'medium',
 );
-$partial_messages       = array(
-	'local_incomplete'         => __( 'Local checks could not finish, so Git provider checks were not started.', 'ran-booster' ),
-	'deadline_exhausted'       => __( 'The ten-second diagnostic deadline was reached. Completed checks are shown below.', 'ran-booster' ),
-	'remote_calls_exhausted'   => __( 'The five-request Git provider budget was reached. Completed checks are shown below.', 'ran-booster' ),
-	'provider_unavailable'     => __( 'The selected Git provider could not complete diagnostics. Local results are still available.', 'ran-booster' ),
-	'provider_results_invalid' => __( 'The Git provider returned an unsafe or invalid diagnostic result, which Booster omitted.', 'ran-booster' ),
-	'result_limit_exhausted'   => __( 'The eight-result limit was reached. Earlier results are shown below.', 'ran-booster' ),
-);
 $diagnostics_providers  = is_array( $troubleshooting['providers'] ?? null ) ? $troubleshooting['providers'] : array();
 $provider_count         = count( $diagnostics_providers );
 $has_providers          = $provider_count > 0;
 $has_multiple_providers = $provider_count > 1;
 $selected_provider      = is_string( $troubleshooting['selected_provider'] ?? null ) ? $troubleshooting['selected_provider'] : '';
+$is_multi_provider_run  = $has_multiple_providers && '' === $selected_provider;
+$partial_messages       = $is_multi_provider_run
+	? array(
+		'local_incomplete'         => __( 'Local checks could not finish, so Git provider checks were not started.', 'ran-booster' ),
+		'deadline_exhausted'       => __( 'The ten-second diagnostic deadline was reached across registered Git providers. Completed checks are shown below.', 'ran-booster' ),
+		'remote_calls_exhausted'   => __( 'The remote-request budget was reached across registered Git providers. Completed checks are shown below.', 'ran-booster' ),
+		'provider_unavailable'     => __( 'One or more Git providers could not complete diagnostics. Completed results are shown below.', 'ran-booster' ),
+		'provider_results_invalid' => __( 'A Git provider returned an unsafe or invalid diagnostic result, which Booster omitted.', 'ran-booster' ),
+		'result_limit_exhausted'   => __( 'A diagnostic result limit was reached across registered Git providers. Earlier results are shown below.', 'ran-booster' ),
+	)
+	: array(
+		'local_incomplete'         => __( 'Local checks could not finish, so Git provider checks were not started.', 'ran-booster' ),
+		'deadline_exhausted'       => __( 'The ten-second diagnostic deadline was reached. Completed checks are shown below.', 'ran-booster' ),
+		'remote_calls_exhausted'   => __( 'The five-request Git provider budget was reached. Completed checks are shown below.', 'ran-booster' ),
+		'provider_unavailable'     => __( 'The selected Git provider could not complete diagnostics. Local results are still available.', 'ran-booster' ),
+		'provider_results_invalid' => __( 'The Git provider returned an unsafe or invalid diagnostic result, which Booster omitted.', 'ran-booster' ),
+		'result_limit_exhausted'   => __( 'The eight-result limit was reached. Earlier results are shown below.', 'ran-booster' ),
+	);
+$skipped_providers      = is_array( $troubleshooting['skipped_providers'] ?? null )
+	? array_values( array_filter( $troubleshooting['skipped_providers'], static fn ( mixed $label ): bool => is_string( $label ) && '' !== trim( $label ) ) )
+	: array();
+$validation_error       = is_string( $troubleshooting['validation_error'] ?? null ) ? trim( $troubleshooting['validation_error'] ) : '';
 $results                = is_array( $troubleshooting['results'] ?? null ) ? $troubleshooting['results'] : array();
 $credentials            = is_array( $troubleshooting['credentials'] ?? null ) ? $troubleshooting['credentials'] : array();
 $credential_id          = is_string( $troubleshooting['credential_id'] ?? null ) ? $troubleshooting['credential_id'] : '';
 $repository             = is_string( $troubleshooting['repository'] ?? null ) ? $troubleshooting['repository'] : '';
-$show_specific_form     = '' !== $credential_id || '' !== $repository || ( $has_multiple_providers && '' !== $selected_provider );
+$show_specific_form     = '' !== $credential_id || '' !== $repository || '' !== $validation_error || ( $has_multiple_providers && '' !== $selected_provider );
 $core_self_update       = is_array( $troubleshooting['core_self_update'] ?? null )
 	? $troubleshooting['core_self_update']
 	: array();
@@ -237,16 +251,19 @@ $repository_placeholder = array() === $locator_examples
 				<span class="ran-booster-troubleshooting__entry-description"><?php esc_html_e( 'Checks credential and repository access only.', 'ran-booster' ); ?></span></span></summary>
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-troubleshooting__fields ran-booster-disclosure__body">
 				<?php if ( $has_multiple_providers ) { ?>
-				<p>
+				<div class="ran-booster-troubleshooting__field">
 					<label for="ran-booster-troubleshooting-provider"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
-					<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]" aria-describedby="ran-booster-troubleshooting-provider-hint">
+					<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]"<?php echo '' !== $validation_error ? ' aria-invalid="true"' : ''; ?> aria-describedby="<?php echo esc_attr( '' !== $validation_error ? 'ran-booster-troubleshooting-provider-error ran-booster-troubleshooting-provider-hint' : 'ran-booster-troubleshooting-provider-hint' ); ?>">
 						<option value=""><?php esc_html_e( 'All registered providers', 'ran-booster' ); ?></option>
 						<?php foreach ( $diagnostics_providers as $code => $label ) { ?>
 							<option value="<?php echo esc_attr( $code ); ?>"<?php selected( $selected_provider, $code ); ?>><?php echo esc_html( $label ); ?></option>
 						<?php } ?>
 					</select>
+					<?php if ( '' !== $validation_error ) { ?>
+						<p id="ran-booster-troubleshooting-provider-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="provider"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $validation_error ); ?></span></p>
+					<?php } ?>
 					<span id="ran-booster-troubleshooting-provider-hint" class="description"><?php esc_html_e( 'Choose a provider to test a saved credential or repository.', 'ran-booster' ); ?></span>
-				</p>
+				</div>
 				<?php } ?>
 				<p>
 					<label for="ran-booster-troubleshooting-credential"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
@@ -257,15 +274,35 @@ $repository_placeholder = array() === $locator_examples
 							if ( ! is_string( $provider_code ) || ! is_array( $provider_credentials ) ) {
 								continue;
 							}
+							$valid_choices = array();
 							foreach ( $provider_credentials as $credential ) {
 								$choice_id    = is_string( $credential['id'] ?? null ) ? $credential['id'] : '';
 								$choice_label = is_string( $credential['label'] ?? null ) ? $credential['label'] : '';
-								if ( '' === $choice_id || '' === $choice_label ) {
-									continue;
+								if ( '' !== $choice_id && '' !== $choice_label ) {
+									$valid_choices[] = array(
+										'id'    => $choice_id,
+										'label' => $choice_label,
+									);
 								}
-								$option_disabled = $has_multiple_providers && $selected_provider !== $provider_code;
+							}
+							if ( array() === $valid_choices ) {
+								continue;
+							}
+							$group_label     = is_string( $diagnostics_providers[ $provider_code ] ?? null ) ? $diagnostics_providers[ $provider_code ] : $provider_code;
+							$option_disabled = $has_multiple_providers && '' !== $selected_provider && $selected_provider !== $provider_code;
+							if ( $has_multiple_providers ) {
 								?>
-								<option value="<?php echo esc_attr( $choice_id ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>"<?php selected( ( ! $has_multiple_providers || $selected_provider === $provider_code ) ? $credential_id : '', $choice_id ); ?><?php disabled( $option_disabled ); ?><?php echo $option_disabled ? ' hidden' : ''; ?>><?php echo esc_html( $choice_label ); ?></option>
+								<optgroup label="<?php echo esc_attr( $group_label ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>"<?php disabled( $option_disabled ); ?><?php echo $option_disabled ? ' hidden' : ''; ?>>
+								<?php
+							}
+							foreach ( $valid_choices as $choice ) {
+								?>
+								<option value="<?php echo esc_attr( $choice['id'] ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>"<?php selected( ( ! $has_multiple_providers || '' === $selected_provider || $selected_provider === $provider_code ) ? $credential_id : '', $choice['id'] ); ?><?php disabled( $option_disabled ); ?><?php echo $option_disabled ? ' hidden' : ''; ?>><?php echo esc_html( $choice['label'] ); ?></option>
+								<?php
+							}
+							if ( $has_multiple_providers ) {
+								?>
+								</optgroup>
 								<?php
 							}
 						}
@@ -328,9 +365,17 @@ $repository_placeholder = array() === $locator_examples
 				<?php } ?>
 			<?php if ( ! empty( $troubleshooting['partial'] ) ) { ?>
 				<?php
+				$partial_notice_text = $partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' );
+				if ( array() !== $skipped_providers ) {
+					$partial_notice_text .= ' ' . sprintf(
+						/* translators: %s: comma-separated Git provider names that were not checked. */
+						__( 'Not checked: %s.', 'ran-booster' ),
+						implode( ', ', $skipped_providers )
+					);
+				}
 				\RAN\Admin\Component\AdminNotice::print_text(
 					'warning',
-					$partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' ),
+					$partial_notice_text,
 					array(
 						'attributes' => array(
 							'data-feedback-key' => 'troubleshooting_diagnostics_partial',

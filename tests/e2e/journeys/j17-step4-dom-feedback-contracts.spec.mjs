@@ -695,6 +695,17 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 				opt.textContent = 'Unavailable provider';
 				providerSelect.appendChild(opt);
 				providerSelect.value = 'zz';
+			} else {
+				const form = document.querySelector(
+					'.ran-booster-troubleshooting__form'
+				);
+				if (form) {
+					const hidden = document.createElement('input');
+					hidden.type = 'hidden';
+					hidden.name = 'ran_booster[provider]';
+					hidden.value = 'zz';
+					form.appendChild(hidden);
+				}
 			}
 		});
 		await page

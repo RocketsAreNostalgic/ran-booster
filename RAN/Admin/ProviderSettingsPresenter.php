@@ -461,9 +461,7 @@ final readonly class ProviderSettingsPresenter {
 		if ( array() === $providers ) {
 			$empty_provider_extra['restore_args'] = $this->provider_restore_args( 'gh' );
 			$recovery_html                        = $this->github_supplier?->recovery_html(
-				$this->providers->bundled_github_failed()
-					? __( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
-					: null
+				__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
 			);
 			if ( null !== $recovery_html ) {
 				$empty_provider_extra['unavailable_notice_html'] = $recovery_html;

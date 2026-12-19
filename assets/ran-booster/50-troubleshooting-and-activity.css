@@ -168,7 +168,7 @@
 .ran-booster-admin
 	.ran-booster-troubleshooting__specific
 	.ran-booster-troubleshooting__fields
-	> p
+	> :is(p, .ran-booster-troubleshooting__field)
 	> .description {
 	display: block;
 	margin-block-start: var(--ran-booster-space-6);

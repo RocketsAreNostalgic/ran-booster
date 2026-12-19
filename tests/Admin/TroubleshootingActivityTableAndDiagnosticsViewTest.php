@@ -831,17 +831,33 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'value="gh-token" data-provider="gh"', $single_html );
 		self::assertStringNotContainsString( 'data-provider="gh" disabled="disabled"', $single_html );
 
-		// 3. Multiple providers: optional provider selector lives inside the disclosure without required attribute, defaulting to all providers.
+		// 3. Multiple providers: optional provider selector lives inside the disclosure without required attribute, credentials render enabled in <optgroup> for no-JS, and multi-provider partial notices name skipped providers truthfully.
 		$troubleshooting = array(
 			'providers'         => array(
 				'gh' => 'GitHub',
 				'bb' => 'Bitbucket',
 			),
-			'credentials'       => array(),
+			'credentials'       => array(
+				'gh' => array(
+					array(
+						'id'    => 'gh-token',
+						'label' => 'GitHub token',
+					),
+				),
+				'bb' => array(
+					array(
+						'id'    => 'bb-token',
+						'label' => 'Bitbucket token',
+					),
+				),
+			),
 			'selected_provider' => '',
 			'credential_id'     => '',
 			'repository'        => '',
 			'ran'               => true,
+			'partial'           => true,
+			'partial_reason'    => 'remote_calls_exhausted',
+			'skipped_providers' => array( 'Bitbucket' ),
 			'results'           => array(
 				array(
 					'status'      => 'pass',
@@ -873,8 +889,48 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[provider]" and @required])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details//select[@name="ran_booster[provider]"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details//select[@name="ran_booster[provider]"]/option[@value="" and normalize-space(.)="All registered providers"])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]/optgroup[@data-provider])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]//option[@disabled or @hidden])' ) );
 		self::assertStringContainsString( '3 checks run across Core and all 2 registered Git providers.', $multi_html );
+		self::assertStringContainsString( 'The remote-request budget was reached across registered Git providers. Completed checks are shown below. Not checked: Bitbucket.', $multi_html );
+		self::assertStringNotContainsString( 'five-request', $multi_html );
 		self::assertStringContainsString( 'GitHub: Credential access', $multi_html );
 		self::assertStringContainsString( 'Bitbucket: Credential access', $multi_html );
+
+		// 4. Multi-provider validation error keeps optional disclosure open, renders inline ValidityIndicator, and preserves submitted inputs.
+		$troubleshooting = array(
+			'providers'         => array(
+				'gh' => 'GitHub',
+				'bb' => 'Bitbucket',
+			),
+			'credentials'       => array(
+				'gh' => array(
+					array(
+						'id'    => 'gh-token',
+						'label' => 'GitHub token',
+					),
+				),
+			),
+			'selected_provider' => '',
+			'credential_id'     => 'gh-token',
+			'repository'        => 'owner/repo',
+			'ran'               => false,
+			'results'           => array(),
+			'validation_error'  => 'Choose a Git provider before checking a saved credential or repository.',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$validation_html = (string) ob_get_clean();
+		$validation_doc  = new \DOMDocument();
+		$validation_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $validation_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$validation_xpath = new \DOMXPath( $validation_doc );
+
+		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//details[@open])' ) );
+		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//select[@id="ran-booster-troubleshooting-provider" and @aria-invalid="true"])' ) );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-troubleshooting-provider-error ran-booster-troubleshooting-provider-hint"', $validation_html );
+		self::assertStringContainsString( 'id="ran-booster-troubleshooting-provider-error"', $validation_html );
+		self::assertStringContainsString( 'Choose a Git provider before checking a saved credential or repository.', $validation_html );
+		self::assertStringContainsString( 'value="owner/repo"', $validation_html );
+		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]//option[@value="gh-token" and @selected])' ) );
 	}
 }

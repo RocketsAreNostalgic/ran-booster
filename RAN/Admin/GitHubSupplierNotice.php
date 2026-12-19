@@ -119,21 +119,14 @@ final class GitHubSupplierNotice {
 
 	/** Plain-text summary naming who supplies GitHub and recovery guidance when unavailable, or null while the bundled module does. */
 	public function sentence(): ?string {
-		$resolved_names = array_values( array_filter( array_map( self::plugin_name( ... ), $this->providers->github_claimants() ), static fn ( string $name ): bool => '' !== $name ) );
-		$names          = implode( ', ', $resolved_names );
-		return match ( $this->providers->github_supplier() ) {
+		$supplier = $this->providers->github_supplier();
+		return match ( $supplier ) {
 			null => $this->providers->bundled_github_failed()
 				? __( "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.", 'ran-booster' )
 				: null,
 			ProviderRegistry::GITHUB_BUNDLED => null,
-			ProviderRegistry::GITHUB_SUPERSEDE_FAILED => '' === $names
-				? __( "GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in WordPress → Plugins so Booster's built-in GitHub module can resume.", 'ran-booster' )
-				/* translators: %s: plugin name. */
-				: sprintf( __( "GitHub is unavailable because %s could not load. Deactivate or update it in WordPress → Plugins so Booster's built-in GitHub module can resume.", 'ran-booster' ), $names ),
-			ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT => count( $resolved_names ) < 2
-				? __( "GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in WordPress → Plugins so Booster's built-in GitHub module can resume.", 'ran-booster' )
-				/* translators: %s: comma-separated plugin names. */
-				: sprintf( __( "GitHub is unavailable because more than one plugin provides it: %s. Deactivate or update them in WordPress → Plugins so Booster's built-in GitHub module can resume.", 'ran-booster' ), $names ),
+			ProviderRegistry::GITHUB_SUPERSEDE_FAILED,
+			ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT => self::supersede_message( $supplier, $this->providers->github_claimants() ),
 			/* translators: %s: plugin name. */
 			default => sprintf( __( 'GitHub is provided by %s.', 'ran-booster' ), (string) $this->supplier_name() ),
 		};
@@ -254,36 +247,49 @@ final class GitHubSupplierNotice {
 
 	/** @param list<string> $claimants */
 	private static function supersede_failure_html( string $supplier, array $claimants, ?string $plugins_url = null ): string {
+		$safe_plugins = null !== $plugins_url ? self::escaped_url( $plugins_url ) : self::plugins_url();
+		$link_open    = null !== $safe_plugins ? '<a href="' . $safe_plugins . '">' : '';
+		$link_close   = null !== $safe_plugins ? '</a>' : '';
+
+		return self::supersede_message( $supplier, $claimants, $link_open, $link_close, true );
+	}
+
+	/** @param list<string> $claimants */
+	private static function supersede_message(
+		string $supplier,
+		array $claimants,
+		string $link_open = '',
+		string $link_close = '',
+		bool $escape = false
+	): string {
 		$resolved_names = array_values( array_filter( array_map( self::plugin_name( ... ), $claimants ), static fn ( string $name ): bool => '' !== $name ) );
 		$names          = implode( ', ', $resolved_names );
-		$safe_plugins   = null !== $plugins_url ? self::escaped_url( $plugins_url ) : self::plugins_url();
-		$link_open      = null !== $safe_plugins ? '<a href="' . $safe_plugins . '">' : '';
-		$link_close     = null !== $safe_plugins ? '</a>' : '';
+		$format         = static fn ( string $text ): string => $escape ? esc_html( $text ) : $text;
 
 		return match ( true ) {
 			ProviderRegistry::GITHUB_SUPERSEDE_FAILED === $supplier && '' === $names => sprintf(
 				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-				esc_html( __( "GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in %1\$sWordPress → Plugins%2\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
+				$format( __( "GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in %1\$sWordPress → Plugins%2\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
 				$link_open,
 				$link_close
 			),
 			ProviderRegistry::GITHUB_SUPERSEDE_FAILED === $supplier => sprintf(
 				/* translators: 1: plugin name; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
-				esc_html( __( "GitHub is unavailable because %1\$s could not load. Deactivate or update it in %2\$sWordPress → Plugins%3\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
-				esc_html( $names ),
+				$format( __( "GitHub is unavailable because %1\$s could not load. Deactivate or update it in %2\$sWordPress → Plugins%3\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
+				$format( $names ),
 				$link_open,
 				$link_close
 			),
 			count( $resolved_names ) < 2 => sprintf(
 				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-				esc_html( __( "GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in %1\$sWordPress → Plugins%2\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
+				$format( __( "GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in %1\$sWordPress → Plugins%2\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
 				$link_open,
 				$link_close
 			),
 			default => sprintf(
 				/* translators: 1: comma-separated plugin names; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
-				esc_html( __( "GitHub is unavailable because more than one plugin provides it: %1\$s. Deactivate or update them in %2\$sWordPress → Plugins%3\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
-				esc_html( $names ),
+				$format( __( "GitHub is unavailable because more than one plugin provides it: %1\$s. Deactivate or update them in %2\$sWordPress → Plugins%3\$s so Booster's built-in GitHub module can resume.", 'ran-booster' ) ),
+				$format( $names ),
 				$link_open,
 				$link_close
 			),

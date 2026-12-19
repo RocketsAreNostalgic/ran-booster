@@ -24,6 +24,24 @@ use RAN\Storage\Database;
 
 /**
  * Runs bounded troubleshooting across Core and either all registered providers or one selected provider.
+ *
+ * @phpstan-type DiagnosticsPayload array{
+ *   providers: array<string, string>,
+ *   provider_locator_hints: array<string, string>,
+ *   credentials: array<string, list<array{id: string, label: string}>>,
+ *   selected_provider: string,
+ *   credential_id: string,
+ *   repository: string,
+ *   ran: bool,
+ *   results: list<array{status: string, code: string, message: string, remediation: string}>,
+ *   partial: bool,
+ *   partial_reason: string|null,
+ *   report: string,
+ *   core_self_update: array<string, mixed>,
+ *   retention_available?: bool,
+ *   skipped_providers?: list<string>,
+ *   validation_error?: string
+ * }
  */
 final class TroubleshootingService {
 
@@ -237,7 +255,7 @@ final class TroubleshootingService {
 	/**
 	 * Build the read-only GET payload from provider metadata and safe credential labels.
 	 *
-	 * @return array{providers: array<string, string>, provider_locator_hints: array<string, string>, credentials: array<string, list<array{id: string, label: string}>>, selected_provider: string, credential_id: string, repository: string, ran: bool, results: list<array{status: string, code: string, message: string, remediation: string}>, partial: bool, partial_reason: string|null, report: string, core_self_update: array<string, mixed>, retention_available?: bool}
+	 * @return DiagnosticsPayload
 	 */
 	public function form_payload(): array {
 		$options = $this->provider_options();
@@ -256,9 +274,9 @@ final class TroubleshootingService {
 	/**
 	 * Add one captured, passive installation snapshot to both display and support report.
 	 *
-	 * @param array{providers:array<string,string>,provider_locator_hints:array<string,string>,credentials:array<string,list<array{id:string,label:string}>>,selected_provider:string,credential_id:string,repository:string,ran:bool,results:list<array{status:string,code:string,message:string,remediation:string}>,partial:bool,partial_reason:?string,report:string,core_self_update:array<string,mixed>,retention_available?:bool} $payload
+	 * @param DiagnosticsPayload $payload
 	 * @param array{message:?string}|null $github Who supplies GitHub, when not Booster.
-	 * @return array{providers:array<string,string>,provider_locator_hints:array<string,string>,credentials:array<string,list<array{id:string,label:string}>>,selected_provider:string,credential_id:string,repository:string,ran:bool,results:list<array{status:string,code:string,message:string,remediation:string}>,partial:bool,partial_reason:?string,report:string,core_self_update:array<string,mixed>,installation_details:array<string,array<string,string>>,github_supplier:?string}
+	 * @return array{providers:array<string,string>,provider_locator_hints:array<string,string>,credentials:array<string,list<array{id:string,label:string}>>,selected_provider:string,credential_id:string,repository:string,ran:bool,results:list<array{status:string,code:string,message:string,remediation:string}>,partial:bool,partial_reason:?string,report:string,core_self_update:array<string,mixed>,retention_available?:bool,skipped_providers?:list<string>,validation_error?:string,installation_details:array<string,array<string,string>>,github_supplier:?string}
 	 */
 	public function with_installation_context( array $payload, ?array $github = null ): array {
 		$selected    = $payload['selected_provider'];
@@ -343,7 +361,7 @@ final class TroubleshootingService {
 	/**
 	 * Run local checks and either all registered providers (when $provider is null/empty) or one selected provider.
 	 *
-	 * @return array{providers: array<string, string>, provider_locator_hints: array<string, string>, credentials: array<string, list<array{id: string, label: string}>>, selected_provider: string, credential_id: string, repository: string, ran: bool, results: list<array{status: string, code: string, message: string, remediation: string}>, partial: bool, partial_reason: string|null, report: string, core_self_update: array<string, mixed>, retention_available?: bool}
+	 * @return DiagnosticsPayload
 	 */
 	public function diagnose( ?string $provider = null, ?string $credential_id = null, ?string $repository = null ): array {
 		$normalized_provider = null === $provider ? '' : trim( $provider );
@@ -352,6 +370,13 @@ final class TroubleshootingService {
 			if ( 1 === count( $options ) ) {
 				$normalized_provider = (string) array_key_first( $options );
 			} else {
+				$has_specific_input = ( null !== $credential_id && '' !== trim( $credential_id ) )
+					|| ( null !== $repository && '' !== trim( $repository ) );
+				if ( count( $options ) > 1 && $has_specific_input ) {
+					$payload                     = $this->payload( '', $credential_id, $repository, array(), null, false, $options );
+					$payload['validation_error'] = __( 'Choose a Git provider before checking a saved credential or repository.', 'ran-booster' );
+					return $payload;
+				}
 				return $this->diagnose_all_providers( $options );
 			}
 		}
@@ -383,7 +408,7 @@ final class TroubleshootingService {
 	 * Run Core local checks once and diagnose every registered provider within bounded time, remote-call, and per-provider result limits.
 	 *
 	 * @param array<string, string> $options
-	 * @return array{providers: array<string, string>, provider_locator_hints: array<string, string>, credentials: array<string, list<array{id: string, label: string}>>, selected_provider: string, credential_id: string, repository: string, ran: bool, results: list<array{status: string, code: string, message: string, remediation: string}>, partial: bool, partial_reason: string|null, report: string, core_self_update: array<string, mixed>, retention_available?: bool}
+	 * @return DiagnosticsPayload
 	 */
 	private function diagnose_all_providers( array $options ): array {
 		$started         = $this->now();
@@ -392,50 +417,44 @@ final class TroubleshootingService {
 		$local_payload   = $this->local->diagnose();
 		$local_results   = $local_payload['results'];
 
+		// Local failure or zero-provider states never start provider checks, so per-provider Activity and retained runs stay untouched.
 		if ( $local_payload['partial'] ) {
 			return $this->payload( '', null, null, $local_results, 'local_incomplete', true, $options );
 		}
 		if ( array() === $options ) {
 			return $this->payload( '', null, null, $local_results, 'provider_unavailable', true, $options );
 		}
-		if ( $this->now() - $started >= ProviderDiagnosticRequest::MAX_SECONDS ) {
-			return $this->payload( '', null, null, $local_results, 'deadline_exhausted', true, $options );
-		}
 
 		$combined_results    = $local_results;
 		$overall_partial     = null;
-		$retention_available = null !== $this->retained_runs ? true : null;
+		$retention_available = null;
+		$skipped_providers   = array();
 		$total_claims        = 0;
 		$provider_codes      = array_keys( $options );
 		foreach ( array_slice( $provider_codes, 0, self::MAX_SWEEP_PROVIDERS ) as $provider_code_value ) {
-			$activity_id    = $this->begin_diagnostic_activity( $provider_code_value, $actor );
-			$implementation = $this->resolve_implementation( $provider_code_value );
-
+			// Check shared sweep budgets before starting Activity or retention so uncontacted providers keep prior retained runs and log no false failures.
 			$remaining_seconds = ProviderDiagnosticRequest::MAX_SECONDS - ( $this->now() - $started );
 			if ( $remaining_seconds <= 0.0 ) {
-				$provider_run = array(
-					'provider_results'  => array(),
-					'webhook_rejection' => null,
-					'partial_reason'    => 'deadline_exhausted',
-					'remote_calls'      => 0,
-				);
-			} elseif ( $total_claims >= self::MAX_SWEEP_CALLS ) {
-				$provider_run = array(
-					'provider_results'  => array(),
-					'webhook_rejection' => null,
-					'partial_reason'    => 'remote_calls_exhausted',
-					'remote_calls'      => 0,
-				);
-			} else {
-				$request      = new ProviderDiagnosticRequest(
-					null,
-					null,
-					min( ProviderDiagnosticRequest::MAX_REMOTE_CALLS, self::MAX_SWEEP_CALLS - $total_claims ),
-					$remaining_seconds,
-					$this->clock
-				);
-				$provider_run = $this->run_provider_checks( $provider_code_value, $request, $local_results );
+				$overall_partial     = $this->higher_priority( $overall_partial, 'deadline_exhausted' );
+				$skipped_providers[] = $options[ $provider_code_value ];
+				continue;
 			}
+			if ( $total_claims >= self::MAX_SWEEP_CALLS ) {
+				$overall_partial     = $this->higher_priority( $overall_partial, 'remote_calls_exhausted' );
+				$skipped_providers[] = $options[ $provider_code_value ];
+				continue;
+			}
+
+			$activity_id    = $this->begin_diagnostic_activity( $provider_code_value, $actor );
+			$implementation = $this->resolve_implementation( $provider_code_value );
+			$request        = new ProviderDiagnosticRequest(
+				null,
+				null,
+				min( ProviderDiagnosticRequest::MAX_REMOTE_CALLS, self::MAX_SWEEP_CALLS - $total_claims ),
+				$remaining_seconds,
+				$this->clock
+			);
+			$provider_run   = $this->run_provider_checks( $provider_code_value, $request, $local_results );
 
 			$total_claims        += $provider_run['remote_calls'];
 			$provider_partial     = $provider_run['partial_reason'];
@@ -456,7 +475,7 @@ final class TroubleshootingService {
 				$provider_all_results
 			);
 			if ( null !== $this->retained_runs && isset( $this->providers->metadata()[ $provider_code_value ] ) ) {
-				$retained = $this->retain_run(
+				$retained            = $this->retain_run(
 					$provider_code_value,
 					$implementation,
 					$retention_scope,
@@ -467,9 +486,7 @@ final class TroubleshootingService {
 					$provider_partial,
 					array_slice( $provider_display_rows, 0, self::MAX_RESULTS )
 				);
-				if ( ! $retained ) {
-					$retention_available = false;
-				}
+				$retention_available = ( $retention_available ?? true ) && $retained;
 			}
 			$this->record_outcome(
 				$activity_id,
@@ -481,12 +498,18 @@ final class TroubleshootingService {
 		}
 
 		if ( count( $provider_codes ) > self::MAX_SWEEP_PROVIDERS ) {
+			foreach ( array_slice( $provider_codes, self::MAX_SWEEP_PROVIDERS ) as $omitted_code ) {
+				$skipped_providers[] = $options[ $omitted_code ];
+			}
 			$overall_partial = $this->higher_priority( $overall_partial, 'result_limit_exhausted' );
 		}
 
 		$payload = $this->payload( '', null, null, $combined_results, $overall_partial, true, $options );
 		if ( null !== $retention_available ) {
 			$payload['retention_available'] = $retention_available;
+		}
+		if ( array() !== $skipped_providers ) {
+			$payload['skipped_providers'] = $skipped_providers;
 		}
 
 		return $payload;
@@ -612,7 +635,7 @@ final class TroubleshootingService {
 
 	/**
 	 * @param array<string, string>|null $options
-	 * @return array{providers: array<string, string>, provider_locator_hints: array<string, string>, credentials: array<string, list<array{id: string, label: string}>>, selected_provider: string, credential_id: string, repository: string, ran: bool, results: list<array{status: string, code: string, message: string, remediation: string}>, partial: bool, partial_reason: string|null, report: string, core_self_update: array<string, mixed>, retention_available?: bool}
+	 * @return DiagnosticsPayload
 	 */
 	private function run_diagnostics( string $provider, ?string $credential_id, ?string $repository, ?array $options = null ): array {
 		$input_invalid = false;
@@ -916,7 +939,7 @@ final class TroubleshootingService {
 	/**
 	 * @param list<ProviderDiagnosticResult> $results
 	 * @param array<string, string>           $providers
-	 * @return array{providers: array<string, string>, provider_locator_hints: array<string, string>, credentials: array<string, list<array{id: string, label: string}>>, selected_provider: string, credential_id: string, repository: string, ran: bool, results: list<array{status: string, code: string, message: string, remediation: string}>, partial: bool, partial_reason: string|null, report: string, core_self_update: array<string, mixed>, retention_available?: bool}
+	 * @return DiagnosticsPayload
 	 */
 	private function payload(
 		string $provider,

@@ -1169,7 +1169,22 @@ final class TroubleshootingServiceTest extends TestCase {
 		);
 
 		self::assertSame( '', $service->form_payload()['selected_provider'], 'Multi-provider form defaults to all registered providers.' );
-		$payload = $service->diagnose( null, 'ignored-cross-provider-cred', 'owner/ignored-repo' );
+
+		// Submitting a credential or repository across multiple providers without picking a provider returns a validation error and preserves input.
+		$invalid = $service->diagnose( null, 'cross-provider-cred', 'owner/typed-repo' );
+		self::assertFalse( $invalid['ran'] );
+		self::assertSame( '', $invalid['selected_provider'] );
+		self::assertSame( 'cross-provider-cred', $invalid['credential_id'] );
+		self::assertSame( 'owner/typed-repo', $invalid['repository'] );
+		self::assertSame( 'Choose a Git provider before checking a saved credential or repository.', $invalid['validation_error'] ?? null );
+		self::assertSame( 0, $local->runs );
+		self::assertSame( 0, $github->runs );
+		self::assertSame( 0, $bitbucket->runs );
+		self::assertSame( array(), $connection->inserted );
+		self::assertSame( array(), $runs->available()['runs'] );
+
+		// Multi-provider sweep without optional inputs runs Core once and checks every registered provider.
+		$payload = $service->diagnose( null, null, null );
 
 		self::assertTrue( $payload['ran'] );
 		self::assertFalse( $payload['partial'] );
@@ -1188,6 +1203,78 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( true, $payload['retention_available'] ?? null );
 		self::assertCount( 2, $runs->available()['runs'] );
 		self::assertSame( array( 'bb', 'gh' ), array_column( $connection->inserted, 'provider' ) );
+
+		// Mid-sweep deadline exhaustion preserves an uncontacted provider's prior retained run and logs no false Activity failure for it.
+		$now                 = 100.0;
+		$deadline_connection = new ActivityConnection();
+		$deadline_memory     = new DiagnosticRunMemory();
+		$deadline_runs       = new DiagnosticRunFixture( $deadline_memory );
+		$deadline_runs->time = microtime( true ) + 10.0;
+		$seeded_gh_service   = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results() ),
+			new ProviderRegistry(
+				array(
+					new TroubleshootingProviderFixture( 'gh', fn (): array => array( $this->diagnostic_result( 'gh.connectivity' ) ) ),
+				)
+			),
+			retained_runs: $deadline_runs
+		);
+		$seeded_gh_payload   = $seeded_gh_service->diagnose( 'gh' );
+		self::assertFalse( $seeded_gh_payload['partial'] );
+		$runs_by_provider = static function ( DiagnosticRunFixture $store ): array {
+			$indexed = array();
+			foreach ( $store->available()['runs'] as $run ) {
+				$indexed[ $run['provider'] ] = $run;
+			}
+			return $indexed;
+		};
+		$prior_gh_run     = $runs_by_provider( $deadline_runs )['gh'] ?? null;
+		self::assertNotNull( $prior_gh_run );
+		self::assertFalse( $prior_gh_run['partial'] );
+		$slow_bitbucket     = new TroubleshootingProviderFixture(
+			'bb',
+			function () use ( &$now ): array {
+				$now += ProviderDiagnosticRequest::MAX_SECONDS + 1.0;
+				return array( $this->diagnostic_result( 'bb.connectivity' ) );
+			}
+		);
+		$uncontacted_github = new TroubleshootingProviderFixture(
+			'gh',
+			fn (): array => array( $this->diagnostic_result( 'gh.connectivity' ) )
+		);
+		$deadline_service   = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results() ),
+			new ProviderRegistry( array( $uncontacted_github, $slow_bitbucket ) ),
+			clock: static function () use ( &$now ): float {
+				return $now;
+			},
+			activity: new ActivityStore( $deadline_connection ),
+			retained_runs: $deadline_runs
+		);
+		$deadline_payload   = $deadline_service->diagnose( null );
+		self::assertTrue( $deadline_payload['ran'] );
+		self::assertTrue( $deadline_payload['partial'] );
+		self::assertSame( 'deadline_exhausted', $deadline_payload['partial_reason'] );
+		self::assertSame( array( 'GitHub fixture' ), $deadline_payload['skipped_providers'] ?? null );
+		self::assertSame( 1, $slow_bitbucket->runs );
+		self::assertSame( 0, $uncontacted_github->runs );
+		self::assertSame( array( 'bb' ), array_column( $deadline_connection->inserted, 'provider' ) );
+		$after_sweep_runs = $runs_by_provider( $deadline_runs );
+		self::assertArrayHasKey( 'bb', $after_sweep_runs );
+		self::assertSame( $prior_gh_run, $after_sweep_runs['gh'] ?? null, 'Uncontacted provider must keep its prior good retained diagnostic run.' );
+
+		// Early local_incomplete stops before any provider starts and leaves prior retained runs and Activity untouched.
+		$local_fail_connection = new ActivityConnection();
+		$local_fail_service    = new TroubleshootingService(
+			new TroubleshootingLocalFixture( array( $this->diagnostic_result( 'local.one' ) ), partial: true ),
+			new ProviderRegistry( array( $uncontacted_github, $slow_bitbucket ) ),
+			activity: new ActivityStore( $local_fail_connection ),
+			retained_runs: $deadline_runs
+		);
+		$local_fail_payload    = $local_fail_service->diagnose( null );
+		self::assertSame( 'local_incomplete', $local_fail_payload['partial_reason'] );
+		self::assertSame( array(), $local_fail_connection->inserted );
+		self::assertSame( $prior_gh_run, $runs_by_provider( $deadline_runs )['gh'] );
 
 		// Single registered provider resolves cleanly when provider is omitted and preserves credential/repo targeting.
 		$single_requests = array();

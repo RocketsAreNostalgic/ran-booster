@@ -81,16 +81,16 @@ test('diagnostic region replacements bind credential choices once per new form',
 		assert.equal(options[1].hidden, false);
 		assert.equal(credential.value, '');
 
-		// Empty provider ("All registered providers") hides provider-specific credentials cleanly.
+		// Empty provider ("All registered providers") leaves grouped credentials enabled for no-JS/validation parity.
 		credential.selectedIndex = 1;
 		credential.value = 'bb-secret';
 		provider.value = '';
 		change();
-		assert.equal(options[0].disabled, true);
-		assert.equal(options[0].hidden, true);
-		assert.equal(options[1].disabled, true);
-		assert.equal(options[1].hidden, true);
-		assert.equal(credential.value, '');
+		assert.equal(options[0].disabled, false);
+		assert.equal(options[0].hidden, false);
+		assert.equal(options[1].disabled, false);
+		assert.equal(options[1].hidden, false);
+		assert.equal(credential.value, 'bb-secret');
 	}
 
 	// Single-provider forms omit the provider selector and skip binding without error.

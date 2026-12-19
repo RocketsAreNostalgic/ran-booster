@@ -628,7 +628,6 @@ final class OnboardingViewTest extends TestCase {
 				'provider_summaries' => array(),
 			)
 		);
-		self::assertStringContainsString( 'id="ran-booster-overview-attention"', $bundled_empty );
 		self::assertStringContainsString( 'No Git provider is available because Booster’s GitHub module could not load.', $bundled_empty );
 		self::assertStringContainsString( 'published release archive', $bundled_empty );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $bundled_empty );
@@ -659,6 +658,7 @@ final class OnboardingViewTest extends TestCase {
 				),
 			)
 		);
+		self::assertStringContainsString( 'id="ran-booster-overview-attention"', $unadmitted_only );
 		self::assertStringContainsString( 'Unavailable', $unadmitted_only );
 		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted_only );
 		self::assertStringContainsString( '<code>composer install</code>', $unadmitted_only );

@@ -227,21 +227,10 @@ if ( 'packages' === $dashboard_section ) {
 					? $onboarding['troubleshooting_url']
 					: ( '' !== trim( $overview_admin_base ) ? $overview_admin_base . '?page=ran-booster&tab=troubleshooting' : null );
 			}
-			if ( array_key_exists( 'bundled_github_failed', $onboarding ) ) {
-				if ( (bool) $onboarding['bundled_github_failed'] ) {
-					$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
-						$overview_troubleshooting_url,
-						__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
-					);
-				}
-			} else {
-				$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
-					\RAN\Admin\GitHubSupplierNotice::bundled_failure_active()
-						? __( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
-						: null,
-					$overview_troubleshooting_url
-				);
-			}
+			$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
+				__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' ),
+				$overview_troubleshooting_url
+			);
 		}
 		?>
 		<?php if ( array() === $provider_summaries ) { ?>

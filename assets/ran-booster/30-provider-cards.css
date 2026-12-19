@@ -805,6 +805,7 @@
 		.ran-booster-provider-management-table--webhook
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions {
+		display: flex;
 		flex-wrap: nowrap;
 		white-space: nowrap;
 	}

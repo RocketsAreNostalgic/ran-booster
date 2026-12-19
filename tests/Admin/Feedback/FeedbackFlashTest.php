@@ -197,6 +197,15 @@ final class FeedbackFlashTest extends TestCase {
 		}
 	}
 
+	public function test_deployment_runner_spawn_failed_renders_standalone_warning_flash(): void {
+		FeedbackFlash::enqueue( 'deployment_runner_spawn_failed' );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-feedback-key="deployment_runner_spawn_failed" data-intent="warning" data-feedback-standalone="1" role="status">', $html );
+		self::assertStringContainsString( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately.', $html );
+		self::assertStringContainsString( 'View Activity</a>', $html );
+	}
+
 	public function test_enqueue_records_the_current_site_and_keeps_one_of_each_code(): void {
 		$GLOBALS['ran_booster_feedback_test']['blog'] = 7;
 		FeedbackFlash::enqueue( 'release_check_update', 'release_check_update' );

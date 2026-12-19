@@ -533,7 +533,8 @@ final class BoosterServiceProvider {
 						$container->make( \RAN\Activity\ActivityStore::class ),
 						$container->make( PluginRepository::class ),
 						$container->make( ThemeRepository::class ),
-						$container->make( TemporaryDebugCapture::class )
+						$container->make( TemporaryDebugCapture::class ),
+						deployment_attempts: $container->make( DeploymentAttemptRepository::class )
 					),
 					installation_facts: $container->make( \RAN\Troubleshooting\InstallationFacts::class )
 				);

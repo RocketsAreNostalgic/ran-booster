@@ -78,7 +78,7 @@ final class FeedbackFlash {
 			$definition = is_string( $code ) ? self::definition( $code ) : null;
 			if ( null !== $definition ) {
 				$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
-				$items       .= self::item( $code, $definition[0], $definition[1], $activity_url );
+				$items       .= self::item( $code, $definition[0], $definition[1], $activity_url, null, 'warning' === $definition[0] );
 			}
 		}
 		echo self::container( $items ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- container() escapes every dynamic value; the code is a closed vocabulary member.
@@ -213,7 +213,7 @@ final class FeedbackFlash {
 		};
 	}
 
-	/** @return array{0: 'success'|'info', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
+	/** @return array{0: 'success'|'info'|'warning', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View Activity link flag for a closed code. */
 	private static function definition( string $code ): ?array {
 		$operation = self::release_operation_success( $code );
 		if ( null !== $operation ) {
@@ -229,6 +229,7 @@ final class FeedbackFlash {
 			'deployment_runner_requested'         => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
 			'deployment_runner_already_scheduled' => array( 'info', __( 'The deployment runner is already scheduled.', 'ran-booster' ), true ),
 			'deployment_runner_not_required'      => array( 'info', __( 'No queued deployments need the runner right now.', 'ran-booster' ) ),
+			'deployment_runner_spawn_failed'      => array( 'warning', __( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run Diagnostics or check Site Health if deployments stay queued.', 'ran-booster' ), true ),
 			'deployment_worker_reconciled'        => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
 			'deployment_retry_allowed'            => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
 			'debug_capture_started'               => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),

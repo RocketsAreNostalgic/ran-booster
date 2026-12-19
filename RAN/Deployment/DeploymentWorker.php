@@ -55,6 +55,7 @@ final readonly class DeploymentWorker {
 				'runner_status' => 'not_required',
 			);
 		}
+		DeploymentCoordinator::record_worker_wakeup();
 
 		try {
 			$started_at     = ( $this->clock )();

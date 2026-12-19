@@ -160,6 +160,13 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( $selected_url . '&amp;before=v1%7Cfingerprint%7C2026-10-12%2017%3A00%3A00%7Cactivity%7C7', $next );
 		self::assertStringContainsString( $selected_url . '">View latest activity</a>', $latest );
 		self::assertStringNotContainsString( '&amp;before=', $latest );
+
+		// Pagination stays inside .ran-booster-collection within a .ran-booster-provider-table-navigation footer (#2163 handoff).
+		$doc = new \DOMDocument();
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $next, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-collection"]/div[@class="ran-booster-provider-table-navigation"]//a[@data-ran-booster-activity-load-older])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-collection"]/div[@class="ran-booster-provider-table-navigation"]//a[normalize-space(.)="View latest activity"])' ) );
 	}
 
 	public function test_activity_runner_and_resolution_forms_require_nonces_and_explicit_confirmation(): void {
@@ -229,11 +236,12 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			'items'          => array( array( 'state' => 'queued' ) ),
 			'unavailable'    => false,
 			'wp_cron_status' => array(
-				'disable_wp_cron'      => true,
-				'cron_array_available' => true,
-				'overdue_other_count'  => 3,
-				'auto_update_due'      => true,
-				'auto_update_hooks'    => array( 'wp_maybe_auto_update' ),
+				'disable_wp_cron'       => true,
+				'cron_array_available'  => true,
+				'overdue_other_count'   => 3,
+				'auto_update_due'       => true,
+				'auto_update_hooks'     => array( 'wp_maybe_auto_update' ),
+				'last_worker_wakeup_at' => 1788429600,
 			),
 		);
 
@@ -246,6 +254,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'data-ran-booster-activity-cron-status', $warning_html );
 		self::assertStringContainsString( 'is-warning', $warning_html );
 		self::assertStringContainsString( '<code>DISABLE_WP_CRON</code> is enabled.', $warning_html );
+		self::assertStringContainsString( 'Last recorded deployment worker wake-up: <time datetime="2026-09-03T10:00:00Z">', $warning_html );
 		self::assertStringContainsString( '3 overdue non-Booster WP-Cron tasks are also due', $warning_html );
 		self::assertStringContainsString( '<code>wp_maybe_auto_update</code> is currently due', $warning_html );
 
@@ -280,6 +289,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'WP-Cron is enabled', $info_html );
 		self::assertStringContainsString( 'No overdue non-Booster WP-Cron tasks are currently due.', $info_html );
 		self::assertStringNotContainsString( 'wp_maybe_auto_update', $info_html );
+		self::assertStringNotContainsString( 'Last recorded deployment worker wake-up:', $info_html );
 
 		// Activity omits the runner WP-Cron notice when no rows are queued.
 		$troubleshooting_panel = 'activity';

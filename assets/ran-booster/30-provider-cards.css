@@ -330,8 +330,11 @@
 	margin: 0;
 }
 
-/* Auto layout: headings and short values keep whole words; only the package
-   identifier (long path) breaks, so narrow containers scroll instead of wrapping mid-word. */
+/*
+ * Auto layout with wrapping headers and cells keeps the 4-column table inside
+ * the 1280px/1440px desktop main column without horizontal clipping, while the
+ * keyboard-focusable scroll wrapper handles 200% zoom and long translations.
+ */
 
 .ran-booster-admin
 	.ran-booster-data-table.ran-booster-repository-detail__packages {
@@ -344,20 +347,14 @@
 .ran-booster-admin
 	.ran-booster-data-table.ran-booster-repository-detail__packages
 	td:not(:first-child) {
-	overflow-wrap: normal;
+	overflow-wrap: break-word;
 	word-break: normal;
 }
 
 .ran-booster-admin
 	.ran-booster-data-table.ran-booster-repository-detail__packages
-	th {
-	white-space: nowrap;
-}
-
-.ran-booster-admin
-	.ran-booster-data-table.ran-booster-repository-detail__packages
 	td:first-child {
-	min-inline-size: 12rem;
+	min-inline-size: 9rem;
 }
 
 .ran-booster-admin .ran-booster-repository-detail__package,
@@ -374,15 +371,24 @@
 }
 
 .ran-booster-admin
-	.ran-booster-data-table.ran-booster-repository-detail__packages
+	.ran-booster-repository-detail__packages
 	[data-ran-booster-badge]:not([hidden]) {
 	inline-size: fit-content;
 	white-space: nowrap;
 }
 
-/* Narrow containers stack each package vertically with labelled values. */
-.ran-booster-admin .ran-booster-repository-detail .ran-booster-data-table-wrap {
-	container-type: inline-size;
+/*
+ * Narrow desktop 2-column containers stack each package vertically; enabling
+ * container queries only above 782px lets 80-responsive.css own the sole
+ * mobile transition with no second layout jump at ~690px.
+ */
+
+@media screen and (min-width: 783px) {
+	.ran-booster-admin
+		.ran-booster-repository-detail
+		.ran-booster-data-table-wrap {
+		container-type: inline-size;
+	}
 }
 
 @container (max-width: 40rem) {
@@ -583,6 +589,32 @@
 	margin-block-end: var(--ran-booster-card-gap);
 }
 
+.ran-booster-admin
+	.ran-booster-provider-management__header
+	> .ran-booster-identity-header__title-row {
+	justify-content: space-between;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management__header
+	> p.ran-booster-identity-header__meta {
+	display: block;
+}
+
+/* Keep the release-only row's left accent cue without a zebra-like grey fill. */
+.ran-booster-admin
+	.ran-booster-repository-list
+	.ran-booster-repository-record--release {
+	background: transparent;
+}
+
+/* Fluid track grid prevents historical evidence columns from clipping at 783-948px. */
+.ran-booster-admin
+	.ran-booster-repository-record__details
+	.ran-booster-repository-record__details-layout {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
 .ran-booster-admin .ran-booster-provider-list-controls {
 	display: flex;
 	flex-wrap: wrap;
@@ -643,7 +675,39 @@
 	> tbody
 	> tr
 	> .ran-booster-provider-management-table__result-cell {
-	padding-block: 0 var(--ran-booster-space-12);
+	padding-block: 0 var(--ran-booster-space-8);
+}
+
+.ran-booster-admin
+	.ran-booster-data-table.ran-booster-provider-management-table
+	> tbody
+	> tr
+	> .ran-booster-provider-management-table__details-cell {
+	padding-block: 0 var(--ran-booster-space-10);
+	border-block-start: 0;
+	vertical-align: top;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management-table__details-cell
+	.ran-booster-repository-detail__facts {
+	margin: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management-table__details-cell
+	.ran-booster-repository-detail__facts
+	:is(dt, dd) {
+	min-inline-size: 0;
+}
+
+/* Empty-state placeholder stays on the base surface rather than odd-row zebra fill. */
+.ran-booster-admin
+	.ran-booster-data-table.ran-booster-provider-management-table
+	> tbody.ran-booster-provider-management-table__empty:nth-of-type(odd)
+	> tr
+	> td {
+	background: transparent;
 }
 
 .ran-booster-admin
@@ -679,7 +743,7 @@
 	> :is(thead, tbody)
 	> tr
 	> :is(th, td):nth-child(3) {
-	min-inline-size: 11rem;
+	min-inline-size: 8.5rem;
 }
 
 .ran-booster-admin
@@ -698,19 +762,61 @@
 }
 
 .ran-booster-admin
-	.ran-booster-provider-management-table--access
-	> tbody
-	> tr
-	> td:nth-child(5),
-.ran-booster-admin
 	.ran-booster-provider-management-table
 	[data-ran-booster-badge] {
 	white-space: nowrap;
 }
 
 .ran-booster-admin .ran-booster-provider-management-table__actions {
-	inline-size: 1%;
+	inline-size: auto;
+	white-space: normal;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management-table__actions
+	> .ran-booster-actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-6) var(--ran-booster-space-8);
+	white-space: normal;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management-table__actions
+	:is(.button, .ran-wp-ui-button) {
 	white-space: nowrap;
+}
+
+/*
+ * Keep Webhook secrets' 1-2 buttons on one line above mobile, and give
+ * Credentials' actions column enough desktop room for 2-3 buttons on one line
+ * while 4-5 buttons wrap cleanly into two right-aligned rows without clipping.
+ */
+
+@media screen and (min-width: 783px) {
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		.ran-booster-provider-management-table__actions {
+		inline-size: 1%;
+		white-space: nowrap;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions {
+		display: flex;
+		flex-wrap: nowrap;
+		white-space: nowrap;
+	}
+}
+
+@media screen and (min-width: 1101px) {
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		.ran-booster-provider-management-table__actions {
+		min-inline-size: 16rem;
+	}
 }
 
 .ran-booster-admin .ran-booster-usage-list__locator {
@@ -833,6 +939,13 @@
 
 .ran-booster-admin .ran-booster-provider-table-navigation:dir(rtl) svg {
 	transform: scaleX(-1);
+}
+
+.ran-booster-admin
+	.ran-booster-provider-table-navigation
+	.ran-booster-provider-table-navigation__page-control {
+	min-inline-size: 36px;
+	padding-inline: var(--ran-booster-space-8);
 }
 
 /*
@@ -1050,6 +1163,21 @@
 		> [role="tab"][aria-selected="true"] {
 		border-block-end-color: Highlight;
 	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__details-cell
+		details[data-ran-booster-ui-disclosure-fallback] {
+		border-color: ButtonBorder;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__details-cell
+		details[data-ran-booster-ui-disclosure-fallback]
+		> summary:focus-visible,
+	.ran-booster-admin .ran-booster-data-table-wrap:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
 }
 
 .ran-booster-admin
@@ -1133,6 +1261,24 @@
  * Dialog.Popup, Dialog.Content and Dialog.Footer own modal chrome, scrolling
  * and footer alignment; only form-interior layout lives here.
  */
+
+.ran-booster-secret-field
+	> button.wp-hide-pw.ran-booster-secret-field__visibility[hidden] {
+	display: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:is(.ran-booster-credential-editor, .ran-booster-credential-dialog-host)
+	.ran-booster-dialog__header {
+	gap: var(--ran-booster-space-8);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-dialog__description {
+	margin-block: 0 var(--ran-booster-space-16);
+	margin-inline: 0;
+	color: var(--ran-booster-text-muted);
+}
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(

@@ -32,7 +32,7 @@ final class ModalLocalisationTest extends TestCase {
 				'Scope'                         => 'Portee',
 				'Target (required)'             => 'Cible (requis)',
 				'e.g. Deployment access'        => 'p. ex. acces de deploiement',
-				'e.g. Organisation webhooks'    => 'p. ex. webhooks d’organisation',
+				'e.g. Organization webhooks'    => 'p. ex. webhooks d’organisation',
 				'Save credential'               => 'Enregistrer l’identifiant',
 				'Save webhook secret'           => 'Enregistrer le secret webhook',
 				'Cancel'                        => 'Annuler',
@@ -60,6 +60,10 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-access-modal-title" class="ran-booster-dialog__title">Ajouter un identifiant de depot</h2>', $html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret webhook</h2>', $html );
 		self::assertSame( 0, substr_count( $html, 'role="dialog"' ) );
+		self::assertSame( 4, substr_count( $html, 'class="ran-booster-dialog__header"' ) );
+		self::assertSame( 4, substr_count( $html, 'class="ran-booster-dialog__description"' ) );
+		self::assertStringNotContainsString( 'ran-booster-portability__password-visibility" data-access-secret-visibility', $html );
+		self::assertStringContainsString( 'class="wp-hide-pw ran-booster-secret-field__visibility" data-access-secret-visibility', $html );
 		self::assertSame( 4, substr_count( $html, 'data-dialog-footer' ) );
 		self::assertStringContainsString( '>Etiquette (requis) <input id="ran-booster-access-label" type="text" name="ran_booster[label]"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. acces de deploiement"', $html );

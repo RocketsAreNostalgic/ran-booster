@@ -148,7 +148,7 @@ $render_webhook_cell = static function ( array $profile, string $column ) use ( 
 	if ( $credentials_read_only ) {
 		if ( $can_edit_webhook ) {
 			?>
-			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><?php } ?><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><?php } ?><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
 		return;
 	}
@@ -173,7 +173,7 @@ $render_webhook_cell = static function ( array $profile, string $column ) use ( 
 		)
 	);
 	?>
-	<input type="hidden" name="ran_booster[action]" value="delete-webhook-profile"><input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>"><input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $profile['id'] ); ?>"><input type="hidden" name="ran_booster[confirmed]" value="0" data-ran-booster-confirm-input><button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-confirm="<?php echo esc_attr( $profile['delete_confirmation'] ); ?>" data-confirm-title="<?php echo esc_attr( (string) ( $profile['delete_confirmation_title'] ?? __( 'Delete webhook secret', 'ran-booster' ) ) ); ?>" data-confirm-action="<?php echo esc_attr( (string) ( $profile['delete_confirmation_action'] ?? __( 'Delete', 'ran-booster' ) ) ); ?>" data-confirm-intent="irreversible"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button></form>
+	<input type="hidden" name="ran_booster[action]" value="delete-webhook-profile"><input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>"><input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $profile['id'] ); ?>"><input type="hidden" name="ran_booster[confirmed]" value="0" data-ran-booster-confirm-input><button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" data-confirm="<?php echo esc_attr( $profile['delete_confirmation'] ); ?>" data-confirm-title="<?php echo esc_attr( (string) ( $profile['delete_confirmation_title'] ?? __( 'Delete webhook secret', 'ran-booster' ) ) ); ?>" data-confirm-action="<?php echo esc_attr( (string) ( $profile['delete_confirmation_action'] ?? __( 'Delete', 'ran-booster' ) ) ); ?>" data-confirm-intent="irreversible"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button></form>
 	<?php
 };
 

@@ -32,7 +32,7 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 		<p class="ran-booster-section__description"><?php esc_html_e( 'Choose Anonymous, or use a saved credential to reduce rate-limit interruptions.', 'ran-booster' ); ?></p>
 	</header>
 	<div class="ran-booster-provider-section__body">
-		<div class="ran-booster-public-lookup-profile__panel ran-booster-panel">
+		<div class="ran-booster-public-lookup-profile__panel">
 			<?php
 			\RAN\Admin\Component\AdminNotice::print(
 				'error',

@@ -57,9 +57,11 @@
 	}
 
 	/*
-	 * Between the stacking breakpoint and full desktop width, both provider
-	 * tables stack row actions into a single max-content column, trim Used by
-	 * to 8rem and tighten cell padding so neither table overflows.
+	 * Between the stacking breakpoint and full desktop width, Credentials
+	 * stacks row actions into a single max-content column (Webhook secrets keeps
+	 * its 1-2 buttons on one line), trims Used by to 8rem, and tightens cell
+	 * padding so neither table overflows. :where() keeps specificity identical
+	 * so <= 782px rules below continue to override cleanly.
 	 */
 
 	.ran-booster-admin
@@ -90,6 +92,7 @@
 	}
 
 	.ran-booster-admin
+		:where(.ran-booster-provider-management-table--access)
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions {
 		display: grid;
@@ -99,6 +102,7 @@
 	}
 
 	.ran-booster-admin
+		:where(.ran-booster-provider-management-table--access)
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions
 		> .ran-booster-inline-form {
@@ -107,6 +111,7 @@
 	}
 
 	.ran-booster-admin
+		:where(.ran-booster-provider-management-table--access)
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions
 		:is(.button, .ran-wp-ui-button) {
@@ -115,6 +120,7 @@
 	}
 
 	.ran-booster-admin
+		:where(.ran-booster-provider-management-table--access)
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions
 		> .description {
@@ -149,11 +155,19 @@
 	}
 
 	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		> tbody
-		> tr
-		> td:nth-child(5) {
+		.ran-booster-provider-management-table
+		[data-ran-booster-badge],
+	.ran-booster-admin
+		.ran-booster-repository-detail__packages
+		[data-ran-booster-badge]:not([hidden]) {
+		max-inline-size: 100%;
 		white-space: normal;
+	}
+
+	.ran-booster-admin
+		.ran-booster-data-table.ran-booster-repository-detail__packages
+		td:first-child {
+		min-inline-size: 0;
 	}
 
 	.ran-booster-admin
@@ -209,6 +223,18 @@
 		.ran-booster-data-table
 		.ran-booster-provider-management-table__result-cell {
 		display: flow-root;
+	}
+
+	.ran-booster-admin
+		.ran-booster-data-table
+		.ran-booster-provider-management-table__details-cell {
+		display: block;
+	}
+
+	.ran-booster-admin
+		.ran-booster-data-table
+		.ran-booster-provider-management-table__details-cell::before {
+		content: none;
 	}
 
 	.ran-booster-admin .ran-booster-status-summary,
@@ -417,6 +443,13 @@
 		justify-content: flex-start;
 	}
 
+	.ran-booster-admin
+		.ran-booster-repository-record__action-group
+		:is(a, button) {
+		max-inline-size: 100%;
+		white-space: normal;
+	}
+
 	/* Stacked grouped-record tables keep one 1px divider per group, as on wide screens. */
 	.ran-booster-admin
 		.ran-booster-data-table:is(
@@ -467,7 +500,11 @@
 
 	.ran-booster-admin
 		.ran-booster-public-lookup-profile__controls
-		.ran-wp-ui-button {
+		.ran-wp-ui-button,
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		:is(.button, .ran-wp-ui-button) {
+		max-inline-size: 100%;
 		white-space: normal;
 	}
 }

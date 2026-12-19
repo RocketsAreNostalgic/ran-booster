@@ -53,10 +53,14 @@ $replacement_describedby = '' !== $replacement_error
 	: 'ran-booster-confirm-action-replacement-help';
 ?>
 <?php if ( ! $provider_is_card ) { ?>
-	<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+	<div class="ran-booster-card"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 <?php } ?>
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $confirm_action['kind'] ); ?>" aria-labelledby="<?php echo esc_attr( $confirm_heading_id ); ?>">
-	<h2 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h2>
+	<?php if ( $is_repository_detail ) { ?>
+		<h2 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h2>
+	<?php } else { ?>
+		<h3 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h3>
+	<?php } ?>
 	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form"<?php echo array() !== $replacement_options ? ' novalidate' : ''; ?>>
 		<?php
 		if ( is_string( $confirm_action['nonce_action'] ) && '' !== $confirm_action['nonce_action'] ) {
@@ -168,5 +172,5 @@ $replacement_describedby = '' !== $replacement_error
 	</form>
 </section>
 <?php if ( ! $provider_is_card ) { ?>
-	</div></div>
+	</div></div></div>
 <?php } ?>

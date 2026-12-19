@@ -51,6 +51,9 @@ $credential_result_visibility   = static function ( array $profile ) use ( $prov
 
 	return null !== $feedback['message'] || null !== $feedback['error'];
 };
+$credential_has_details         = static function ( array $profile ): bool {
+	return is_string( $profile['id'] ?? null ) && '' !== trim( $profile['id'] );
+};
 
 /**
  * Append package type and identifier only when two or more confirmation items
@@ -117,30 +120,44 @@ $credential_delete_base = isset( $credential_return_url ) && is_string( $credent
 $render_credential_cell = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $confirm_package_labels ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
-		$credential_id     = is_string( $profile['id'] ?? null ) ? trim( $profile['id'] ) : '';
 		?>
 		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php if ( '' !== $profile['configuration_label'] ) { ?>
 			<p class="description"><?php echo esc_html( $profile['configuration_label'] ); ?></p>
 			<?php
 		}
-		if ( '' !== $credential_id ) {
-			$credential_label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
-			$copy_value       = $credential_id;
-			$copy_label       = '' !== $credential_label
-				? sprintf(
-					/* translators: %s: saved credential display label. */
-					__( 'Copy credential ID for %s', 'ran-booster' ),
-					$credential_label
-				)
-				: __( 'Copy credential ID', 'ran-booster' );
-			?>
-			<div>
-				<span class="screen-reader-text"><?php esc_html_e( 'Credential ID:', 'ran-booster' ); ?> </span>
-				<?php require __DIR__ . '/../copy-displayed-value.php'; ?>
-			</div>
-			<?php
+		return;
+	}
+
+	if ( 'details' === $column ) {
+		$credential_id = is_string( $profile['id'] ?? null ) ? trim( $profile['id'] ) : '';
+		if ( '' === $credential_id ) {
+			return;
 		}
+		$credential_label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
+		$copy_value       = $credential_id;
+		$copy_label       = '' !== $credential_label
+			? sprintf(
+				/* translators: %s: saved credential display label. */
+				__( 'Copy credential ID for %s', 'ran-booster' ),
+				$credential_label
+			)
+			: __( 'Copy credential ID', 'ran-booster' );
+		?>
+		<div data-ran-booster-ui-disclosure="credential-details" data-ran-booster-ui-disclosure-density="compact">
+			<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
+				<summary><?php esc_html_e( 'Credential details', 'ran-booster' ); ?></summary>
+				<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
+					<dl class="ran-booster-repository-detail__facts">
+						<div>
+							<dt><?php esc_html_e( 'Credential ID', 'ran-booster' ); ?></dt>
+							<dd><?php require __DIR__ . '/../copy-displayed-value.php'; ?></dd>
+						</div>
+					</dl>
+				</div>
+			</details>
+		</div>
+		<?php
 		return;
 	}
 
@@ -157,10 +174,15 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	}
 
 	if ( 'usage' === $column ) {
-		$usage          = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
-		$usage_packages = ! empty( $usage['available'] ) && is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
-		$usage_total    = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : 0;
+		$usage           = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
+		$usage_available = ! empty( $usage['available'] );
+		$usage_packages  = $usage_available && is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
+		$usage_total     = $usage_available ? (int) ( $usage['total'] ?? 0 ) : -1;
 		if ( array() === $usage_packages ) {
+			if ( 0 === $usage_total ) {
+				\RAN\Admin\Component\StatusBadge::print_intent( __( 'Not used', 'ran-booster' ), 'none' );
+				return;
+			}
 			echo esc_html( $profile['usage_label'] );
 
 			return;
@@ -308,7 +330,7 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	}
 	if ( $credentials_read_only ) {
 		?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
 		return;
 	}
@@ -349,9 +371,9 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	);
 	if ( $usage_available ) {
 		?>
-		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage['total'] ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
+		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage['total'] ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
 	<?php } else { ?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>" aria-haspopup="dialog" aria-controls="ran-booster-delete-access-modal" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $delete_credential_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>" aria-haspopup="dialog" aria-controls="ran-booster-delete-access-modal" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
 	}
 	$render_usage_list();
@@ -389,5 +411,6 @@ $provider_management_table_renderer->render(
 	$credential_sort_urls,
 	$credential_pagination,
 	$credential_result_visibility,
-	$render_credential_toolbar
+	$render_credential_toolbar,
+	$credential_has_details
 );

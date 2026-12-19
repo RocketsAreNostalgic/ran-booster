@@ -70,7 +70,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				}
 			);
 
-			if ( 1 !== preg_match( '/^\s*<div class="ran-booster-collection">\s*<div class="ran-booster-data-table-wrap">\s*<table class="([^"]+)">([\s\S]*)<\/table>\s*<\/div>\s*<div class="ran-booster-provider-table-navigation">[\s\S]*<\/div>\s*<\/div>\s*$/', $html, $m ) ) {
+			if ( 1 !== preg_match( '/^\s*<div class="ran-booster-collection">\s*<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="[^"]+">\s*<table class="([^"]+)">([\s\S]*)<\/table>\s*<\/div>\s*<div class="ran-booster-provider-table-navigation">[\s\S]*<\/div>\s*<\/div>\s*$/', $html, $m ) ) {
 				self::fail( 'The ' . $type . ' table must sit in the shared data-table wrapper, followed by its pagination, all inside one collection frame.' );
 			}
 
@@ -121,7 +121,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
-		if ( 1 !== preg_match( '/^\s*<div class="ran-booster-collection">\s*<div class="ran-booster-collection__toolbar"><form data-test-toolbar><\/form><\/div>\s*<div class="ran-booster-data-table-wrap">/', $html ) ) {
+		if ( 1 !== preg_match( '/^\s*<div class="ran-booster-collection">\s*<div class="ran-booster-collection__toolbar"><form data-test-toolbar><\/form><\/div>\s*<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="Credentials">/', $html ) ) {
 			self::fail( 'The toolbar must be the first child of the collection frame, before the table wrapper.' );
 		}
 		self::assertSame( 1, substr_count( $html, 'ran-booster-collection__toolbar' ) );

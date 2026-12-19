@@ -160,6 +160,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( 'ran-booster-provider__header', $view );
 		self::assertStringContainsString( 'ran-booster-provider-section', $view );
 		self::assertStringContainsString( 'ran-booster-public-lookup-profile__panel', $view );
+		self::assertStringNotContainsString( 'ran-booster-public-lookup-profile__panel ran-booster-panel', $view );
 		self::assertStringContainsString( 'ran-booster-public-lookup-profile__layout', $view );
 		self::assertStringContainsString( 'ran-booster-public-lookup-profile__guidance', $view );
 		self::assertStringNotContainsString( 'ran-booster-push-deploy__assistance-status', $view );

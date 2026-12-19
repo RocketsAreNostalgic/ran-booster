@@ -1084,7 +1084,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[contains(@class,"ran-booster-page-heading__description")])' ), 'Capacity note folds into the single page heading description.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"] | //a[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 16.0, $xpath->evaluate( 'count(//a[@data-modal="webhook" and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
@@ -1137,7 +1138,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		$secrets = $this->xpath( $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( 16 ) ) );
 
-		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.")])' ) );
+		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.")])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//button[@disabled and @aria-describedby="' . $both . '" and normalize-space(.)="Add webhook secret"])' ) );
 	}
@@ -1154,7 +1155,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
 			self::assertStringContainsString( '<span>Owner (no longer offered) · <span class="ran-booster-usage-list__locator-part">owner1</span></span>', $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
 		}
 	}
 
@@ -1463,7 +1464,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'value="saved:wh_000000000000000000000001"', $assisted_html );
 		self::assertStringContainsString( 'Saved secrets can’t be shown again.', $assisted_html );
 		self::assertStringContainsString( 'Booster verifies the webhook when its first delivery arrives.', $assisted_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-close', $assisted_html );
 		self::assertStringNotContainsString( '>New repository secret</option>', $assisted_html );
 		self::assertStringNotContainsString( 'value="__new__"', $assisted_html );
 		self::assertStringNotContainsString( 'value="__replace__"', $assisted_html );

@@ -515,11 +515,24 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		const credentialsCollection = page
 			.locator('.ran-booster-collection')
 			.first();
+		const firstCredentialDetails = page
+			.locator(
+				'.ran-booster-provider-management-table--access [data-ran-booster-ui-disclosure="credential-details"]'
+			)
+			.first();
 		const firstCredentialCopyButton = page
 			.locator(
 				'.ran-booster-provider-management-table--access [data-copy-value-button]'
 			)
 			.first();
+		if (!(await firstCredentialCopyButton.isVisible().catch(() => false))) {
+			await firstCredentialDetails
+				.locator('button, [role="button"], summary')
+				.filter({ hasText: 'Credential details' })
+				.first()
+				.click();
+		}
+		await expect(firstCredentialCopyButton).toBeVisible();
 		const applyRowsButton = page
 			.locator('.ran-booster-provider-table-navigation')
 			.getByRole('button', { name: 'Apply', exact: true });

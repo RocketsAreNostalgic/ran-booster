@@ -63,7 +63,8 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertTrue( $confirm['can_confirm'] );
 
 		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 'Delete Deployment token?', trim( (string) $xpath->evaluate( 'string(//h2)' ) ) );
+		self::assertSame( 'Delete Deployment token?', trim( (string) $xpath->evaluate( 'string(//h3[@id="ran-booster-confirm-action-heading"])' ) ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//h2)' ), 'Confirmation rendered below views/provider.php uses h3 rather than duplicating page-level h2.' );
 		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
 		self::assertSame( 'delete-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
 		self::assertSame(
@@ -561,6 +562,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		$html  = $this->render_confirm( $confirm_action, true, false );
 		$xpath = $this->xpath( $html );
 
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-card"]/div[contains(@class,"ran-booster-card__surface")]/div[@class="ran-booster-card__content"]/section[@class="ran-booster-confirm-action"])' ) );
 		self::assertSame(
 			'Remove webhook for RocketsAreNostalgic/example?',
 			trim( (string) $xpath->evaluate( 'string(//h2)' ) )

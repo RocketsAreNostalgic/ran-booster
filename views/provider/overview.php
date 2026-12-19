@@ -398,7 +398,7 @@ if ( ! $repository_integration_available ) {
 										</option>
 									<?php } ?>
 								</select>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-receiver-submit><?php esc_html_e( 'Manage webhook', 'ran-booster' ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, false ) ); ?>" data-ran-booster-receiver-submit><?php esc_html_e( 'Manage webhook', 'ran-booster' ); ?></button>
 							</div>
 						</form>
 					</div>
@@ -520,8 +520,8 @@ if ( ! $repository_integration_available ) {
 			<?php } elseif ( $repository_inventory_available ) { ?>
 				<div class="ran-booster-provider-empty-actions">
 					<p><?php echo esc_html( $empty_repository_description ); ?></p>
-					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_plugin_url ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
-					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_theme_url ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
+					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_plugin_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'blocks', '', 15 ); ?><span><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></span></a>
+					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_theme_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></span></a>
 				</div>
 			<?php } else { ?>
 				<p class="description"><?php esc_html_e( 'Managed repository status is temporarily unavailable.', 'ran-booster' ); ?></p>

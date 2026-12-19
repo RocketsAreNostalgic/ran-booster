@@ -138,7 +138,7 @@ final class RepositoryDetailRenderer {
 				<p class="ran-booster-section__description"><?php esc_html_e( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', 'ran-booster' ); ?></p>
 			</header>
 			<div class="ran-booster-settings-section__body">
-				<div class="ran-booster-data-table-wrap">
+				<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="<?php echo esc_attr( $packages_heading ); ?>">
 				<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-repository-detail__packages">
 					<caption class="screen-reader-text"><?php echo esc_html( $packages_heading ); ?></caption>
 					<thead><tr><th scope="col"><?php esc_html_e( 'Package', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'WordPress state', 'ran-booster' ); ?></th></tr></thead>
@@ -402,7 +402,7 @@ final class RepositoryDetailRenderer {
 					<?php if ( $awaiting_first_push ) { ?>
 						<span class="description">
 							<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-								<?php AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?>
+								<?php AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?>
 								<?php if ( null !== $push_anchor ) { ?>
 									<a href="<?php echo esc_url( $push_anchor ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
 								<?php } else { ?>

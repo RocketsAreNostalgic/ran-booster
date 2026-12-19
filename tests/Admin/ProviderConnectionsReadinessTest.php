@@ -331,8 +331,11 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		libxml_use_internal_errors( $previous );
 		$xpath = new \DOMXPath( $dom );
 
-		// 0 entries: unchanged "0 packages" with no disclosure.
-		self::assertStringContainsString( '>0 packages</td>', $html );
+		// 0 entries: "Not used" neutral pill with no disclosure (parity with Webhook secrets).
+		self::assertSame(
+			'Not used',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Zero"]/td[@data-label="Used by"]/*[@data-ran-booster-badge][@data-ran-booster-badge-intent="none"])' ) )
+		);
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Zero"]/td[@data-label="Used by"]//details)' ) );
 
 		// 1 entry: inline plain link with display name only, no count prefix, no disclosure, no "Plugin:" prefix.

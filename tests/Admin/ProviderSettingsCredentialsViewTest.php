@@ -150,7 +150,45 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<span class="screen-reader-text">Credential ID: </span>', $html );
+		$document        = new \DOMDocument();
+		$previous_errors = libxml_use_internal_errors( true );
+		try {
+			self::assertTrue( $document->loadHTML( '<?xml encoding="utf-8" ?>' . $html ) );
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors( $previous_errors );
+		}
+		$xpath = new \DOMXPath( $document );
+
+		self::assertStringNotContainsString( '<span class="screen-reader-text">Credential ID: </span>', $html );
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]/tbody/tr[1]/td[1]//code[@data-copy-value])' ),
+			'Credential ID must live in the row disclosure rather than column 1.'
+		);
+		self::assertSame(
+			2.0,
+			$xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]/tbody/tr[@class="ran-booster-provider-management-table__details"]/td[@colspan="6"][@class="ran-booster-provider-management-table__details-cell"]/div[@data-ran-booster-ui-disclosure="credential-details"][@data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback][@class="ran-booster-disclosure"][summary[normalize-space(.)="Credential details"]]/div[@data-ran-booster-ui-disclosure-content][@class="ran-booster-disclosure__body"]/dl[@class="ran-booster-repository-detail__facts"]/div[dt[normalize-space(.)="Credential ID"]]/dd)' )
+		);
+		self::assertSame(
+			2.0,
+			$xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]/tbody/tr[1]/td[4]//*[@data-ran-booster-badge][normalize-space(.)="Not used"])' ),
+			'Unused credentials render Not used as a neutral status badge matching Webhook secrets.'
+		);
+		self::assertSame(
+			2.0,
+			$xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]//a[contains(@class,"ran-booster-open-delete-credential-modal") and contains(@class,"is-outline") and contains(@class,"ran-booster-button--danger") and not(contains(@class,"is-solid"))])' ),
+			'Table-row Delete actions use danger outline rather than solid.'
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//a[@data-modal="access" and contains(@href,"add_credential=1") and contains(@class,"ran-wp-ui-reset-a") and not(contains(@class,"ran-wp-ui-reset-button"))])' ),
+			'Add credential anchor uses anchor reset classes.'
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@class="ran-booster-data-table-wrap"][@role="region"][@tabindex="0"][@aria-label="Credentials"])' )
+		);
 		self::assertStringContainsString( '<code data-copy-value>' . $credential_id . '</code>', $html );
 		self::assertStringContainsString( 'aria-label="Copy credential ID for Deploy PAT"', $html );
 		self::assertStringContainsString( '<code data-copy-value>cred_&lt;script&gt;alert(1)&lt;/script&gt;</code>', $html );
@@ -846,7 +884,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
-		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">.*?<span>Credentials<\/span>.*?<\/h2>/s', $html );
+		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Credentials</h2>', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="validate-access-profile"', $html );
 		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $html );
 		self::assertStringContainsString( 'hx-target="#ran-booster-credential-validation-error-profile_one"', $html );
@@ -995,7 +1033,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( 'Back to Bitbucket overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
-		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">.*?<span>Webhook secrets<\/span>.*?<\/h2>/s', $html );
+		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', $html );
+		self::assertStringContainsString( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ), $html );
 		self::assertStringContainsString( 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', $html );
 		self::assertStringContainsString( '>Add webhook secret</a>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
@@ -1044,6 +1083,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			$html = (string) ob_get_clean();
 
 			$this->assert_flat_profile_layout( $html );
+			self::assertStringContainsString( '<tbody class="ran-booster-provider-management-table__empty">', $html );
 			self::assertStringContainsString(
 				'credentials' === $provider_view
 					? 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.'
@@ -1118,10 +1158,11 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$section = $region . '/section[@aria-labelledby="ran-booster-provider-heading"]';
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $region . '//a[@class="ran-booster-provider-management__back"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '[contains(@class,"ran-booster-panel")])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header[contains(@class,"ran-booster-action-row")]/div/h2[@id="ran-booster-provider-heading"][@tabindex="-1"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header[contains(@class,"ran-booster-action-row") and contains(@class,"ran-booster-identity-header")]/span[@class="ran-booster-identity-mark"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header[contains(@class,"ran-booster-action-row") and contains(@class,"ran-booster-identity-header")]/div[@class="ran-booster-identity-header__title-row"]/h2[@id="ran-booster-provider-heading"][@tabindex="-1"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '//h2[@id="ran-booster-provider-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header/*[(self::a and @data-modal="access" and contains(@href,"add_credential=1")) or (self::a and @data-modal="webhook" and contains(@href,"add_webhook_secret=1"))])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/div[@class="ran-booster-collection"]/div[@class="ran-booster-collection__toolbar"]/form[@class="ran-booster-provider-list-controls"]/ancestor::div[@class="ran-booster-collection"]/div[@class="ran-booster-data-table-wrap"]/table[contains(concat(" ", @class, " ")," ran-booster-provider-management-table ")][not(contains(@class,"--rows"))])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header/div[@class="ran-booster-identity-header__title-row"]/*[(self::a and @data-modal="access" and contains(@href,"add_credential=1") and contains(@class,"ran-wp-ui-reset-a")) or (self::a and @data-modal="webhook" and contains(@href,"add_webhook_secret=1") and contains(@class,"ran-wp-ui-reset-a"))])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/div[@class="ran-booster-collection"]/div[@class="ran-booster-collection__toolbar"]/form[@class="ran-booster-provider-list-controls"]/ancestor::div[@class="ran-booster-collection"]/div[@class="ran-booster-data-table-wrap"][@role="region"][@tabindex="0"][@aria-label]/table[contains(concat(" ", @class, " ")," ran-booster-provider-management-table ")][not(contains(@class,"--rows"))])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '//form[@class="ran-booster-provider-list-controls"]//button[@type="submit" and contains(@class,"is-neutral is-outline") and text()="Search"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '//table[contains(@class,"widefat") or contains(@class,"striped")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/footer)' ) );

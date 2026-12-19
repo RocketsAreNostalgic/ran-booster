@@ -331,21 +331,21 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for branch compatibility assertions.
 			$GLOBALS['wp_version'] = '6.8.1';
 			self::assertSame(
-				'The package requires a newer PHP version than this site uses (PHP ' . $site_php . '). Update the site PHP version or use a compatible package, then retry.',
+				'The package required a newer PHP version than this site had. This site currently runs PHP ' . $site_php . '. Update the site PHP version or use a compatible package, then retry.',
 				DeploymentOutcome::message_for_code( 'package_requires_newer_php' )
 			);
 			self::assertSame(
-				'The package requires a newer WordPress version than this site uses (WordPress 6.8.1). Update WordPress or use a compatible package, then retry.',
+				'The package required a newer WordPress version than this site had. This site currently runs WordPress 6.8.1. Update WordPress or use a compatible package, then retry.',
 				DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' )
 			);
-			self::assertStringContainsString( '(WordPress 6.8.1)', DeploymentOutcomeMessage::for_code_html( 'package_requires_newer_wordpress' ) );
+			self::assertStringContainsString( 'This site currently runs WordPress 6.8.1.', DeploymentOutcomeMessage::for_code_html( 'package_requires_newer_wordpress' ) );
 
 			// Invalid or unparseable site WordPress version falls back cleanly without leaking raw strings.
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins invalid WordPress version fixture to verify fallback.
 			$GLOBALS['wp_version'] = '6.8-evil.example';
 			$fallback_wp           = DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' );
 			self::assertSame(
-				'The package requires a newer WordPress version than this site uses. Update WordPress or use a compatible package, then retry.',
+				'The package required a newer WordPress version than this site had. Update WordPress or use a compatible package, then retry.',
 				$fallback_wp
 			);
 			self::assertStringNotContainsString( 'evil.example', $fallback_wp );

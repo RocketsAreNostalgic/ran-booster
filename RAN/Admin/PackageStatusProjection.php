@@ -64,6 +64,7 @@ final class PackageStatusProjection {
 		'github_updater_installed_header_invalid',
 		'github_updater_installed_header_ambiguous',
 		'github_updater_installed_update_uri_mismatch',
+		'github_updater_installed_requirement_incompatible',
 	);
 
 	/**

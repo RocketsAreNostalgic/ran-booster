@@ -336,7 +336,7 @@ final readonly class DeploymentOutcome {
 			'package_compatibility_invalid'     => __( 'The package compatibility header is invalid. Correct its Requires PHP or Requires at least value, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_requires_newer_php'        => sprintf(
 				/* translators: %s: current site PHP version. */
-				__( 'The package requires a newer PHP version than this site uses (PHP %s). Update the site PHP version or use a compatible package, then retry.', 'ran-booster' ),
+				__( 'The package required a newer PHP version than this site had. This site currently runs PHP %s. Update the site PHP version or use a compatible package, then retry.', 'ran-booster' ),
 				self::site_php_version()
 			),
 			'package_requires_newer_wordpress'  => self::requires_newer_wordpress_message(),
@@ -402,12 +402,12 @@ final readonly class DeploymentOutcome {
 		if ( '' !== $wp && strlen( $wp ) <= 24 && 1 === preg_match( '/\A\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?\z/iD', $wp ) ) {
 			return sprintf(
 				/* translators: %s: current site WordPress version. */
-				__( 'The package requires a newer WordPress version than this site uses (WordPress %s). Update WordPress or use a compatible package, then retry.', 'ran-booster' ),
+				__( 'The package required a newer WordPress version than this site had. This site currently runs WordPress %s. Update WordPress or use a compatible package, then retry.', 'ran-booster' ),
 				$wp
 			);
 		}
 
-		return __( 'The package requires a newer WordPress version than this site uses. Update WordPress or use a compatible package, then retry.', 'ran-booster' );
+		return __( 'The package required a newer WordPress version than this site had. Update WordPress or use a compatible package, then retry.', 'ran-booster' );
 	}
 
 	private static function site_php_version(): string {

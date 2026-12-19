@@ -512,8 +512,8 @@
 }
 
 /* Keep the aria-live="polite" slot mounted in the a11y tree while collapsing its empty grid gap. */
-.ran-booster-switch-confirmation__notice-slot:empty {
-	margin-block-end: calc(var(--ran-booster-space-12) * -1);
+.ran-booster-switch-confirmation__notice-slot:empty + * {
+	margin-block-start: calc(var(--ran-booster-space-12) * -1);
 }
 
 .ran-booster-transition-card {

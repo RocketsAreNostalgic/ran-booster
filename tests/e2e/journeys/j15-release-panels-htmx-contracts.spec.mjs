@@ -114,6 +114,10 @@ function seedFixtures() {
 		runtime.fixturesDir,
 		`${BRANCH_SLUG}-2.0.0.zip`
 	);
+	const branchOlderZip = path.join(
+		runtime.fixturesDir,
+		`${BRANCH_SLUG}-0.9.0.zip`
+	);
 	const branchDevZip = path.join(
 		runtime.fixturesDir,
 		`${BRANCH_SLUG}-develop.zip`
@@ -211,6 +215,7 @@ function seedFixtures() {
 		$make_zip( getenv( 'E2E_MANAGED_OLDER_ZIP' ), $managed_slug, $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '0.9.0' );
 		$make_zip( getenv( 'E2E_MANAGED_BRANCH_ZIP' ), $managed_slug . '-aaaaaaa', $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '1.0.0' );
 		$make_zip( getenv( 'E2E_BRANCH_ZIP' ), $branch_slug, $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '2.0.0' );
+		$make_zip( getenv( 'E2E_BRANCH_OLDER_ZIP' ), $branch_slug, $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '0.9.0' );
 		$make_zip( getenv( 'E2E_BRANCH_DEV_ZIP' ), $branch_slug . '-bbbbbbb', $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '2.1.0' );
 
 		wp_clean_plugins_cache( true );
@@ -232,6 +237,7 @@ function seedFixtures() {
 			E2E_BRANCH_REPO: BRANCH_REPO,
 			E2E_BRANCH_REPO_ID: BRANCH_REPO_ID,
 			E2E_BRANCH_ZIP: branchZip,
+			E2E_BRANCH_OLDER_ZIP: branchOlderZip,
 			E2E_BRANCH_DEV_ZIP: branchDevZip,
 		}
 	);
@@ -352,6 +358,17 @@ function seedFixtures() {
 						html_url: `https://github.com/${BRANCH_REPO}/releases/tag/v2.0.0`,
 						assets: [asset(604, BRANCH_REPO, branchZip)],
 					},
+					{
+						id: 506,
+						tag_name: 'v0.9.0',
+						commit_sha: '8'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: false,
+						published_at: '2026-11-18T00:00:00Z',
+						html_url: `https://github.com/${BRANCH_REPO}/releases/tag/v0.9.0`,
+						assets: [asset(606, BRANCH_REPO, branchOlderZip)],
+					},
 				],
 			},
 		},
@@ -447,11 +464,13 @@ async function holdPostAndAssertEscapeLocked(
 		markDone = resolve;
 	});
 	let sawPost = false;
+	let capturedPostData = '';
 	const handler = async (route) => {
 		const req = route.request();
 		const postData = req.postData() || '';
 		if (req.method() === 'POST' && postData.includes(bodyMatch)) {
 			sawPost = true;
+			capturedPostData = postData;
 			await postHeld;
 			await route.fulfill(response);
 			markDone();
@@ -494,6 +513,7 @@ async function holdPostAndAssertEscapeLocked(
 		releasePost?.();
 		await page.unroute(urlPattern, handler);
 	}
+	return capturedPostData;
 }
 
 test.describe('J15: Release Panels HTMX Regression Contracts', () => {
@@ -802,28 +822,139 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		const releasesDialog = page.getByRole('dialog');
 		await expect(releasesDialog).toBeVisible({ timeout: 15_000 });
-		await expect(releasesDialog).toHaveAttribute(
-			'data-ran-booster-dialog-tone',
-			/^(mist|amber)$/
+		const transitionCard = releasesDialog.locator(
+			'[data-ran-booster-transition-card]'
 		);
-		await expect(
-			releasesDialog.locator('[data-ran-booster-transition-card]')
-		).toBeVisible();
-		await assertFocusInsideDialog(page, 'Switch to releases dialog');
-		await scanBoosterAccessibility(page, {
-			journey: 'J15',
-			state: 'switch-to-releases-dialog',
-			media: 'reduced-motion',
-		});
-
+		const noticeSlot = releasesDialog.locator(
+			'[data-ran-booster-switch-notice-slot]'
+		);
+		const radioLatest = releasesDialog.locator(
+			'[data-ran-booster-switch-target-radio="0"]'
+		);
+		const radioOlder = releasesDialog.locator(
+			'[data-ran-booster-switch-target-radio="1"]'
+		);
+		const hiddenHost = releasesDialog.locator(
+			'[data-ran-booster-switch-choice-hidden]'
+		);
 		const releasesConsent = releasesDialog
 			.locator('[data-ran-booster-switch-consent]')
 			.first();
 		const releasesConfirm = releasesDialog
 			.locator('[data-ran-booster-switch-confirm]')
 			.first();
+
+		// No toggle: starts on mist (latest v2.0.0) with mounted empty live region; consent enables CTA cleanly.
+		await expect(releasesDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			'mist'
+		);
+		await expect(transitionCard).toBeVisible();
+		await expect(transitionCard).toHaveAttribute(
+			'data-ran-booster-transition-tone',
+			'mist'
+		);
+		await expect(noticeSlot).toHaveAttribute('aria-live', 'polite');
+		await expect(radioLatest).toBeChecked();
+		await expect(releasesConfirm).toBeDisabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+		await assertFocusInsideDialog(page, 'Switch to releases dialog');
+		await scanBoosterAccessibility(page, {
+			journey: 'J15',
+			state: 'switch-to-releases-dialog',
+			media: 'reduced-motion',
+		});
 		await releasesConsent.check();
-		await holdPostAndAssertEscapeLocked(page, {
+		await expect(releasesConfirm).toBeEnabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+
+		// Choose older release radio: amber tone, mounted warning notice, swapped hidden fields, and unblocked CTA after consent.
+		await radioOlder.check();
+		await expect(releasesDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			'amber'
+		);
+		await expect(transitionCard).toHaveAttribute(
+			'data-ran-booster-transition-tone',
+			'amber'
+		);
+		await expect(
+			noticeSlot.locator('[data-ran-booster-ui-notice-intent="warning"]')
+		).toBeVisible();
+		await expect(releasesConsent).not.toBeChecked();
+		await expect(releasesConsent).toHaveAttribute(
+			'name',
+			'confirm_older_release'
+		);
+		await expect(releasesConsent).toHaveAttribute('value', '1');
+		await expect(
+			hiddenHost.locator('input[name="confirmed_release_tag"]')
+		).toHaveValue('v0.9.0');
+		await expect(
+			hiddenHost.locator('input[name="confirmed_release_older"]')
+		).toHaveValue('1');
+		await expect(
+			hiddenHost.locator('input[name="artifact_identity"]')
+		).not.toHaveValue('');
+		await expect(
+			hiddenHost.locator('input[name="confirmed_release_nonce"]')
+		).not.toHaveValue('');
+		await expect(releasesConfirm).toHaveClass(
+			/ran-booster-button--caution/
+		);
+		await expect(releasesConfirm).toBeDisabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+		await releasesConsent.check();
+		await expect(releasesConfirm).toBeEnabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+
+		// Toggle older -> back to latest: restores mist, clears notice while keeping live slot mounted, and submits cleanly.
+		await radioLatest.check();
+		await expect(releasesDialog).toHaveAttribute(
+			'data-ran-booster-dialog-tone',
+			'mist'
+		);
+		await expect(transitionCard).toHaveAttribute(
+			'data-ran-booster-transition-tone',
+			'mist'
+		);
+		await expect(noticeSlot).toHaveCount(1);
+		await expect(noticeSlot.locator('> *')).toHaveCount(0);
+		await expect(releasesConsent).not.toBeChecked();
+		await expect(releasesConsent).not.toHaveAttribute('name');
+		await expect(
+			hiddenHost.locator('input[name="confirmed_release_tag"]')
+		).toHaveValue('v2.0.0');
+		await expect(
+			hiddenHost.locator('input[name="confirmed_release_older"]')
+		).toHaveValue('0');
+		await expect(releasesConfirm).not.toHaveClass(
+			/ran-booster-button--caution/
+		);
+		await expect(releasesConfirm).toBeDisabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+		await releasesConsent.check();
+		await expect(releasesConfirm).toBeEnabled();
+		await expect(releasesConfirm).not.toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+		const submittedSwitchBody = await holdPostAndAssertEscapeLocked(page, {
 			urlPattern: '**/wp-admin/admin-post.php',
 			bodyMatch: 'ran_booster_release_enable',
 			formSelector:
@@ -831,6 +962,8 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 			trigger: releasesConfirm,
 			dialog: releasesDialog,
 		});
+		expect(submittedSwitchBody).toContain('confirmed_release_tag=v2.0.0');
+		expect(submittedSwitchBody).not.toContain('confirm_older_release=1');
 
 		// 2. Direct branch switch: locks Escape mid-submit and HTTP 503 closes dialog & clears #wpwrap inert.
 		await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
@@ -855,7 +988,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		await expect(branchDialog).toBeVisible({ timeout: 15_000 });
 		await expect(branchDialog).toHaveAttribute(
 			'data-ran-booster-dialog-tone',
-			/^(mist|amber)$/
+			'mist'
 		);
 		await expect(
 			branchDialog.locator('[data-ran-booster-transition-card]')

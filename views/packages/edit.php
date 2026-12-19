@@ -333,15 +333,15 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 				</div>
 			</div></div></section>
 
-			<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-package-settings__save-card">
-				<div class="ran-wp-ui-card__content ran-booster-package-settings__save-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
+			<div class="ran-booster-card ran-booster-package-settings__save-card" data-ran-booster-card="package-edit"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+				<div class="ran-booster-package-settings__save-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" form="ran-booster-package-edit-form" id="ran-booster-package-settings-save" data-ran-booster-package-settings-save data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-package-mutation hx-post="<?php echo esc_url( wp_make_link_relative( $settings_save_url ) ); ?>" hx-target="#ran-booster-package-edit-region" hx-select="#ran-booster-package-edit-region" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]" <?php disabled( ! $can_save_package_settings ); ?><?php echo $can_disable_updates_only ? ' data-ran-booster-disable-updates-only="1"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving package settings. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $package_settings_save_label ); ?></button>
 					<?php if ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) ) { ?>
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $word_press_action_url ); ?>"><?php echo esc_html( $word_press_action_label ); ?></a>
 					<?php } ?>
 					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 				</div>
-			</div>
+			</div></div></div>
 		<?php } ?>
 
 		<?php foreach ( $package_extension_panels as $package_extension_panel ) { ?>

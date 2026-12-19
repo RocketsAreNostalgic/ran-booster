@@ -54,8 +54,8 @@ class Booster {
 		'15-enhanced-mutations.css',
 		'20-repository-picker.css',
 		'25-admin-primitives.css',
-		'30-provider-cards.css',
 		'40-tables-and-pills.css',
+		'30-provider-cards.css',
 		'50-troubleshooting-and-activity.css',
 		'55-extensions.css',
 		'60-packages.css',
@@ -1347,18 +1347,17 @@ class Booster {
 		}
 
 		$this->register_style( 'ran-booster-admin-shell', 'assets/ran-admin-shell.css', enqueue: true );
-		$style_dependencies = array( 'ran-booster-admin-shell' );
+		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
+		wp_enqueue_style( 'wp-components' );
+		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static', 'wp-components' );
 		foreach ( self::ADMIN_STYLE_COMPONENTS as $style_component ) {
 			$style_handle = '80-responsive.css' === $style_component
 				? 'ran-booster-styles'
 				: 'ran-booster-' . basename( $style_component, '.css' );
-			$deps         = 'ran-booster-styles' === $style_handle ? array_merge( $style_dependencies, array( 'ran-booster-wp-ui-static' ) ) : $style_dependencies;
-			$this->register_style( $style_handle, 'assets/ran-booster/' . $style_component, $deps );
+			$this->register_style( $style_handle, 'assets/ran-booster/' . $style_component, $style_dependencies );
 			$style_dependencies = array( $style_handle );
 		}
-		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
 		wp_enqueue_style( 'ran-booster-styles' );
-		wp_enqueue_style( 'wp-components' );
 
 		$provider_dialog        = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
 		$troubleshooting_screen = 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab;
@@ -1491,9 +1490,11 @@ class Booster {
 
 		$tokens = $this->design_tokens_handle();
 		wp_enqueue_style( $tokens );
-		// The global notices are static Notices drawn with the public Notice's own CSS.
-		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css' );
-		$this->register_style( 'ran-booster-25-admin-primitives', 'assets/ran-booster/25-admin-primitives.css', array( $tokens, 'ran-booster-wp-ui-static' ), enqueue: true );
+		// The global notices are static Notices drawn with the public Notice's own CSS,
+		// paired with 00-foundations.css so --ran-booster-* tokens resolve on non-Booster screens.
+		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $tokens ) );
+		$this->register_style( 'ran-booster-00-foundations', 'assets/ran-booster/00-foundations.css', array( $tokens, 'ran-booster-wp-ui-static' ) );
+		$this->register_style( 'ran-booster-25-admin-primitives', 'assets/ran-booster/25-admin-primitives.css', array( $tokens, 'ran-booster-wp-ui-static', 'ran-booster-00-foundations' ), enqueue: true );
 	}
 
 	/**

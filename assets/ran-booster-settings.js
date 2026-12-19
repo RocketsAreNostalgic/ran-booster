@@ -120,13 +120,15 @@
 	// A failed or unconfirmed save, an invalid field or a deep link must never
 	// sit inside a collapsed Card. Opening goes through the Card's own trigger
 	// (or its native details before the public Disclosure mounts), so the
-	// shared Disclosure keeps owning the open state. A Card's header is always
-	// visible, so an element that is itself a Card does not open it.
+	// shared Disclosure keeps owning the open state. Non-hash callers (such as
+	// `invalid`) skip the element itself because a Card's header is always
+	// visible; fragment deep links (e.g. `#ran-booster-storage`) pass
+	// `includeSelf = true` so targeting a collapsed Card host opens it.
 	const hostSelector = '[data-ran-booster-ui-disclosure="settings-card"]';
-	const reveal = (element) => {
+	const reveal = (element, includeSelf = false) => {
 		let opened = false;
 		let host = element?.closest?.(hostSelector);
-		if (host === element) {
+		if (!includeSelf && host === element) {
 			host = null;
 		}
 		for (; host; host = host.parentElement?.closest?.(hostSelector)) {
@@ -1156,7 +1158,7 @@
 			const target = document.getElementById(
 				decodeURIComponent(window.location.hash.slice(1))
 			);
-			if (target && reveal(target)) {
+			if (target && reveal(target, true)) {
 				target.scrollIntoView();
 			}
 		} catch {

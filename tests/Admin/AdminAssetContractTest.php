@@ -92,8 +92,8 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 				'15-enhanced-mutations.css',
 				'20-repository-picker.css',
 				'25-admin-primitives.css',
-				'30-provider-cards.css',
 				'40-tables-and-pills.css',
+				'30-provider-cards.css',
 				'50-troubleshooting-and-activity.css',
 				'55-extensions.css',
 				'60-packages.css',
@@ -396,9 +396,13 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 			if ( ! preg_match_all( '/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER ) ) {
 				continue;
 			}
+			$forced_colors_badge_border = '/\A\s*border:\s*1px solid CanvasText;\s*border-radius:\s*var\(--wpds-border-radius-sm\);\s*\z/';
 			foreach ( $rules as $rule ) {
 				$selector = trim( (string) preg_replace( '/\s+/', ' ', $rule[1] ) );
 				if ( ( str_contains( $selector, 'data-ran-booster-badge' ) || str_contains( $selector, 'ran-wp-ui-badge' ) ) && 1 === preg_match( $repaint, $rule[2] ) ) {
+					if ( '.ran-wp-ui-badge' === $selector && 1 === preg_match( $forced_colors_badge_border, $rule[2] ) ) {
+						continue;
+					}
 					$offenders[] = basename( $file ) . ': repaints the Badge: ' . $selector;
 				}
 				if ( 1 !== preg_match( $pill_radius, $rule[2] ) ) {

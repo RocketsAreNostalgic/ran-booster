@@ -10,6 +10,7 @@
  */
 defined( 'WPINC' ) || die;
 $recovery_type        = $package_view->get_type();
+$recovery_type_icon   = 'theme' === $recovery_type ? 'site-frame' : 'blocks';
 $recovery_url         = add_query_arg(
 	array(
 		'page'            => $package_view->get_page_slug(),
@@ -29,20 +30,26 @@ $troubleshooting_url  = add_query_arg(
 );
 ?>
 <div class="ran-booster-package-recovery" data-ran-booster-package-failure-state="<?php echo esc_attr( $recovery_state ); ?>" data-ran-booster-package-identifier="<?php echo esc_attr( $recovery_identifier ); ?>">
-	<h2 class="ran-booster-package-settings__heading ran-booster-page-heading__title">
-	<?php
-	if ( 'healthy' === $recovery_state ) {
-		echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Management settings are available for %s', 'ran-booster' ), $recovery_name ) );
-	} elseif ( '' !== $recovery_name ) {
-		echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Booster can’t open settings for %s', 'ran-booster' ), $recovery_name ) );
-	} else {
-		esc_html_e( 'Package management settings unavailable', 'ran-booster' );
-	}
-	?>
-	</h2>
+	<header class="ran-booster-package-settings__heading ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $recovery_type_icon ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 class="ran-booster-page-heading__title">
+			<?php
+			if ( 'healthy' === $recovery_state ) {
+				echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Management settings are available for %s', 'ran-booster' ), $recovery_name ) );
+			} elseif ( '' !== $recovery_name ) {
+				echo esc_html( sprintf( /* translators: %s is an installed plugin or theme name. */ __( 'Booster can’t open settings for %s', 'ran-booster' ), $recovery_name ) );
+			} else {
+				esc_html_e( 'Package management settings unavailable', 'ran-booster' );
+			}
+			?>
+			</h2>
+		</div>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php echo esc_html( $recovery_reason ); ?></p>
+	</header>
 	<?php require dirname( __DIR__ ) . '/notices.php'; ?>
-	<section class="ran-booster-settings-section ran-booster-settings-section__body">
-		<p class="ran-booster-page-heading__description"><?php echo esc_html( $recovery_reason ); ?></p>
+	<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="package-recovery"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<div class="ran-booster-settings-section__body">
 		<?php if ( '' !== $recovery_identifier ) { ?>
 			<p><code><?php echo esc_html( $recovery_identifier ); ?></code></p>
 		<?php } ?>
@@ -89,7 +96,7 @@ $troubleshooting_url  = add_query_arg(
 					<input type="hidden" name="ran_booster[<?php echo esc_attr( $confirmation_field ); ?>]" value="<?php echo htmlspecialchars( (string) ( $recovery_confirmation[ $confirmation_field ] ?? '' ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like recovery confirmation values survive browser attribute round-trip. ?>">
 				<?php } ?>
 				<p><label><input type="checkbox" name="ran_booster[confirm_package_removal]" value="1" required> <?php echo esc_html( sprintf( $recovery_checkbox_label, $recovery_name ) ); ?></label></p>
-				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Stopping…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Stopping management. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( sprintf( /* translators: %s is the installed package name. */ _x( 'Stop managing %s', 'installed package name', 'ran-booster' ), $recovery_name ) ); ?></button>
+				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Stopping…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Stopping management. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( sprintf( /* translators: %s is the installed package name. */ _x( 'Stop managing %s', 'installed package name', 'ran-booster' ), $recovery_name ) ); ?></button>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 			</form>
 		<?php } else { ?>
@@ -99,5 +106,6 @@ $troubleshooting_url  = add_query_arg(
 			<p><?php esc_html_e( 'No management changes have been made. Booster will not disconnect a package whose management identity or operation state cannot be verified.', 'ran-booster' ); ?></p>
 			<p><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a></p>
 		<?php } ?>
-	</section>
+		</div>
+	</div></div></section>
 </div>

@@ -14,6 +14,7 @@ use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Extension\ExtensionMetadata;
 use RAN\Package;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
@@ -387,6 +388,22 @@ final readonly class ProviderSettingsPresenter {
 			__( 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
 			$provider_label
 		);
+	}
+
+	/**
+	 * Map registered provider codes to their optional extension metadata for admin icon parity.
+	 *
+	 * @return array<string, ExtensionMetadata>
+	 */
+	public function provider_extensions(): array {
+		$extensions = array();
+		foreach ( $this->providers->metadata() as $provider_metadata ) {
+			if ( null !== $provider_metadata->extension ) {
+				$extensions[ $provider_metadata->code->value ] = $provider_metadata->extension;
+			}
+		}
+
+		return $extensions;
 	}
 
 	/**

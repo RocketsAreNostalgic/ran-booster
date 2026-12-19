@@ -37,6 +37,7 @@ final class AdminIconTest extends TestCase {
 		'download',
 		'sync',
 		'sliders',
+		'paintbrush',
 		'server',
 		'terminal',
 		'file-code',
@@ -58,7 +59,7 @@ final class AdminIconTest extends TestCase {
 	public function test_locked_core_glyph_catalog_renders_decorative_svgs_with_expected_view_boxes(): void {
 		$expected_keys = array_merge( self::EXPECTED_CUSTOM_24, self::EXPECTED_FILLED_16 );
 		self::assertSame( $expected_keys, AdminIcon::glyph_keys() );
-		self::assertCount( 39, AdminIcon::glyph_keys() );
+		self::assertCount( 40, AdminIcon::glyph_keys() );
 
 		foreach ( self::EXPECTED_CUSTOM_24 as $key ) {
 			$svg = AdminIcon::markup( $key, 'ran-booster-icon', 24 );

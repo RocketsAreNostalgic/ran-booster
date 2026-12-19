@@ -141,7 +141,7 @@ final class TagReleaseWorkflowSnippet {
 		<div class="ran-booster-release-setup-guide-source hide-if-js" data-ran-booster-release-setup-guide-source>
 			<details id="ran-booster-release-setup-guide" class="ran-booster-settings-disclosure ran-booster-disclosure">
 				<summary>
-					<h4 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release setup guide', 'ran-booster' ); ?></h4>
+					<span class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release setup guide', 'ran-booster' ); ?></span>
 				</summary>
 				<div id="ran-booster-release-setup-guide-content" class="ran-booster-release-setup-guide__content ran-booster-disclosure__body" data-ran-booster-release-setup-guide-content>
 					<p>

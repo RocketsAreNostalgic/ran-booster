@@ -386,7 +386,7 @@ final class RepeatPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall selected branches"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall selected branches?"', $html );
 		self::assertStringContainsString( 'data-reinstall-confirm-action="Reinstall"', $html );
 		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall Deployed plugin?"', $html );
 		self::assertStringContainsString( 'data-reinstall-confirm-context="Installed: main @ a1b2c3d"', $html );
@@ -612,7 +612,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-provider-trust-notice hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">', $mixed_html, 'When bundled GitHub is selected alongside an add-on provider, the trust notice host stays hidden until switched.' );
 		self::assertStringNotContainsString( $trust_guidance, $mixed_html );
 		$repository_position = strpos( $html, 'id="ran-booster-package-configuration-heading"' );
-		$advanced_position   = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section"' );
+		$advanced_position   = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card"' );
 		$operation_position  = strpos( $html, 'id="ran-booster-package-operation-heading"' );
 		$automation_position = strpos( $html, 'name="ran_booster[deployment_policy]"' );
 		$link_position       = strpos( $html, 'name="ran_booster[confirm_replace]"' );
@@ -1051,7 +1051,7 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertSame( 1, substr_count( $html, 'id="ran-booster-reinstall-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip"' ) );
 			$operation_end = strpos( $html, '</section>', $operation_position );
 			self::assertIsInt( $operation_end );
-			$save_actions_position = strpos( $html, 'class="ran-wp-ui-card__content ran-booster-package-settings__save-actions"', $operation_end );
+			$save_actions_position = strpos( $html, 'class="ran-booster-package-settings__save-actions"', $operation_end );
 			self::assertIsInt( $save_actions_position );
 			self::assertLessThan( $automation_position, $advanced_position );
 			self::assertTrue( $advanced_position < $readiness_position );
@@ -1098,7 +1098,7 @@ final class RepeatPackageViewTest extends TestCase {
 				$package_view->get_type()
 			);
 			self::assertStringContainsString(
-				'id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title">Update source</span>',
+				'id="ran-booster-update-source-heading" class="ran-booster-disclosure-card__title">Update source</span>',
 				$html,
 				$package_view->get_type()
 			);
@@ -2263,7 +2263,7 @@ final class RepeatPackageViewTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$branch_commit_only = (string) ob_get_clean();
-		self::assertMatchesRegularExpression( '/<span class="ran-booster-troubleshooting__entry-description ran-booster-update-source__summary-detail"[^>]*>\s*<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d<\/code>\s*<\/span>/', $branch_commit_only );
+		self::assertMatchesRegularExpression( '/<span class="ran-booster-disclosure-card__description ran-booster-update-source__summary-detail"[^>]*>\s*<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d<\/code>\s*<\/span>/', $branch_commit_only );
 
 		// Branch never deployed by Booster yet.
 		$package_source = array(
@@ -2441,7 +2441,7 @@ final class RepeatPackageViewTest extends TestCase {
 			libxml_use_internal_errors( $previous );
 		}
 		$xpath             = new \DOMXPath( $document );
-		$padded_task       = $xpath->query( '//div[@class="ran-booster-package-recovery"]/h2/following-sibling::section[contains(@class,"ran-booster-settings-section__body")]//form[@method="post"]' );
+		$padded_task       = $xpath->query( '//div[@class="ran-booster-package-recovery"]/header/following-sibling::section[contains(@class,"ran-booster-card")]//div[contains(@class,"ran-booster-settings-section__body")]//form[@method="post"]' );
 		$forms             = $xpath->query( '//form[@method="post"]' );
 		$unrelated_choices = $xpath->query( '//select|//form[@method="get"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $forms );

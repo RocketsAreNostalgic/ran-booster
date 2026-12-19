@@ -17,7 +17,7 @@ report. State which Git provider, such as GitHub or Bitbucket, and package
 operation were involved, but redact repository and site identities when they are
 not needed to reproduce the problem.
 
-## Signed in-admin security advisories
+## Security advisories
 
 When Core update checks are active, Booster fetches a static, Ed25519-signed
 `advisories.json` file from `RocketsAreNostalgic/ran-booster-advisories` on GitHub every
@@ -30,6 +30,10 @@ GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace
 testing updates or subscribing to GitHub Security Advisories. Disable anytime
 in Booster → Settings or with `define( 'RAN_BOOSTER_ADVISORIES', false );` in
 `wp-config.php`.
+
+Booster sends no usage statistics today. If optional usage statistics are
+offered in a future release, they will always be off by default and require
+explicit opt-in.
 
 Booster verifies every advisory document locally in PHP against two bundled
 Ed25519 (`libsodium`) public keys (`advisory-primary-2026` and offline backup

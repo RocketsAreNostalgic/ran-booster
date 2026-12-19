@@ -1239,6 +1239,7 @@ test('an invalid field or a deep link opens a collapsed Settings Card, an open o
 				return native ? host.details : null;
 			},
 		};
+		host.closest = () => host;
 		host.control = { closest: () => host };
 		return host;
 	};
@@ -1273,6 +1274,17 @@ test('an invalid field or a deep link opens a collapsed Settings Card, an open o
 	h.win('hashchange', {});
 	assert.equal(linked.opened, 1);
 	assert.equal(scrolled, 1);
+	// A deep link targeting a collapsed Card host itself (e.g. #ran-booster-storage) opens it and scrolls into view.
+	const storageCard = card(false);
+	storageCard.scrollIntoView = () => {
+		scrolled++;
+	};
+	h.window.location = { hash: '#ran-booster-storage' };
+	h.document.getElementById = (id) =>
+		id === 'ran-booster-storage' ? storageCard : null;
+	h.win('hashchange', {});
+	assert.equal(storageCard.opened, 1);
+	assert.equal(scrolled, 2);
 	// A fragment that is not an element, or is malformed, changes nothing.
 	h.window.location = { hash: '#missing' };
 	h.win('hashchange', {});

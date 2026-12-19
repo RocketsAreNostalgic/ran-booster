@@ -59,6 +59,10 @@
 	--ran-booster-text-subtle: var(--ran-booster-color-neutral-500);
 	--ran-booster-link: var(--ran-booster-color-blue-600);
 	--ran-booster-accent: var(--ran-booster-color-blue-200);
+	--ran-booster-focus-color: var(
+		--wp-admin-theme-color,
+		var(--ran-booster-color-blue-300)
+	);
 
 	/* Status text tokens hold >= 4.5:1 normal-text contrast on white and neutral-100 surfaces. */
 	--ran-booster-status-ok: var(--ran-booster-color-green-500);

@@ -248,8 +248,9 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__secret-form,
-.ran-booster-admin .ran-booster-repository-webhook-management__result {
+	.ran-booster-manual-setup__secret-form:where(:not([hidden])),
+.ran-booster-admin
+	.ran-booster-repository-webhook-management__result:where(:not([hidden])) {
 	display: grid;
 	gap: var(--ran-booster-space-12);
 }

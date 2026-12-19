@@ -10,10 +10,6 @@ import test from 'node:test';
  * at least as many to win for the fallback as it does for the mounted header.
  */
 
-const css = fs.readFileSync(
-	'assets/ran-booster/50-troubleshooting-and-activity.css',
-	'utf8'
-);
 const primitives = fs.readFileSync(
 	'assets/ran-booster/25-admin-primitives.css',
 	'utf8'
@@ -65,8 +61,8 @@ const outranks = (a, b) => {
 };
 
 test('the Installation fallback padding outranks the prominent summary rule', () => {
-	const rule = css.match(
-		/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure="installation-section"\],\s*\[data-ran-booster-ui-disclosure="settings-card"\]\s*\)([^{]*?)>\s*details\[data-ran-booster-ui-disclosure-fallback\]\s*>\s*summary\s*\{\s*padding-block:\s*16px;/
+	const rule = primitives.match(
+		/\.ran-booster-admin\s+:is\(\s*\[data-ran-booster-ui-disclosure="installation-section"\],\s*\[data-ran-booster-ui-disclosure="settings-card"\]\s*\)([^{]*?)>\s*details\[data-ran-booster-ui-disclosure-fallback\]\s*>\s*summary\s*\{\s*padding-block:\s*(?:16px|var\(--ran-booster-space-16\));/
 	);
 	assert.ok(rule, 'the Installation fallback padding rule is missing');
 	assert.match(

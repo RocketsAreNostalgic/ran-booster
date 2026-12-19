@@ -229,7 +229,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			);
 			self::assertStringContainsString( 'data-ran-booster-release-select', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-release-field-error', $html, $type );
-			self::assertStringContainsString( 'Use Branch instead', $html, $type );
+			self::assertStringContainsString( 'Use branch', $html, $type );
 			self::assertStringContainsString( 'Published releases', $html, $type );
 			self::assertStringContainsString( 'name="ran_booster_release_install_another"', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-release-install hidden', $html, $type );

@@ -640,7 +640,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 
 		self::assertStringContainsString( 'data-ran-booster-repository-found="0"', $html );
 		self::assertStringContainsString( '<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title">Repository</h3>', $html );
-		self::assertStringContainsString( '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section" aria-labelledby="ran-booster-package-source-heading">', $html );
+		self::assertStringContainsString( '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-source-heading">', $html );
 		self::assertStringContainsString( '<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title">Updates</h3>', $html );
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-package-operation-heading"', $html );
 		self::assertStringContainsString( '<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>', $html );
@@ -652,7 +652,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringContainsString( 'data-ran-booster-source-badge hidden', $html );
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-advanced"', $html );
-		self::assertStringContainsString( 'Advanced: branch and subfolder', $html );
+		self::assertStringContainsString( 'Advanced: branch and subdirectory', $html );
 		self::assertStringNotContainsString( 'open data-ran-booster-force-open', $html );
 		self::assertStringContainsString( 'data-ran-booster-branch-link-choice', $html );
 		self::assertStringContainsString( 'data-ran-booster-release-install-error', $html );

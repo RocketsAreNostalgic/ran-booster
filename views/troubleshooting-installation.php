@@ -44,7 +44,9 @@ $plugins_list_url    = $admin_base . '?page=ran-booster-plugins';
 $themes_list_url     = $admin_base . '?page=ran-booster-themes';
 ?>
 <section id="ran-booster-installation-details" aria-labelledby="ran-booster-installation-heading">
-<h3 id="ran-booster-installation-heading" class="ran-booster-section__title ran-booster-section__title--ruled"><?php esc_html_e( 'Installation', 'ran-booster' ); ?></h3>
+<div class="ran-booster-troubleshooting__panel-header">
+	<h3 id="ran-booster-installation-heading" class="ran-booster-section__title ran-booster-section__title--ruled"><?php esc_html_e( 'Installation', 'ran-booster' ); ?></h3>
+</div>
 <?php
 // 1. Environment.
 ob_start();

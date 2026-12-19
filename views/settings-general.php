@@ -82,7 +82,7 @@ $value               = static function ( string $key ) use ( $general_attempted,
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
 };
 $group_icons         = array(
-	'hide_github'                  => 'sliders',
+	'hide_github'                  => 'paintbrush',
 	'self_update_discovery'        => 'sync',
 	'security_advisories'          => 'checklist',
 	'branch_sources'               => 'git-branch',
@@ -351,14 +351,15 @@ $open_scope = static function ( string $scope ) use ( $general_admin_url, $gener
 					)
 				);
 			} else {
-				wp_admin_notice(
-					'<div data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p></div>',
+				\RAN\Admin\Component\AdminNotice::print(
+					'info',
+					'<p data-ran-booster-ui-notice-primary>' . esc_html( $general_feedback ) . '</p>',
 					array(
-						'type'               => 'info',
-						'id'                 => 'ran-booster-general-error',
-						'additional_classes' => array( 'inline' ),
-						'attributes'         => array( 'data-ran-booster-admin-mutation-error' ),
-						'paragraph_wrap'     => false,
+						'id'         => 'ran-booster-general-error',
+						'inline'     => true,
+						'attributes' => array(
+							'data-ran-booster-admin-mutation-error' => true,
+						),
 					)
 				);
 			}
@@ -528,9 +529,7 @@ if ( 'all' === $general_scope || 'security_advisories' === $general_scope ) {
 			$render_reason( 'ran-booster-security-advisories-status', 'info', __( 'Advisory checks wait until Core update checks are active on this installation.', 'ran-booster' ) );
 		}
 		?>
-		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( 'Checks GitHub every 12–24 hours for signed RAN Booster security and compatibility notices.', 'ran-booster' ); ?></p>
-		<p id="ran-booster-security-advisories-disclosure" class="description"><?php esc_html_e( "When Core update checks are active, Booster fetches a static, Ed25519-signed advisories.json file from RocketsAreNostalgic/ran-booster-advisories on GitHub every 12–24 hours (sending only User-Agent: RAN-Booster/<version>, with no site URL, installation ID, credentials, or usage statistics; GitHub processes the HTTPS request under GitHub's privacy policy and provides no IP or access logs to Rockets Are Nostalgic). Advisory checks carry security and compatibility notices only, are a best-effort informational convenience provided AS-IS under GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace testing updates or subscribing to GitHub Security Advisories. Disable anytime in Booster → Settings or with define( 'RAN_BOOSTER_ADVISORIES', false ); in wp-config.php.", 'ran-booster' ); ?></p>
-		<p id="ran-booster-security-advisories-transparency" class="description"><?php esc_html_e( 'Booster sends no usage statistics today. If optional usage statistics are offered in a future release, they will always be off by default and require explicit opt-in.', 'ran-booster' ); ?></p>
+		<p id="ran-booster-security-advisories-help" class="description"><?php esc_html_e( 'Checks GitHub every 12–24 hours for signed security and compatibility notices about Booster.', 'ran-booster' ); ?> <a href="<?php echo esc_url( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/SECURITY.md#security-advisories' ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'What this check sends', 'ran-booster' ); ?> <?php echo \RAN\Admin\Component\ExternalLinkMarker::markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Returns constant external-link SVG markup around an escaped translation. ?></a></p>
 		<?php $render_configuration( array( 'security_advisories' => 'RAN_BOOSTER_ADVISORIES' ) ); ?>
 	</fieldset>
 	<div class="ran-booster-settings__toggle-actions">
@@ -547,17 +546,22 @@ $source_scopes = array_filter(
 			__( 'Allow branch sources', 'ran-booster' ),
 			__( 'Branch sources are always enabled in development.', 'ran-booster' ),
 			null,
+			null,
 		),
 		'mutable_release_auto_updates' => array(
 			__( 'Allow automatic updates from mutable releases', 'ran-booster' ),
 			null,
-			__( 'Off by default. Turn on only if you accept unattended WordPress auto-updates from releases whose assets can be replaced in place or lack a published digest; turning this on also waives exact-commit and provenance/attestation checks for automatic updates.', 'ran-booster' ),
+			__( 'Lets Automatic install releases whose files can still be changed after they’re published.', 'ran-booster' ),
+			array(
+				__( 'Read the risk first', 'ran-booster' ),
+				$general_admin_url . '?page=ran-booster&tab=documentation#ran-booster-automatic-release-updates',
+			),
 		),
 	),
 	static fn ( string $scope ): bool => 'all' === $general_scope || $scope === $general_scope,
 	ARRAY_FILTER_USE_KEY
 );
-foreach ( $source_scopes as $source_scope => list( $source_label, $source_development, $source_static_help ) ) {
+foreach ( $source_scopes as $source_scope => list( $source_label, $source_development, $source_static_help, $source_static_link ) ) {
 	$source             = $field( $source_scope );
 	$source_id          = 'ran-booster-' . str_replace( '_', '-', $source_scope );
 	$source_lock_reason = is_string( $branch_sources_lock_reason ?? null ) ? $branch_sources_lock_reason : '';
@@ -604,7 +608,14 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		?>
 		</div>
 		<?php if ( null !== $source_static_help ) { ?>
-			<p id="<?php echo esc_attr( $source_id . '-description' ); ?>" class="description"><?php echo esc_html( $source_static_help ); ?></p>
+			<p id="<?php echo esc_attr( $source_id . '-description' ); ?>" class="description">
+				<?php
+				echo esc_html( $source_static_help );
+				if ( null !== $source_static_link ) {
+					echo ' <a href="' . esc_url( $source_static_link[1] ) . '">' . esc_html( $source_static_link[0] ) . '</a>';
+				}
+				?>
+			</p>
 		<?php } ?>
 		<?php if ( null !== $source_help ) { ?>
 			<?php $render_reason( $source_id . '-help', $source_help_intent, $source_help ); ?>

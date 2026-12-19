@@ -3304,7 +3304,7 @@ final class ReleaseManagementDisplay {
 					<h4 data-ran-booster-release-status-heading><?php esc_html_e( 'Published releases', 'ran-booster' ); ?></h4>
 					<p>
 						<span data-ran-booster-release-status-message><?php esc_html_e( 'Choose a repository, then select Releases.', 'ran-booster' ); ?></span>
-						<button type="button" class="button-link" data-ran-booster-release-switch-branch hidden><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+						<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'brand', 'minimal', true ) ); ?>" data-ran-booster-release-switch-branch hidden><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 					</p>
 				</div>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-release-retry hidden><?php esc_html_e( 'Retry release check', 'ran-booster' ); ?></button>
@@ -3322,7 +3322,7 @@ final class ReleaseManagementDisplay {
 							</div>
 							<p id="<?php echo esc_attr( $select_error_id ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-release-field-error hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span data-ran-booster-release-field-error-text></span></p>
 							<div class="ran-booster-release-check-failure__actions" data-ran-booster-release-field-actions hidden>
-								<button type="button" class="button-link" data-ran-booster-release-field-switch-branch><?php esc_html_e( 'Use Branch instead', 'ran-booster' ); ?></button>
+								<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'brand', 'minimal', true ) ); ?>" data-ran-booster-release-field-switch-branch><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 							</div>
 							<p id="<?php echo esc_attr( $select_help_id ); ?>" class="description"><?php esc_html_e( 'Checked when you install. Earlier releases remain available if the latest fails validation.', 'ran-booster' ); ?></p>
 						</div>

@@ -772,6 +772,11 @@
 		border-color: Highlight;
 	}
 
+	.ran-booster-admin .ran-booster-release-candidate:has(input:checked) {
+		border: 2px solid Highlight;
+		border-radius: var(--ran-booster-radius-control);
+	}
+
 	.ran-booster-ui-dialog-portal
 		.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
 			:disabled,

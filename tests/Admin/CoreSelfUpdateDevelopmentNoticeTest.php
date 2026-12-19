@@ -70,7 +70,7 @@ final class CoreSelfUpdateDevelopmentNoticeTest extends TestCase {
 		$notice->enqueue_style();
 
 		self::assertSame(
-			array( '[data-ran-booster-core-development-notice] { background-color: #e5f3ff; }' ),
+			array( '[data-ran-booster-core-development-notice] { background-color: var(--ran-booster-surface-info); }' ),
 			$GLOBALS['ran_booster_repository_admin_inline_styles']['common']
 		);
 	}

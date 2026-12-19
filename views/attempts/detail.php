@@ -47,17 +47,41 @@ $package_settings_label = 'theme' === $package_type
 	<p>
 		<a href="<?php echo esc_url( $back_url ); ?>">&larr; <?php esc_html_e( 'Back to Activity', 'ran-booster' ); ?></a>
 		<?php if ( '' !== $package_settings_url ) { ?>
-			<span aria-hidden="true"> | </span>
+			<span aria-hidden="true"> · </span>
 			<a href="<?php echo esc_url( $package_settings_url ); ?>"><?php echo esc_html( $package_settings_label ); ?></a>
 		<?php } ?>
 	</p>
-	<h3><?php esc_html_e( 'Deployment activity details', 'ran-booster' ); ?></h3>
+	<div class="ran-booster-troubleshooting__panel-header">
+		<h3 class="ran-booster-section__title"><?php esc_html_e( 'Deployment activity details', 'ran-booster' ); ?></h3>
+	</div>
 	<?php if ( $unavailable ) { ?>
 		<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'Deployment activity is temporarily unavailable.', 'ran-booster' ) ); ?>
 	<?php } elseif ( ! $attempt instanceof DeploymentAttempt && null === $detail_record ) { ?>
 		<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'That deployment record was not found.', 'ran-booster' ) ); ?>
 		<?php
 	} else {
+		$state_tones   = array(
+			'queued'          => 'pending',
+			'running'         => 'pending',
+			'succeeded'       => 'ok',
+			'updated'         => 'ok',
+			'failed'          => 'error',
+			'needs_attention' => 'error',
+		);
+		$state_labels  = array(
+			'queued'          => __( 'Queued', 'ran-booster' ),
+			'running'         => __( 'Running', 'ran-booster' ),
+			'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
+			'succeeded'       => __( 'Succeeded', 'ran-booster' ),
+			'updated'         => __( 'Updated', 'ran-booster' ),
+			'failed'          => __( 'Failed', 'ran-booster' ),
+			'rejected'        => __( 'Rejected', 'ran-booster' ),
+			'skipped'         => __( 'Skipped', 'ran-booster' ),
+			'needs_attention' => __( 'Needs attention', 'ran-booster' ),
+		);
+		$detail_state  = (string) ( $item['state'] ?? '' );
+		$detail_label  = $state_labels[ $detail_state ] ?? $detail_state;
+		$detail_intent = \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $detail_state ] ?? '' );
 		$origin_labels = array(
 			'manual'  => __( 'Manual administrator action', 'ran-booster' ),
 			'webhook' => __( 'Repository webhook', 'ran-booster' ),
@@ -115,7 +139,7 @@ $package_settings_label = 'theme' === $package_type
 				?>
 				</dd></div>
 			<?php } ?>
-			<div><dt><?php esc_html_e( 'State', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) $item['state'] ); ?></dd></div>
+			<div><dt><?php esc_html_e( 'State', 'ran-booster' ); ?></dt><dd><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $detail_label, $detail_intent, array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . $detail_state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></dd></div>
 			<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $origin_labels[ $item['source'] ] ?? (string) $item['source'] ); ?></dd></div>
 			<div><dt><?php esc_html_e( 'Package', 'ran-booster' ); ?></dt><dd>
 			<?php

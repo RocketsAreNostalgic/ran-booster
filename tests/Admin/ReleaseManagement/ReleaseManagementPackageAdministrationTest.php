@@ -5544,6 +5544,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 3 ) . '/views/packages/confirm-action.php';
 		$confirm_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-card="package-confirm"', $confirm_html );
+		self::assertStringContainsString( '<h3 id="ran-booster-package-confirm-action-heading" class="ran-booster-dialog__title">', $confirm_html );
+		self::assertStringNotContainsString( '<h2 id="ran-booster-package-confirm-action-heading"', $confirm_html );
 		self::assertStringContainsString( 'ran-booster-package-confirm-card', $confirm_html );
 		self::assertStringContainsString( 'ran-booster-confirm-action__form', $confirm_html );
 		self::assertStringNotContainsString( 'ran-booster-credential-modal__form', $confirm_html );
@@ -5561,6 +5564,16 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$confirm_html
 		);
 		self::assertStringContainsString( 'data-ran-booster-confirm-submit', $confirm_html );
+
+		// Destructive package confirms use danger/solid button classes.
+		$package_confirm_action = array_merge( $combined_confirm, array( 'confirm_intent' => 'danger' ) );
+		ob_start();
+		require dirname( __DIR__, 3 ) . '/views/packages/confirm-action.php';
+		$danger_confirm_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'class="' . \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) . '" data-ran-booster-confirm-submit',
+			$danger_confirm_html
+		);
 
 		// Forged nonce fails closed.
 		$_GET['_ran_booster_confirm_nonce'] = 'forged';

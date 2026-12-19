@@ -318,7 +318,7 @@ Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
   (`https://creativecommons.org/licenses/by/3.0/`), via GitLab SVGs
   (`@gitlab/svgs`, MIT License, Copyright (c) 2011-present GitLab Inc.), adapted
   for monochrome UI use.
-* GitHub Primer Octicons (`@primer/octicons`): 28 UI and domain glyphs adapted
+* GitHub Primer Octicons (`@primer/octicons`): 29 UI and domain glyphs adapted
   and bundled under the MIT License (Copyright (c) 2026 GitHub Inc.). The
   bundled `ran/booster-github-provider` package also includes `@primer/octicons`
   `mark-github` (MIT; the GitHub mark remains a GitHub trademark excluded from

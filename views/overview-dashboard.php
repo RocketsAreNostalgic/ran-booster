@@ -113,7 +113,7 @@ if ( 'activity' === $dashboard_section ) {
 					<?php } ?>
 				</ul>
 			<?php } ?>
-			<p class="ran-booster-overview-card-note"><a href="<?php echo esc_url( $onboarding['activity_url'] ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
+			<p class="ran-booster-overview-card-note"><a href="<?php echo esc_url( $onboarding['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?></a></p>
 		</div>
 	</div></div></section>
 	<?php
@@ -232,7 +232,7 @@ if ( 'packages' === $dashboard_section ) {
 			}
 			$bundled_failure_note = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
 				$overview_troubleshooting_url,
-				__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
+				__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
 			);
 		}
 		?>

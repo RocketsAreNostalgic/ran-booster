@@ -449,7 +449,7 @@ $managed_package_url        = '' === $managed_package_identifier
 
 			<?php require __DIR__ . '/source-settings.php'; ?>
 
-			<section class="ran-booster-settings-section ran-booster-package-operation-settings" aria-labelledby="ran-booster-package-operation-heading">
+			<section class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card" data-ran-booster-card="package-create" aria-labelledby="ran-booster-package-operation-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
 					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></h3>
 				</header>
@@ -585,7 +585,7 @@ $managed_package_url        = '' === $managed_package_identifier
 						</div>
 					</div>
 				</div>
-			</section>
+			</div></div></section>
 		</form>
 		<div hidden data-ran-booster-connect-release-dialog-host></div>
 	</div>

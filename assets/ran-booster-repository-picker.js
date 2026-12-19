@@ -2708,7 +2708,7 @@
 			}
 			window.ranBoosterAnnounce?.(
 				__(
-					'Advanced: branch and subfolder opened. Enter a repository subdirectory to install another package from this repository.',
+					'Advanced: branch and subdirectory opened. Enter a repository subdirectory to install another package from this repository.',
 					'ran-booster'
 				),
 				'polite'
@@ -2761,7 +2761,7 @@
 			if (subdirectoryInput) {
 				const cue = doc.createElement('p');
 				cue.textContent =
-					__('Installing from a subfolder?', 'ran-booster') + ' ';
+					__('Installing from a subdirectory?', 'ran-booster') + ' ';
 				const openButton = doc.createElement('button');
 				openButton.type = 'button';
 				openButton.className = 'button-link';
@@ -2770,7 +2770,7 @@
 					''
 				);
 				openButton.textContent = __(
-					'Open Advanced: branch and subfolder',
+					'Open Advanced: branch and subdirectory',
 					'ran-booster'
 				);
 				openButton.addEventListener('click', openSubfolderField);

@@ -184,7 +184,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 	: 'sync';
 
 ?>
-<div class="ran-booster-package-settings__heading ran-booster-identity-header">
+<header class="ran-booster-package-settings__heading ran-booster-identity-header">
 	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
 	<div class="ran-booster-identity-header__title-row">
 		<h2 class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->name ) ); ?></h2>
@@ -215,7 +215,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 			</span>
 		<?php } ?>
 	</div>
-</div>
+</header>
 
 <?php if ( isset( $package_confirm_action ) && is_array( $package_confirm_action ) ) { ?>
 	<?php require __DIR__ . '/confirm-action.php'; ?>
@@ -389,7 +389,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 			<?php if ( $package_awaiting_first_push ) { ?>
 				<p class="ran-booster-package-summary__meta ran-booster-package-summary__push-state">
 					<span class="ran-booster-inline-label ran-booster-inline-label--tight">
-						<?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--subtle', 13 ); ?>
+						<?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?>
 						<?php if ( null !== $package_push_setup_url ) { ?>
 							<a href="<?php echo esc_url( $package_push_setup_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
 						<?php } else { ?>

@@ -92,17 +92,20 @@ final class PackageIndexFilterControlsTest extends TestCase {
 		);
 		$this->assert_collection_structure( $html, $type, true );
 
-		self::assertStringContainsString( '<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-package-heading-row ran-booster-identity-header">', $html );
+		self::assertStringContainsString( '<header class="ran-booster-package-heading-row ran-booster-identity-header">', $html );
 		self::assertStringContainsString(
-			'<h2 class="wp-heading-inline ran-booster-package-heading ran-booster-page-heading__title">Managed ' . ucfirst( $plural ) . '</h2>',
+			'<h2 class="ran-booster-package-heading ran-booster-page-heading__title">Managed ' . ucfirst( $plural ) . '</h2>',
 			$html
 		);
+		$primary_action_class = \RAN\Admin\Component\ButtonClasses::primary( false, true );
 		// Reading order: the heading precedes the action link, inside the one row.
-		self::assertLessThan( (int) strpos( $html, 'class="page-title-action"' ), (int) strpos( $html, 'ran-booster-package-heading ran-booster-page-heading__title' ) );
+		self::assertLessThan( (int) strpos( $html, 'class="' . $primary_action_class . '"' ), (int) strpos( $html, 'ran-booster-package-heading ran-booster-page-heading__title' ) );
 		self::assertStringContainsString(
-			'class="page-title-action" href="https://example.test/wp-admin/admin.php?page=' . $page_slug . '-create"',
+			'class="' . $primary_action_class . '" href="https://example.test/wp-admin/admin.php?page=' . $page_slug . '-create"',
 			$html
 		);
+		self::assertStringNotContainsString( 'wp-heading-inline', $html );
+		self::assertStringNotContainsString( 'page-title-action', $html );
 		self::assertStringContainsString( 'class="ran-booster-package-list-filters"', $html );
 		self::assertStringContainsString( 'class="ran-booster-package-list-search search-form"', $html );
 		self::assertStringContainsString( 'class="ran-booster-package-list-controls"', $html );

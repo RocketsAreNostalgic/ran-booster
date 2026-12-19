@@ -96,7 +96,7 @@ final class PackageEditProviderLinksTest extends TestCase {
 		);
 
 		$xpath     = $this->xpath( $html );
-		$heading   = '//div[contains(@class, "ran-booster-package-settings__heading") and contains(@class, "ran-booster-identity-header")]';
+		$heading   = '//header[contains(@class, "ran-booster-package-settings__heading") and contains(@class, "ran-booster-identity-header")]';
 		$title_row = $heading . '/div[contains(@class, "ran-booster-identity-header__title-row")]';
 		$meta_row  = $heading . '/div[contains(@class, "ran-booster-identity-header__meta")]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $heading . '/span[contains(@class, "ran-booster-identity-mark")])' ) );
@@ -141,7 +141,7 @@ final class PackageEditProviderLinksTest extends TestCase {
 		);
 
 		$xpath     = $this->xpath( $html );
-		$title_row = '//div[contains(@class, "ran-booster-package-settings__heading")]/div[contains(@class, "ran-booster-identity-header__title-row")]';
+		$title_row = '//header[contains(@class, "ran-booster-package-settings__heading")]/div[contains(@class, "ran-booster-identity-header__title-row")]';
 		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $title_row . '/*[contains(@class, "ran-wp-ui-badge")])' ) );
 		self::assertSame(
 			'temporarily-offline',

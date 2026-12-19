@@ -73,12 +73,12 @@ following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
   (`@gitlab/svgs`, MIT License, Copyright (c) 2011-present GitLab Inc.). The
   original color mark was adapted to a single-color (`currentColor`) monochrome
   SVG glyph for admin UI use.
-- **GitHub Primer Octicons** (`@primer/octicons`): 27 UI and domain glyphs
+- **GitHub Primer Octicons** (`@primer/octicons`): 28 UI and domain glyphs
   (`broadcast`, `git-branch`, `tag`, `beaker`, `key`, `lock`, `history`,
   `pulse`, `checklist`, `download`, `sync`, `sliders`, `server`, `terminal`,
   `file-code`, `book`, `bookmark`, `home`, `gear`, `tools`, `rocket`, `eye`,
-  `eye-off`, `close`, `copy`, `chevron-left`, and `chevron-right`) adapted and
-  bundled under the MIT License (Copyright (c) 2026 GitHub Inc.).
+  `eye-off`, `close`, `copy`, `check`, `chevron-left`, and `chevron-right`)
+  adapted and bundled under the MIT License (Copyright (c) 2026 GitHub Inc.).
 
 The bundled `ran/booster-github-provider` package
 (`vendor/ran/booster-github-provider/src/GitHubProvider.php`) also includes the

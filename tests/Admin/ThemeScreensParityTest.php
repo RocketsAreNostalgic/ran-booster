@@ -786,7 +786,7 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertStringNotContainsString( 'example/plugin', $theme_create );
 		self::assertStringNotContainsString( 'Connect an installed plugin', $theme_create );
 		self::assertStringNotContainsString( 'Link an already installed theme', $theme_create );
-		self::assertStringContainsString( 'Install New Theme', $theme_create );
+		self::assertStringContainsString( 'Install new theme', $theme_create );
 		self::assertStringContainsString( 'Install theme', $theme_create );
 
 		// Subdirectory field placeholder switches cleanly by package type.

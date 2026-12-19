@@ -200,7 +200,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$base = $multisite ? 'https://example.test/wp-admin/network/admin.php' : 'https://example.test/wp-admin/admin.php';
 		self::assertStringContainsString( 'No Git provider is available. <a href="' . $base . '?' . str_replace( '&', '&amp;', $target ) . '">Restore one</a> before installing a package.', $html );
 		self::assertSame( 1, substr_count( $html, '<a ' ) );
-		self::assertStringContainsString( 'Install New Plugin', $html );
+		self::assertStringContainsString( 'Install new plugin', $html );
 		self::assertStringNotContainsString( '<form', $html );
 	}
 
@@ -421,8 +421,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'page=ran-booster-extensions', $html );
 		self::assertSame( 1, $this->status_badge_count( $html ) );
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-ui-badge' ) );
-		self::assertStringContainsString( 'Review package health, deploy saved branches', $html );
-		self::assertSame( 1, substr_count( $html, 'Manual deployments run only when an administrator requests one.' ) );
+		self::assertStringContainsString( 'Review package health, deploy saved branches and hand published releases to WordPress.', $html );
+		self::assertSame( 0, substr_count( $html, 'Manual deployments run only when an administrator requests one.' ) );
 		self::assertStringContainsString( 'Deployment activity', $html );
 	}
 

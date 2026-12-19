@@ -273,8 +273,8 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 }
 
 .button.ran-booster-copy-value__button svg {
-	inline-size: 18px;
-	block-size: 18px;
+	inline-size: 16px;
+	block-size: 16px;
 }
 
 .button.ran-booster-copy-value__button .ran-booster-copy-value__check,

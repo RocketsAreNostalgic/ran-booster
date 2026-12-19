@@ -269,9 +269,12 @@ unset( $chapter );
 
 ?>
 <section class="ran-booster-page-shell ran-booster-documentation" data-ran-booster-ui-documentation aria-labelledby="ran-booster-documentation-heading">
-	<header class="ran-booster-page-shell__header ran-booster-documentation__header">
-		<h2 id="ran-booster-documentation-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></h2>
-		<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Install from a public repository first. Add private access and Push-to-Deploy only when you need them.', 'ran-booster' ); ?></p>
+	<header class="ran-booster-page-shell__header ran-booster-documentation__header ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'book' ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 id="ran-booster-documentation-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Documentation', 'ran-booster' ); ?></h2>
+		</div>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install from a public repository first. Add private access and Push-to-Deploy only when you need them.', 'ran-booster' ); ?></p>
 	</header>
 <div class="ran-booster-documentation__layout" data-ran-booster-documentation-layout>
 <div class="ran-booster-documentation__index" data-ran-booster-documentation-index>
@@ -322,7 +325,7 @@ unset( $chapter );
 	<div class="ran-booster-page-shell__body">
 		<div class="ran-booster-documentation__sections">
 		<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>">
-			<h3 id="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 18 ); ?><span><?php echo esc_html( $chapters['core']['title'] ); ?></span></h3>
+			<h3 id="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'compass', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapters['core']['title'] ); ?></span></h3>
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<details id="ran-booster-quick-start" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1"<?php echo $documentation_initial_open ? '' : ' open'; ?>>
 			<summary><?php esc_html_e( 'Quick start', 'ran-booster' ); ?></summary>
@@ -816,7 +819,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			$settings_url    = $tab_urls[ $provider_code ] ?? '';
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 18, true ); ?><span><?php echo esc_html( $provider_label ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_provider( $documentation_provider_extension( $provider_guide ), '', 16, true ); ?><span><?php echo esc_html( $provider_label ); ?></span></h3>
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<details class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" id="ran-booster-documentation-provider-<?php echo esc_attr( $provider_code ); ?>" tabindex="-1">
 				<summary>
@@ -868,12 +871,12 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				continue; }
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapter['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 18 ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
 				<?php $documentation_hooks->render_prepared_sections( $chapter['sections'] ); ?>
 			</section>
 		<?php } ?>
 		<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>">
-			<h3 id="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 18 ); ?><span><?php echo esc_html( $chapters['reference']['title'] ); ?></span></h3>
+			<h3 id="<?php echo esc_attr( $chapters['reference']['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'bookmark', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapters['reference']['title'] ); ?></span></h3>
 			<?php $documentation_hooks->render_prepared_sections( $chapters['reference']['sections'] ); ?>
 
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">

@@ -1092,19 +1092,40 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
 (`RAN/Admin/Component/AdminIcon.php`) with styling in
 `assets/ran-booster/25-admin-primitives.css`, adding zero client bundle bytes:
 
-- **Entity headers (`.ran-booster-identity-header`, `.ran-booster-identity-mark`):**
-  Sit directly on the WordPress admin canvas (`#f0f0f1`) as a 2-row CSS grid
+- **Identity page headers (`.ran-booster-identity-header`, `.ran-booster-identity-mark`):**
+  Every top-level and entity page header uses `<header>` directly on the
+  WordPress admin canvas (`#f0f0f1`) as a 2-row CSS grid
   (`40px minmax(0, 1fr)` on desktop; Row 2 spans `grid-column: 1 / -1` at
-  `<= 600px`) with a clean 1-icon-per-layer progression: Layer 1 Git Provider
-  (`provider.php`, `40x40` unaltered provider brand mark or `git-host`),
-  Layer 2 Repository (`RepositoryDetailRenderer`, `40x40` monochrome Git
-  `repo` diamond with the unaltered `14px` provider mark in Row 2), Layer 3
-  Installed Package (`packages/edit.php`, `packages/index.php`,
+  `<= 600px`) and owns `margin-block-end: var(--ran-booster-card-gap)` (`24px`)
+  so inline notices never collapse header-to-content spacing. The `40x40`
+  identity mark anchors at the top (`align-self: start; margin-block-start: 2px`
+  on 2-row headers; `margin-block-start: 0` with `min-block-size: 40px` on
+  single-row title rows), and desktop action-bearing headers (`Overview`,
+  `Managed Plugins`, `Managed Themes`) align their title row to `flex-start` so
+  `40px` header buttons never push the `<h2>` downward. Top-level hub screens
+  reuse existing Core glyphs — `Overview` (`views/onboarding.php`, `home`),
+  `Extensions` (`views/extensions.php`, `extensions`), `Settings`
+  (`views/settings.php`, `gear`), `Troubleshooting`
+  (`views/troubleshooting.php`, `tools`), and `Documentation`
+  (`views/documentation.php`, `book`) — alongside the 1-icon-per-layer entity
+  progression: Layer 1 Git Provider (`provider.php`, `40x40` unaltered provider
+  brand mark or `git-host`), Layer 2 Repository (`RepositoryDetailRenderer`,
+  `40x40` monochrome Git `repo` diamond with the unaltered `14px` provider mark
+  in Row 2), Layer 3 Package (`packages/edit.php`, `packages/index.php`,
   `packages/create.php`, `40x40` `blocks` or `site-frame` with the unaltered
   `14px` provider mark in Row 2), and Transporter (`portability.php`, `40x40`
-  `transporter`). Utility and hub screens (`Overview`, `Documentation`,
-  `Settings`, `Troubleshooting`, `Extensions`) keep plain WordPress
-  typographic headings with no `40x40` mark.
+  `transporter`).
+- **Canonical 5-step icon scale & single muted tone:** Admin UI icons render
+  exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline `<svg>` in
+  `views/`) using one muted tone (`.ran-booster-icon--muted`, `#50575e`;
+  `.ran-booster-icon--subtle` is retired) across five sizes: `22px` for `40x40`
+  `.ran-booster-identity-mark` tiles, `18px` for WP Dashboard widget inventory
+  tiles and header mark, `16px` for card `<h3>` headings, `<legend>`,
+  Documentation chapter `<h3>` and inline `<h4>`, modal titles, and icon-only
+  controls (`copy`, `check`, `eye`, `close`, `chevron-*`), `15px` for CTA
+  action buttons, and `14px` for inline/table/aside metadata, activity
+  operations, Troubleshooting sub-tabs, source-choice controls, and Documentation
+  sidebar `<h4>`.
 - **Referential brand marks & forced-colors contract:** Every `AdminIcon` glyph
   and identity mark emits `aria-hidden="true" focusable="false"`. Provider
   marks from `RAN\Extension\ExtensionMetadata::$icon_paths` are used strictly

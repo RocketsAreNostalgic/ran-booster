@@ -421,7 +421,7 @@ final class ReleasePlatformContractTest extends TestCase {
 		self::assertContains( 'repo', $filled_16_keys );
 		$octicons_keys  = array_values( array_diff( $filled_16_keys, array( 'repo' ) ) );
 		$octicons_count = count( $octicons_keys );
-		self::assertSame( 27, $octicons_count );
+		self::assertSame( 28, $octicons_count );
 
 		$notice = $this->normalize_prose_whitespace( $this->read_text( $root . '/NOTICE.md' ) );
 		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );

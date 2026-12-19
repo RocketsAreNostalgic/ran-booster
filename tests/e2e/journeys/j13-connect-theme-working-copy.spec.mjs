@@ -799,7 +799,7 @@ async function navigateFromThemesToInstallTheme(page) {
 	await addThemeLink.click();
 
 	await expect(
-		page.getByRole('heading', { name: 'Install New Theme', level: 2 })
+		page.getByRole('heading', { name: 'Install new theme', level: 2 })
 	).toBeVisible();
 	await page.waitForLoadState('load');
 	expect(new URL(page.url()).searchParams.get('page')).toBe(
@@ -973,7 +973,7 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				.click();
 			await expect(
 				page.getByRole('heading', {
-					name: 'Install New Theme',
+					name: 'Install new theme',
 					level: 2,
 				})
 			).toBeVisible();
@@ -1291,7 +1291,7 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 				.click();
 			await expect(
 				page.getByRole('heading', {
-					name: 'Install New Theme',
+					name: 'Install new theme',
 					level: 2,
 				})
 			).toBeVisible();

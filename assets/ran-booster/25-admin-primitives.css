@@ -1854,11 +1854,7 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-icon--subtle {
-	color: var(--ran-booster-text-subtle);
-}
-
-/* Declared after muted/subtle so contrast-verified brand marks win over fallback tones. */
+/* Declared after muted so contrast-verified brand marks win over fallback grey. */
 .ran-booster-icon--branded {
 	color: var(--ran-booster-icon-brand-color, currentColor);
 }
@@ -1904,11 +1900,14 @@ label + .ran-booster-secret-field {
 }
 
 /*
- * Onion-layer entity page headers (Provider, Repository, Package, Transporter).
- * Sits directly on the WordPress admin canvas with a 2-row grid: 40x40 identity
- * mark in column 1, heading/actions in Row 1, and description/orientation in
- * Row 2. On narrow viewports (<= 600px) Row 2 spans full width under the mark.
- * Specificity outranks 65-package-settings.css flex rules without !important.
+ * Uniform 40x40 identity page headers across top-level and entity admin
+ * screens. Sits directly on the WordPress admin canvas with a 2-row grid:
+ * top-anchored 40x40 identity mark in column 1 (+2px optical cap-height lock
+ * on 2-row headers), heading/actions in Row 1, and description/orientation in
+ * Row 2. Owns its bottom card gap so notices never collapse header spacing. On
+ * narrow viewports (<= 600px) Row 2 spans full width under the mark.
+ * Specificity outranks page-shell, onboarding, package, and package-settings
+ * flex/spacing rules without !important.
  */
 
 .ran-booster-admin
@@ -1923,27 +1922,23 @@ label + .ran-booster-secret-field {
 	column-gap: var(--ran-booster-space-12);
 	row-gap: var(--ran-booster-space-3);
 	align-items: start;
-}
-
-.ran-booster-admin
-	.ran-booster-identity-header--single-row:is(
-		header,
-		div,
-		.ran-booster-package-settings__heading
-	) {
-	align-items: center;
+	padding: 0;
+	margin-block: 0 var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin .ran-booster-identity-header > .ran-booster-identity-mark {
 	grid-column: 1;
 	grid-row: 1 / span 2;
-	align-self: center;
+	align-self: start;
+	margin-block-start: var(--ran-booster-space-2);
 }
 
 .ran-booster-admin
 	.ran-booster-identity-header--single-row
 	> .ran-booster-identity-mark {
 	grid-row: 1;
+	align-self: start;
+	margin-block-start: 0;
 }
 
 .ran-booster-admin .ran-booster-identity-header__title-row {
@@ -1957,9 +1952,21 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin
-	.ran-booster-package-heading-row
+	.ran-booster-identity-header--single-row
 	> .ran-booster-identity-header__title-row {
+	min-block-size: 40px;
+	align-items: center;
+}
+
+.ran-booster-admin
+	:is(.ran-booster-package-heading-row, .ran-booster-onboarding__header)
+	> .ran-booster-identity-header__title-row {
+	align-items: flex-start;
 	justify-content: space-between;
+}
+
+.ran-booster-admin .ran-booster-identity-header__title-row > form {
+	margin: 0;
 }
 
 .ran-booster-admin
@@ -2012,10 +2019,17 @@ label + .ran-booster-secret-field {
 		.ran-booster-identity-header
 		> .ran-booster-identity-mark {
 		grid-row: 1;
+		margin-block-start: 0;
 	}
 
 	.ran-booster-admin .ran-booster-identity-header__title-row {
 		align-self: center;
+	}
+
+	.ran-booster-admin
+		:is(.ran-booster-package-heading-row, .ran-booster-onboarding__header)
+		> .ran-booster-identity-header__title-row {
+		align-items: center;
 	}
 
 	.ran-booster-admin .ran-booster-identity-header__meta {
@@ -2050,8 +2064,7 @@ label + .ran-booster-secret-field {
 	}
 
 	.ran-booster-icon--branded,
-	.ran-booster-icon--muted,
-	.ran-booster-icon--subtle {
+	.ran-booster-icon--muted {
 		color: CanvasText;
 	}
 

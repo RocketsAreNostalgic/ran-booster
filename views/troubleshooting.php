@@ -105,9 +105,12 @@ $repository_placeholder = array() === $locator_examples
 
 ?>
 <section id="ran-booster-troubleshooting-diagnostics-region" class="ran-booster-page-shell ran-booster-troubleshooting" aria-labelledby="ran-booster-troubleshooting-heading">
-	<header class="ran-booster-page-shell__header ran-booster-troubleshooting__header">
-		<h2 id="ran-booster-troubleshooting-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Troubleshooting', 'ran-booster' ); ?></h2>
-		<p class="ran-booster-page-heading__description"><?php esc_html_e( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ); ?></p>
+	<header class="ran-booster-page-shell__header ran-booster-troubleshooting__header ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'tools' ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 id="ran-booster-troubleshooting-heading" class="ran-booster-page-heading__title"><?php esc_html_e( 'Troubleshooting', 'ran-booster' ); ?></h2>
+		</div>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', 'ran-booster' ); ?></p>
 	</header>
 
 	<div class="ran-booster-page-shell__body">
@@ -129,7 +132,7 @@ $repository_placeholder = array() === $locator_examples
 			<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
 			<?php foreach ( $secondary_navigation as $secondary_item ) { ?>
 				<?php $secondary_current = $troubleshooting_panel === $secondary_item['key']; ?>
-				<li><a class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?><?php echo $secondary_current ? ' current' : ''; ?>" href="<?php echo esc_url( $secondary_item['url'] ); ?>"<?php echo $secondary_current ? ' aria-current="page"' : ''; ?> hx-get="<?php echo esc_url( $secondary_item['request_url'] ); ?>" aria-controls="ran-booster-troubleshooting-diagnostics-region"><?php \RAN\Admin\Component\AdminIcon::print( $secondary_item['icon'], '', 14 ); ?><span><?php echo esc_html( $secondary_item['label'] ); ?></span></a></li>
+				<li><a class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?><?php echo $secondary_current ? ' current' : ''; ?>" href="<?php echo esc_url( $secondary_item['url'] ); ?>"<?php echo $secondary_current ? ' aria-current="page"' : ''; ?> hx-get="<?php echo esc_url( $secondary_item['request_url'] ); ?>" aria-controls="ran-booster-troubleshooting-diagnostics-region"><?php \RAN\Admin\Component\AdminIcon::print( $secondary_item['icon'], 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $secondary_item['label'] ); ?></span></a></li>
 			<?php } ?>
 			</ul>
 			<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress hidden><span class="spinner is-active" aria-hidden="true"></span><span class="screen-reader-text"><?php esc_html_e( 'Loading Troubleshooting view…', 'ran-booster' ); ?></span></p>

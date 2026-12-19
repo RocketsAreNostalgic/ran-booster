@@ -726,7 +726,7 @@ async function navigateFromThemesToInstallTheme(page) {
 	await addThemeLink.click();
 
 	await expect(
-		page.getByRole('heading', { name: 'Install New Theme', level: 2 })
+		page.getByRole('heading', { name: 'Install new theme', level: 2 })
 	).toBeVisible();
 	await page.waitForLoadState('load');
 	expect(new URL(page.url()).searchParams.get('page')).toBe(

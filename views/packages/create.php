@@ -35,6 +35,9 @@ $can_connect           = current_user_can( 'manage_options' )
 $connect_identifier    = $can_connect && isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
 $connect_data          = $can_connect && isset( $connect_choices ) && is_array( $connect_choices ) ? $connect_choices : null;
 $package_type_icon     = 'theme' === $package_view->get_type() ? 'site-frame' : 'blocks';
+$package_create_title  = 'theme' === $package_view->get_type()
+	? __( 'Install new theme', 'ran-booster' )
+	: __( 'Install new plugin', 'ran-booster' );
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
@@ -42,11 +45,12 @@ if ( array() === $provider_options ) {
 		? (bool) $package_provider_settings['bundled_github_failed']
 		: \RAN\Admin\GitHubSupplierNotice::bundled_failure_active();
 	?>
-<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">
+<header class="ran-booster-package-settings__heading ran-booster-identity-header">
 	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
 	<div class="ran-booster-identity-header__title-row">
-		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( $package_create_title ); ?></h2>
 	</div>
+	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install a plugin or theme directly from a Git repository.', 'ran-booster' ); ?></p>
 </header>
 	<?php
 	if ( $bundled_github_failed ) {
@@ -361,11 +365,12 @@ $managed_package_url        = '' === $managed_package_identifier
 	);
 
 ?>
-<header class="ran-booster-package-settings__heading ran-booster-identity-header ran-booster-identity-header--single-row">
+<header class="ran-booster-package-settings__heading ran-booster-identity-header">
 	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
 	<div class="ran-booster-identity-header__title-row">
-		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
+		<h2 id="ran-booster-package-create-heading" class="ran-booster-page-heading__title"><?php echo esc_html( $package_create_title ); ?></h2>
 	</div>
+	<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Install a plugin or theme directly from a Git repository.', 'ran-booster' ); ?></p>
 </header>
 
 <div class="ran-booster-package-settings ran-booster-package-settings--create">

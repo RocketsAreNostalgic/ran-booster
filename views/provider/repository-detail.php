@@ -6,6 +6,7 @@
  *
  * @var string $activity_url
  * @var bool $credentials_read_only
+ * @var string|null $credentials_read_only_cause
  * @var bool $credential_authority_held
  * @var bool $has_webhook_settings
  * @var array<string, mixed> $provider
@@ -177,6 +178,11 @@ if ( ! $credential_authority_held ) {
 	$manual_save_disabled_reason = __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
 } elseif ( $credentials_read_only ) {
 	$manual_save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
+	$raw_file_mods_cause         = $credentials_read_only_cause ?? ( $file_mods_disabled_cause ?? null );
+	$repository_file_mods_cause  = is_string( $raw_file_mods_cause ) ? trim( $raw_file_mods_cause ) : '';
+	if ( '' !== $repository_file_mods_cause ) {
+		$manual_save_disabled_reason .= ' ' . $repository_file_mods_cause;
+	}
 } elseif ( $storage_unavailable ) {
 	$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
 } elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {

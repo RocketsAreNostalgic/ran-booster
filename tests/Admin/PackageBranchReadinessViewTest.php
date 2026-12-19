@@ -2342,4 +2342,122 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'value="packages/example"', $html );
 		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
 	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_branch_readiness_and_edit_surface_direct_filesystem_warning_for_non_direct_fs_method(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
+		define( 'FS_METHOD', 'ssh2' );
+
+		$provider_code              = 'gh';
+		$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+		$provider_webhook_available = true;
+		$branch_value               = 'main';
+		$deployment_policy          = DeploymentPolicy::MANUAL->value;
+		$is_package_edit            = true;
+		$package_branch_readiness   = array(
+			'retained'   => false,
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id'         => 'repo-42',
+				'repository'            => 'owner/example',
+				'status'                => 'ready',
+				'reason_codes'          => array(),
+				'local_secret_coverage' => 'repository',
+			),
+		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-readiness-disclosure"[^>]* open>/', $html );
+		self::assertStringContainsString( 'class="ran-booster-readiness-list ran-booster-readiness-warnings" aria-label="Branch readiness warnings"', $html );
+		self::assertStringContainsString( 'data-ran-booster-readiness-warning="direct_filesystem_unavailable"', $html );
+		self::assertStringContainsString( 'Direct filesystem writes unavailable', $html );
+		self::assertStringContainsString( 'FS_METHOD is set to ssh2 in wp-config.php, so direct filesystem writes are unavailable for unattended package updates.', $html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics">Open Diagnostics</a>', $html );
+
+		// Switch-to-branch webhook-rows-only subset omits the direct filesystem warning.
+		$branch_readiness_webhook_rows_only = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$rows_only_html = (string) ob_get_clean();
+		unset( $branch_readiness_webhook_rows_only );
+		self::assertStringNotContainsString( 'direct_filesystem_unavailable', $rows_only_html );
+		self::assertStringNotContainsString( 'ran-booster-readiness-warnings', $rows_only_html );
+
+		// Without manage_options, the warning stays visible while the Diagnostics link is omitted.
+		unset( $direct_filesystem_warning );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			$no_cap_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'FS_METHOD is set to ssh2 in wp-config.php', $no_cap_html );
+			self::assertStringNotContainsString( 'Open Diagnostics', $no_cap_html );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'], $direct_filesystem_warning );
+		}
+
+		// Full Branch package Edit view renders the inline warning inside Branch readiness.
+		$package = \RAN\Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$package->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/example', 'repo-42', 'main' ) );
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+		$package_source            = array(
+			'current'     => 'branch',
+			'selected'    => 'branch',
+			'unavailable' => false,
+		);
+		$package_working_copy      = false;
+		$package_confirm_action    = null;
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$edit_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-readiness-warning="direct_filesystem_unavailable"', $edit_html );
+		self::assertStringContainsString( 'FS_METHOD is set to ssh2 in wp-config.php, so direct filesystem writes are unavailable for unattended package updates.', $edit_html );
+		self::assertSame( 1, substr_count( $edit_html, 'data-ran-booster-readiness-warning="direct_filesystem_unavailable"' ) );
+	}
 }

@@ -337,6 +337,181 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-secret-search', $html );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_file_mods_notice_attributes_disallow_file_mods_constant_on_credentials_and_repository_detail(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress DISALLOW_FILE_MODS constant.
+		define( 'DISALLOW_FILE_MODS', true );
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$expected_cause = 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.';
+
+		foreach ( array( 'overview', 'credentials', 'signing-secrets' ) as $view ) {
+			$html  = $this->render_provider( $view, $this->saved_credentials(), $this->saved_webhooks() );
+			$xpath = $this->xpath( $html );
+			$text  = trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+
+			self::assertStringContainsString( self::PROVIDER_REASON, $text, $view );
+			self::assertStringContainsString( $expected_cause, $text, $view );
+		}
+
+		$repo_html = $this->render_provider(
+			'overview',
+			array(),
+			array(),
+			array(),
+			array( 'owner', 'repository' ),
+			array(
+				array(
+					'provider_code'         => 'fixture',
+					'repository'            => 'owner/repo',
+					'repository_id'         => '101',
+					'local_secret_coverage' => 'none',
+					'reason_codes'          => array(),
+				),
+			),
+			array(
+				'repositories' => array(
+					array(
+						'target'        => 'owner/repo',
+						'repository_id' => '101',
+						'source'        => 'branch',
+					),
+				),
+			),
+			static function ( array $data ): array {
+				$data['requested_repository_id'] = '101';
+
+				return $data;
+			}
+		);
+		self::assertStringContainsString( self::PROVIDER_REASON . ' ' . $expected_cause, $repo_html );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_file_mods_notice_attributes_filter_sources_without_leaking_paths_and_redacts_unprivileged(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$root       = sys_get_temp_dir() . '/booster-provider-file-mod-' . bin2hex( random_bytes( 8 ) );
+		$plugin_dir = $root . '/private-server-path/plugins';
+		$mu_dir     = $root . '/private-server-path/mu-plugins';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin fixture directory.
+		mkdir( $plugin_dir . '/site-lockdown', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable mu-plugin fixture directory.
+		mkdir( $mu_dir, 0700, true );
+		$plugin_file = $plugin_dir . '/site-lockdown/site-lockdown.php';
+		$mu_file     = $mu_dir . '/host-lockdown.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures.
+		file_put_contents( $plugin_file, "<?php\nreturn static fn (): bool => false;\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixtures.
+		file_put_contents( $mu_file, "<?php\nreturn static fn (): bool => false;\n" );
+
+		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
+			define( 'WP_PLUGIN_DIR', $plugin_dir );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress mu-plugin directory constant.
+			define( 'WPMU_PLUGIN_DIR', $mu_dir );
+			$plugin_closure = require $plugin_file;
+			$mu_closure     = require $mu_file;
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+			// 1. Plugin filter attribution on credentials view and repository detail manual setup; zero server paths leaked.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'site_lockdown' => array( 'function' => $plugin_closure ),
+						),
+					),
+				),
+			);
+			$plugin_html          = $this->render_provider( 'credentials', $this->saved_credentials(), array() );
+			self::assertStringContainsString(
+				self::PROVIDER_REASON . ' Cause: a file_mod_allowed filter (registered by plugin site-lockdown).',
+				$plugin_html
+			);
+			foreach ( array( $root, $plugin_dir, $mu_dir, 'private-server-path', '/Users/', '/var/', '/srv/', '/home/' ) as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, $plugin_html );
+			}
+
+			// 2. Must-use plugin filter attribution uses basename only.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace isolated hook table with mu-plugin callback.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'host_lockdown' => array( 'function' => $mu_closure ),
+						),
+					),
+				),
+			);
+			$mu_html              = $this->render_provider( 'credentials', $this->saved_credentials(), array() );
+			self::assertStringContainsString(
+				self::PROVIDER_REASON . ' Cause: a file_mod_allowed filter (registered by must-use plugin host-lockdown.php).',
+				$mu_html
+			);
+			foreach ( array( $root, $plugin_dir, $mu_dir, 'private-server-path' ) as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, $mu_html );
+			}
+
+			// 3. Unprivileged projection redacts plugin/mu-plugin attribution to generic wording.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+			try {
+				$presenter  = $this->presenter( $this->saved_credentials(), array() );
+				$projection = $presenter->profile_list()->project(
+					$presenter->build( 'fixture' ) + array(
+						'provider_view'       => 'credentials',
+						'provider_list_state' => $this->list_state(),
+					)
+				);
+				self::assertSame(
+					'Cause: a file_mod_allowed filter callback is disabling file modifications.',
+					$projection['file_mods_disabled_cause']
+				);
+				self::assertStringNotContainsString( 'host-lockdown.php', (string) $projection['file_mods_disabled_cause'] );
+			} finally {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			}
+
+			// 4. Mixed unattributable + plugin callback falls back cleanly without blaming the co-registered plugin.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace isolated hook table with mixed callbacks.
+			$GLOBALS['wp_filter'] = array(
+				'file_mod_allowed' => (object) array(
+					'callbacks' => array(
+						10 => array(
+							'internal'      => array( 'function' => 'strlen' ),
+							'site_lockdown' => array( 'function' => $plugin_closure ),
+						),
+					),
+				),
+			);
+			$mixed_html           = $this->render_provider( 'credentials', $this->saved_credentials(), array() );
+			self::assertStringContainsString(
+				self::PROVIDER_REASON . ' Cause: a file_mod_allowed filter callback is disabling file modifications.',
+				$mixed_html
+			);
+			self::assertStringNotContainsString( 'site-lockdown', $mixed_html );
+		} finally {
+			unset( $GLOBALS['wp_filter'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable fixture file.
+			unlink( $plugin_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable fixture file.
+			unlink( $mu_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
+			rmdir( dirname( $plugin_file ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
+			rmdir( $plugin_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
+			rmdir( $mu_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture parent directory.
+			rmdir( dirname( $plugin_dir ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture root.
+			rmdir( $root );
+		}
+	}
+
 	public function test_used_by_counts_every_covered_branch_repository_and_links_only_one_live_row(): void {
 		// No save result is involved: a later visit renders the same disclosure.
 		foreach ( array( 1, 2 ) as $visit ) {

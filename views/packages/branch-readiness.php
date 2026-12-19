@@ -8,6 +8,7 @@
  * @var string|null $stored_deployment_policy
  * @var string $identifier_value
  * @var array<string, mixed>|null $package_branch_readiness
+ * @var array{key:string, label:string, state:'is-warning', message:string, fix_url:?string, fix_label:?string}|null $direct_filesystem_warning
  * @var bool|null $branch_readiness_webhook_rows_only
  * @var \RAN\Admin\PackagePagePresenter $package_view
  * @var string $provider_code
@@ -111,6 +112,11 @@ if ( true === ( $branch_readiness_webhook_rows_only ?? false ) ) {
 	</li>
 	<?php
 	return;
+}
+if ( ! isset( $direct_filesystem_warning ) || ! is_array( $direct_filesystem_warning ) ) {
+	$direct_filesystem_warning = $is_package_edit && ! $published_release_source
+		? \RAN\Admin\PackageStatusProjection::direct_filesystem_warning( false )
+		: null;
 }
 $needs_attention                  = ! $published_release_source
 	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
@@ -266,7 +272,8 @@ $branch_readiness_open  = $needs_attention
 	|| in_array( $repository_state_class, array( 'is-warning', 'is-error' ), true )
 	|| in_array( $subdirectory_state_class, array( 'is-warning', 'is-error' ), true )
 	|| null !== $repository_confirm_notice
-	|| $branch_repository_changed_blocked;
+	|| $branch_repository_changed_blocked
+	|| null !== $direct_filesystem_warning;
 $readiness_package_type = isset( $package_view ) && is_object( $package_view ) && is_callable( array( $package_view, 'get_type' ) )
 	? (string) $package_view->get_type()
 	: '';
@@ -368,6 +375,21 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					</span>
 				</li>
 			</ul>
+			<?php if ( null !== $direct_filesystem_warning ) { ?>
+				<ul class="ran-booster-readiness-list ran-booster-readiness-warnings" aria-label="<?php esc_attr_e( 'Branch readiness warnings', 'ran-booster' ); ?>">
+					<li class="ran-booster-readiness-item <?php echo esc_attr( $direct_filesystem_warning['state'] ); ?>" data-ran-booster-readiness-warning="<?php echo esc_attr( $direct_filesystem_warning['key'] ); ?>">
+						<?php \RAN\Admin\Component\NoticeIcon::print_state( $direct_filesystem_warning['state'] ); ?>
+						<strong><?php echo esc_html( $direct_filesystem_warning['label'] ); ?></strong>
+						<?php
+						echo '<span>' . esc_html( $direct_filesystem_warning['message'] );
+						if ( null !== $direct_filesystem_warning['fix_url'] && null !== $direct_filesystem_warning['fix_label'] && '' !== $direct_filesystem_warning['fix_url'] && '' !== $direct_filesystem_warning['fix_label'] ) {
+							echo ' <a href="' . esc_url( $direct_filesystem_warning['fix_url'] ) . '">' . esc_html( $direct_filesystem_warning['fix_label'] ) . '</a>';
+						}
+						echo '</span>';
+						?>
+					</li>
+				</ul>
+			<?php } ?>
 			<div class="ran-booster-readiness-actions">
 				<?php
 				$is_standalone_branch_check = empty( $is_save_landing )

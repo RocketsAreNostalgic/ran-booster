@@ -82,7 +82,7 @@ final readonly class SecretsStorageSetupPresenter {
 
 		$file_mods_disabled       = PackageMutationGuard::file_mods_disabled();
 		$file_mods_disabled_cause = $file_mods_disabled
-			? $this->file_mods_disabled_cause( $include_sensitive_details )
+			? self::file_mods_disabled_cause_sentence( $include_sensitive_details )
 			: null;
 		$candidate                = $include_sensitive_details ? $result->candidate_path() : null;
 		$directory_commands       = array();
@@ -179,8 +179,12 @@ final readonly class SecretsStorageSetupPresenter {
 		);
 	}
 
-	/** Concise constant-vs-filter explanation shown alongside the disabled storage-action notice. */
-	private function file_mods_disabled_cause( bool $include_sensitive_details ): string {
+	/**
+	 * Concise constant-vs-filter explanation shown alongside disabled file-modification notices.
+	 *
+	 * @internal Shared across Settings and provider credential screens; redacts plugin/mu-plugin names unless privileged.
+	 */
+	public static function file_mods_disabled_cause_sentence( bool $include_sensitive_details ): string {
 		list( $source, $attributions ) = InstallationFacts::file_mod_restriction_cause();
 		if ( 'constant' === $source ) {
 			return __( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', 'ran-booster' );

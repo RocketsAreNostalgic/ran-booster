@@ -140,6 +140,9 @@ final readonly class ProviderProfileListPresenter {
 			'storage_unavailable'               => $storage_unavailable,
 			'storage_setup_on_save'             => ! empty( $data['storage_setup_on_save'] ) && ! $file_mods_disabled,
 			'file_mods_disabled'                => $file_mods_disabled,
+			'file_mods_disabled_cause'          => $file_mods_disabled
+				? SecretsStorageSetupPresenter::file_mods_disabled_cause_sentence( $credential_authority_held )
+				: null,
 			'has_credential_settings'           => $has_credentials,
 			'provider_has_webhook_settings'     => $provider_has_webhooks,
 			'has_webhook_settings'              => ! $storage_unavailable && $provider_has_webhooks,

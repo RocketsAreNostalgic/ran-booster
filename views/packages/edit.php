@@ -71,6 +71,9 @@ $package_deployed_commit             = $edit_projection['package_deployed_commit
 $update_source_summary_detail        = $edit_projection['update_source_summary_detail'];
 $update_source_track_label           = $edit_projection['update_source_track_label'];
 $update_source_update_available      = $edit_projection['update_source_update_available'];
+$direct_filesystem_warning           = is_array( $edit_projection['direct_filesystem_warning'] ?? null )
+	? $edit_projection['direct_filesystem_warning']
+	: null;
 $deployment_policy                   = $edit_projection['deployment_policy'];
 $stored_deployment_policy            = $edit_projection['stored_deployment_policy'];
 $identifier_value                    = $edit_projection['identifier_value'];

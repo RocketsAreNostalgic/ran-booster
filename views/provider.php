@@ -42,6 +42,7 @@
  * @var bool|null $storage_setup_on_save
  * @var array{message: string, settings_url: string}|null $storage_manual_setup
  * @var bool|null $file_mods_disabled
+ * @var string|null $file_mods_disabled_cause
  * @var list<array<string, mixed>>|null $webhook_profiles
  * @var array<string, mixed>|null $webhook_assistance_readiness
  * @var bool $webhook_assistance_provider_capable
@@ -90,6 +91,9 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
+$credentials_read_only_cause    = $credentials_read_only && is_string( $file_mods_disabled_cause ?? null )
+	? trim( $file_mods_disabled_cause )
+	: '';
 $credential_authority_held      = \RAN\Secrets\CredentialAuthority::held();
 $credential_replacement_options = isset( $delete_replacement_credentials ) && is_array( $delete_replacement_credentials )
 	? $delete_replacement_credentials
@@ -279,9 +283,13 @@ if ( 'overview' !== $provider_view ) {
 		);
 	}
 	if ( $shows_file_mods_notice ) {
+		$file_mods_notice_message = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
+		if ( '' !== $credentials_read_only_cause ) {
+			$file_mods_notice_message .= ' ' . $credentials_read_only_cause;
+		}
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'info',
-			__( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ),
+			$file_mods_notice_message,
 			array(
 				'id'         => $file_mods_notice_id,
 				'classes'    => array( 'ran-booster-provider__notice' ),

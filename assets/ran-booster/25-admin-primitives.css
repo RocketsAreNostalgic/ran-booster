@@ -1961,6 +1961,7 @@ label + .ran-booster-secret-field {
 .ran-booster-admin
 	:is(.ran-booster-package-heading-row, .ran-booster-onboarding__header)
 	> .ran-booster-identity-header__title-row {
+	align-items: flex-start;
 	justify-content: space-between;
 }
 
@@ -2023,6 +2024,12 @@ label + .ran-booster-secret-field {
 
 	.ran-booster-admin .ran-booster-identity-header__title-row {
 		align-self: center;
+	}
+
+	.ran-booster-admin
+		:is(.ran-booster-package-heading-row, .ran-booster-onboarding__header)
+		> .ran-booster-identity-header__title-row {
+		align-items: center;
 	}
 
 	.ran-booster-admin .ran-booster-identity-header__meta {

@@ -123,12 +123,55 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$this->bundled_fails = true;
 		$registry            = $this->registry();
 		$before_seal         = $registry->bundled_github_failed();
-		$registry->seal();
-		self::assertSame( 1, $this->bundled_calls );
-		self::assertNull( $registry->github_supplier() );
-		self::assertArrayNotHasKey( 'gh', $registry->metadata() );
-		self::assertFalse( $before_seal );
-		self::assertTrue( $registry->bundled_github_failed() );
+		$this->start_log_capture();
+		try {
+			$registry->seal();
+			self::assertSame( 1, $this->bundled_calls );
+			self::assertNull( $registry->github_supplier() );
+			self::assertArrayNotHasKey( 'gh', $registry->metadata() );
+			self::assertFalse( $before_seal );
+			self::assertTrue( $registry->bundled_github_failed() );
+			$lines = $this->captured_log_lines();
+			self::assertNotEmpty(
+				array_filter(
+					$lines,
+					static fn ( string $line ): bool => str_contains( $line, '"step":"provider_factory"' )
+						&& str_contains( $line, '"provider":"gh"' )
+						&& str_contains( $line, '"provider_source":"bundled"' )
+				)
+			);
+			foreach ( $lines as $line ) {
+				self::assertStringNotContainsString( 'bundled failure', $line );
+			}
+		} finally {
+			$this->stop_log_capture();
+		}
+	}
+
+	public function test_an_external_github_factory_failure_logs_provider_and_addon_source_without_raw_message(): void {
+		$GLOBALS['ran_booster_supersede_provider'] = null;
+		$registry                                  = $this->registry();
+		$this->start_log_capture();
+		try {
+			$registry->supersede_github( self::alpha()['valid'] );
+			$registry->seal();
+			self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
+			$lines = $this->captured_log_lines();
+			self::assertNotEmpty(
+				array_filter(
+					$lines,
+					static fn ( string $line ): bool => str_contains( $line, '"step":"provider_factory"' )
+						&& str_contains( $line, '"provider":"gh"' )
+						&& str_contains( $line, '"provider_source":"addon"' )
+				)
+			);
+			foreach ( $lines as $line ) {
+				self::assertStringNotContainsString( 'The test supplies no provider.', $line );
+				self::assertStringNotContainsString( dirname( __DIR__ ), $line );
+			}
+		} finally {
+			$this->stop_log_capture();
+		}
 	}
 
 	public function test_a_registry_without_the_bundled_module_is_not_a_bundled_failure(): void {

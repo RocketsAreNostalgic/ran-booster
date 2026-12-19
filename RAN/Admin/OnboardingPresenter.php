@@ -156,7 +156,7 @@ final readonly class OnboardingPresenter {
 			'items'  => array(),
 		);
 		$overview['paused']            = $this->paused_lines( $paused_counts );
-		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_by_provider );
+		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_by_provider, $provider_facts, $overview['troubleshooting_url'] );
 		return $overview;
 	}
 
@@ -819,9 +819,10 @@ final readonly class OnboardingPresenter {
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @param array<string, ReadinessProjection> $readiness_by_provider
+	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts
 	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int}
 	 */
-	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array() ): array {
+	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array(), array $provider_facts = array(), string $troubleshooting_url = '' ): array {
 		$packages = array();
 		$names    = array();
 		$types    = array();
@@ -914,6 +915,33 @@ final readonly class OnboardingPresenter {
 		}
 		array_push( $items, ...$this->identity_items( $managed, $providers ) );
 		array_push( $items, ...$this->webhook_items( $providers, $readiness_by_provider ) );
+
+		$tabbed_provider_codes = array_fill_keys( array_column( $providers, 'code' ), true );
+		$installation_url      = '' !== trim( $troubleshooting_url )
+			? add_query_arg( 'panel', 'installation', $troubleshooting_url )
+			: self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=installation' );
+		foreach ( $provider_facts as $provider_code => $fact ) {
+			if ( false !== ( $fact['admitted'] ?? null ) || isset( $tabbed_provider_codes[ $provider_code ] ) ) {
+				continue;
+			}
+			$items[] = array(
+				'label'         => 'gh' === $provider_code
+					? __( 'GitHub', 'ran-booster' )
+					: sprintf(
+						/* translators: %s: Git provider code. */
+						__( 'Provider "%s"', 'ran-booster' ),
+						$provider_code
+					),
+				'url'           => $installation_url,
+				'badge'         => is_string( $fact['message'] ?? null ) && '' !== trim( $fact['message'] )
+					? trim( $fact['message'] )
+					: __( 'Provider unavailable', 'ran-booster' ),
+				'critical'      => true,
+				'type'          => 'provider',
+				'time'          => null,
+				'time_datetime' => null,
+			);
+		}
 
 		$credential_buckets = array();
 		foreach ( 'captured' === $credentials['status'] ? $credentials['items'] : array() as $item ) {

@@ -126,8 +126,8 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 
 	/** @return iterable<string,array{string,list<string>,string}> */
 	public static function unavailable_github_suppliers(): iterable {
-		yield 'failed claim' => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'supplier-fixture-a' ), 'GitHub is unavailable because supplier-fixture-a could not load. Deactivate or update it in WordPress → Plugins.' );
-		yield 'conflicting claims' => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'supplier-fixture-a', 'supplier-fixture-b' ), 'GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b. Deactivate or update them in WordPress → Plugins.' );
+		yield 'failed claim' => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'supplier-fixture-a' ), "GitHub is unavailable because supplier-fixture-a could not load. Deactivate or update it in WordPress → Plugins so Booster's built-in GitHub module can resume." );
+		yield 'conflicting claims' => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'supplier-fixture-a', 'supplier-fixture-b' ), "GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b. Deactivate or update them in WordPress → Plugins so Booster's built-in GitHub module can resume." );
 	}
 
 	/** @param list<string> $claimants */
@@ -135,16 +135,18 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 	public function test_an_unavailable_github_renders_its_supplier_warning_and_preserves_bitbucket( string $supplier, array $claimants, string $sentence ): void {
 		$registry = GitHubSupplierState::apply( new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'bb' ) ) ), $supplier, $claimants );
 		$registry->seal();
-		$notice      = new \RAN\Admin\GitHubSupplierNotice( $registry );
-		$dashboard   = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
-		$_GET['tab'] = 'gh';
-		$data        = $dashboard->get_index()['data'];
+		$notice        = new \RAN\Admin\GitHubSupplierNotice( $registry );
+		$expected_html = (string) $notice->recovery_html();
+		$dashboard     = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
+		$_GET['tab']   = 'gh';
+		$data          = $dashboard->get_index()['data'];
 		self::assertSame( 'gh', $data['selected_provider'] );
 		self::assertSame( 'provider.php', $data['tab_view'] );
 		self::assertSame(
 			array(
-				'message'   => $sentence,
-				'available' => false,
+				'message'      => $sentence,
+				'available'    => false,
+				'message_html' => $expected_html,
 			),
 			$data['github_supplier']
 		);
@@ -155,7 +157,8 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
-		self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-booster-provider__notice [^"]*"[^>]*><div [^>]*data-ran-booster-ui-notice-content>\s*<p>' . preg_quote( $sentence, '/' ) . '<\/p>/', $html );
+		self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-booster-provider__notice [^"]*"[^>]*><div [^>]*data-ran-booster-ui-notice-content>\s*<p>' . preg_quote( $expected_html, '/' ) . '<\/p>/', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a>', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider__supplier', $html );
 		$_GET['tab'] = 'bb';
 		self::assertSame( 'bb', $dashboard->get_index()['data']['selected_provider'] );
@@ -191,17 +194,19 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		$registry = new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'bb' ) ) );
 		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
 		$registry->seal();
-		$sentence    = "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release ZIP, or run composer install in a source checkout, so its bundled GitHub module matches this version of Booster.";
-		$notice      = new \RAN\Admin\GitHubSupplierNotice( $registry );
-		$dashboard   = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
-		$_GET['tab'] = 'gh';
-		$data        = $dashboard->get_index()['data'];
+		$sentence      = "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.";
+		$notice        = new \RAN\Admin\GitHubSupplierNotice( $registry );
+		$expected_html = (string) $notice->recovery_html();
+		$dashboard     = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
+		$_GET['tab']   = 'gh';
+		$data          = $dashboard->get_index()['data'];
 		self::assertSame( 'gh', $data['selected_provider'] );
 		self::assertSame( 'provider.php', $data['tab_view'] );
 		self::assertSame(
 			array(
-				'message'   => $sentence,
-				'available' => false,
+				'message'      => $sentence,
+				'available'    => false,
+				'message_html' => $expected_html,
 			),
 			$data['github_supplier']
 		);
@@ -209,7 +214,11 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		extract( $data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
-		self::assertStringContainsString( '<p>' . esc_html( $sentence ) . '</p>', (string) ob_get_clean() );
+		$provider_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<p>' . $expected_html . '</p>', $provider_html );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster', $provider_html );
+		self::assertStringContainsString( 'panel=installation', $provider_html );
+		self::assertStringContainsString( 'panel=support-report', $provider_html );
 		$presenter = new ProviderSettingsPresenter( $registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ), github_supplier: $notice );
 		self::assertSame(
 			array(

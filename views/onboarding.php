@@ -27,23 +27,31 @@ $provider_summaries = $onboarding['provider_summaries'] ?? array_map(
 	$onboarding['provider_links']
 );
 // A provider that is not admitted names its own reason when Core knows it.
-$provider_attention_message = static function ( array $provider ): string {
+$provider_attention_message   = static function ( array $provider ): string {
 	return is_string( $provider['message'] ?? null ) && '' !== $provider['message'] ? $provider['message'] : __( 'Provider is not admitted.', 'ran-booster' );
 };
-$provider_attention         = array_filter(
-	$provider_summaries,
-	static fn( array $provider ): bool => false === $provider['admitted']
+$provider_attention           = array_values(
+	array_filter(
+		$provider_summaries,
+		static fn( array $provider ): bool => false === $provider['admitted']
+	)
+);
+$overview_troubleshooting_url = current_user_can( 'manage_options' )
+	? ( is_string( $onboarding['troubleshooting_url'] ?? null ) && '' !== trim( $onboarding['troubleshooting_url'] )
+		? $onboarding['troubleshooting_url']
+		: $admin_base . '?page=ran-booster&tab=troubleshooting' )
+	: null;
+$active_github_recovery_html  = \RAN\Admin\GitHubSupplierNotice::active_recovery_html( null, $overview_troubleshooting_url );
+$overview_attention           = $onboarding['attention'] ?? array(
+	'updates_available' => true,
+	'items'             => array(),
+	'total'             => 0,
 );
 
 $credential_expiry             = $onboarding['credential_expiry'] ?? array(
 	'status' => 'unknown',
 	'total'  => null,
 	'items'  => array(),
-);
-$overview_attention            = $onboarding['attention'] ?? array(
-	'updates_available' => true,
-	'items'             => array(),
-	'total'             => 0,
 );
 $overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $onboarding['inventory']['complete'] );
 $overview_storage_summary      = $onboarding['storage_summary'] ?? null;
@@ -222,7 +230,8 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 								</div>
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Booster ships with GitHub support. More Git providers are available as extensions.', 'ran-booster' ); ?></p>
 								<?php foreach ( $provider_attention as $provider ) { ?>
-									<p class="ran-booster-onboarding__step-attention"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo esc_html( $provider_attention_message( $provider ) ); ?></p>
+									<?php $provider_recovery_html = 'gh' === ( $provider['code'] ?? '' ) ? $active_github_recovery_html : null; ?>
+									<p class="ran-booster-onboarding__step-attention"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : esc_html( $provider_attention_message( $provider ) ); ?></p>
 								<?php } ?>
 							</div>
 							<p class="ran-booster-onboarding__actions">
@@ -405,7 +414,8 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 					</p>
 				<?php } ?>
 				<?php foreach ( $provider_attention as $provider ) { ?>
-					<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo esc_html( $provider_attention_message( $provider ) ); ?></p>
+					<?php $provider_recovery_html = 'gh' === ( $provider['code'] ?? '' ) ? $active_github_recovery_html : null; ?>
+					<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : esc_html( $provider_attention_message( $provider ) ); ?></p>
 				<?php } ?>
 				<?php if ( $overview_inventory_incomplete ) { ?>
 					<p class="ran-booster-overview-attention__system">

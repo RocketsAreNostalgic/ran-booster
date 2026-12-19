@@ -1355,10 +1355,69 @@
 			);
 			if (region) {
 				initTroubleshootingCredentialChoices(region);
+				focusTroubleshootingValidationError(region, true);
 				initActivityHistoryAppend();
 			}
 		}
 	});
+
+	document.addEventListener?.('htmx:afterSettle', function (event) {
+		if (
+			event.detail?.target?.id ===
+			'ran-booster-troubleshooting-diagnostics-region'
+		) {
+			const region = document.querySelector(
+				'#ran-booster-troubleshooting-diagnostics-region'
+			);
+			if (region) {
+				focusTroubleshootingValidationError(region, false);
+			}
+		}
+	});
+
+	function revealTroubleshootingDisclosure(control) {
+		const disclosure = control.closest?.('details');
+		if (disclosure && !disclosure.open) {
+			disclosure.open = true;
+		}
+		const trigger = control
+			.closest?.('[data-ran-booster-ui-disclosure]')
+			?.querySelector?.('[role="button"]');
+		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+			trigger.click?.();
+		}
+	}
+
+	function focusTroubleshootingValidationError(region, announce) {
+		const invalid = region.querySelector?.(
+			'#ran-booster-troubleshooting-provider[aria-invalid="true"]'
+		);
+		if (!invalid) {
+			return;
+		}
+		revealTroubleshootingDisclosure(invalid);
+		const doc = invalid.ownerDocument || document;
+		const active = doc?.activeElement || null;
+		const canClaimFocus =
+			!active ||
+			active === doc.body ||
+			region.contains?.(active) ||
+			active.isConnected === false;
+		if (canClaimFocus && active !== invalid) {
+			invalid.focus?.({ preventScroll: true });
+			invalid.scrollIntoView?.({ block: 'nearest' });
+		}
+		if (!announce) {
+			return;
+		}
+		const errorEl = region.querySelector?.(
+			'#ran-booster-troubleshooting-provider-error'
+		);
+		const message = errorEl?.textContent?.trim() || '';
+		if (message) {
+			window.ranBoosterAnnounce?.(message, 'assertive', errorEl);
+		}
+	}
 
 	function initTroubleshootingCredentialChoices(root = document) {
 		const form = root.querySelector('.ran-booster-troubleshooting__form');
@@ -1383,12 +1442,15 @@
 
 		function updateCredentialChoices() {
 			credential
-				.querySelectorAll('option[data-provider]')
-				.forEach(function (option) {
+				.querySelectorAll(
+					'optgroup[data-provider], option[data-provider]'
+				)
+				.forEach(function (choice) {
 					const available =
-						option.dataset.provider === provider.value;
-					option.disabled = !available;
-					option.hidden = !available;
+						provider.value === '' ||
+						choice.dataset.provider === provider.value;
+					choice.disabled = !available;
+					choice.hidden = !available;
 				});
 
 			const selected = credential.options[credential.selectedIndex];

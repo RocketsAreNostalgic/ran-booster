@@ -98,6 +98,7 @@ final class BoosterLogger {
 		'peak_memory_mb'   => true,
 		'plugin_count'     => true,
 		'provider'         => true,
+		'provider_source'  => true,
 		'reason'           => true,
 		'resolved_by'      => true,
 		'resolved_ref'     => true,
@@ -329,6 +330,13 @@ final class BoosterLogger {
 			}
 
 			if ( 'branch_refusal' === $key && 'target_is_working_copy' !== $value ) {
+				continue;
+			}
+
+			if ( 'provider_source' === $key ) {
+				if ( is_string( $value ) && in_array( $value, array( 'bundled', 'addon' ), true ) ) {
+					$safe[ $key ] = $value;
+				}
 				continue;
 			}
 

@@ -174,7 +174,15 @@ final class ProviderRegistry {
 			try {
 				$provider = $factory( $credentials, $delivery_evidence, $this->registration_context );
 			} catch ( \Throwable $exception ) {
-				BoosterLogger::log_exception( 'provider registration provider factory failed', $exception, array( 'step' => 'provider_factory' ) );
+				BoosterLogger::log_exception(
+					'provider registration provider factory failed',
+					$exception,
+					array(
+						'step'            => 'provider_factory',
+						'provider'        => $code->value,
+						'provider_source' => $this->github_registering && self::GITHUB_BUNDLED === $this->github_supplier ? 'bundled' : 'addon',
+					)
+				);
 				throw InvalidProviderPolicy::invalid_provider_factory( true );
 			}
 

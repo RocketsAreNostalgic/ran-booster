@@ -554,6 +554,69 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$troubleshooting->handle( 'unknown-action', array( 'action' => 'unknown-action' ), true, false );
 	}
 
+	public function test_troubleshooting_controller_accepts_omitted_or_empty_provider_and_rejects_invalid_provider(): void {
+		$captured  = array();
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::exactly( 2 ) )
+			->method( 'post_run_troubleshooting' )
+			->willReturnCallback(
+				static function ( array $payload ) use ( &$captured ): void {
+					$captured[] = $payload;
+				}
+			);
+		$never_called = static function (): never {
+			self::fail( 'Unexpected redirect or HTMX response.' );
+		};
+		$noop_nonce   = static function (): void {};
+
+		$controller = new TroubleshootingAdminController( $dashboard, null, $never_called, $noop_nonce, $never_called, $never_called );
+		$controller->handle( 'run-troubleshooting', array( 'action' => 'run-troubleshooting' ), true, false );
+		$controller->handle(
+			'run-troubleshooting',
+			array(
+				'action'   => 'run-troubleshooting',
+				'provider' => '   ',
+			),
+			true,
+			false
+		);
+		// Non-string, oversized, or control-character provider values remain rejected.
+		$controller->handle(
+			'run-troubleshooting',
+			array(
+				'action'   => 'run-troubleshooting',
+				'provider' => array( 'gh' ),
+			),
+			true,
+			false
+		);
+		$controller->handle(
+			'run-troubleshooting',
+			array(
+				'action'   => 'run-troubleshooting',
+				'provider' => str_repeat( 'a', 33 ),
+			),
+			true,
+			false
+		);
+
+		self::assertSame(
+			array(
+				array(
+					'provider'      => null,
+					'credential_id' => null,
+					'repository'    => null,
+				),
+				array(
+					'provider'      => null,
+					'credential_id' => null,
+					'repository'    => null,
+				),
+			),
+			$captured
+		);
+	}
+
 	private function package(
 		string $identifier,
 		string $provider,

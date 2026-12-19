@@ -57,7 +57,7 @@ use Throwable;
  *   credential_profiles: list<PackageCredential>,
  *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
  * }
- * @phpstan-type PackageProviderSettings array{default_provider: string, providers: list<PackageProviderChoice>, restore_args?: array<string, string>}
+ * @phpstan-type PackageProviderSettings array{default_provider: string, providers: list<PackageProviderChoice>, restore_args?: array<string, string>, unavailable_notice_html?: string}
  */
 final readonly class ProviderSettingsPresenter {
 	private PublicRepositoryLookupProfileStore $public_lookup_profiles;
@@ -181,6 +181,7 @@ final readonly class ProviderSettingsPresenter {
 	public function build( ?string $selected_provider = null ): array {
 		$available = $this->admin_providers();
 		if ( ( null !== $this->providers->github_supplier() || $this->providers->bundled_github_failed() ) && ( 'gh' === $selected_provider || ( null === $selected_provider && array() === $available ) ) && ! isset( $available['gh'] ) ) {
+			$recovery_html = $this->github_supplier?->recovery_html();
 			return array(
 				'selected_provider'            => 'gh',
 				'providers'                    => $this->tabs( $available, 'gh' ),
@@ -207,7 +208,7 @@ final readonly class ProviderSettingsPresenter {
 				'github_supplier'              => array(
 					'message'   => $this->github_supplier?->sentence() ?? __( 'GitHub could not load.', 'ran-booster' ),
 					'available' => false,
-				),
+				) + ( null !== $recovery_html ? array( 'message_html' => $recovery_html ) : array() ),
 			);
 		}
 		if ( array() === $available ) {
@@ -456,10 +457,21 @@ final readonly class ProviderSettingsPresenter {
 			$default_provider = $package_provider_codes[0] ?? '';
 		}
 
+		$empty_provider_extra = array();
+		if ( array() === $providers ) {
+			$empty_provider_extra['restore_args'] = $this->provider_restore_args( 'gh' );
+			$recovery_html                        = $this->github_supplier?->recovery_html(
+				__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
+			);
+			if ( null !== $recovery_html ) {
+				$empty_provider_extra['unavailable_notice_html'] = $recovery_html;
+			}
+		}
+
 		return array(
 			'default_provider' => $default_provider,
 			'providers'        => $providers,
-		) + ( array() === $providers ? array( 'restore_args' => $this->provider_restore_args( 'gh' ) ) : array() );
+		) + $empty_provider_extra;
 	}
 
 	/**

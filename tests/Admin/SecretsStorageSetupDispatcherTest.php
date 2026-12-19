@@ -20,9 +20,11 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class SecretsStorageSetupDispatcherTest extends TestCase {
+	use CapturesBoosterLog;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -177,8 +179,18 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			)
 		);
 		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
-		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
+		$this->start_log_capture();
+		try {
+			$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
 		self::assertSame( 0, $provisioner->provision_calls );
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( 'secrets storage provision refused', $lines[0] );
+		self::assertStringContainsString( '"outcome_code":"storage_route_changed"', $lines[0] );
+		self::assertStringNotContainsString( '/private/canary', $lines[0] );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

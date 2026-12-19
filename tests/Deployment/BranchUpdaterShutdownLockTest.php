@@ -40,6 +40,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
@@ -50,6 +51,8 @@ use ZipArchive;
  * whenever a mid-install `WP_Error` leaves a WordPress temporary backup pending restore.
  */
 final class BranchUpdaterShutdownLockTest extends TestCase {
+	use CapturesBoosterLog;
+
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
 	private ShutdownLockPluginRepository $plugins;
@@ -449,6 +452,127 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		$this->fire_shutdown();
 		self::assertFalse( $lock->is_occupied() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_boundary_logging_brackets_lock_file_swap_wp_error_deferred_restore_and_baseline_uncertainty_secret_free(): void {
+		$this->prepare_wordpress_fixture();
+		$this->start_log_capture();
+
+		try {
+			$provider = $this->provider_with_archives();
+			$lock     = new WordPressUpdaterLock();
+			$executor = new WordPressCorePackageExecutor(
+				function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+					unset( $action, $type, $archive_path );
+					$plugin_file = is_object( $offer ) && isset( $offer->plugin ) && is_string( $offer->plugin ) ? $offer->plugin : '';
+					if ( 'example/example.php' === $plugin_file ) {
+						$this->plugins->unreadable['example/example.php'] = true;
+
+						return $this->fire_install_package_result(
+							new \WP_Error( 'copy_failed', 'ghp_secret_upgrader_canary_1234567890 /var/www/secret/path' ),
+							array(
+								'plugin'      => $plugin_file,
+								'type'        => 'plugin',
+								'action'      => 'update',
+								'temp_backup' => array(
+									'slug' => 'example',
+									'src'  => WP_PLUGIN_DIR,
+									'dir'  => 'plugins',
+								),
+							)
+						);
+					}
+					$hook_extra = array(
+						'plugin' => $plugin_file,
+						'type'   => 'plugin',
+						'action' => 'update',
+					);
+					$this->plugins->upgrade_version( $plugin_file, '2.0.0' );
+					$this->fire_upgrader_complete( $hook_extra );
+
+					return true;
+				}
+			);
+
+			$coordinator = $this->coordinator( $provider, $executor, $lock );
+			$first       = $this->queued_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
+			$second      = $this->queued_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
+
+			$claimed_first = $this->attempts->claim_next();
+			self::assertNotNull( $claimed_first );
+			self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $coordinator->execute_claimed( $claimed_first )->get_code() );
+
+			// Contending attempt fails closed on lock acquisition while deferred restore holds the lock.
+			$claimed_second = $this->attempts->claim_next();
+			self::assertNotNull( $claimed_second );
+			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $coordinator->execute_claimed( $claimed_second )->get_code() );
+
+			// Release deferred lock at shutdown, then run a clean successful swap.
+			$this->fire_shutdown();
+			$third         = $this->queued_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
+			$claimed_third = $this->attempts->claim_next();
+			self::assertNotNull( $claimed_third );
+			self::assertSame( $third->get_id(), $claimed_third->get_id() );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $coordinator->execute_claimed( $claimed_third )->get_code() );
+
+			// Also confirm hostile WP_Error codes are dropped and baseline drift logs baseline_changed.
+			$drift_attempt = $this->running_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
+			$drift_adapter = $this->adapter( $drift_attempt, $lock );
+			$drift_adapter->run(
+				function (): string {
+					$this->fire_install_package_result(
+						new \WP_Error( 'ghp_secret_code_1234567890abcdef1234567890', 'ghp_secret_msg_canary_0000' ),
+						array(
+							'plugin' => 'second/second.php',
+							'type'   => 'plugin',
+							'action' => 'update',
+						)
+					);
+
+					return DeploymentOutcome::CODE_UPGRADER_FAILED;
+				}
+			);
+			$observed = $drift_adapter->baseline_now(
+				$drift_adapter->declaration(),
+				array(
+					'identifier' => 'second/second.php',
+					'version'    => '1.0.0',
+					'active'     => false,
+				)
+			);
+			self::assertNotNull( $observed );
+
+			$joined = implode( "\n", $this->captured_log_lines() );
+			self::assertStringContainsString( 'branch update lock acquired', $joined );
+			self::assertStringContainsString( '"correlation_id":"' . $first->get_correlation_id() . '"', $joined );
+			self::assertStringContainsString( 'branch update file-swap handoff', $joined );
+			self::assertStringContainsString( 'branch update upgrader returned error', $joined );
+			self::assertStringContainsString( '"outcome_code":"upgrader_failed_restore_pending"', $joined );
+			self::assertStringContainsString( '"source_code":"copy_failed"', $joined );
+			self::assertStringContainsString( 'branch update file-swap failed', $joined );
+			self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $joined );
+			self::assertStringContainsString( 'branch update post-swap baseline unreadable', $joined );
+			self::assertStringContainsString( '"branch_reason":"baseline_unreadable"', $joined );
+			self::assertStringContainsString( 'branch update lock release deferred for backup restore', $joined );
+			self::assertStringContainsString( '"outcome_code":"shutdown_restore_deferred"', $joined );
+			self::assertStringContainsString( 'branch update lock acquisition refused', $joined );
+			self::assertStringContainsString( '"branch_reason":"lock_held"', $joined );
+			self::assertStringContainsString( 'branch update deferred lock released', $joined );
+			self::assertStringContainsString( 'branch update file-swap completed', $joined );
+			self::assertStringContainsString( '"outcome_code":"swap_succeeded"', $joined );
+			self::assertStringContainsString( 'branch update lock released', $joined );
+			self::assertStringContainsString( 'branch update post-swap baseline changed', $joined );
+			self::assertStringContainsString( '"branch_reason":"baseline_changed"', $joined );
+
+			self::assertStringNotContainsString( 'ghp_secret_upgrader_canary', $joined );
+			self::assertStringNotContainsString( '/var/www/secret/path', $joined );
+			self::assertStringNotContainsString( 'ghp_secret_code_', $joined );
+			self::assertStringNotContainsString( 'ghp_secret_msg_canary', $joined );
+		} finally {
+			$this->stop_log_capture();
+		}
 	}
 
 	#[RunInSeparateProcess]

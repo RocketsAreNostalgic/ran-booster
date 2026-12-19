@@ -299,7 +299,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading"', $html );
-		self::assertMatchesRegularExpression( '/<h2 id="ran-booster-provider-heading"[^>]*>.*?<span>Credentials<\/span>.*?<\/h2>/s', $html );
+		self::assertMatchesRegularExpression( '/<header[^>]*ran-booster-identity-header[^>]*>.*?ran-booster-identity-mark.*?<h2 id="ran-booster-provider-heading"[^>]*>Credentials<\/h2>/s', $html );
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-provider-heading"', $html );
 		self::assertStringContainsString( '<th scope="col">', $html );
 		self::assertStringContainsString( 'Page 1 of 2', $html );
@@ -320,7 +320,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			$rendered = (string) ob_get_clean();
 			self::assertSame( $expected ? 1 : 0, preg_match( '/<section class="ran-booster-page-shell ran-booster-provider[^>]*data-ran-booster-card="provider"/', $rendered ) );
 			if ( in_array( $view, array( 'credentials', 'signing-secrets' ), true ) ) {
-				if ( 1 !== preg_match( '/<div class="ran-booster-collection">\s*<div class="ran-booster-collection__toolbar">\s*<form class="ran-booster-provider-list-controls" method="get"[\s\S]*?<\/form>\s*<\/div>\s*<div class="ran-booster-data-table-wrap">\s*<table [\s\S]*?<\/table>\s*<\/div>\s*<div class="ran-booster-provider-table-navigation">/', $rendered ) ) {
+				if ( 1 !== preg_match( '/<div class="ran-booster-collection">\s*<div class="ran-booster-collection__toolbar">\s*<form class="ran-booster-provider-list-controls" method="get"[\s\S]*?<\/form>\s*<\/div>\s*<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="[^"]+">\s*<table [\s\S]*?<\/table>\s*<\/div>\s*<div class="ran-booster-provider-table-navigation">/', $rendered ) ) {
 					self::fail( 'The ' . $view . ' filters, table and pagination must share one collection frame.' );
 				}
 			}

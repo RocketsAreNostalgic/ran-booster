@@ -33,8 +33,12 @@ if ( ! defined( 'WPINC' ) ) {
 
 if ( ! is_array( $selected_repository_row ) ) {
 	?>
-	<header class="ran-booster-page-shell__header ran-booster-provider__header">
-		<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php esc_html_e( 'Repository unavailable', 'ran-booster' ); ?></h2>
+	<header class="ran-booster-page-shell__header ran-booster-provider__header ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'repo' ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php esc_html_e( 'Repository unavailable', 'ran-booster' ); ?></h2>
+		</div>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Managed repository details and Push-to-Deploy status.', 'ran-booster' ); ?></p>
 	</header>
 	<?php
 	\RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'That managed repository is no longer available. Return to the repository list and choose a current repository.', 'ran-booster' ) );

@@ -131,6 +131,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 
 		// Card 1: Packages (n) read-only description sits in the header above the table, Package cell drops code identifier, Updates StatusBadge linked to #ran-booster-deployment-policy, Parent of active preserved, no Save updates or selects.
 		self::assertStringContainsString( '<h3 id="ran-booster-repository-packages-heading">Packages (2)</h3>', $html );
+		self::assertStringContainsString( '<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="Packages (2)">', $html );
 		self::assertStringContainsString( '<th scope="col">Package</th><th scope="col">Update source</th><th scope="col">Updates</th><th scope="col">WordPress state</th>', $html );
 		$note_pos  = strpos( $html, '<p class="ran-booster-section__description">Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.</p>' );
 		$table_pos = strpos( $html, '<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-repository-detail__packages">' );
@@ -147,6 +148,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( '>Manual</span>', $html );
 		self::assertStringContainsString( '>Active</span>', $html );
 		self::assertStringContainsString( '>Parent of active</span>', $html );
+		self::assertStringNotContainsString( 'ran-booster-icon--subtle', $html );
+		self::assertStringContainsString( 'width="14" height="14"', $html );
 		self::assertStringContainsString( 'Branch · main · packages/plugin', $html );
 		self::assertStringContainsString( 'Releases', $html );
 		self::assertStringContainsString( 'Ignores pushes', $html );
@@ -485,7 +488,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'Just the push event', $html );
 		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel hidden>Cancel</button>', $html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-save data-ran-booster-busy-label="Saving…" hidden>Save webhook secret</button>', $html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-close', $html );
 		$closing_pos = strpos( $html, 'Booster verifies the webhook when its first delivery arrives.' );
 		self::assertIsInt( $closing_pos );
 		self::assertGreaterThan( $events_pos, $closing_pos );
@@ -503,7 +506,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'value="__replace__"', $assisted_html );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $assisted_html );
 		self::assertStringNotContainsString( 'Save webhook secret', $assisted_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-close', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-footer', $assisted_html );
 
 		// When the repository has only an owner secret (no repository secret yet), shows "New repository secret" and leaves hidden id empty.
 		$manual_setup                        = $manual_setup_backup;
@@ -532,7 +536,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
 		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-save data-ran-booster-busy-label="Saving…">Save webhook secret</button>', $empty_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-close hidden>Close</button>', $empty_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-close', $empty_html );
 
 		// When saving is disabled without a disabled reason (e.g. provider has no repository scope), omit "Copy the secret before saving." and Save.
 		$manual_setup['can_save_secret']      = false;
@@ -914,5 +918,19 @@ final class RepositoryDetailRendererTest extends TestCase {
 
 		self::assertStringContainsString( 'data-reinstall-confirm-message="Purge &quot;owner/repo&quot; cache?"', $html );
 		self::assertSame( 1, substr_count( $html, 'data-reinstall-confirm-message=' ) );
+	}
+
+	public function test_unavailable_repository_detail_view_keeps_repo_identity_header_and_description(): void {
+		$selected_repository_row = null;
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/repository-detail.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<header class="ran-booster-page-shell__header ran-booster-provider__header ran-booster-identity-header">', $html );
+		self::assertStringContainsString( '<span class="ran-booster-identity-mark" aria-hidden="true">', $html );
+		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Repository unavailable</h2>', $html );
+		self::assertStringContainsString( '<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">Managed repository details and Push-to-Deploy status.</p>', $html );
+		self::assertStringContainsString( 'That managed repository is no longer available.', $html );
 	}
 }

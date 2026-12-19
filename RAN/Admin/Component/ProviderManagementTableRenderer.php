@@ -15,8 +15,9 @@ use InvalidArgumentException;
  * actions, forms and nonces.
  *
  * Each record is its own row group: the summary row and, when the caller
- * reports one, a full-width result row. Striping and dividers follow the
- * groups, so a hidden result row never shifts them.
+ * reports them, a full-width result row and/or details disclosure row.
+ * Striping and dividers follow the groups, so a hidden result row never
+ * shifts them.
  */
 final class ProviderManagementTableRenderer {
 
@@ -45,6 +46,10 @@ final class ProviderManagementTableRenderer {
 	 *        from $render_cell with the 'result' key.
 	 * @param (Closure(): void)|null $render_toolbar Prints the collection's
 	 *        search and filter controls into the frame's toolbar.
+	 * @param (Closure(array<string, mixed>): bool)|null $has_details
+	 *        Whether a record emits a full-width details row below the
+	 *        summary and optional result rows. Its content comes from
+	 *        $render_cell with the 'details' key.
 	 */
 	public function render(
 		string $type,
@@ -54,17 +59,19 @@ final class ProviderManagementTableRenderer {
 		array $sort_urls,
 		array $pagination,
 		?Closure $result_visibility = null,
-		?Closure $render_toolbar = null
+		?Closure $render_toolbar = null,
+		?Closure $has_details = null
 	): void {
-		$columns = $this->columns( $type );
+		$columns     = $this->columns( $type );
+		$table_label = self::ACCESS === $type ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' );
 		?>
 		<div class="ran-booster-collection">
 		<?php if ( null !== $render_toolbar ) { ?>
 			<div class="ran-booster-collection__toolbar"><?php $render_toolbar(); ?></div>
 		<?php } ?>
-		<div class="ran-booster-data-table-wrap">
+		<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="<?php echo esc_attr( $table_label ); ?>">
 		<table class="ran-booster-data-table ran-booster-provider-management-table ran-booster-provider-management-table--<?php echo esc_attr( $type ); ?>">
-			<caption class="screen-reader-text"><?php echo esc_html( self::ACCESS === $type ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></caption>
+			<caption class="screen-reader-text"><?php echo esc_html( $table_label ); ?></caption>
 			<thead>
 				<tr>
 					<?php foreach ( $columns as $column ) { ?>
@@ -79,12 +86,15 @@ final class ProviderManagementTableRenderer {
 				</tr>
 			</thead>
 			<?php if ( array() === $rows ) { ?>
-				<tbody>
+				<tbody class="ran-booster-provider-management-table__empty">
 					<tr><td colspan="<?php echo esc_attr( (string) count( $columns ) ); ?>"><?php echo esc_html( $empty_message ); ?></td></tr>
 				</tbody>
 			<?php } ?>
 			<?php foreach ( $rows as $row ) { ?>
-				<?php $result_visible = null === $result_visibility ? null : $result_visibility( $row ); ?>
+				<?php
+				$result_visible = null === $result_visibility ? null : $result_visibility( $row );
+				$shows_details  = null !== $has_details && $has_details( $row );
+				?>
 				<tbody>
 					<tr>
 						<?php foreach ( $columns as $column ) { ?>
@@ -97,6 +107,9 @@ final class ProviderManagementTableRenderer {
 					</tr>
 					<?php if ( null !== $result_visible ) { ?>
 						<tr class="ran-booster-provider-management-table__result"<?php echo $result_visible ? '' : ' hidden'; ?>><td colspan="<?php echo esc_attr( (string) count( $columns ) ); ?>" class="ran-booster-provider-management-table__result-cell"><?php $render_cell( $row, 'result' ); ?></td></tr>
+					<?php } ?>
+					<?php if ( $shows_details ) { ?>
+						<tr class="ran-booster-provider-management-table__details"><td colspan="<?php echo esc_attr( (string) count( $columns ) ); ?>" class="ran-booster-provider-management-table__details-cell"><?php $render_cell( $row, 'details' ); ?></td></tr>
 					<?php } ?>
 				</tbody>
 			<?php } ?>
@@ -242,11 +255,11 @@ final class ProviderManagementTableRenderer {
 	private function render_page_control( bool $previous, ?string $url ): void {
 		if ( null === $url ) {
 			?>
-			<span role="link" aria-disabled="true" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline' ) ); ?>">
+			<span role="link" aria-disabled="true" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline' ) . ' ran-booster-provider-table-navigation__page-control' ); ?>">
 			<?php
 		} else {
 			?>
-			<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>">
+			<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', false, true ) . ' ran-booster-provider-table-navigation__page-control' ); ?>">
 			<?php
 		}
 		?>

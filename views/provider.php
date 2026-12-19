@@ -182,8 +182,8 @@ $render_add_profile_action = static function ( string $modal, bool $is_primary, 
 		)
 	);
 	$class = $is_primary
-		? \RAN\Admin\Component\ButtonClasses::primary( false, $is_webhook )
-		: \RAN\Admin\Component\ButtonClasses::secondary( false, $is_webhook );
+		? \RAN\Admin\Component\ButtonClasses::primary( false, true )
+		: \RAN\Admin\Component\ButtonClasses::secondary( false, true );
 	?>
 	<a href="<?php echo esc_url( $is_webhook ? $add_webhook_url : $add_credential_url ); ?>" class="<?php echo esc_attr( $class . ' ran-booster-open-credential-modal' ); ?>" data-modal="<?php echo esc_attr( $modal ); ?>" data-nonce="<?php echo esc_attr( $nonce ); ?>"><?php echo esc_html( $label ); ?></a>
 	<?php
@@ -204,29 +204,30 @@ if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) {
 }
 if ( 'overview' !== $provider_view ) {
 	?>
-	<header class="ran-booster-action-row ran-booster-provider-management__header">
-		<div>
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><span class="ran-booster-inline-label"><?php \RAN\Admin\Component\AdminIcon::print( 'credentials' === $provider_view ? 'key' : 'broadcast', 'ran-booster-icon--muted', 17 ); ?><span><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></span></span></h2>
-			<p class="ran-booster-page-heading__description">
-				<?php
-				echo esc_html(
-					'credentials' === $provider_view
-						? $credential_management_description
-						: $secret_management_description
-				);
-				?>
-			</p>
-			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) { ?>
-				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
-			<?php } ?>
+	<header class="ran-booster-action-row ran-booster-provider-management__header ran-booster-identity-header">
+		<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( 'credentials' === $provider_view ? 'key' : 'broadcast' ); ?>
+		<div class="ran-booster-identity-header__title-row">
+			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></h2>
+			<?php
+			if ( 'credentials' === $provider_view && $has_credential_settings && $credential_authority_held ) {
+				$render_add_profile_action( 'access', true );
+			} elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) {
+				$render_add_profile_action( 'webhook', true, $webhook_at_capacity );
+			}
+			?>
 		</div>
-		<?php
-		if ( 'credentials' === $provider_view && $has_credential_settings && $credential_authority_held ) {
-			$render_add_profile_action( 'access', true );
-		} elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) {
-			$render_add_profile_action( 'webhook', true, $webhook_at_capacity );
-		}
-		?>
+		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta">
+			<?php
+			echo esc_html(
+				'credentials' === $provider_view
+					? $credential_management_description
+					: $secret_management_description
+			);
+			if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) {
+				echo ' <span id="ran-booster-webhook-capacity-note">' . esc_html( $webhook_capacity_note ) . '</span>';
+			}
+			?>
+		</p>
 	</header>
 <?php } ?>
 <section class="ran-booster-page-shell ran-booster-provider<?php echo $is_repository_detail ? ' ran-booster-repository-page' : ( 'overview' === $provider_view ? ' ran-booster-provider--overview' : '' ); ?><?php echo $provider_is_card ? ' ran-booster-card' : ''; ?>"<?php echo $provider_is_card ? ' data-ran-booster-card="provider"' : ''; ?> aria-labelledby="ran-booster-provider-heading">

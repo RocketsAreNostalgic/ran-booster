@@ -253,11 +253,10 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 		</div>
 	</dl>
 	<p class="description ran-booster-manual-setup__closing"><?php esc_html_e( 'Booster verifies the webhook when its first delivery arrives.', 'ran-booster' ); ?></p>
-	<div class="ran-booster-manual-setup__footer" data-ran-booster-manual-setup-footer hidden>
-		<?php if ( $manual_has_editable_option ) { ?>
+	<?php if ( $manual_has_editable_option ) { ?>
+		<div class="ran-booster-manual-setup__footer" data-ran-booster-manual-setup-footer hidden>
 			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-ran-booster-manual-secret-cancel<?php echo $manual_initial_editable ? '' : ' hidden'; ?>><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 			<button type="submit" form="<?php echo esc_attr( $manual_form_id ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-manual-secret-save data-ran-booster-busy-label="<?php esc_attr_e( 'Saving…', 'ran-booster' ); ?>"<?php echo $manual_initial_editable ? '' : ' hidden'; ?>><?php esc_html_e( 'Save webhook secret', 'ran-booster' ); ?></button>
-		<?php } ?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-manual-setup-close<?php echo $manual_initial_editable ? ' hidden' : ''; ?>><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
-	</div>
+		</div>
+	<?php } ?>
 </div>

@@ -359,7 +359,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		// Owner decision (2026-11-16): releases-only repositories are listed but not selectable.
 		self::assertMatchesRegularExpression( '~<option value="release-1" data-ran-booster-webhook-set="false" disabled>\s*owner/release-repo — Push-to-Deploy ineligible\s*</option>~u', $form[1] );
 		self::assertStringNotContainsString( '🟢', $form[1] );
-		self::assertMatchesRegularExpression( '~<button type="submit" [^>]*data-ran-booster-receiver-submit>Manage webhook</button>~', $form[1] );
+		self::assertMatchesRegularExpression( '~<button type="submit" class="ran-wp-ui-reset-button [^"]*" data-ran-booster-receiver-submit>Manage webhook</button>~', $form[1] );
 		self::assertStringNotContainsString( 'Pushes are ignored', $html );
 
 		// Order: the tabs container, the automated panel (line before the select), then the manual panel (line first) and Payload URL.
@@ -1021,9 +1021,9 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringContainsString( '<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title">Managed repositories</h4>', $repositories_html );
 		self::assertStringContainsString( 'No managed Bitbucket repositories are available yet.', $repositories_html );
 		self::assertStringContainsString( 'page=ran-booster-plugins-create&amp;provider=bb', $repositories_html );
-		self::assertStringContainsString( '>Install a plugin</a>', $repositories_html );
+		self::assertMatchesRegularExpression( '~width="15" height="15"[^>]*>.*?</svg><span>Install a plugin</span></a>~s', $repositories_html );
 		self::assertStringContainsString( 'page=ran-booster-themes-create&amp;provider=bb', $repositories_html );
-		self::assertStringContainsString( '>Install a theme</a>', $repositories_html );
+		self::assertMatchesRegularExpression( '~width="15" height="15"[^>]*>.*?</svg><span>Install a theme</span></a>~s', $repositories_html );
 		self::assertStringNotContainsString( 'Assisted Hooks', $repositories_html );
 		self::assertStringNotContainsString( 'GitHub', $repositories_html );
 	}

@@ -1658,7 +1658,7 @@ final readonly class PortabilityController {
 				$reason = sprintf( __( 'Repository %s verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			} else {
 				/* translators: %s: verified repository reference. */
-				$reason = sprintf( __( 'Repository %s verified; ready to adopt. Existing files and activation will be preserved.', 'ran-booster' ), $verified_repository );
+				$reason = sprintf( __( 'Repository %s verified; ready to connect. Existing files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			}
 		}
 		$row = array(
@@ -1681,8 +1681,8 @@ final readonly class PortabilityController {
 		if ( TargetPackageAction::ADOPT === $item->action ) {
 			if ( ! $can_adopt_row ) {
 				$row['adopt_unavailable_reason'] = 'plugin' === $item->package->type
-					? __( 'Adopting an existing plugin requires permission to install and update plugins on this site.', 'ran-booster' )
-					: __( 'Adopting an existing theme requires permission to install and update themes on this site.', 'ran-booster' );
+					? __( 'Connecting an existing plugin requires permission to install and update plugins on this site.', 'ran-booster' )
+					: __( 'Connecting an existing theme requires permission to install and update themes on this site.', 'ran-booster' );
 			}
 			$installed = $this->installed_package_identity( $item->package );
 			if ( null !== $installed ) {
@@ -1861,7 +1861,7 @@ final readonly class PortabilityController {
 
 		return sprintf(
 			/* translators: 1: installed package Update URI header value, 2: verified target repository locator. */
-			__( 'Warning: the installed package’s Update URI (%1$s) points to a different source than %2$s. Confirm this is the right package before adopting.', 'ran-booster' ),
+			__( 'Warning: the installed package’s Update URI (%1$s) points to a different source than %2$s. Confirm this is the right package before connecting.', 'ran-booster' ),
 			$safe_uri,
 			$target_repository
 		);

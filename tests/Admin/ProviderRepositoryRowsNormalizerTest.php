@@ -244,7 +244,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		// Releases rows said nothing before; they now give the same reason as Branch rows.
 		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows[0]['consequence'] );
 		self::assertSame( array( 'One', 'Two' ), array_column( $rows[0]['identity_packages'], 'display_name' ) );
-		self::assertSame( 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', $rows[1]['consequence'] );
+		self::assertSame( 'No repository ID is saved for these packages. To record one, stop managing each one and connect it again.', $rows[1]['consequence'] );
 		self::assertSame( 3, $rows[1]['identity_packages_omitted'] );
 		foreach ( $rows as $row ) {
 			self::assertTrue( $row['historical'] );
@@ -308,7 +308,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows['owner/split']['consequence'] );
 		self::assertSame( 21, $rows['owner/split']['package_summaries_omitted'] );
-		self::assertSame( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', $rows['owner/no-id']['consequence'] );
+		self::assertSame( 'No repository ID is saved for this package. To record one, stop managing it and connect it again.', $rows['owner/no-id']['consequence'] );
 		// A row Booster can manage still says its inventory is incomplete.
 		self::assertStringStartsWith( '1 package summary is not shown.', $rows['owner/fine']['consequence'] );
 	}

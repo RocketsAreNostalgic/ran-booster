@@ -492,7 +492,7 @@ export function provisionStorageAndSecrets(
  * Create a sibling empty leaf directory under `<dirname(site_root)>/.ran-booster/`
  * and retarget Booster's owned `wp-config.php` storage constant to that empty
  * leaf while leaving the original authenticated leaf and DB key intact, so
- * Settings -> Secure credential storage offers `Adopt existing storage`.
+ * Settings -> Secure credential storage offers `Reconnect existing storage`.
  *
  * @param {Object} runtime     Pinned runtime descriptor.
  * @param {string} currentFile Original provisioned `ran-booster-store.json` path.

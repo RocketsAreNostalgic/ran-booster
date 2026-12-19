@@ -190,7 +190,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		self::assertSame( 'plugin' === $type ? $plugins->package : $themes->package, $result['package'] );
 	}
 
-	public function test_link_only_returns_the_disabled_package_read_back(): void {
+	public function test_connect_existing_returns_the_disabled_package_read_back(): void {
 		$plugins   = new OperationPluginRepository( $this->plugin() );
 		$service   = $this->service(
 			$plugins,
@@ -218,7 +218,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_link_only_adoption_enforces_fresh_branch_source_gate_under_lock(): void {
+	public function test_connect_existing_adoption_enforces_fresh_branch_source_gate_under_lock(): void {
 		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 		$connection                                    = new \RAN\Tests\Activity\ActivityConnection();
 		$activity                                      = new ActivityStore( $connection );
@@ -384,7 +384,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		}
 	}
 
-	public function test_link_only_preserves_mixed_case_installed_package_slugs(): void {
+	public function test_connect_existing_preserves_mixed_case_installed_package_slugs(): void {
 		$plugins = new OperationPluginRepository( $this->plugin( 'tnyGmaps/tnyGmaps.php' ) );
 		$themes  = new OperationThemeRepository( new OperationTheme( 'tnyGmaps' ) );
 		$service = $this->service( $plugins, $themes, new OperationCoordinator() );
@@ -488,7 +488,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		self::assertSame( 'package_already_exists', $result['outcome_code'] ?? null );
 	}
 
-	public function test_a_link_only_connect_must_name_its_working_copy_with_updates_disabled(): void {
+	public function test_a_connect_existing_operation_must_name_its_working_copy_with_updates_disabled(): void {
 		$service   = $this->service(
 			new OperationPluginRepository( $this->plugin() ),
 			new OperationThemeRepository( new OperationTheme( 'example' ) ),
@@ -646,7 +646,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			str_repeat( 'a', 40 ),
 			'example/example.php'
 		);
-		self::assertFalse( $install->link_only );
+		self::assertFalse( $install->connect_existing );
 		self::assertTrue( $install->is_deployment() );
 		self::assertNull( $install->identifier );
 		self::assertSame( 'example', $install->package_slug );
@@ -669,7 +669,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			true,
 			'Example/example.php'
 		);
-		self::assertTrue( $adopt->link_only );
+		self::assertTrue( $adopt->connect_existing );
 		self::assertFalse( $adopt->is_deployment() );
 		self::assertSame( 'Example/example.php', $adopt->identifier );
 		self::assertSame( 'Example', $adopt->package_slug );

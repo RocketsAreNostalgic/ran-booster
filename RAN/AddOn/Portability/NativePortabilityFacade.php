@@ -98,7 +98,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 			return new PortabilityApplyResult(
 				PortabilityApplyResult::FAILED,
 				'forbidden',
-				__( 'You do not have permission to adopt or update this package.', 'ran-booster' ),
+				__( 'You do not have permission to connect or update this package.', 'ran-booster' ),
 				false
 			);
 		}
@@ -114,7 +114,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 					return new PortabilityApplyResult(
 						PortabilityApplyResult::FAILED,
 						'unexpected_failure',
-						__( 'The package could not be adopted safely.', 'ran-booster' ),
+						__( 'The package could not be connected safely.', 'ran-booster' ),
 						false
 					);
 				}

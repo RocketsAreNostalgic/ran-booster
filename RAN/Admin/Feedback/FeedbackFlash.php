@@ -224,7 +224,7 @@ final class FeedbackFlash {
 			'release_check_update'                => array( 'success', self::release_checked() ),
 			'core_updates_checked'                => array( 'success', __( 'The Core updates check completed.', 'ran-booster' ) ),
 			'storage_configured'                  => array( 'success', __( 'Secure credential storage was configured.', 'ran-booster' ) ),
-			'storage_adopted'                     => array( 'success', __( 'Existing credential storage was adopted.', 'ran-booster' ) ),
+			'storage_adopted'                     => array( 'success', __( 'Existing credential storage was reconnected.', 'ran-booster' ) ),
 			'storage_reset'                       => array( 'success', __( 'Credential storage was reset.', 'ran-booster' ) ),
 			'deployment_runner_requested'         => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
 			'deployment_runner_already_scheduled' => array( 'info', __( 'The deployment runner is already scheduled.', 'ran-booster' ), true ),

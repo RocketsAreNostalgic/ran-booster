@@ -165,7 +165,9 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			})
 		).toBeVisible();
 		await expect(
-			storageCard.getByRole('button', { name: 'Adopt existing storage' })
+			storageCard.getByRole('button', {
+				name: 'Reconnect existing storage',
+			})
 		).toHaveCount(0);
 
 		const confirmationInput = storageCard.locator(
@@ -262,7 +264,9 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			storageCard.locator('#ran-booster-reset-confirmation')
 		).toHaveCount(0);
 		await expect(
-			storageCard.getByRole('button', { name: 'Adopt existing storage' })
+			storageCard.getByRole('button', {
+				name: 'Reconnect existing storage',
+			})
 		).toHaveCount(0);
 
 		await captureDegradedScenario(page, {
@@ -668,7 +672,7 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		await expect(storageCard).toContainText('Verified storage directory:');
 		await expect(
 			storageCard.getByRole('button', {
-				name: 'Adopt existing storage',
+				name: 'Reconnect existing storage',
 				exact: true,
 			})
 		).toBeEnabled();
@@ -1061,9 +1065,9 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			.getByRole('row')
 			.filter({ hasText: DS_ADOPT_PLUGIN.name })
 			.first();
-		await expect(adoptRow).toContainText('Available to adopt');
+		await expect(adoptRow).toContainText('Available to connect');
 		const adoptCheckbox = adoptRow.getByRole('checkbox', {
-			name: 'Adopt with Booster',
+			name: 'Connect with Booster',
 		});
 		await expect(adoptCheckbox).not.toBeChecked();
 		await adoptCheckbox.check();
@@ -1098,7 +1102,7 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 				.getByRole('row')
 				.filter({ hasText: DS_ADOPT_PLUGIN.name })
 				.first()
-		).toContainText('Available to adopt');
+		).toContainText('Available to connect');
 
 		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-transporter-adopt-refusal',

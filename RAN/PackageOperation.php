@@ -50,7 +50,7 @@ final readonly class PackageOperation {
 		public ?string $credential_id,
 		public bool $is_private,
 		public DeploymentPolicy $deployment_policy,
-		public bool $link_only,
+		public bool $connect_existing,
 		public ?string $subdirectory,
 		public ?string $package_slug,
 		public array $expected_package,
@@ -139,27 +139,27 @@ final readonly class PackageOperation {
 	/**
 	 * Parse an already-decoded admin request into a validated package operation.
 	 *
-	 * Internal `$link_only` / `$link_identifier` adoption intent is supplied by
+	 * Internal `$connect_existing` / `$link_identifier` adoption intent is supplied by
 	 * admitted server callers only and is never accepted from raw `$input`.
 	 *
 	 * @param array<string, mixed> $input
 	 */
-	public static function from_input( string $action, array $input, bool $link_only = false, ?string $link_identifier = null ): self {
+	public static function from_input( string $action, array $input, bool $connect_existing = false, ?string $link_identifier = null ): self {
 		$parts = self::action_parts( $action );
 		if ( null === $parts ) {
 			throw new InvalidArgumentException( 'Choose a valid package operation.' );
 		}
 
 		[$operation, $package_type] = $parts;
-		if ( ( $link_only || null !== $link_identifier ) && 'install' !== $operation ) {
+		if ( ( $connect_existing || null !== $link_identifier ) && 'install' !== $operation ) {
 			throw new InvalidArgumentException( 'Choose a valid package operation.' );
 		}
 		$selected_commit = $input['selected_commit'] ?? null;
-		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update', 'edit' ), true ) || $link_only ) ) {
+		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update', 'edit' ), true ) || $connect_existing ) ) {
 			throw new InvalidArgumentException( 'Choose one valid historical commit without a current-head constraint.' );
 		}
 		$expected_identifier = $input['expected_identifier'] ?? null;
-		if ( null !== $expected_identifier && ( ! is_string( $expected_identifier ) || 'install' !== $operation || $link_only || 1 !== preg_match( 'plugin' === $package_type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $expected_identifier ) ) ) {
+		if ( null !== $expected_identifier && ( ! is_string( $expected_identifier ) || 'install' !== $operation || $connect_existing || 1 !== preg_match( 'plugin' === $package_type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $expected_identifier ) ) ) {
 			throw new InvalidArgumentException( 'Choose a valid initial package identity.' );
 		}
 		$identifier = 'install' === $operation
@@ -251,7 +251,7 @@ final readonly class PackageOperation {
 				self::deployment_policy( $input ),
 				is_string( $slug_input ) ? $slug_input : ( is_scalar( $slug_input ) ? (string) $slug_input : '' ),
 				$subdirectory,
-				$link_only,
+				$connect_existing,
 				$identifier,
 				$selected_commit,
 				$expected_identifier
@@ -335,7 +335,7 @@ final readonly class PackageOperation {
 	}
 
 	public function is_deployment(): bool {
-		return 'update' === $this->operation || ( 'install' === $this->operation && ! $this->link_only );
+		return 'update' === $this->operation || ( 'install' === $this->operation && ! $this->connect_existing );
 	}
 
 	/**

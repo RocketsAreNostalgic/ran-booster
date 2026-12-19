@@ -197,7 +197,7 @@ $saved_repository_message = $identity_ready
 		esc_html( $branch_check_known )
 	)
 	: ( '' === $persisted_repository_id
-		? esc_html__( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'ran-booster' )
+		? esc_html__( 'No repository ID is saved for this package. To record one, stop managing it and connect it again.', 'ran-booster' )
 		: ( array() === $identity_conflict_links
 			? esc_html__( 'Other packages record a different name or ID for this repository. Use Check now.', 'ran-booster' )
 			: sprintf(
@@ -409,7 +409,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 						array(
 							'id'         => 'ran-booster-repository-confirm-result',
 							'actions'    => null !== $readopt_url
-								? '<a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $readopt_url ) . '" data-ran-booster-readopt-shortcut>' . esc_html__( 'Stop managing and adopt again', 'ran-booster' ) . '</a>'
+								? '<a class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ) . '" href="' . esc_url( $readopt_url ) . '" data-ran-booster-readopt-shortcut>' . esc_html__( 'Stop managing and connect again', 'ran-booster' ) . '</a>'
 								: '',
 							'attributes' => array(
 								'role'     => 'status',

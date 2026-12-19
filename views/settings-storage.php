@@ -221,32 +221,32 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
 									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Adopting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Adopting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
-									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconnecting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconnecting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
+									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Reconnecting changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } else { ?>
 								<p class="ran-booster-onboarding__storage-actions">
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
 								</p>
 							<?php } ?>
 						<?php } elseif ( 'manual_required' === $storage_recovery_state && is_array( $storage_recovery['config_alternatives'] ?? null ) ) { ?>
 							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
 								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
 							<?php } ?>
-							<p><?php esc_html_e( 'Update the constant in wp-config.php to adopt this verified storage path:', 'ran-booster' ); ?></p>
+							<p><?php esc_html_e( 'Update the constant in wp-config.php to reconnect this verified storage path:', 'ran-booster' ); ?></p>
 							<?php
 							$snippet_value      = (string) $storage_recovery['config_alternatives']['define'];
-							$snippet_label      = __( 'Adoption wp-config.php line', 'ran-booster' );
-							$snippet_copy_label = __( 'Copy adoption wp-config.php line', 'ran-booster' );
+							$snippet_label      = __( 'Reconnect wp-config.php line', 'ran-booster' );
+							$snippet_copy_label = __( 'Copy reconnect wp-config.php line', 'ran-booster' );
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
 							<?php if ( '' !== (string) ( $storage_recovery['config_alternatives']['wp_cli'] ?? '' ) ) { ?>
 								<p><?php esc_html_e( 'Or run this WP-CLI command:', 'ran-booster' ); ?></p>
 								<?php
 								$snippet_value      = (string) $storage_recovery['config_alternatives']['wp_cli'];
-								$snippet_label      = __( 'Adoption WP-CLI command', 'ran-booster' );
-								$snippet_copy_label = __( 'Copy adoption WP-CLI command', 'ran-booster' );
+								$snippet_label      = __( 'Reconnect WP-CLI command', 'ran-booster' );
+								$snippet_copy_label = __( 'Copy reconnect WP-CLI command', 'ran-booster' );
 								include __DIR__ . '/copy-setup-snippet.php';
 								?>
 							<?php } ?>
@@ -302,7 +302,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 								</p>
 							<?php } ?>
 						<?php } elseif ( ! $storage_custom_recovery_only ) { ?>
-							<p class="description"><?php esc_html_e( 'Automatic adoption remains disabled. Booster will not bypass private-path checks or rewrite an operator-managed storage definition.', 'ran-booster' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Automatic reconnection remains disabled. Booster will not bypass private-path checks or rewrite an operator-managed storage definition.', 'ran-booster' ); ?></p>
 						<?php } ?>
 					</div>
 				<?php } elseif ( $storage_moved_site_recovery ) { ?>

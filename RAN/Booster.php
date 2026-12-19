@@ -548,11 +548,11 @@ class Booster {
 				'name'                 => 'WP Pusher Migrator',
 				'title'                => 'RAN Booster Migrator for WP Pusher',
 				'description'          => self::text( $translated, static fn (): string => __( 'Move WP Pusher packages into Booster without reinstalling.', 'ran-booster' ) ),
-				'details'              => self::text( $translated, static fn (): string => __( 'Adopted packages start with deployments disabled.', 'ran-booster' ) ),
+				'details'              => self::text( $translated, static fn (): string => __( 'Connected packages start with deployments disabled.', 'ran-booster' ) ),
 				'features'             => self::texts(
 					$translated,
 					static fn (): array => array(
-						__( 'Migrator removes each WP Pusher entry only after Booster verifies the adopted package with deployments disabled.', 'ran-booster' ),
+						__( 'Migrator removes each WP Pusher entry only after Booster verifies the connected package with deployments disabled.', 'ran-booster' ),
 					)
 				),
 				'requirements'         => self::texts(

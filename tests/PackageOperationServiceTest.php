@@ -63,9 +63,9 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			array( 'edit-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
 			array( 'update-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
 			array( 'install-plugin', array( 'expected_identifier' => array( 'example/main.php' ) ), false ),
-		) as [$action, $input, $link_only] ) {
+		) as [$action, $input, $connect_existing] ) {
 			try {
-				PackageOperation::from_input( $action, $this->input( $action, $input ), $link_only );
+				PackageOperation::from_input( $action, $this->input( $action, $input ), $connect_existing );
 				self::fail( 'An invalid initial identity must refuse.' );
 			} catch ( \InvalidArgumentException $failure ) {
 				self::assertNotSame( '', $failure->getMessage() );
@@ -267,7 +267,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 				'install-plugin',
 				array(
 					'connect_verified'  => 'example/example.php',
-					'connect_link_only' => true,
+					'connect_existing'  => true,
 					'deployment_policy' => DeploymentPolicy::DISABLED->value,
 				)
 			)

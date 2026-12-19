@@ -1048,7 +1048,7 @@ final class OverviewPresenterTest extends TestCase {
 	}
 
 	public function test_recent_activity_labels_adoption_release_install_and_blueprint_apply_with_package_context(): void {
-		self::assertSame( 'Adopt package', OnboardingPresenter::operation_label( 'package.adopt' ) );
+		self::assertSame( 'Connect package', OnboardingPresenter::operation_label( 'package.adopt' ) );
 		self::assertSame( 'Install release', OnboardingPresenter::operation_label( 'package.install' ) );
 		self::assertSame( 'Blueprint apply', OnboardingPresenter::operation_label( 'blueprint.apply' ) );
 
@@ -1109,7 +1109,7 @@ final class OverviewPresenterTest extends TestCase {
 			self::assertTrue( $overview['activity']['available'] );
 			$records = $overview['activity']['records'];
 			self::assertCount( 3, $records );
-			self::assertSame( 'Adopt package', $records[0]['operation_label'] );
+			self::assertSame( 'Connect package', $records[0]['operation_label'] );
 			self::assertSame( 'Alpha Plugin', $records[0]['package_name'] );
 			self::assertNotNull( $records[0]['package_url'] );
 			self::assertSame( 'succeeded', $records[0]['status'] );

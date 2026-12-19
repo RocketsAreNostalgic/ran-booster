@@ -627,7 +627,7 @@ final class SupportReport {
 		'linked',
 		'uncertain',
 		'adoption_unconfirmed',
-		'connected_link_only',
+		'connected_existing',
 		'connected_replaced',
 		'branch_installed',
 		'edited',

@@ -43,7 +43,7 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		self::assertStringContainsString( 'configured package subdirectory', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'subdirectory_unavailable' ) );
 		self::assertSame( 'The configured repository subdirectory could not be verified.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'subdirectory_unverified' ) );
 		self::assertSame( 'The saved branch could not be found. Check the branch name on the provider.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', 'ref_not_found' ) );
-		self::assertSame( 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
+		self::assertSame( 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package without deleting it, and connect it again under the new repository name.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
 		self::assertStringContainsString( 'Review the package settings', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'unable_to_check' ) );
 		self::assertSame( \RAN\Deployment\DeploymentOutcome::message_for_code( 'provider_unavailable' ), \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ) );
 	}

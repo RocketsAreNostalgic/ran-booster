@@ -23,7 +23,7 @@ $portability_review_provider_extension = static function ( string $provider_code
 
 $portability_action_labels        = array(
 	'install'   => array( __( 'Ready to install', 'ran-booster' ), __( 'Install package', 'ran-booster' ) ),
-	'adopt'     => array( __( 'Available to adopt', 'ran-booster' ), __( 'Adopt with Booster', 'ran-booster' ) ),
+	'adopt'     => array( __( 'Available to connect', 'ran-booster' ), __( 'Connect with Booster', 'ran-booster' ) ),
 	'managed'   => array( __( 'Already managed', 'ran-booster' ), __( 'No change', 'ran-booster' ) ),
 	'protected' => array( __( 'Protected', 'ran-booster' ), __( 'Leave unchanged', 'ran-booster' ) ),
 	'blocked'   => array( __( 'Blocked', 'ran-booster' ), __( 'Cannot apply', 'ran-booster' ) ),
@@ -291,7 +291,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<div class="ran-booster-portability__credential-action">
 						<label>
 							<input type="radio" name="credential_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][action]" value="leave" data-portability-credential-action data-portability-credential-refresh aria-describedby="<?php echo esc_attr( $description_id ); ?>" hx-trigger="change delay:150ms" hx-include="[data-portability-preview], [data-portability-credential-action]:checked, [data-portability-credential-target]:not(:disabled), [data-portability-target-credential]" hx-encoding="multipart/form-data" hx-target="#ran-booster-portability-package-review" hx-select="#ran-booster-portability-package-review" hx-select-oob="<?php echo esc_attr( $portability_lookup_oob ); ?>" hx-swap="outerHTML show:none" hx-sync="[data-portability-preview]:replace" hx-indicator="#ran-booster-portability-review-progress"<?php checked( 'leave', $credential_action ); ?>>
-							<span><strong><?php esc_html_e( 'Leave these packages unchanged', 'ran-booster' ); ?></strong><span class="description"><?php esc_html_e( 'Do not install, adopt or import.', 'ran-booster' ); ?></span></span>
+							<span><strong><?php esc_html_e( 'Leave these packages unchanged', 'ran-booster' ); ?></strong><span class="description"><?php esc_html_e( 'Do not install, connect or import.', 'ran-booster' ); ?></span></span>
 						</label>
 					</div>
 				</div>
@@ -563,7 +563,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					</td>
 					<?php
 					$row_state_label = '' !== $adopt_unavailable_reason
-						? __( 'Adoption unavailable', 'ran-booster' )
+						? __( 'Connect unavailable', 'ran-booster' )
 						: $portability_action_labels[ $review_action ][0];
 					$row_state_tone  = '' !== $adopt_unavailable_reason
 						? 'warning'

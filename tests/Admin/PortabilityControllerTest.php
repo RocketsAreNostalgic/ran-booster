@@ -407,7 +407,7 @@ final class PortabilityControllerTest extends TestCase {
 			2 => array(
 				'action'  => 'adopt',
 				'summary' => 'GitHub: owner/adopted-branch · Branch: main · Repository root',
-				'reason'  => 'Repository owner/repository verified; ready to adopt. Existing files and activation will be preserved.',
+				'reason'  => 'Repository owner/repository verified; ready to connect. Existing files and activation will be preserved.',
 				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-branch', 'Source: Branch', 'Branch: main', 'Subdirectory: None' ),
 			),
 			3 => array(
@@ -419,7 +419,7 @@ final class PortabilityControllerTest extends TestCase {
 			4 => array(
 				'action'  => 'adopt',
 				'summary' => 'GitHub: owner/adopted-branch · Branch: develop · Repository root',
-				'reason'  => 'Repository owner/repository verified; ready to adopt. Existing files and activation will be preserved.',
+				'reason'  => 'Repository owner/repository verified; ready to connect. Existing files and activation will be preserved.',
 				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-branch', 'Source: Branch', 'Branch: develop', 'Subdirectory: None' ),
 			),
 		);
@@ -5339,7 +5339,7 @@ PHP;
 			$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, array(), array() );
 
 			self::assertStringContainsString( 'Installed on this site: ' . htmlspecialchars( $installed_name, ENT_QUOTES, 'UTF-8' ), $html );
-			self::assertStringContainsString( 'Adopt with Booster<span class="screen-reader-text">: Blueprint Label</span>', $html );
+			self::assertStringContainsString( 'Connect with Booster<span class="screen-reader-text">: Blueprint Label</span>', $html );
 			self::assertStringNotContainsString( '<script>', $html );
 			if ( $expect_warning ) {
 				self::assertStringContainsString( 'id="ran-booster-portability-review-update-uri-warning-0"', $html );
@@ -5647,24 +5647,24 @@ PHP;
 		}
 
 		foreach ( array(
-			array( 0, $plugin_adopt_selectable, 'Adopting an existing plugin requires permission to install and update plugins on this site.' ),
-			array( 2, $theme_adopt_selectable, 'Adopting an existing theme requires permission to install and update themes on this site.' ),
+			array( 0, $plugin_adopt_selectable, 'Connecting an existing plugin requires permission to install and update plugins on this site.' ),
+			array( 2, $theme_adopt_selectable, 'Connecting an existing theme requires permission to install and update themes on this site.' ),
 		) as [ $row_index, $selectable, $expected_reason ] ) {
 			$reason_id  = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
 			$state_cell = trim( (string) $xpath->evaluate( sprintf( 'string(//tr[@data-portability-row="%d"]/td[3])', $row_index ) ) );
 			if ( $selectable ) {
 				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)])', $row_index ) ) );
 				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//*[@id="%s"])', $reason_id ) ) );
-				self::assertStringContainsString( 'Available to adopt', $state_cell );
-				self::assertStringContainsString( 'ready to adopt', $state_cell );
+				self::assertStringContainsString( 'Available to connect', $state_cell );
+				self::assertStringContainsString( 'ready to connect', $state_cell );
 			} else {
 				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
 				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
 				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
-				self::assertStringContainsString( 'Adoption unavailable', $state_cell );
+				self::assertStringContainsString( 'Connect unavailable', $state_cell );
 				self::assertStringContainsString( 'Repository owner/repository verified; existing files and activation remain unchanged.', $state_cell );
-				self::assertStringNotContainsString( 'Available to adopt', $state_cell );
-				self::assertStringNotContainsString( 'ready to adopt', $state_cell );
+				self::assertStringNotContainsString( 'Available to connect', $state_cell );
+				self::assertStringNotContainsString( 'ready to connect', $state_cell );
 			}
 		}
 
@@ -5804,7 +5804,7 @@ PHP;
 				self::assertSame( 'saved-profile', $operation->credential_id );
 				self::assertSame( $is_private, $operation->is_private );
 				self::assertSame( DeploymentPolicy::DISABLED, $operation->deployment_policy );
-				self::assertFalse( $operation->link_only );
+				self::assertFalse( $operation->connect_existing );
 				self::assertSame( 'gh', $operation->provider_code );
 				self::assertSame( 'repository-id', $operation->provider_repository_id );
 				self::assertSame( 'owner/example', $operation->repository );

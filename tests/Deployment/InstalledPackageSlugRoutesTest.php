@@ -469,7 +469,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 	}
 
 	#[DataProvider( 'link_targets' )]
-	public function test_link_only_uses_installed_identity_by_slug_or_exact_identifier( string $type, bool $exact, bool $managed ): void {
+	public function test_connect_existing_uses_installed_identity_by_slug_or_exact_identifier( string $type, bool $exact, bool $managed ): void {
 		$package = $this->package( $type, 'mypackage', 'packages/MyPackage' );
 		$this->inventory( $type, $package );
 		$repository = 'plugin' === $type ? $this->plugins : $this->themes;

@@ -765,7 +765,7 @@ final class PackageStatusProjection {
 			),
 			'different' => sprintf(
 				/* translators: 1: repository name, 2: repository ID the provider reports, 3: repository ID this package records. */
-				\esc_html__( 'The Git provider has a different repository at %1$s (ID %2$s) than the one this package records (ID %3$s). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.', 'ran-booster' ),
+				\esc_html__( 'The Git provider has a different repository at %1$s (ID %2$s) than the one this package records (ID %3$s). A repository created again under an old name may belong to someone else. To use it, stop managing this package and connect it again.', 'ran-booster' ),
 				'<code>' . \esc_html( is_string( $result['repository'] ?? null ) ? $result['repository'] : '' ) . '</code>',
 				'<code>' . \esc_html( is_string( $result['repository_id'] ?? null ) ? $result['repository_id'] : '' ) . '</code>',
 				'<code>' . \esc_html( $persisted_repository_id ) . '</code>'

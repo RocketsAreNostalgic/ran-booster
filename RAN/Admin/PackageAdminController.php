@@ -185,7 +185,7 @@ final class PackageAdminController {
 			}
 		}
 		// Only a skipped provider re-check, admitted Connect, or verified confirmation set below may carry these markers; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['connect_link_only'], $request['selected_commit'] );
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['connect_existing'], $request['selected_commit'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
@@ -266,7 +266,7 @@ final class PackageAdminController {
 			}
 			$request['connect_verified'] = $connect['identifier'];
 			if ( $connect['working_copy'] ) {
-				$request['connect_link_only'] = true;
+				$request['connect_existing'] = true;
 			}
 		}
 		foreach ( self::EXPECTED_PACKAGE_FIELDS as $field ) {
@@ -444,19 +444,19 @@ final class PackageAdminController {
 				throw new LogicException( 'Package operations are not configured.' );
 			}
 			// Only manage() sets these after admit_connect(), after dropping any browser-supplied copy.
-			$connect   = in_array( $action, array( 'install-plugin', 'install-theme' ), true ) && is_string( $request['connect_verified'] ?? null )
+			$connect          = in_array( $action, array( 'install-plugin', 'install-theme' ), true ) && is_string( $request['connect_verified'] ?? null )
 				? $request['connect_verified']
 				: null;
-			$link_only = null !== $connect && true === ( $request['connect_link_only'] ?? null );
-			$operation = PackageOperation::from_input( $action, $request, $link_only, $link_only ? $connect : null );
-			$readopt   = 'unlink' === $operation->operation
+			$connect_existing = null !== $connect && true === ( $request['connect_existing'] ?? null );
+			$operation        = PackageOperation::from_input( $action, $request, $connect_existing, $connect_existing ? $connect : null );
+			$readopt          = 'unlink' === $operation->operation
 				&& $this->enabled( $request, 'readopt' )
 				&& PackageStatusProjection::can_readopt( $operation->package_type )
 				? $this->capture_readopt_target( $operation )
 				: null;
-			$reinstall = 'edit' === $operation->operation
+			$reinstall        = 'edit' === $operation->operation
 				&& $this->enabled( $request, 'reinstall_after_save' );
-			$result    = null === $connect
+			$result           = null === $connect
 				? $this->operations->execute( $operation )
 				: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
 			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
@@ -492,7 +492,7 @@ final class PackageAdminController {
 		} catch ( PackageRepositoryChangeRejected ) {
 			status_header( 409 );
 			$add_context_message(
-				new WP_Error( 'ran_booster_package_repository_change_rejected', __( 'To use a different Git provider or repository, stop managing this package and adopt it again.', 'ran-booster' ), self::failure_feedback( $action ) ),
+				new WP_Error( 'ran_booster_package_repository_change_rejected', __( 'To use a different Git provider or repository, stop managing this package and connect it again.', 'ran-booster' ), self::failure_feedback( $action ) ),
 				array(
 					'operation' => $action,
 					'step'      => 'package_repository_change',
@@ -539,7 +539,7 @@ final class PackageAdminController {
 				array(
 					'event'        => 'package_connected',
 					'operation'    => $action,
-					'outcome_code' => 'linked' === $status ? 'connected_link_only' : 'connected_replaced',
+					'outcome_code' => 'linked' === $status ? 'connected_existing' : 'connected_replaced',
 					'step'         => 'package_connect',
 				)
 			);
@@ -741,17 +741,17 @@ final class PackageAdminController {
 			'update' => __( 'updated', 'ran-booster' ),
 			'edit' => __( 'saved', 'ran-booster' ),
 			'edit-installed' => __( 'saved and updated', 'ran-booster' ),
-			'unlink' => __( 'unlinked', 'ran-booster' ),
-			default => __( 'unlinked and deleted', 'ran-booster' ),
+			default => null,
 		};
-		$message             = array(
+		$is_plugin = 'plugin' === $type;
+		$message   = array(
 			'type'    => 'success',
-			'message' => sprintf(
+			'message' => match ( true ) {
 				/* translators: 1: package type, 2: completed operation. */
-				__( '%1$s was successfully %2$s.', 'ran-booster' ),
-				'plugin' === $type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
-				$completed
-			),
+				null !== $completed => sprintf( __( '%1$s was successfully %2$s.', 'ran-booster' ), ( $is_plugin ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ) ), $completed ),
+				'unlink' === $operation => ( $is_plugin ? __( 'Plugin is no longer managed by Booster.', 'ran-booster' ) : __( 'Theme is no longer managed by Booster.', 'ran-booster' ) ),
+				default => ( $is_plugin ? __( 'Plugin was deleted and is no longer managed by Booster.', 'ran-booster' ) : __( 'Theme was deleted and is no longer managed by Booster.', 'ran-booster' ) ),
+			},
 		);
 		$message['feedback'] = 'package_' . str_replace( '-', '_', $operation );
 		if ( in_array( $operation, array( 'edit', 'edit-installed' ), true ) ) {
@@ -2927,7 +2927,7 @@ final class PackageAdminController {
 			'branch_unavailable' => array( __( 'The saved branch could not be found.', 'ran-booster' ), __( 'Check the branch name on the provider.', 'ran-booster' ) ),
 			'branch_redirected' => array(
 				__( 'The repository or branch lookup was redirected.', 'ran-booster' ),
-				__( 'If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.', 'ran-booster' ),
+				__( 'If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package without deleting it, and connect it again under the new repository name.', 'ran-booster' ),
 			),
 			'provider_unavailable' => array( __( 'The saved Git provider is unavailable, so Booster could not check the repository and branch.', 'ran-booster' ) ),
 			'unable_to_check' => array( __( 'Booster could not access the saved repository and branch.', 'ran-booster' ), __( 'Check the branch name and repository access, then try again.', 'ran-booster' ) ),
@@ -3458,8 +3458,8 @@ final class PackageAdminController {
 				$type
 			),
 			'working_copy' => 'plugin' === $operation->package_type
-				? __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing plugin to unlink it in Booster, then remove the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' )
-				: __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing theme to unlink it in Booster, then remove the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
+				? __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing plugin to remove it from Booster management, then remove the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' )
+				: __( 'Booster will not delete a version-controlled working copy from disk. Use Stop managing theme to remove it from Booster management, then remove the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
 			default => sprintf(
 				/* translators: %s: package type, such as Plugin or Theme. */
 				__( '%s removal could not be completed safely.', 'ran-booster' ),

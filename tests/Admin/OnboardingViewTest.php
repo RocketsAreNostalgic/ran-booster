@@ -454,7 +454,7 @@ final class OnboardingViewTest extends TestCase {
 						'reset_confirmation'  => null,
 					),
 				),
-				'Adopt existing storage',
+				'Reconnect existing storage',
 				array( 'adopt-secure-storage', 'recovery_token' ),
 			),
 			'reset' => array(

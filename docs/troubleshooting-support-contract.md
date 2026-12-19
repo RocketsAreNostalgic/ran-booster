@@ -227,7 +227,7 @@ section's `github_selection` block.
 
 ## Frozen outputs and housekeeping
 
-Generate captures pretty-printed UTF-8 JSON once in request memory. Preview, Copy JSON, Copy plain-text summary (derived strictly from the sanitized JSON preview with versions, `error_log` posture, storage health including closed zero-path `location_kind`, worker health, and the last 5 Activity rows with Activity References), and browser JSON Download use that exact sanitized capture; filename is timestamped without hostname.
+Generate captures pretty-printed UTF-8 JSON once in request memory. Preview, Copy JSON, Copy plain-text summary (derived strictly from the sanitized JSON preview with versions, `error_log` posture, storage health including closed zero-path `location_kind`, worker health, and the last 5 Activity rows with Activity IDs), and browser JSON Download use that exact sanitized capture; filename is timestamped without hostname.
 No JavaScript: JS-only copy/download actions stay hidden (`hide-if-no-js`), and selectable JSON supports manual copy/save. Source expiry cannot
 change an existing preview. No sensitive-detail toggle, auto sending or telemetry.
 

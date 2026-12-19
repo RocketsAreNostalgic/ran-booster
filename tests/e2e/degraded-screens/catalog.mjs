@@ -271,7 +271,7 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat2-storage-adopt-existing',
 		categoryId: 2,
-		title: 'Adopt existing authenticated sibling storage offer',
+		title: 'Reconnect existing authenticated sibling storage offer',
 		screen: 'Settings -> Secure credential storage',
 		description:
 			'Provisions encrypted storage in one verified leaf under .ran-booster/, writes a valid credential, then retargets the Booster-owned wp-config.php constant to a sibling empty leaf. Verifies Existing Booster storage found heading, verified directory path, and Reconnect existing storage action.',

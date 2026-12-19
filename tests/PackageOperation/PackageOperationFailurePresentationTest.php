@@ -204,7 +204,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		self::assertSame( 'ran_booster_deployment_left_running', $dashboard->messages[0]['code'] );
 		self::assertSame( 'package_update_failed', $dashboard->messages[0]['feedback'] );
 		self::assertStringContainsString( 'Deployment attempt left running.', $dashboard->messages[0]['message'] );
-		self::assertStringContainsString( 'Reference: <code>' . str_repeat( 'f', 32 ) . '</code>', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Activity ID: <code>' . str_repeat( 'f', 32 ) . '</code>', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'attempt=44', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'Reconcile it in Recent Activity', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'could not safely store', $dashboard->messages[0]['message'] );

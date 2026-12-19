@@ -145,7 +145,7 @@ summary and a dismiss control. An info snackbar stands alone.
 - **Left alone.** Edit saves keep the enhanced save path, which already shows
   through the host and still marks `data-ran-booster-package-saved`. The bulk
   update queue summary is the live update progress region (R9) and keeps its
-  notice, which also carries the key `bulk_update_queue` and a View Activity
+  notice, which also carries the key `bulk_update_queue` and a View activity
   link, so the host shows the queue sentence as a snackbar (success) or a
   pointer (warning). Its first paragraph is a live region, so it takes no extra
   `role`. Webhook results and add-on outcomes use the signed outcome flow (P4).

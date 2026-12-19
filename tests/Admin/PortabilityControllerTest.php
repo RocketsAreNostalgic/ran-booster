@@ -6012,7 +6012,7 @@ PHP;
 					'correlation_id' => str_repeat( 'a', 32 ),
 				),
 				'failed',
-				array( 'configured archive download limit', 'Reference: ' . str_repeat( 'a', 32 ) ),
+				array( 'configured archive download limit', 'Activity ID: ' . str_repeat( 'a', 32 ) ),
 				array( 'check repository access' ),
 			),
 			'specific outcome without reference'        => array(

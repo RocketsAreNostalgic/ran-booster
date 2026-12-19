@@ -151,7 +151,7 @@ final readonly class ProviderProfileListPresenter {
 			'overview_url'                      => $provider_url(),
 			'credentials_url'                   => $provider_url( array( 'view' => 'credentials' ) ),
 			'credential_return_url'             => $credential_return_url,
-			'credential_form'                   => $this->credential_form( $provider, $credential_projection['rows'], $data['credential_form_request'] ?? array(), $file_mods_disabled ),
+			'credential_form'                   => $this->credential_form( $provider, $credential_projection['rows'], $data['credential_form_request'] ?? array(), $file_mods_disabled || $storage_unavailable ),
 			'provider_confirm_action'           => $this->confirm_action(
 				$provider_code,
 				$provider_label,

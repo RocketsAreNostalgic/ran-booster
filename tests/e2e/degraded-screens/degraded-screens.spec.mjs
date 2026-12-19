@@ -13,7 +13,7 @@
 
 import { expect, test } from '@playwright/test';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
-import { VIEWPORTS } from '../helpers/geometry.mjs';
+import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
 	prepareCleanHarnessStorage,
@@ -22,6 +22,7 @@ import {
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
+	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
 	assertNoPhpErrors,
@@ -31,6 +32,7 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
+	wpEval,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
 import {
@@ -47,18 +49,21 @@ import {
 	clearDatabaseEncryptionKey,
 	DS_ADOPT_PLUGIN,
 	DS_FRESH_PLUGIN,
+	generateSyntheticGitHubToken,
 	hasDatabaseEncryptionKey,
 	installDegradedConstantsBridge,
 	loginAsUser,
 	removeDegradedConstantsBridge,
 	removeWpPusherFixtureDir,
 	requireHarnessOwnedSite,
+	restoreStubManifest,
 	seedCustomRoleUser,
 	seedDatabaseEncryptionKeyWithoutPath,
 	seedRestrictedInstallerUser,
 	seedTransporterAdoptVsFreshFixtures,
 	seedWpPusherConflict,
 	setDegradedConstants,
+	snapshotStubManifest,
 } from './fixtures.mjs';
 import {
 	cleanupInvalidPackageInventoryRow,
@@ -72,6 +77,7 @@ import {
 	seedInvalidPackageInventoryRow,
 	seedOverflowPackageInventoryRows,
 	seedPluginFixtures,
+	writeDegradedStubManifest,
 } from './phase2-fixtures.mjs';
 
 test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
@@ -454,6 +460,164 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			phpLogOffset,
 			runtime,
 		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 2: encrypted storage unavailable with constant credential configured', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const optionSnapshots = snapshotOptions(
+			['ran_booster_credential_expiry_observations'],
+			{ runtime }
+		);
+		const priorMaxActivityId = readMaxActivityId({ runtime });
+		cleanupTasks.push([
+			'cleanup-constant-validate-activity',
+			() =>
+				cleanupActivityRows(
+					priorMaxActivityId,
+					'credential.validate',
+					'gh',
+					{ runtime }
+				),
+		]);
+		cleanupTasks.push([
+			'restore-constant-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+		cleanupTasks.push([
+			'restore-constant-options',
+			() => restoreOptions(optionSnapshots, { runtime }),
+		]);
+		cleanupTasks.push([
+			'clear-database-key',
+			() => clearDatabaseEncryptionKey(runtime),
+		]);
+
+		// Query the active GitHub provider's declared credential constant name so the scenario stays valid across the clean-cut rename.
+		const declaredConstantName =
+			wpEval(
+				`
+				$policy = new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy();
+				$names  = $policy->get_constant_names();
+				echo is_string( $names[0] ?? null ) ? $names[0] : 'RAN_BOOSTER_GH_TOKEN';
+				`,
+				{},
+				{ runtime }
+			) || 'RAN_BOOSTER_GH_TOKEN';
+
+		seedDatabaseEncryptionKeyWithoutPath(runtime);
+		setDegradedConstants(constantsBridge, {
+			[declaredConstantName]: generateSyntheticGitHubToken('classic'),
+		});
+		writeDegradedStubManifest(
+			runtime,
+			{},
+			{
+				user: {
+					login: 'e2e-constant-bot',
+					fixture: 'degraded-screens-constant-valid',
+					status: 200,
+					payload: { login: 'e2e-constant-bot' },
+				},
+			}
+		);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+
+		// 1. GitHub -> Credentials shows the storage-unavailable notice, hides write controls, and exposes the read-only constant row.
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const storageNotice = page.locator(
+			'[data-ran-booster-provider-storage-notice]'
+		);
+		await expect(storageNotice).toBeVisible();
+		await expect(storageNotice).toContainText(
+			'Saved credentials are unavailable.'
+		);
+		await expect(
+			page.getByRole('link', { name: 'Add credential', exact: true })
+		).toHaveCount(0);
+		await expect(
+			page.getByRole('button', { name: 'Add credential', exact: true })
+		).toHaveCount(0);
+
+		const credentialsTable = page.locator(
+			'table.ran-booster-provider-management-table'
+		);
+		await expect(credentialsTable).toBeVisible();
+		await expect(credentialsTable).toContainText(
+			'Managed by deployment configuration'
+		);
+		await expect(
+			credentialsTable.getByRole('link', { name: 'Edit', exact: true })
+		).toHaveCount(0);
+		await expect(
+			credentialsTable.getByRole('link', { name: 'Delete', exact: true })
+		).toHaveCount(0);
+
+		// 2. Read-only Validate action succeeds without writing any sidecar file.
+		const validateButton = credentialsTable.getByRole('button', {
+			name: 'Validate',
+			exact: true,
+		});
+		await expect(validateButton).toBeVisible();
+		await expect(validateButton).toBeEnabled();
+		await validateButton.click();
+		await expect(
+			page.locator('#ran-booster-credential-validation-error-constant')
+		).toContainText('Repository credential validated successfully.', {
+			timeout: 15_000,
+		});
+
+		await captureDegradedScenario(page, {
+			id: 'cat2-storage-unavailable-constant-credential',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+
+		// 3. Package connect/install credential selector exposes the constant option cleanly on desktop & mobile.
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const credentialSelect = page.locator('#ran-booster-credential-id');
+		await expect(credentialSelect).toBeVisible();
+		await expect(
+			credentialSelect.locator('option[value="constant"]')
+		).toHaveCount(1);
+
+		for (const [label, viewport] of [
+			['desktop', VIEWPORTS.desktop],
+			['mobile', VIEWPORTS.mobile],
+		]) {
+			await page.setViewportSize(viewport);
+			await waitForPaintSettle(page);
+			await assertNoHorizontalOverflow(
+				page,
+				`cat2-storage-unavailable-constant-install (${label})`
+			);
+			const axe = await scanBoosterAccessibility(page, {
+				journey: 'DEGRADED',
+				state: `cat2-storage-unavailable-constant-install-${label}`,
+				media: 'default',
+			});
+			expect(axe.violationCount).toBe(0);
+		}
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
+		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
 	});
 

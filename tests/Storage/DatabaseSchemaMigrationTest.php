@@ -328,13 +328,33 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		}
 	}
 
+	/** @return array<string, array{string}> */
+	public static function provider_token_constant_provider(): array {
+		return array(
+			'GitHub canonical code'    => array( 'RAN_BOOSTER_GH_TOKEN' ),
+			'Bitbucket canonical code' => array( 'RAN_BOOSTER_BB_TOKEN' ),
+			'Hyphenated provider code' => array( 'RAN_BOOSTER_SELF_HOSTED_TOKEN' ),
+		);
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_existing_configuration_constant_keeps_install_neutral(): void {
+	#[DataProvider( 'provider_token_constant_provider' )]
+	public function test_existing_configuration_constant_keeps_install_neutral( string $constant_name ): void {
 		global $ran_booster_storage_test_options;
-		define( 'RAN_BOOSTER_GITHUB_TOKEN', 'configured' );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- DataProvider supplies exact RAN_BOOSTER_<CODE>_TOKEN names to prove generic constant recognition.
+		define( $constant_name, 'configured' );
 		( new Database() )->install();
 		self::assertArrayNotHasKey( OnboardingPresenter::PRESENTATION_OPTION, $ran_booster_storage_test_options );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_unrelated_constant_preserves_fresh_install_automatic_presentation(): void {
+		global $ran_booster_storage_test_options;
+		define( 'RAN_BOOSTER_UNRELATED_SETTING', 'value' );
+		( new Database() )->install();
+		self::assertSame( 'automatic', $ran_booster_storage_test_options[ OnboardingPresenter::PRESENTATION_OPTION ] ?? null );
 	}
 
 	/** @return list<array{string, bool}> */

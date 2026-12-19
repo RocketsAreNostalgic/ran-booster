@@ -831,7 +831,13 @@ class ProviderProfileAdminController {
 		try {
 			$provider = $this->validation_response_provider;
 			if ( null !== $provider ) {
-				$profile = $this->secrets->credential_profiles( $provider )[ $credential_id ] ?? null;
+				try {
+					$profile = $this->secrets->credential_profiles( $provider )[ $credential_id ] ?? null;
+				} catch ( SecretsStorageUnavailable ) {
+					$profile = SecretsFile::CONSTANT_PROFILE === $credential_id
+						? $this->secrets->constant_credential_profile( $provider )
+						: null;
+				}
 				if ( is_array( $profile ) ) {
 					$credential_health_label = ( new CredentialExpiryReminder( $this->providers, $this->secrets, $this->expiry_observations ) )->status( $provider->value, $profile )['badge_label'];
 				}

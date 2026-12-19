@@ -16,6 +16,8 @@ use RAN\Admin\AdminAddOnTab;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
 use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -33,23 +35,126 @@ final class InstallationFactsTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_core_configuration_withholds_sensitive_values_and_marks_invalid_archive_admission(): void {
-		define( 'RAN_BOOSTER_GITHUB_TOKEN', 'github-private-token-canary' );
+		$gh_canary = 'ghp_SecretTokenCanaryValue1234567890';
+		$bb_canary = 'ATBB_StructuredSecretCanary987654321';
+		define( 'RAN_BOOSTER_GH_TOKEN', $gh_canary );
+		define(
+			'RAN_BOOSTER_BB_TOKEN',
+			array(
+				'workspace' => 'private-workspace-canary',
+				'email'     => 'secret-email-canary@example.test',
+				'token'     => $bb_canary,
+			)
+		);
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/path-canary' );
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1 );
 		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
 		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 65 );
 		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+
+		// Without registered providers, no hardcoded GitHub constant row is emitted.
+		$empty_rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+		self::assertArrayNotHasKey( 'RAN_BOOSTER_GITHUB_TOKEN', $empty_rows );
+		self::assertArrayNotHasKey( 'RAN_BOOSTER_GH_TOKEN', $empty_rows );
+		self::assertSame( 'Configured; value withheld', $empty_rows['RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'] );
+
+		// Registered providers' declared credential constants report boolean presence only; malformed names are rejected.
+		$registry = new ProviderRegistry(
+			array(
+				self::provider_with_constants( 'gh', 'GitHub', array( 'RAN_BOOSTER_GH_TOKEN', 'DB_PASSWORD', 'invalid name' ) ),
+				self::provider_with_constants( 'bb', 'Bitbucket', array( 'RAN_BOOSTER_BB_TOKEN' ) ),
+				self::provider_with_constants( 'gl', 'GitLab', array( 'RAN_BOOSTER_GL_TOKEN' ) ),
+			)
+		);
+		$facts    = new InstallationFacts( $registry );
+		$rows     = $facts->core_configuration();
 		self::assertSame( 'Enabled; source=code; locked', $rows['RAN_BOOSTER_ALLOW_BRANCH_SOURCES'] );
 		self::assertSame( 'Enabled; source=default', $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $rows );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $rows );
-		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_GITHUB_TOKEN'] );
+		self::assertArrayNotHasKey( 'RAN_BOOSTER_GITHUB_TOKEN', $rows );
+		self::assertArrayNotHasKey( 'DB_PASSWORD', $rows );
+		self::assertArrayNotHasKey( 'invalid name', $rows );
+		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_GH_TOKEN'] );
+		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_BB_TOKEN'] );
+		self::assertSame( 'Undefined', $rows['RAN_BOOSTER_GL_TOKEN'] );
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'] );
 		self::assertSame( 'Invalid code value; archive admission refused', $rows['RAN_BOOSTER_MAX_DOWNLOAD_BYTES'] );
 		self::assertSame( 'Invalid; effective default 16', $rows['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
-		self::assertStringNotContainsString( 'canary', implode( ' ', $rows ) );
+
+		$report_text = ( new SupportReport( $facts ) )->generate( array( 'state' => 'configured' ) )['text'];
+		$combined    = implode( ' ', $rows ) . ' ' . $report_text;
+		foreach ( array( 'canary', 'ghp_', 'ATBB_', $gh_canary, $bb_canary, 'private-workspace-canary', 'secret-email-canary' ) as $secret_fragment ) {
+			self::assertStringNotContainsString( $secret_fragment, $combined );
+		}
+	}
+
+	/** @param list<string> $constant_names */
+	private static function provider_with_constants( string $code, string $label, array $constant_names ): RepositoryProvider {
+		return new class( $code, $label, $constant_names ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use SuppliesProviderManualCapabilities;
+
+			/** @param list<string> $constant_names */
+			public function __construct(
+				private readonly string $code,
+				private readonly string $label,
+				private readonly array $constant_names
+			) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( $this->code ), $this->label, 'https://' . $this->code . '.example/', 'Owner' );
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return new class() implements ProviderDiagnostics {
+					public function diagnose( ProviderDiagnosticRequest $request ): array {
+						unset( $request );
+						return array();
+					}
+				};
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				$code           = $this->code;
+				$constant_names = $this->constant_names;
+				return new class( $code, $constant_names ) implements ProviderCredentialPolicy {
+					/** @param list<string> $constant_names */
+					public function __construct(
+						private readonly string $code,
+						private readonly array $constant_names
+					) {
+					}
+
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( $this->code );
+					}
+
+					public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+						return array(
+							'label'         => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : 'Token',
+							'kind'          => is_string( $metadata['kind'] ?? null ) ? $metadata['kind'] : 'token',
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => is_string( $secret ) ? $secret : '',
+						);
+					}
+
+					public function get_constant_names(): array {
+						return $this->constant_names;
+					}
+
+					public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+
+					public function validate_submitted_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
+						unset( $metadata, $secret );
+					}
+				};
+			}
+		};
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

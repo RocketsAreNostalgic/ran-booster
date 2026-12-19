@@ -230,30 +230,37 @@ final readonly class ProviderSettingsPresenter {
 		$managed_repositories  = $inventory->managed_repositories( $selected_provider, $selected, true, $packages );
 		$provider_repositories = $inventory->managed_repositories( $selected_provider, $selected, false, $packages );
 		$webhook_readiness     = $inventory->webhook_assistance_readiness( $selected_provider, $selected );
-		$storage_unavailable   = false;
-		try {
-			$credentials           = $this->credential_profiles( $selected_provider, $admin, true, $packages );
-			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories, $selected instanceof WebhookNormalizer );
-			$provider_repositories = $inventory->with_retained_webhook_evidence(
-				$provider_repositories,
-				$managed_repositories,
-				$selected_provider
-			);
-			$public_lookup_profile = $this->public_lookup_profile( $selected, $selected_provider, $credentials );
-			if ( null !== $public_lookup_profile ) {
-				$configured_id = $public_lookup_profile['configured_id'];
-				$credentials   = array_map(
-					static fn ( array $profile ): array => $profile + array(
-						'public_lookup_default' => $configured_id === $profile['id'],
-					),
-					$credentials
+		$storage_unavailable   = $this->secrets->is_runtime_unavailable();
+		$credentials           = array();
+		$webhooks              = array();
+		$public_lookup_profile = null;
+		if ( ! $storage_unavailable ) {
+			try {
+				$credentials           = $this->credential_profiles( $selected_provider, $admin, true, $packages );
+				$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories, $selected instanceof WebhookNormalizer );
+				$provider_repositories = $inventory->with_retained_webhook_evidence(
+					$provider_repositories,
+					$managed_repositories,
+					$selected_provider
 				);
+				$public_lookup_profile = $this->public_lookup_profile( $selected, $selected_provider, $credentials );
+				if ( null !== $public_lookup_profile ) {
+					$configured_id = $public_lookup_profile['configured_id'];
+					$credentials   = array_map(
+						static fn ( array $profile ): array => $profile + array(
+							'public_lookup_default' => $configured_id === $profile['id'],
+						),
+						$credentials
+					);
+				}
+			} catch ( SecretsStorageUnavailable ) {
+				$webhooks              = array();
+				$public_lookup_profile = null;
+				$storage_unavailable   = true;
 			}
-		} catch ( SecretsStorageUnavailable ) {
-			$credentials           = array();
-			$webhooks              = array();
-			$public_lookup_profile = null;
-			$storage_unavailable   = true;
+		}
+		if ( $storage_unavailable ) {
+			$credentials = $this->constant_only_credential_profiles( $selected_provider, $admin, true, $packages );
 		}
 		$storage_setup_on_save = false;
 		$storage_manual_setup  = null;
@@ -599,7 +606,7 @@ final readonly class ProviderSettingsPresenter {
 				try {
 					$profiles = $this->credential_profiles( $code, $admin );
 				} catch ( SecretsStorageUnavailable ) {
-					$profiles = array();
+					$profiles = $this->constant_only_credential_profiles( $code, $admin );
 				}
 				foreach ( $profiles as $profile ) {
 					$kind    = $admin->get_credential_kind( $profile['kind'] );
@@ -837,6 +844,8 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
+	 * Project only the read-only constant credential profile when encrypted storage is unavailable.
+	 *
 	 * @param list<array{package: Package, type: 'plugin'|'theme'}>|null $packages Optional preloaded provider packages.
 	 * @return list<array{
 	 *   id: string, provider: string, label: string, kind: string, configuration: array<string, string>,
@@ -845,13 +854,35 @@ final readonly class ProviderSettingsPresenter {
 	 *   usage: array{available: bool, total: int|null, packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: string|null}>}
 	 * }>
 	 */
-	private function credential_profiles( string $provider, ProviderAdminMetadata $admin, bool $include_details = false, ?array $packages = null ): array {
+	private function constant_only_credential_profiles( string $provider, ProviderAdminMetadata $admin, bool $include_details = false, ?array $packages = null ): array {
+		try {
+			return $this->credential_profiles( $provider, $admin, $include_details, $packages, true );
+		} catch ( RuntimeException ) {
+			return array();
+		}
+	}
+
+	/**
+	 * @param list<array{package: Package, type: 'plugin'|'theme'}>|null $packages Optional preloaded provider packages.
+	 * @return list<array{
+	 *   id: string, provider: string, label: string, kind: string, configuration: array<string, string>,
+	 *   source: string, immutable: bool, configured: bool, editable: bool, self_destruct: bool,
+	 *   destroy_on: string|null, expiry: array<string, mixed>, expiry_status: array<string, mixed>,
+	 *   usage: array{available: bool, total: int|null, packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: string|null}>}
+	 * }>
+	 */
+	private function credential_profiles( string $provider, ProviderAdminMetadata $admin, bool $include_details = false, ?array $packages = null, bool $constant_only = false ): array {
 		if ( array() === $admin->credential_kinds ) {
 			return array();
 		}
 
-		$inventory     = $this->inventory();
-		$raw_profiles  = $this->secrets->credential_profiles( $provider );
+		$inventory = $this->inventory();
+		if ( $constant_only ) {
+			$constant     = $this->secrets->constant_credential_profile( $provider );
+			$raw_profiles = null === $constant ? array() : array( SecretsFile::CONSTANT_PROFILE => $constant );
+		} else {
+			$raw_profiles = $this->secrets->credential_profiles( $provider );
+		}
 		$display_names = $include_details && array() !== $raw_profiles
 			? $inventory->package_display_names( $provider, $packages )
 			: array();

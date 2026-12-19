@@ -172,6 +172,7 @@ final readonly class SettingsAdminController {
 		( $this->assert_htmx_nonce )( $config['nonce'], 'ran-booster-package-mutation-error' );
 		check_admin_referer( $config['nonce'] );
 		if ( ! $this->storage_route_is_current( $request, $config['fields'] ) ) {
+			$this->log_storage_outcome( $config, false, 'storage_route_changed' );
 			return;
 		}
 		$unslashed = wp_unslash( $request );
@@ -216,20 +217,7 @@ final readonly class SettingsAdminController {
 			? $config['flash_code']
 			: ( FailureText::identifier( $result->code() ) ?? $config['diagnostic_id'] );
 		if ( ! $threw ) {
-			BoosterLogger::log(
-				$should_redirect
-					? 'secrets storage ' . $config['step'] . ' completed'
-					: 'secrets storage ' . $config['step'] . ' refused',
-				array(
-					'diagnostic_id' => $outcome_code,
-					'event'         => $should_redirect ? 'secrets_storage_' . $config['step'] . '_completed' : $config['event'],
-					'operation'     => $config['operation'],
-					'outcome_code'  => $outcome_code,
-					'source'        => 'admin',
-					'state'         => $should_redirect ? 'succeeded' : 'failed',
-					'step'          => $config['step'],
-				)
-			);
+			$this->log_storage_outcome( $config, $should_redirect, $outcome_code );
 		}
 		$activity_reason = $should_redirect
 			? $config['flash_code']
@@ -385,6 +373,24 @@ final readonly class SettingsAdminController {
 				)
 			);
 		}
+	}
+
+	/** @param array{event: string, operation: string, step: string} $config */
+	private function log_storage_outcome( array $config, bool $completed, string $outcome_code ): void {
+		BoosterLogger::log(
+			$completed
+				? 'secrets storage ' . $config['step'] . ' completed'
+				: 'secrets storage ' . $config['step'] . ' refused',
+			array(
+				'diagnostic_id' => $outcome_code,
+				'event'         => $completed ? 'secrets_storage_' . $config['step'] . '_completed' : $config['event'],
+				'operation'     => $config['operation'],
+				'outcome_code'  => $outcome_code,
+				'source'        => 'admin',
+				'state'         => $completed ? 'succeeded' : 'failed',
+				'step'          => $config['step'],
+			)
+		);
 	}
 
 	private function admin_base_url(): string {

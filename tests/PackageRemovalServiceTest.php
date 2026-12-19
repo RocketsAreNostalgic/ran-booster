@@ -1098,6 +1098,36 @@ final class PackageRemovalServiceTest extends TestCase {
 				} catch ( \RuntimeException ) {
 					self::assertSame( array( 'failed', 'package_recovery_failed' ), array( $connection->rows[3]['status'], $connection->rows[3]['reason'] ) );
 				}
+
+				// Recovery lock acquisition failure and observation cleanup failure log package_slug, operation, and provider.
+				$busy_lock            = new RemovalUpdaterLock();
+				$busy_lock->available = false;
+				$busy_service         = new PackageRemovalService( $recovery_fixture->plugins, $recovery_fixture->themes, $recovery_fixture->gateway, $this->attempts(), $busy_lock, activity: $activity );
+				try {
+					$busy_service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
+					self::fail( 'Expected recovery lock failure.' );
+				} catch ( \RuntimeException ) {
+					$all_lines = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+					self::assertStringContainsString( '"step":"package_recovery_lock_acquire"', $all_lines );
+					self::assertStringContainsString( '"operation":"package_recovery"', $all_lines );
+					self::assertStringContainsString( '"package_slug":"example"', $all_lines );
+					self::assertStringContainsString( '"provider":"gh"', $all_lines );
+				}
+				$cleanup_fixture                         = $this->fixture();
+				$cleanup_fixture->gateway->cleanup_fails = true;
+				$cleanup_service                         = new PackageRemovalService( $cleanup_fixture->plugins, $cleanup_fixture->themes, $cleanup_fixture->gateway, $this->attempts(), new RemovalUpdaterLock(), activity: $activity );
+				$cleanup_confirmation                    = $cleanup_service->recovery_confirmation( 'plugin', 'example/example.php' );
+				$cleanup_service->recover( 'plugin', 'example/example.php', $cleanup_confirmation['adoption_token'], $cleanup_confirmation['digest'], $cleanup_confirmation['installed_digest'] );
+				$cleanup_lines = array_values(
+					array_filter(
+						array_column( $capture->snapshot()['entries'], 'line' ),
+						static fn ( string $line ): bool => str_contains( $line, '"step":"recovery_cleanup_native_cache"' )
+					)
+				);
+				self::assertCount( 1, $cleanup_lines );
+				self::assertStringContainsString( '"operation":"package_recovery"', $cleanup_lines[0] );
+				self::assertStringContainsString( '"package_slug":"example"', $cleanup_lines[0] );
+				self::assertStringContainsString( '"provider":"gh"', $cleanup_lines[0] );
 			}
 		} finally {
 			\RAN\Logging\BoosterLogger::configure_capture( null );

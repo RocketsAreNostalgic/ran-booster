@@ -28,17 +28,22 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class AdminDecomposedServicesTest extends TestCase {
+	use CapturesBoosterLog;
+
 	#[Before]
 	public function set_up_test_capabilities(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
@@ -106,6 +111,59 @@ final class AdminDecomposedServicesTest extends TestCase {
 
 		$missing_provider_package = $this->package( 'miss/miss.php', 'missing', 'owner/repo', 'id-1', PackageSource::BRANCH );
 		self::assertSame( array( 'outcome' => 'unavailable' ), $service->confirm_repository( $missing_provider_package ) );
+	}
+
+	public function test_branch_check_confirm_repository_logs_provider_failure_metadata_secret_free(): void {
+		$inner    = new ExternalFixtureProvider( 'gh' );
+		$provider = new class( $inner ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly ExternalFixtureProvider $inner ) {}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return $this->inner->get_metadata();
+			}
+
+			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+				return $this->inner->get_credential_policy();
+			}
+
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				unset( $request );
+				throw new ProviderRequestFailed(
+					new ProviderFailure( 'rate_limited', 429, 120, source_code: 'rate_limit_exceeded' ),
+					new \RuntimeException( 'ghp_secret_confirm_canary_1234567890' )
+				);
+			}
+
+			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+				return $this->inner->prepare_archive( $request );
+			}
+		};
+
+		$service = new PackageRepositoryBranchCheckService(
+			new ProviderRegistry( array( $provider ) ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new RepositoryBranchCheckEvidenceStore(),
+			new WordPressUpdaterLock()
+		);
+		$package = $this->package( 'cur/cur.php', 'gh', 'owner/repo', 'repo-1', PackageSource::BRANCH );
+
+		$this->start_log_capture();
+		try {
+			self::assertSame( array( 'outcome' => 'unavailable' ), $service->confirm_repository( $package ) );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		$joined = implode( "\n", $lines );
+		self::assertStringContainsString( 'repository identity confirmation failed', $joined );
+		self::assertStringContainsString( '"reason":"rate_limited"', $joined );
+		self::assertStringContainsString( '"http_status":429', $joined );
+		self::assertStringContainsString( '"retry_after":120', $joined );
+		self::assertStringContainsString( '"source_code":"rate_limit_exceeded"', $joined );
+		self::assertStringNotContainsString( 'ghp_secret_confirm_canary', $joined );
 	}
 
 	public function test_repository_inventory_presenter_encodes_nested_group_repository_urls_per_segment(): void {

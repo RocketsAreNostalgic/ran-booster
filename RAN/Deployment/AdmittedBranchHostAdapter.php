@@ -19,6 +19,7 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive as ProviderPreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Storage\PackageStorageFailure;
@@ -443,11 +444,31 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
 		try {
-			$current = null === $this->connect_identifier()
+			$current  = null === $this->connect_identifier()
 				? $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] )
 				: $this->installed_package_from_identifier( $deployment->package_type, $baseline['identifier'] );
-			return array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
-		} catch ( Throwable ) {
+			$observed = array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
+			if ( $observed['identifier'] !== $baseline['identifier']
+				|| $observed['version'] !== $baseline['version']
+				|| $observed['active'] !== $baseline['active'] ) {
+				$this->log_boundary(
+					'branch update post-swap baseline changed',
+					'branch_update_baseline_check',
+					DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
+					array( 'branch_reason' => FailureReason::BASELINE_CHANGED->value )
+				);
+			}
+
+			return $observed;
+		} catch ( Throwable $failure ) {
+			$this->log_boundary_exception(
+				'branch update post-swap baseline unreadable',
+				$failure,
+				'branch_update_baseline_check',
+				DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
+				array( 'branch_reason' => FailureReason::BASELINE_UNREADABLE->value )
+			);
+
 			return null;
 		}
 	}
@@ -497,17 +518,43 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		if ( ! $artifact instanceof PreparedArchive ) {
 			throw new RuntimeException( 'The admitted branch artifact is not a prepared package archive.' );
 		}
-		if ( 'install' === $deployment->operation ) {
-			return 'plugin' === $deployment->package_type
-				? $this->executor->install_plugin( $artifact, $deployment->slug, $deployment->subdirectory )
-				: $this->executor->install_theme( $artifact, $deployment->slug, $deployment->subdirectory );
+		$baseline_identifier = null;
+		if ( 'install' !== $deployment->operation ) {
+			if ( null === $baseline ) {
+				throw new RuntimeException( 'The managed package baseline is unavailable.' );
+			}
+			$baseline_identifier = $baseline['identifier'];
 		}
-		if ( null === $baseline ) {
-			throw new RuntimeException( 'The managed package baseline is unavailable.' );
+
+		$this->log_boundary( 'branch update file-swap handoff', 'branch_update_execute', 'handoff' );
+		try {
+			if ( null === $baseline_identifier ) {
+				$result = 'plugin' === $deployment->package_type
+					? $this->executor->install_plugin( $artifact, $deployment->slug, $deployment->subdirectory )
+					: $this->executor->install_theme( $artifact, $deployment->slug, $deployment->subdirectory );
+			} else {
+				$result = 'plugin' === $deployment->package_type
+					? $this->executor->update_plugin( $artifact, $deployment->slug, $deployment->subdirectory, $baseline_identifier )
+					: $this->executor->update_theme( $artifact, $deployment->slug, $deployment->subdirectory, $baseline_identifier );
+			}
+		} catch ( Throwable $failure ) {
+			$this->log_boundary_exception( 'branch update file-swap threw', $failure, 'branch_update_execute', 'swap_threw' );
+			throw $failure;
 		}
-		return 'plugin' === $deployment->package_type
-			? $this->executor->update_plugin( $artifact, $deployment->slug, $deployment->subdirectory, $baseline['identifier'] )
-			: $this->executor->update_theme( $artifact, $deployment->slug, $deployment->subdirectory, $baseline['identifier'] );
+
+		if ( $result->is_successful() ) {
+			$this->log_boundary( 'branch update file-swap completed', 'branch_update_execute', 'swap_succeeded' );
+			return $result;
+		}
+
+		$extra  = array( 'branch_reason' => FailureReason::for_core( $result->get_failure() )->value );
+		$detail = BoosterLogger::screened_branch_detail( $result->get_detail() );
+		if ( null !== $detail ) {
+			$extra['branch_detail'] = $detail;
+		}
+		$this->log_boundary( 'branch update file-swap failed', 'branch_update_execute', 'swap_failed', $extra );
+
+		return $result;
 	}
 
 	/**
@@ -519,16 +566,45 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			// The owner record names this attempt, so only its own Activity page offers to release a lock it left (#1333).
 			$token = $this->updater_lock->acquire( WordPressUpdaterLock::attempt_operation( $this->attempt->get_id() ) );
 		} catch ( DeploymentStorageFailure $failure ) {
+			$this->log_boundary_exception(
+				'branch update lock acquisition failed',
+				$failure,
+				'branch_update_lock_acquire',
+				DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+				array( 'branch_reason' => FailureReason::LOCK_STORAGE->value )
+			);
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
 			throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+		} catch ( Throwable $failure ) {
+			$this->log_boundary_exception(
+				'branch update lock acquisition refused',
+				$failure,
+				'branch_update_lock_acquire',
+				DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+				array( 'branch_reason' => FailureReason::LOCK_HELD->value )
+			);
+			throw $failure;
 		}
+		$this->log_boundary( 'branch update lock acquired', 'branch_update_lock_acquire', 'lock_acquired' );
 
 		$pending_temp_backup_restore = false;
 		$observe_install_result      = null;
 		if ( function_exists( 'add_filter' ) && function_exists( 'remove_filter' ) ) {
-			$observe_install_result = static function ( mixed $result, mixed $hook_extra = array() ) use ( &$pending_temp_backup_restore ): mixed {
-				if ( $result instanceof \WP_Error && is_array( $hook_extra ) && ! empty( $hook_extra['temp_backup'] ) ) {
-					$pending_temp_backup_restore = true;
+			$upgrader_log_context   = $this->boundary_log_context( 'branch_update_upgrader' );
+			$observe_install_result = static function ( mixed $result, mixed $hook_extra = array() ) use ( &$pending_temp_backup_restore, $upgrader_log_context ): mixed {
+				if ( $result instanceof \WP_Error ) {
+					$has_temp_backup = is_array( $hook_extra ) && ! empty( $hook_extra['temp_backup'] );
+					if ( $has_temp_backup ) {
+						$pending_temp_backup_restore = true;
+					}
+					$error_context = array(
+						'outcome_code' => $has_temp_backup ? 'upgrader_failed_restore_pending' : 'upgrader_failed',
+					);
+					$error_code    = self::screened_wp_error_code( $result );
+					if ( null !== $error_code ) {
+						$error_context['source_code'] = $error_code;
+					}
+					BoosterLogger::log( 'branch update upgrader returned error', $error_context + $upgrader_log_context );
 				}
 
 				return $result;
@@ -557,21 +633,43 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				try {
 					$released = $this->updater_lock->release( $token );
 				} catch ( DeploymentStorageFailure $failure ) {
+					$this->log_boundary_exception(
+						'branch update lock release failed',
+						$failure,
+						'branch_update_lock_release',
+						'lock_release_failed',
+						array( 'branch_reason' => FailureReason::LOCK_STORAGE->value )
+					);
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
 					throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
 				}
 				if ( ! $released ) {
+					$this->log_boundary(
+						'branch update lock release failed',
+						'branch_update_lock_release',
+						'lock_release_failed',
+						array( 'branch_reason' => FailureReason::LOCK_RELEASE->value )
+					);
 					throw new BranchDeploymentLockReleaseFailure( 'The WordPress updater lock could not be released.' );
 				}
+				$this->log_boundary(
+					'branch update lock released',
+					'branch_update_lock_release',
+					$pending_temp_backup_restore ? 'lock_released_in_shutdown' : 'lock_released'
+				);
 			}
 		}
 	}
 
 	private function defer_lock_release_until_shutdown( #[\SensitiveParameter] string $token ): void {
 		$lock        = $this->updater_lock;
-		$log_context = $this->attempt->log_context() + array( 'step' => 'branch_update_lock_release' );
-		$released    = false;
-		$release     = static function () use ( $lock, $token, $log_context, &$released ): void {
+		$log_context = $this->boundary_log_context( 'branch_update_lock_release' );
+		BoosterLogger::log(
+			'branch update lock release deferred for backup restore',
+			array( 'outcome_code' => 'shutdown_restore_deferred' ) + $log_context
+		);
+		$released = false;
+		$release  = static function () use ( $lock, $token, $log_context, &$released ): void {
 			if ( $released ) {
 				return;
 			}
@@ -580,8 +678,19 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				if ( ! $lock->release( $token ) ) {
 					throw new RuntimeException( 'The WordPress updater lock could not be released.' );
 				}
+				BoosterLogger::log(
+					'branch update deferred lock released',
+					array( 'outcome_code' => 'lock_released' ) + $log_context
+				);
 			} catch ( Throwable $failure ) {
-				BoosterLogger::log_exception( 'branch update deferred lock release failed', $failure, $log_context );
+				BoosterLogger::log_exception(
+					'branch update deferred lock release failed',
+					$failure,
+					array(
+						'outcome_code'  => 'lock_release_failed',
+						'branch_reason' => FailureReason::LOCK_RELEASE->value,
+					) + $log_context
+				);
 			}
 		};
 		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
@@ -590,12 +699,52 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	}
 
 	private function adopt_connected(): bool {
+		$extra = array( 'branch_reason' => FailureReason::ADOPT_FAILED->value );
 		try {
-			return $this->adopt( $this->declaration() );
+			$adopted = $this->adopt( $this->declaration() );
+			if ( ! $adopted ) {
+				$this->log_boundary( 'connected package adoption refused', 'connect_adopt', DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, $extra );
+			}
+
+			return $adopted;
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception( 'connected package adoption failed', $failure, $this->attempt->log_context() + array( 'step' => 'connect_adopt' ) );
+			$this->log_boundary_exception( 'connected package adoption failed', $failure, 'connect_adopt', DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, $extra );
 			return false;
 		}
+	}
+
+	/** @param array<string, int|string|null> $extra */
+	private function log_boundary( string $message, string $step, string $outcome_code, array $extra = array() ): void {
+		BoosterLogger::log(
+			$message,
+			$this->boundary_log_context( $step, array( 'outcome_code' => $outcome_code ) + $extra )
+		);
+	}
+
+	/** @param array<string, int|string|null> $extra */
+	private function log_boundary_exception( string $message, Throwable $failure, string $step, string $outcome_code, array $extra = array() ): void {
+		BoosterLogger::log_exception(
+			$message,
+			$failure,
+			$this->boundary_log_context( $step, array( 'outcome_code' => $outcome_code ) + $extra )
+		);
+	}
+
+	/**
+	 * @param array<string, int|string|null> $extra
+	 * @return array<string, int|string|null>
+	 */
+	private function boundary_log_context( string $step, array $extra = array() ): array {
+		return $extra + $this->attempt->log_context() + array(
+			'correlation_id' => $this->attempt->get_correlation_id(),
+			'step'           => $step,
+		);
+	}
+
+	private static function screened_wp_error_code( \WP_Error $error ): ?string {
+		$code = $error->get_error_code();
+
+		return is_string( $code ) ? ProviderFailure::normalize_source_code( $code ) : null;
 	}
 
 	/**

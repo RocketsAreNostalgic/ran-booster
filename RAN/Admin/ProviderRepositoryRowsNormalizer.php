@@ -517,7 +517,7 @@ final class ProviderRepositoryRowsNormalizer {
 			return $this->normalize( $before, $enrich(), $provider_code, $core_pass );
 		} catch ( Throwable $failure ) {
 			$fell_back = true;
-			BoosterLogger::log_exception(
+			BoosterLogger::log_provider_failure(
 				'provider repository row enrichment unavailable',
 				$failure,
 				array(

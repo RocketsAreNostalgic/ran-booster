@@ -586,7 +586,7 @@ final class RepositoryPickerController {
 		} catch ( RuntimeException $exception ) {
 			return $this->classify_runtime_failure( $exception, $operation, $provider_name, $mode, $anonymous, $active_credential );
 		} catch ( Throwable $exception ) {
-			BoosterLogger::log_exception(
+			BoosterLogger::log_provider_failure(
 				'repository_lookup' === $operation ? 'repository lookup failed' : 'repository browse failed',
 				$exception,
 				array(

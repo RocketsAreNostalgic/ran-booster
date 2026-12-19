@@ -160,10 +160,15 @@ final readonly class PackageRemovalService {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $this->attempts ) {
 			throw new \RuntimeException( 'The recovery operation state is unavailable.' );
 		}
-		$slug       = PackageDirectory::installed_slug( $type, $identifier );
-		$provider   = self::provider_from_token( $token );
-		$lock_token = $this->acquire_recovery_lock();
-		$failed     = false;
+		$slug     = PackageDirectory::installed_slug( $type, $identifier );
+		$provider = self::provider_from_token( $token );
+		try {
+			$lock_token = $this->acquire_recovery_lock();
+		} catch ( Throwable $failure ) {
+			$this->log_failure( $failure, 'package_recovery_lock_acquire', 'package_recovery', $slug, $provider );
+			throw $failure;
+		}
+		$failed = false;
 		try {
 			$callback( $lock_token );
 		} catch ( Throwable $failure ) {
@@ -214,7 +219,9 @@ final readonly class PackageRemovalService {
 		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 	}
 
-	private function clear_observations( string $type, string $identifier, string $token ): void {
+	private function clear_observations( string $type, string $identifier, string $token, string $operation = 'package_recovery' ): void {
+		$slug     = PackageDirectory::installed_slug( $type, $identifier );
+		$provider = self::provider_from_token( $token );
 		foreach ( array(
 			'branch_evidence'          => fn () => $this->branch_check_evidence?->clear_identity( $type, $identifier, $token ),
 			'switch_to_releases_check' => fn () => $this->switch_to_releases_checks?->clear_identity( $type, $identifier, $token ),
@@ -224,7 +231,7 @@ final readonly class PackageRemovalService {
 				$cleanup();
 			} catch ( Throwable $failure ) {
 				// Lifetime checks independently reject departed work; observation failures must not block recovery.
-				$this->log_failure( $failure, 'recovery_cleanup_' . $step );
+				$this->log_failure( $failure, 'recovery_cleanup_' . $step, $operation, $slug, $provider );
 			}
 		}
 	}
@@ -449,7 +456,7 @@ final readonly class PackageRemovalService {
 				|| $this->attempts->has_unresolved_target_attempt( $type, $identifier ) ) {
 					throw new \RuntimeException( 'The deleted target or operation state could not be confirmed.' );
 				}
-				$this->clear_observations( $type, $identifier, $token );
+				$this->clear_observations( $type, $identifier, $token, 'package_delete' );
 			}
 		)->require_success();
 		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );

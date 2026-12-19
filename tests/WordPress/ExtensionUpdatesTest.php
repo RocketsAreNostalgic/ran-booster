@@ -258,6 +258,8 @@ final class ExtensionUpdatesTest extends TestCase {
 			self::assertStringContainsString( '"operation":"register_extension_updates"', $exception_lines[0] );
 			self::assertStringContainsString( '"operation":"admit_extension_update"', $exception_lines[1] );
 			self::assertStringContainsString( '"operation":"check_extension_ownership"', $exception_lines[2] );
+			self::assertStringContainsString( '"provider":"github"', $exception_lines[2] );
+			self::assertStringContainsString( '"package_slug":"ineligible"', $exception_lines[2] );
 
 			// Abnormal boot failures (registrar_unavailable, not_registered) still log.
 			( new ExtensionUpdates(

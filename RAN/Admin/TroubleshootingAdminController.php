@@ -170,7 +170,7 @@ final readonly class TroubleshootingAdminController {
 		( $this->assert_htmx_nonce )( 'ran-booster-run-troubleshooting', 'ran-booster-troubleshooting-diagnostics-error' );
 		check_admin_referer( 'ran-booster-run-troubleshooting' );
 
-		if ( ! isset( $request['provider'] ) || ! is_string( $request['provider'] ) ) {
+		if ( isset( $request['provider'] ) && ! is_string( $request['provider'] ) ) {
 			return;
 		}
 
@@ -180,14 +180,14 @@ final readonly class TroubleshootingAdminController {
 			}
 		}
 
-		$provider      = wp_unslash( $request['provider'] );
+		$provider      = isset( $request['provider'] ) ? trim( wp_unslash( $request['provider'] ) ) : '';
 		$credential_id = isset( $request['credential_id'] ) ? trim( wp_unslash( $request['credential_id'] ) ) : null;
 		$repository    = isset( $request['repository'] ) ? wp_unslash( $request['repository'] ) : null;
+		$provider      = '' === $provider ? null : $provider;
 		$credential_id = '' === $credential_id ? null : $credential_id;
 		$repository    = '' === $repository ? null : $repository;
 
-		if ( strlen( $provider ) > 32
-			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $provider )
+		if ( ( null !== $provider && ( strlen( $provider ) > 32 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $provider ) ) )
 			|| ( null !== $credential_id && ( strlen( $credential_id ) > ProviderDiagnosticRequest::MAX_CREDENTIAL_ID_BYTES || 1 === preg_match( '/[\x00-\x1F\x7F]/', $credential_id ) ) )
 		) {
 			return;

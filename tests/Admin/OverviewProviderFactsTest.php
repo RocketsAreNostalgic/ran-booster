@@ -90,7 +90,7 @@ final class OverviewProviderFactsTest extends TestCase {
 		self::assertSame(
 			array(
 				'admitted'    => false,
-				'message'     => 'GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b. Deactivate or update them in WordPress → Plugins.',
+				'message'     => "GitHub is unavailable because more than one plugin provides it: supplier-fixture-a, supplier-fixture-b. Deactivate or update them in WordPress → Plugins so Booster's built-in GitHub module can resume.",
 				'source_kind' => null,
 				'source_name' => null,
 			),
@@ -104,7 +104,7 @@ final class OverviewProviderFactsTest extends TestCase {
 		self::assertSame(
 			array(
 				'admitted'    => false,
-				'message'     => "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release ZIP, or run composer install in a source checkout, so its bundled GitHub module matches this version of Booster.",
+				'message'     => "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.",
 				'source_kind' => null,
 				'source_name' => null,
 			),

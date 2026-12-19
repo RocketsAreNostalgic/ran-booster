@@ -257,23 +257,50 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 			static fn ( ProviderCode $code ): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 
+		$capture_dir = sys_get_temp_dir() . '/ran-booster-provider-factory-log-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable log capture fixture.
+		self::assertTrue( mkdir( $capture_dir, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $capture_dir . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
 		try {
-			$registry->register_with_credential_store(
-				'fixture',
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-				static function (
-					ProviderCredentialStore $credentials,
-					AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
-					ProviderRegistrationContext $registration_context
-				): RepositoryProvider {
-					throw new RuntimeException( 'provider-factory-path-canary' );
+			try {
+				$registry->register_with_credential_store(
+					'fixture',
+					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
+					static function (
+						ProviderCredentialStore $credentials,
+						AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
+						ProviderRegistrationContext $registration_context
+					): RepositoryProvider {
+						throw new RuntimeException( 'provider-factory-path-canary' );
+					}
+				);
+				self::fail( 'A failing external provider factory must reject registration.' );
+			} catch ( InvalidProviderPolicy $exception ) {
+				self::assertStringNotContainsString( 'canary', $exception->getMessage() );
+				self::assertNull( $exception->getPrevious() );
+				self::assertSame( array(), $registry->all() );
+			}
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 1, $lines );
+			self::assertStringContainsString( '"step":"provider_factory"', $lines[0] );
+			self::assertStringContainsString( '"provider":"fixture"', $lines[0] );
+			self::assertStringContainsString( '"provider_source":"addon"', $lines[0] );
+			self::assertStringNotContainsString( 'canary', $lines[0] );
+			self::assertStringNotContainsString( __FILE__, $lines[0] );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			$capture->delete();
+			foreach ( array( $capture_dir . '/ran-booster-debug.php.lock', $capture_dir . '/ran-booster-debug.php' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable log capture cleanup.
+					unlink( $path );
 				}
-			);
-			self::fail( 'A failing external provider factory must reject registration.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable log capture cleanup.
+			rmdir( $capture_dir );
 		}
 
 		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );

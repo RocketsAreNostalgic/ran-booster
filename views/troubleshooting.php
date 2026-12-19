@@ -56,25 +56,25 @@ $secondary_navigation    = array(
 	),
 );
 
-$status_labels        = array(
+$status_labels          = array(
 	'pass'           => __( 'Passed', 'ran-booster' ),
 	'warning'        => __( 'Warning', 'ran-booster' ),
 	'fail'           => __( 'Failed', 'ran-booster' ),
 	'not_configured' => __( 'Not configured', 'ran-booster' ),
 );
-$status_badge_tones   = array(
+$status_badge_tones     = array(
 	'pass'           => 'ok',
 	'warning'        => 'warning',
 	'fail'           => 'error',
 	'not_configured' => 'warning',
 );
-$status_badge_intents = array(
+$status_badge_intents   = array(
 	'pass'           => 'stable',
 	'warning'        => 'medium',
 	'fail'           => 'high',
 	'not_configured' => 'medium',
 );
-$partial_messages     = array(
+$partial_messages       = array(
 	'local_incomplete'         => __( 'Local checks could not finish, so Git provider checks were not started.', 'ran-booster' ),
 	'deadline_exhausted'       => __( 'The ten-second diagnostic deadline was reached. Completed checks are shown below.', 'ran-booster' ),
 	'remote_calls_exhausted'   => __( 'The five-request Git provider budget was reached. Completed checks are shown below.', 'ran-booster' ),
@@ -82,18 +82,22 @@ $partial_messages     = array(
 	'provider_results_invalid' => __( 'The Git provider returned an unsafe or invalid diagnostic result, which Booster omitted.', 'ran-booster' ),
 	'result_limit_exhausted'   => __( 'The eight-result limit was reached. Earlier results are shown below.', 'ran-booster' ),
 );
-$selected_provider    = $troubleshooting['selected_provider'] ?? '';
-$results              = is_array( $troubleshooting['results'] ?? null ) ? $troubleshooting['results'] : array();
-$credentials          = is_array( $troubleshooting['credentials'] ?? null ) ? $troubleshooting['credentials'] : array();
-$credential_id        = is_string( $troubleshooting['credential_id'] ?? null ) ? $troubleshooting['credential_id'] : '';
-$repository           = is_string( $troubleshooting['repository'] ?? null ) ? $troubleshooting['repository'] : '';
-$show_specific_form   = '' !== $credential_id || '' !== $repository;
-$core_self_update     = is_array( $troubleshooting['core_self_update'] ?? null )
+$diagnostics_providers  = is_array( $troubleshooting['providers'] ?? null ) ? $troubleshooting['providers'] : array();
+$provider_count         = count( $diagnostics_providers );
+$has_providers          = $provider_count > 0;
+$has_multiple_providers = $provider_count > 1;
+$selected_provider      = is_string( $troubleshooting['selected_provider'] ?? null ) ? $troubleshooting['selected_provider'] : '';
+$results                = is_array( $troubleshooting['results'] ?? null ) ? $troubleshooting['results'] : array();
+$credentials            = is_array( $troubleshooting['credentials'] ?? null ) ? $troubleshooting['credentials'] : array();
+$credential_id          = is_string( $troubleshooting['credential_id'] ?? null ) ? $troubleshooting['credential_id'] : '';
+$repository             = is_string( $troubleshooting['repository'] ?? null ) ? $troubleshooting['repository'] : '';
+$show_specific_form     = '' !== $credential_id || '' !== $repository || ( $has_multiple_providers && '' !== $selected_provider );
+$core_self_update       = is_array( $troubleshooting['core_self_update'] ?? null )
 	? $troubleshooting['core_self_update']
 	: array();
-$locator_hints        = is_array( $troubleshooting['provider_locator_hints'] ?? null ) ? $troubleshooting['provider_locator_hints'] : array();
-$locator_examples     = array();
-foreach ( $troubleshooting['providers'] ?? array() as $provider_code => $provider_label ) {
+$locator_hints          = is_array( $troubleshooting['provider_locator_hints'] ?? null ) ? $troubleshooting['provider_locator_hints'] : array();
+$locator_examples       = array();
+foreach ( $diagnostics_providers as $provider_code => $provider_label ) {
 	$hint = $locator_hints[ $provider_code ] ?? '';
 	if ( is_string( $hint ) && is_string( $provider_label ) && '' !== $hint ) {
 		$locator_examples[] = $hint . ' (' . $provider_label . ')';
@@ -139,8 +143,9 @@ $repository_placeholder = array() === $locator_examples
 		</nav>
 
 		<?php
-		// The Diagnostics form, the Diagnostic report form and the Logging capture actions finish the Card with a footer band; Logging has none when the capture is unavailable or unreadable.
-		$troubleshooting_footed = in_array( $troubleshooting_panel, array( 'diagnostics', 'support-report' ), true )
+		// The Diagnostics form (when providers are loaded), the Diagnostic report form and the Logging capture actions finish the Card with a footer band; Logging has none when the capture is unavailable or unreadable.
+		$troubleshooting_footed = ( 'diagnostics' === $troubleshooting_panel && $has_providers )
+			|| 'support-report' === $troubleshooting_panel
 			|| ( 'logging' === $troubleshooting_panel && is_array( $debug_capture ?? null ) && in_array( $debug_capture['state'] ?? null, array( 'inactive', 'active', 'retained' ), true ) );
 		?>
 		<div class="ran-booster-card" data-ran-booster-card="troubleshooting"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content<?php echo $troubleshooting_footed ? ' ran-booster-card__content--footed' : ''; ?>">
@@ -167,43 +172,82 @@ $repository_placeholder = array() === $locator_examples
 	<?php } else { ?>
 		<div class="ran-booster-troubleshooting__panel-header">
 			<h3 class="ran-booster-section__title" id="ran-booster-run-diagnostics-heading"><?php esc_html_e( 'Run diagnostics', 'ran-booster' ); ?></h3>
-			<p class="ran-booster-section__description"><?php esc_html_e( 'Choose a Git provider and run a health check.', 'ran-booster' ); ?></p>
+			<p class="ran-booster-section__description"><?php esc_html_e( 'Run a health check across Core and all registered Git providers, or test a specific credential or repository.', 'ran-booster' ); ?></p>
 		</div>
 
+		<?php if ( ! $has_providers ) { ?>
+			<?php
+			$no_providers_body = \RAN\Admin\GitHubSupplierNotice::active_recovery_html( null, $troubleshooting_base, null, false );
+			if ( null === $no_providers_body ) {
+				$no_providers_cause = is_string( $troubleshooting['github_supplier'] ?? null ) && '' !== trim( $troubleshooting['github_supplier'] )
+					? trim( $troubleshooting['github_supplier'] )
+					: '';
+				$can_manage_plugins = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
+				$wp_plugins_url     = $can_manage_plugins
+					? ( is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) )
+					: '';
+				$plugins_open       = '' !== $wp_plugins_url ? '<a href="' . esc_url( $wp_plugins_url ) . '">' : '';
+				$plugins_close      = '' !== $wp_plugins_url ? '</a>' : '';
+				$generic_recovery   = sprintf(
+					/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+					esc_html__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sWordPress → Plugins%2$s, then review Installation or generate a Diagnostic report.', 'ran-booster' ),
+					$plugins_open,
+					$plugins_close
+				);
+				$no_providers_body = '' !== $no_providers_cause
+					? esc_html( $no_providers_cause ) . ' ' . $generic_recovery
+					: $generic_recovery;
+			}
+			$no_providers_actions = '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=installation' ) . '">' . esc_html__( 'Review Installation', 'ran-booster' ) . '</a> '
+				. '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=support-report' ) . '">' . esc_html__( 'Generate Diagnostic report', 'ran-booster' ) . '</a>';
+			\RAN\Admin\Component\AdminNotice::print(
+				'warning',
+				'<p>' . wp_kses_post( $no_providers_body ) . '</p>',
+				array(
+					'title'      => __( 'No Git provider is loaded', 'ran-booster' ),
+					'actions'    => $no_providers_actions,
+					'attributes' => array(
+						'data-ran-booster-diagnostics-no-providers' => true,
+					),
+				)
+			);
+			?>
+		<?php } else { ?>
 	<form method="post" action="" class="ran-booster-troubleshooting__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-troubleshooting-diagnostics-error" hx-post="" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:true show:none" hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop">
-		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-run-troubleshooting' ); ?>
+			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-run-troubleshooting' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="run-troubleshooting">
-		<?php
-		\RAN\Admin\Component\AdminNotice::print(
-			'error',
-			'<p data-ran-booster-ui-notice-primary></p>',
-			array(
-				'id'         => 'ran-booster-troubleshooting-diagnostics-error',
-				'attributes' => array(
-					'data-ran-booster-admin-mutation-error' => true,
-					'tabindex' => '-1',
-					'hidden'   => true,
-				),
-			)
-		);
-		?>
-
-		<div class="ran-booster-troubleshooting__fields ran-booster-troubleshooting__provider-field">
-			<p>
-				<label for="ran-booster-troubleshooting-provider"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></label>
-				<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]" required>
-					<?php foreach ( $troubleshooting['providers'] as $code => $label ) { ?>
-						<option value="<?php echo esc_attr( $code ); ?>"<?php selected( $selected_provider, $code ); ?>><?php echo esc_html( $label ); ?></option>
-					<?php } ?>
-				</select>
-			</p>
-		</div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print(
+				'error',
+				'<p data-ran-booster-ui-notice-primary></p>',
+				array(
+					'id'         => 'ran-booster-troubleshooting-diagnostics-error',
+					'attributes' => array(
+						'data-ran-booster-admin-mutation-error' => true,
+						'tabindex' => '-1',
+						'hidden'   => true,
+					),
+				)
+			);
+			?>
 
 		<div class="ran-booster-troubleshooting__specific" data-ran-booster-ui-disclosure="troubleshooting-credential-check" data-ran-booster-ui-disclosure-density="compact">
 		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-troubleshooting__disclosure ran-booster-disclosure"<?php echo $show_specific_form ? ' open' : ''; ?>>
 			<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title"><?php esc_html_e( 'Check credential or repository access (optional)', 'ran-booster' ); ?></span>
 				<span class="ran-booster-troubleshooting__entry-description"><?php esc_html_e( 'Checks credential and repository access only.', 'ran-booster' ); ?></span></span></summary>
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-troubleshooting__fields ran-booster-disclosure__body">
+				<?php if ( $has_multiple_providers ) { ?>
+				<p>
+					<label for="ran-booster-troubleshooting-provider"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
+					<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]" aria-describedby="ran-booster-troubleshooting-provider-hint">
+						<option value=""><?php esc_html_e( 'All registered providers', 'ran-booster' ); ?></option>
+						<?php foreach ( $diagnostics_providers as $code => $label ) { ?>
+							<option value="<?php echo esc_attr( $code ); ?>"<?php selected( $selected_provider, $code ); ?>><?php echo esc_html( $label ); ?></option>
+						<?php } ?>
+					</select>
+					<span id="ran-booster-troubleshooting-provider-hint" class="description"><?php esc_html_e( 'Choose a provider to test a saved credential or repository.', 'ran-booster' ); ?></span>
+				</p>
+				<?php } ?>
 				<p>
 					<label for="ran-booster-troubleshooting-credential"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
 					<select id="ran-booster-troubleshooting-credential" class="ran-booster-troubleshooting__credential" name="ran_booster[credential_id]">
@@ -219,8 +263,9 @@ $repository_placeholder = array() === $locator_examples
 								if ( '' === $choice_id || '' === $choice_label ) {
 									continue;
 								}
+								$option_disabled = $has_multiple_providers && $selected_provider !== $provider_code;
 								?>
-								<option value="<?php echo esc_attr( $choice_id ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>"<?php selected( $selected_provider === $provider_code ? $credential_id : '', $choice_id ); ?><?php disabled( $selected_provider !== $provider_code ); ?><?php echo $selected_provider !== $provider_code ? ' hidden' : ''; ?>><?php echo esc_html( $choice_label ); ?></option>
+								<option value="<?php echo esc_attr( $choice_id ); ?>" data-provider="<?php echo esc_attr( $provider_code ); ?>"<?php selected( ( ! $has_multiple_providers || $selected_provider === $provider_code ) ? $credential_id : '', $choice_id ); ?><?php disabled( $option_disabled ); ?><?php echo $option_disabled ? ' hidden' : ''; ?>><?php echo esc_html( $choice_label ); ?></option>
 								<?php
 							}
 						}
@@ -238,13 +283,14 @@ $repository_placeholder = array() === $locator_examples
 
 		<div class="ran-booster-card-footer"><button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Run diagnostics', 'ran-booster' ); ?></button></div>
 	</form>
+		<?php } ?>
 
 	<?php } ?>
 		</div></div></div>
 
 		<?php if ( 'diagnostics' === $troubleshooting_panel && ! empty( $troubleshooting['ran'] ) ) { ?>
 			<?php
-			$results_provider_label = is_string( $troubleshooting['providers'][ $selected_provider ] ?? null ) ? $troubleshooting['providers'][ $selected_provider ] : '';
+			$results_provider_label = is_string( $diagnostics_providers[ $selected_provider ] ?? null ) ? $diagnostics_providers[ $selected_provider ] : '';
 			$results_count          = count( $results );
 			?>
 		<div class="ran-booster-card ran-booster-troubleshooting__results-card" data-ran-booster-card="troubleshooting"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
@@ -262,6 +308,19 @@ $repository_placeholder = array() === $locator_examples
 							_n( '%1$d check run for %2$s.', '%1$d checks run for %2$s.', $results_count, 'ran-booster' ),
 							$results_count,
 							$results_provider_label
+						)
+					);
+					?>
+				</p>
+				<?php } elseif ( $has_multiple_providers ) { ?>
+				<p class="ran-booster-section__description">
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: 1: number of diagnostic checks, 2: number of registered Git providers. */
+							_n( '%1$d check run across Core and all %2$d registered Git providers.', '%1$d checks run across Core and all %2$d registered Git providers.', $results_count, 'ran-booster' ),
+							$results_count,
+							$provider_count
 						)
 					);
 					?>
@@ -327,7 +386,9 @@ $repository_placeholder = array() === $locator_examples
 						<tr>
 							<th scope="row" data-label="<?php esc_attr_e( 'Check', 'ran-booster' ); ?>">
 							<?php
-								$check_family = explode( '.', $result['code'] )[1] ?? '';
+								$check_parts  = explode( '.', $result['code'] );
+								$check_prefix = $check_parts[0] ?? '';
+								$check_family = $check_parts[1] ?? '';
 								$check_labels = array(
 									'runtime'             => __( 'WordPress runtime', 'ran-booster' ),
 									'database'            => __( 'Database storage', 'ran-booster' ),
@@ -338,7 +399,11 @@ $repository_placeholder = array() === $locator_examples
 									'credential'          => __( 'Credential access', 'ran-booster' ),
 									'repository'          => __( 'Repository access', 'ran-booster' ),
 								);
-								echo esc_html( $check_labels[ $check_family ] ?? __( 'Git provider check', 'ran-booster' ) );
+								$check_label  = $check_labels[ $check_family ] ?? __( 'Git provider check', 'ran-booster' );
+								if ( $has_multiple_providers && '' === $selected_provider && is_string( $diagnostics_providers[ $check_prefix ] ?? null ) ) {
+									$check_label = $diagnostics_providers[ $check_prefix ] . ': ' . $check_label;
+								}
+								echo esc_html( $check_label );
 								?>
 								<br><code class="description"><?php echo esc_html( $result['code'] ); ?></code></th>
 							<td data-label="<?php esc_attr_e( 'Status', 'ran-booster' ); ?>"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $status_label, (string) $status_intent, array( 'class' => 'ran-booster-diagnostic-status ran-booster-diagnostic-status--' . $diagnostic_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></td>

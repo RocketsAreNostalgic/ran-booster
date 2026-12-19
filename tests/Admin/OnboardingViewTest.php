@@ -628,10 +628,14 @@ final class OnboardingViewTest extends TestCase {
 				'provider_summaries' => array(),
 			)
 		);
+		self::assertStringContainsString( 'id="ran-booster-overview-attention"', $bundled_empty );
 		self::assertStringContainsString( 'No Git provider is available because Booster’s GitHub module could not load.', $bundled_empty );
-		self::assertStringContainsString( 'published release ZIP', $bundled_empty );
+		self::assertStringContainsString( 'published release archive', $bundled_empty );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $bundled_empty );
 		self::assertStringContainsString( '<code>composer install</code>', $bundled_empty );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $bundled_empty );
+		self::assertStringContainsString( '<code>vendor/</code>', $bundled_empty );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Troubleshooting → Installation</a>', $bundled_empty );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=support-report">Diagnostic report</a>', $bundled_empty );
 		self::assertStringNotContainsString( 'No provider settings are currently available.', $bundled_empty );
 
 		$unadmitted_only = $this->render_view(
@@ -658,9 +662,13 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'Unavailable', $unadmitted_only );
 		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted_only );
 		self::assertStringContainsString( '<code>composer install</code>', $unadmitted_only );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $unadmitted_only );
+		self::assertStringContainsString( 'panel=installation', $unadmitted_only );
+		self::assertStringContainsString( 'panel=support-report', $unadmitted_only );
 
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
 		try {
 			$restricted = $this->render_view(
 				array(),
@@ -674,7 +682,8 @@ final class OnboardingViewTest extends TestCase {
 				)
 			);
 			self::assertStringContainsString( '<code>composer install</code>', $restricted );
-			self::assertStringNotContainsString( '>Troubleshooting</a>', $restricted );
+			self::assertStringNotContainsString( 'panel=installation', $restricted );
+			self::assertStringNotContainsString( 'plugins.php?s=RAN%20Booster', $restricted );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
 		}

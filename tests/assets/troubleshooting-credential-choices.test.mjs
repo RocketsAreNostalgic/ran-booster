@@ -80,5 +80,33 @@ test('diagnostic region replacements bind credential choices once per new form',
 		assert.equal(options[0].disabled, true);
 		assert.equal(options[1].hidden, false);
 		assert.equal(credential.value, '');
+
+		// Empty provider ("All registered providers") hides provider-specific credentials cleanly.
+		credential.selectedIndex = 1;
+		credential.value = 'bb-secret';
+		provider.value = '';
+		change();
+		assert.equal(options[0].disabled, true);
+		assert.equal(options[0].hidden, true);
+		assert.equal(options[1].disabled, true);
+		assert.equal(options[1].hidden, true);
+		assert.equal(credential.value, '');
 	}
+
+	// Single-provider forms omit the provider selector and skip binding without error.
+	const singleForm = {
+		dataset: {},
+		querySelector: (selector) =>
+			selector.endsWith('__provider') ? null : { options: [] },
+	};
+	region = { querySelector: () => singleForm };
+	swap({
+		detail: {
+			target: { id: 'ran-booster-troubleshooting-diagnostics-region' },
+		},
+	});
+	assert.equal(
+		singleForm.dataset.ranBoosterCredentialChoicesBound,
+		undefined
+	);
 });

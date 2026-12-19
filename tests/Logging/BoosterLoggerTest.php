@@ -622,9 +622,42 @@ final class BoosterLoggerTest extends TestCase {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );
 		self::assertSame(
-			array( 'attempt_id', 'branch_detail', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'peak_memory_mb', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
+			array( 'attempt_id', 'branch_detail', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'peak_memory_mb', 'plugin_count', 'provider', 'provider_source', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
 			array_keys( $keys )
 		);
+	}
+
+	public function test_provider_source_accepts_only_bundled_or_addon_and_projects_safely(): void {
+		foreach ( array( 'bundled', 'addon' ) as $source ) {
+			BoosterLogger::log(
+				'provider registration provider factory failed',
+				array(
+					'step'            => 'provider_factory',
+					'provider'        => 'gh',
+					'provider_source' => $source,
+				)
+			);
+			$line = $this->last_line();
+			self::assertSame(
+				'[ran-booster] provider registration provider factory failed {"step":"provider_factory","provider":"gh","provider_source":"' . $source . '"}',
+				$line
+			);
+			$projected = SupportReport::safe_log( $line );
+			self::assertNotNull( $projected );
+			self::assertStringContainsString( 'provider_source=' . $source, $projected );
+		}
+
+		foreach ( array( null, true, false, 0, 1, 1.5, array(), new \stdClass(), '', ' bundled', "addon\n", 'bundled_failed', 'ghp_secret123456789012345678901234', '/var/www/plugin.php' ) as $unsafe ) {
+			BoosterLogger::log(
+				'provider registration provider factory failed',
+				array(
+					'step'            => 'provider_factory',
+					'provider_source' => $unsafe,
+				)
+			);
+			self::assertStringNotContainsString( 'provider_source', $this->last_line() );
+			self::assertStringEndsWith( '{"step":"provider_factory"}', $this->last_line() );
+		}
 	}
 
 	/** @return iterable<string, array{mixed, ?string}> */

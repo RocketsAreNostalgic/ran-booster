@@ -4,7 +4,7 @@
  * Provider page shell and view dispatcher assembled by Dashboard::get_index(),
  * ProviderSettingsPresenter, and ProviderRepositoryRowsNormalizer.
  *
- * @var array{message:string,available:bool}|null $github_supplier
+ * @var array{message:string,available:bool,message_html?:string}|null $github_supplier
  * @var array{sections:list<array{message:string,repositories:list<array{repository:string,url:?string}>}>}|null $webhook_rotation_notice
  * @var string $activity_url
  * @var string $credential_management_description
@@ -253,6 +253,8 @@ if ( 'overview' !== $provider_view ) {
 		<?php if ( $github_supplier['available'] ) { ?>
 			<p class="ran-booster-provider__supplier"><?php echo esc_html( $github_supplier['message'] ); ?></p>
 			<?php
+		} elseif ( is_string( $github_supplier['message_html'] ?? null ) && '' !== $github_supplier['message_html'] ) {
+			\RAN\Admin\Component\AdminNotice::print( 'warning', '<p>' . wp_kses_post( $github_supplier['message_html'] ) . '</p>', array( 'classes' => array( 'ran-booster-provider__notice' ) ) );
 		} else {
 			\RAN\Admin\Component\AdminNotice::print_text( 'warning', $github_supplier['message'], array( 'classes' => array( 'ran-booster-provider__notice' ) ) );
 		}

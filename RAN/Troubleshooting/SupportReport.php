@@ -1414,7 +1414,7 @@ final class SupportReport {
 		if ( 'Unknown' !== $data['cause'] ) {
 			$parts[] = 'cause_code=' . $data['cause'];
 		}
-		foreach ( array( 'operation', 'event', 'transition', 'reason', 'branch_reason', 'http_status', 'source_code', 'step' ) as $key ) {
+		foreach ( array( 'operation', 'event', 'transition', 'reason', 'branch_reason', 'http_status', 'provider_source', 'source_code', 'step' ) as $key ) {
 			if ( isset( $data[ $key ] ) ) {
 				$parts[] = $key . '=' . $data[ $key ];
 			}
@@ -1495,14 +1495,15 @@ final class SupportReport {
 				'cause'       => self::cause_code( $context['exception_code'] ?? null ),
 			);
 			$optional = array(
-				'operation'     => self::log_operation( $context['operation'] ?? null ),
-				'event'         => self::log_event( $context['event'] ?? null ),
-				'transition'    => self::closed_string( $context['transition'] ?? null, self::LOG_TRANSITIONS ),
-				'reason'        => self::closed_string( $context['reason'] ?? null, array_merge( ProviderFailure::REASONS, BoosterLogger::LOG_REASONS ) ),
-				'branch_reason' => is_string( $context['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $context['branch_reason'] ) ? $context['branch_reason'] : null,
-				'http_status'   => self::http_status( $context['http_status'] ?? null ),
-				'source_code'   => self::closed_string( $context['source_code'] ?? null, self::LOG_SOURCE_CODES ),
-				'step'          => self::closed_string( $context['step'] ?? null, self::LOG_STEPS ),
+				'operation'       => self::log_operation( $context['operation'] ?? null ),
+				'event'           => self::log_event( $context['event'] ?? null ),
+				'transition'      => self::closed_string( $context['transition'] ?? null, self::LOG_TRANSITIONS ),
+				'reason'          => self::closed_string( $context['reason'] ?? null, array_merge( ProviderFailure::REASONS, BoosterLogger::LOG_REASONS ) ),
+				'branch_reason'   => is_string( $context['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $context['branch_reason'] ) ? $context['branch_reason'] : null,
+				'http_status'     => self::http_status( $context['http_status'] ?? null ),
+				'provider_source' => self::closed_string( $context['provider_source'] ?? null, array( 'bundled', 'addon' ) ),
+				'source_code'     => self::closed_string( $context['source_code'] ?? null, self::LOG_SOURCE_CODES ),
+				'step'            => self::closed_string( $context['step'] ?? null, self::LOG_STEPS ),
 			);
 			foreach ( $optional as $key => $value ) {
 				if ( null !== $value ) {

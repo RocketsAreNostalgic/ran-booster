@@ -145,10 +145,6 @@
 	inline-size: 100%;
 }
 
-.ran-booster-admin .ran-booster-troubleshooting__provider-field {
-	grid-template-columns: minmax(0, 380px);
-}
-
 .ran-booster-admin .ran-booster-troubleshooting__specific {
 	margin-block: var(--ran-booster-space-18);
 	margin-inline: 0;
@@ -166,7 +162,7 @@
 .ran-booster-admin
 	.ran-booster-troubleshooting__specific
 	.ran-booster-troubleshooting__fields {
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 
 .ran-booster-admin

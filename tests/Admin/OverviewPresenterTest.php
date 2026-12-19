@@ -1124,4 +1124,45 @@ final class OverviewPresenterTest extends TestCase {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
 	}
+
+	public function test_unadmitted_non_tabbed_providers_surface_in_overview_needs_attention_without_writing_activity(): void {
+		$connection                              = new ActivityConnection();
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$tabs                                    = array();
+		foreach ( array( 'portability', 'documentation', 'troubleshooting' ) as $key ) {
+			$tabs[] = array(
+				'key'      => $key,
+				'label'    => strtoupper( $key ),
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			);
+		}
+		try {
+			$overview = ( new OnboardingPresenter() )->build_overview(
+				$tabs,
+				'/install',
+				'/theme',
+				$this->plugins( array() ),
+				$this->themes( array() ),
+				new ActivityStore( $connection ),
+				null,
+				array(
+					'gl' => array(
+						'admitted' => false,
+						'message'  => 'Provider "gl" is unavailable because more than one plugin provides it: Alpha, Beta.',
+					),
+				)
+			);
+			self::assertSame( array(), $connection->inserted, 'Bootstrap provider failures must never write Activity rows.' );
+			self::assertSame( 1, $overview['attention']['total'] );
+			self::assertSame( 'provider', $overview['attention']['items'][0]['type'] );
+			self::assertSame( 'Provider "gl"', $overview['attention']['items'][0]['label'] );
+			self::assertSame( 'Provider "gl" is unavailable because more than one plugin provides it: Alpha, Beta.', $overview['attention']['items'][0]['badge'] );
+			self::assertTrue( $overview['attention']['items'][0]['critical'] );
+			self::assertStringContainsString( 'panel=installation', $overview['attention']['items'][0]['url'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
 }

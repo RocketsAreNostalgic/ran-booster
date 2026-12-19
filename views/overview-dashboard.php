@@ -212,15 +212,12 @@ if ( 'packages' === $dashboard_section ) {
 	</div>
 	<div class="ran-booster-settings-section__body">
 		<?php
-		$bundled_github_failed = array_key_exists( 'bundled_github_failed', $onboarding )
-			? (bool) $onboarding['bundled_github_failed']
-			: \RAN\Admin\GitHubSupplierNotice::bundled_failure_active();
 		$has_admitted_provider = array() !== array_filter(
 			$provider_summaries,
 			static fn ( array $provider ): bool => true === ( $provider['admitted'] ?? null )
 		);
-		$bundled_failure_note  = null;
-		if ( $bundled_github_failed && ! $has_admitted_provider ) {
+		$provider_failure_note = null;
+		if ( ! $has_admitted_provider ) {
 			$overview_troubleshooting_url = null;
 			if ( current_user_can( 'manage_options' ) ) {
 				$overview_admin_base          = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
@@ -230,15 +227,26 @@ if ( 'packages' === $dashboard_section ) {
 					? $onboarding['troubleshooting_url']
 					: ( '' !== trim( $overview_admin_base ) ? $overview_admin_base . '?page=ran-booster&tab=troubleshooting' : null );
 			}
-			$bundled_failure_note = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
-				$overview_troubleshooting_url,
-				__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
-			);
+			if ( array_key_exists( 'bundled_github_failed', $onboarding ) ) {
+				if ( (bool) $onboarding['bundled_github_failed'] ) {
+					$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::bundled_failure_html(
+						$overview_troubleshooting_url,
+						__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
+					);
+				}
+			} else {
+				$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
+					\RAN\Admin\GitHubSupplierNotice::bundled_failure_active()
+						? __( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
+						: null,
+					$overview_troubleshooting_url
+				);
+			}
 		}
 		?>
 		<?php if ( array() === $provider_summaries ) { ?>
-			<?php if ( null !== $bundled_failure_note ) { ?>
-				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $bundled_failure_note ); ?></p>
+			<?php if ( null !== $provider_failure_note ) { ?>
+				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $provider_failure_note ); ?></p>
 			<?php } else { ?>
 				<p class="ran-booster-overview-card-note"><?php esc_html_e( 'No provider settings are currently available.', 'ran-booster' ); ?></p>
 			<?php } ?>
@@ -276,8 +284,8 @@ if ( 'packages' === $dashboard_section ) {
 					</span>
 				</li>
 			<?php } ?></ul>
-			<?php if ( null !== $bundled_failure_note ) { ?>
-				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $bundled_failure_note ); ?></p>
+			<?php if ( null !== $provider_failure_note ) { ?>
+				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $provider_failure_note ); ?></p>
 			<?php } ?>
 		<?php } ?>
 	</div>

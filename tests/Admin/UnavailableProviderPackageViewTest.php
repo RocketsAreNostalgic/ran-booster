@@ -241,19 +241,57 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertNotNull( $notice->sentence() );
 		self::assertTrue( GitHubSupplierNotice::bundled_failure_active() );
 		self::assertStringContainsString( 'No Git provider is available because Booster&#039;s GitHub module could not load.', $html );
-		self::assertStringContainsString( 'published release ZIP', $html );
+		self::assertStringContainsString( 'published release archive', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $html );
 		self::assertStringContainsString( '<code>composer install</code>', $html );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a>', $html );
+		self::assertStringContainsString( '<code>vendor/</code>', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Troubleshooting → Installation</a>', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=support-report">Diagnostic report</a>', $html );
 		self::assertStringNotContainsString( 'ran-booster-extensions', $html );
+		self::assertStringNotContainsString( 'tab=gh', $html );
 		self::assertStringNotContainsString( '<form', $html );
 
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$restricted_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<code>composer install</code>', $restricted_html );
 		self::assertStringNotContainsString( '<a ', $restricted_html );
+
+		// Supersede failure and conflict surface direct Plugins links instead of the dead-end tab=gh Restore-one loop.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$conflict_registry                        = \RAN\Tests\Admin\Support\GitHubSupplierState::apply(
+			new ProviderRegistry(),
+			ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT,
+			array( 'supplier-a', 'supplier-b' )
+		);
+		$conflict_registry->seal();
+		$conflict_notice           = new GitHubSupplierNotice( $conflict_registry );
+		$package_provider_settings = array(
+			'default_provider' => '',
+			'providers'        => array(),
+			'restore_args'     => array(
+				'page' => 'ran-booster',
+				'tab'  => 'gh',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$conflict_html = (string) ob_get_clean();
+
+		self::assertNotNull( $conflict_notice->sentence() );
+		self::assertStringContainsString( 'supplier-a, supplier-b', $conflict_html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a>', $conflict_html );
+		self::assertStringNotContainsString( 'Restore one', $conflict_html );
+		self::assertStringNotContainsString( 'tab=gh', $conflict_html );
+		self::assertStringNotContainsString( '<form', $conflict_html );
 	}
 
 	public function test_edit_view_explains_why_github_is_unavailable(): void {

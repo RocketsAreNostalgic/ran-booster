@@ -770,4 +770,111 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertSame( 1, substr_count( $fallback_html, 'Reconcile stale.' ) );
 		self::assertStringContainsString( 'data-feedback-key="deployment_reconcile_failed"', $fallback_html );
 	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_diagnostics_view_replaces_empty_form_on_zero_providers_and_scopes_provider_picker_by_provider_count(): void {
+		// 1. Zero providers with bundled GitHub failure: warning notice + recovery + Installation & Diagnostic report links, zero form/select.
+		$failed_registry = new \RAN\RepositoryProvider\ProviderRegistry();
+		( new \ReflectionProperty( \RAN\RepositoryProvider\ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $failed_registry, static fn (): null => null );
+		( new \ReflectionProperty( \RAN\RepositoryProvider\ProviderRegistry::class, 'sealed' ) )->setValue( $failed_registry, true );
+		$notice                = new \RAN\Admin\GitHubSupplierNotice( $failed_registry );
+		$troubleshooting_panel = 'diagnostics';
+		$troubleshooting       = array(
+			'providers'         => array(),
+			'credentials'       => array(),
+			'selected_provider' => '',
+			'credential_id'     => '',
+			'repository'        => '',
+			'ran'               => false,
+			'results'           => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$zero_html = (string) ob_get_clean();
+
+		self::assertNotNull( $notice->sentence() );
+		self::assertStringContainsString( 'data-ran-booster-diagnostics-no-providers', $zero_html );
+		self::assertStringContainsString( 'No Git provider is loaded', $zero_html );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster', $zero_html );
+		self::assertStringContainsString( '<code>composer install</code>', $zero_html );
+		self::assertStringContainsString( '<code>vendor/</code>', $zero_html );
+		self::assertStringContainsString( 'panel=installation">Review Installation</a>', $zero_html );
+		self::assertStringContainsString( 'panel=support-report">Generate Diagnostic report</a>', $zero_html );
+		self::assertStringNotContainsString( '<form', $zero_html );
+		self::assertStringNotContainsString( 'name="ran_booster[provider]"', $zero_html );
+
+		// 2. Single provider: form renders without any provider selector (top-level or inside disclosure).
+		$troubleshooting = array(
+			'providers'         => array( 'gh' => 'GitHub' ),
+			'credentials'       => array(
+				'gh' => array(
+					array(
+						'id'    => 'gh-token',
+						'label' => 'GitHub token',
+					),
+				),
+			),
+			'selected_provider' => 'gh',
+			'credential_id'     => '',
+			'repository'        => '',
+			'ran'               => false,
+			'results'           => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$single_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<form', $single_html );
+		self::assertStringNotContainsString( 'name="ran_booster[provider]"', $single_html );
+		self::assertStringNotContainsString( 'ran-booster-troubleshooting__provider-field', $single_html );
+		self::assertStringContainsString( 'value="gh-token" data-provider="gh"', $single_html );
+		self::assertStringNotContainsString( 'data-provider="gh" disabled="disabled"', $single_html );
+
+		// 3. Multiple providers: optional provider selector lives inside the disclosure without required attribute, defaulting to all providers.
+		$troubleshooting = array(
+			'providers'         => array(
+				'gh' => 'GitHub',
+				'bb' => 'Bitbucket',
+			),
+			'credentials'       => array(),
+			'selected_provider' => '',
+			'credential_id'     => '',
+			'repository'        => '',
+			'ran'               => true,
+			'results'           => array(
+				array(
+					'status'      => 'pass',
+					'code'        => 'local.runtime',
+					'message'     => 'Runtime ok.',
+					'remediation' => 'None.',
+				),
+				array(
+					'status'      => 'pass',
+					'code'        => 'gh.credential',
+					'message'     => 'GitHub ok.',
+					'remediation' => 'None.',
+				),
+				array(
+					'status'      => 'pass',
+					'code'        => 'bb.credential',
+					'message'     => 'Bitbucket ok.',
+					'remediation' => 'None.',
+				),
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$multi_html = (string) ob_get_clean();
+		$doc        = new \DOMDocument();
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $multi_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[provider]" and @required])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details//select[@name="ran_booster[provider]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details//select[@name="ran_booster[provider]"]/option[@value="" and normalize-space(.)="All registered providers"])' ) );
+		self::assertStringContainsString( '3 checks run across Core and all 2 registered Git providers.', $multi_html );
+		self::assertStringContainsString( 'GitHub: Credential access', $multi_html );
+		self::assertStringContainsString( 'Bitbucket: Credential access', $multi_html );
+	}
 }

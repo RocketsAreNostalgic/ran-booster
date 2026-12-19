@@ -541,10 +541,10 @@ class Dashboard {
 		return compact( 'rows', 'credentials' );
 	}
 
-	/** @param array{provider: string, credential_id?: string|null, repository?: string|null} $request */
+	/** @param array{provider?: string|null, credential_id?: string|null, repository?: string|null} $request */
 	public function post_run_troubleshooting( array $request ): void {
 		$this->troubleshooting_payload = $this->troubleshooting->diagnose(
-			$request['provider'],
+			$request['provider'] ?? null,
 			$request['credential_id'] ?? null,
 			$request['repository'] ?? null
 		);

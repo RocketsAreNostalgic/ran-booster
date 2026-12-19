@@ -132,7 +132,9 @@ final class PrivateLocationCandidateResolver {
 	/**
 	 * Validate a configured automatic or operator secrets path without creating or modifying it.
 	 *
-	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
+	 * @param list<string>                                                      $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
+	 * @param array{code:string,message:string,component:string|null}|null      $failure          Optional out-parameter receiving the failing rule and component on rejection.
+	 * @param-out array{code:string,message:string,component:string|null}|null  $failure
 	 */
 	public function validate_configured(
 		string $candidate,
@@ -142,21 +144,36 @@ final class PrivateLocationCandidateResolver {
 		?string $document_root = null,
 		bool $operator_configured = false,
 		bool $verified_automatic = false,
-		array $extra_boundaries = array()
+		array $extra_boundaries = array(),
+		?array &$failure = null
 	): bool {
+		$failure       = null;
 		$document_root = $this->normalize_document_root( $document_root );
 		$boundaries    = $this->boundary_roots(
 			array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries )
 		);
-		if ( null === $boundaries
-			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
-		) {
+		if ( null === $boundaries ) {
+			$failure = $this->failure(
+				'site_boundaries_unresolvable',
+				'One or more WordPress or webroot directories could not be resolved to a real non-symlinked path.'
+			);
+
+			return false;
+		}
+		if ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) ) {
+			$failure = $this->failure(
+				'automatic_context_unavailable',
+				'Automatic storage validation requires a canonical DOCUMENT_ROOT outside named public webroot directories.',
+				$document_root
+			);
+
 			return false;
 		}
 
-		$anchor = $this->configured_private_anchor( $candidate );
+		$anchor  = $this->configured_private_anchor( $candidate );
+		$failure = $this->configured_path_failure( $candidate, $boundaries, $anchor );
 
-		return null === $this->configured_path_failure( $candidate, $boundaries, $anchor );
+		return null === $failure;
 	}
 
 	/**

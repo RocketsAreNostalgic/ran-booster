@@ -67,9 +67,45 @@ $storage_moved_site_recovery  = 'storage_needs_attention' === $storage_status
 $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secrets_storage['discarded_candidates'] ?? null )
 	? array()
 	: $secrets_storage['discarded_candidates'];
-$shows_storage_override       = in_array( $storage_status, array( 'storage_needs_attention', 'manual_required' ), true )
+$storage_diagnostic_details   = null === $secrets_storage || ! is_array( $secrets_storage['diagnostic_details'] ?? null )
+	? null
+	: $secrets_storage['diagnostic_details'];
+$storage_environment_context  = null === $secrets_storage || ! is_array( $secrets_storage['environment_context'] ?? null )
+	? null
+	: $secrets_storage['environment_context'];
+$storage_env_context_html     = '';
+if ( null !== $storage_environment_context && is_string( $storage_environment_context['php_process_identity'] ?? null ) ) {
+	ob_start();
+	?>
+	<dl class="ran-booster-onboarding__storage-facts" data-ran-booster-storage-environment-context>
+		<div class="ran-booster-onboarding__storage-fact--inline">
+			<dt><?php esc_html_e( 'PHP process user', 'ran-booster' ); ?></dt>
+			<dd><code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $storage_environment_context['php_process_identity'] ); ?></code></dd>
+		</div>
+		<?php if ( is_string( $storage_environment_context['detected_webroot'] ?? null ) && '' !== $storage_environment_context['detected_webroot'] ) { ?>
+			<div>
+				<dt><?php echo esc_html( 'document_root' === ( $storage_environment_context['webroot_source'] ?? '' ) ? __( 'Detected webroot (DOCUMENT_ROOT)', 'ran-booster' ) : __( 'Detected WordPress root (ABSPATH)', 'ran-booster' ) ); ?></dt>
+				<dd><code><?php echo esc_html( $storage_environment_context['detected_webroot'] ); ?></code></dd>
+			</div>
+		<?php } ?>
+		<?php if ( is_string( $storage_environment_context['open_basedir'] ?? null ) && '' !== $storage_environment_context['open_basedir'] ) { ?>
+			<div>
+				<dt><?php esc_html_e( 'PHP open_basedir boundary', 'ran-booster' ); ?></dt>
+				<dd><code><?php echo esc_html( $storage_environment_context['open_basedir'] ); ?></code></dd>
+			</div>
+		<?php } else { ?>
+			<div class="ran-booster-onboarding__storage-fact--inline">
+				<dt><?php esc_html_e( 'PHP open_basedir boundary', 'ran-booster' ); ?></dt>
+				<dd><code class="ran-booster-onboarding__storage-inline"><?php esc_html_e( 'Not restricted', 'ran-booster' ); ?></code></dd>
+			</div>
+		<?php } ?>
+	</dl>
+	<?php
+	$storage_env_context_html = (string) ob_get_clean();
+}
+$shows_storage_override = in_array( $storage_status, array( 'storage_needs_attention', 'manual_required' ), true )
 	&& null === ( $secrets_storage['config_alternatives'] ?? null );
-$has_storage_details          = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
+$has_storage_details    = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
 // The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route or action failure, opens it.
 $has_storage_action_error             = is_array( $secrets_storage_error ?? null )
 	&& is_string( $secrets_storage_error['key'] ?? null )
@@ -102,6 +138,40 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 			<?php } ?>
 			<?php if ( '' !== $storage_reason_code && in_array( $storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true ) ) { ?>
 				<p class="description"><strong><?php esc_html_e( 'Diagnostic code:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_reason_code ); ?></code></p>
+			<?php } ?>
+			<?php if ( null !== $storage_diagnostic_details && in_array( $storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true ) ) { ?>
+				<dl class="ran-booster-onboarding__storage-facts" data-ran-booster-storage-diagnostic-details>
+					<?php if ( is_string( $storage_diagnostic_details['cause_summary'] ?? null ) && '' !== $storage_diagnostic_details['cause_summary'] ) { ?>
+						<div>
+							<dt><?php esc_html_e( 'Detected cause', 'ran-booster' ); ?></dt>
+							<dd><?php echo esc_html( $storage_diagnostic_details['cause_summary'] ); ?></dd>
+						</div>
+					<?php } ?>
+					<?php if ( is_string( $storage_diagnostic_details['rule_code'] ?? null ) && '' !== $storage_diagnostic_details['rule_code'] ) { ?>
+						<div class="ran-booster-onboarding__storage-fact--inline">
+							<dt><?php esc_html_e( 'Failing rule', 'ran-booster' ); ?></dt>
+							<dd><code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $storage_diagnostic_details['rule_code'] ); ?></code></dd>
+						</div>
+					<?php } ?>
+					<?php if ( is_string( $storage_diagnostic_details['ownership_summary'] ?? null ) && '' !== $storage_diagnostic_details['ownership_summary'] ) { ?>
+						<div class="ran-booster-onboarding__storage-fact--inline">
+							<dt><?php esc_html_e( 'UID mismatch', 'ran-booster' ); ?></dt>
+							<dd><code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $storage_diagnostic_details['ownership_summary'] ); ?></code></dd>
+						</div>
+					<?php } ?>
+					<?php if ( is_string( $storage_diagnostic_details['component'] ?? null ) && '' !== $storage_diagnostic_details['component'] ) { ?>
+						<div>
+							<dt><?php esc_html_e( 'Blocking component', 'ran-booster' ); ?></dt>
+							<dd><code><?php echo esc_html( $storage_diagnostic_details['component'] ); ?></code></dd>
+						</div>
+					<?php } ?>
+					<?php if ( is_string( $storage_diagnostic_details['open_basedir'] ?? null ) && '' !== $storage_diagnostic_details['open_basedir'] ) { ?>
+						<div>
+							<dt><?php esc_html_e( 'Active open_basedir', 'ran-booster' ); ?></dt>
+							<dd><code><?php echo esc_html( $storage_diagnostic_details['open_basedir'] ); ?></code></dd>
+						</div>
+					<?php } ?>
+				</dl>
 			<?php } ?>
 
 			<?php if ( $shows_storage_override || ( null !== $secrets_storage['config_alternatives'] && 'setup_available' !== $storage_status ) || 'manual' === $storage_path_source ) { ?>
@@ -281,6 +351,9 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 						<summary><?php echo esc_html( 'storage_needs_attention' === $storage_status ? __( 'Use a different storage location', 'ran-booster' ) : __( 'Set a storage location manually', 'ran-booster' ) ); ?></summary>
 						<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 							<p><?php esc_html_e( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages ran-booster-store.json and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ); ?></p>
+							<?php if ( '' !== $storage_env_context_html ) { ?>
+								<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
+							<?php } ?>
 							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 							<p><?php esc_html_e( 'Define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
 							<?php
@@ -328,6 +401,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 						<?php } ?>
 						<p><?php echo esc_html( $secrets_storage['manual_preflight'] ); ?></p>
 						<p><?php esc_html_e( 'Use an absolute private directory on durable local storage. It must be owned by PHP, readable and writable by PHP, and mode 0700; Booster manages ran-booster-store.json within it.', 'ran-booster' ); ?></p>
+						<?php if ( '' !== $storage_env_context_html ) { ?>
+							<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
+						<?php } ?>
 						<?php if ( ! $secrets_storage['can_provision'] ) { ?>
 							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 						<?php } ?>
@@ -383,6 +459,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 					<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 					<h4><?php esc_html_e( 'Automatic locations considered and discarded', 'ran-booster' ); ?></h4>
 					<p class="description"><?php esc_html_e( 'This check is read-only; Booster did not create files in these locations.', 'ran-booster' ); ?></p>
+					<?php if ( '' !== $storage_env_context_html ) { ?>
+						<?php echo $storage_env_context_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped when built above from privileged Settings context. ?>
+					<?php } ?>
 					<ul>
 						<?php foreach ( $storage_discarded_candidates as $discarded_candidate ) { ?>
 							<?php if ( is_array( $discarded_candidate ) && is_string( $discarded_candidate['directory'] ?? null ) && is_string( $discarded_candidate['code'] ?? null ) && is_string( $discarded_candidate['reason'] ?? null ) ) { ?>

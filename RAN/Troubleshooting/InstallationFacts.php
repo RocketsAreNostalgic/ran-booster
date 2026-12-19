@@ -16,6 +16,7 @@ use RAN\Booster;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\UpdaterSupport\V1\FailureText;
 use ReflectionFunction;
@@ -33,8 +34,37 @@ final class InstallationFacts {
 		private readonly ProviderRegistry $providers,
 		private readonly ?CoreSelfUpdateStatus $updates = null,
 		private readonly ?AdminAddOnRegistry $add_ons = null,
-		private readonly ?string $installed_version = null
+		private readonly ?string $installed_version = null,
+		private readonly ?SecretsStorageProvisioner $secrets_storage = null
 	) {
+	}
+
+	/**
+	 * Closed zero-path classification of the configured encrypted secrets directory.
+	 *
+	 * @return 'unconfigured'|'auto_default'|'custom_dir'
+	 */
+	public function storage_location_kind(): string {
+		$kind = ( $this->secrets_storage ?? new SecretsStorageProvisioner() )->location_kind();
+
+		return in_array(
+			$kind,
+			array(
+				SecretsStorageProvisioner::LOCATION_KIND_UNCONFIGURED,
+				SecretsStorageProvisioner::LOCATION_KIND_AUTO_DEFAULT,
+				SecretsStorageProvisioner::LOCATION_KIND_CUSTOM_DIR,
+			),
+			true
+		) ? $kind : SecretsStorageProvisioner::LOCATION_KIND_CUSTOM_DIR;
+	}
+
+	/** Closed human-readable zero-path label for Troubleshooting -> Installation -> Secure storage. */
+	public static function storage_location_kind_label( string $kind ): string {
+		return match ( $kind ) {
+			SecretsStorageProvisioner::LOCATION_KIND_AUTO_DEFAULT => 'Automatic default directory',
+			SecretsStorageProvisioner::LOCATION_KIND_CUSTOM_DIR   => 'Custom directory',
+			default                                               => 'Unconfigured',
+		};
 	}
 
 	/** @return array<string,string> */
@@ -452,6 +482,7 @@ final class InstallationFacts {
 		foreach ( array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $name ) {
 			$rows[ $name ] = defined( $name ) ? 'Configured; value withheld' : 'Undefined';
 		}
+		$rows['Secure storage location'] = self::storage_location_kind_label( $this->storage_location_kind() );
 		return $rows;
 	}
 

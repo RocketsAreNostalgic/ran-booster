@@ -1,4 +1,9 @@
 <?php
+/**
+ * Privileged Settings -> Secure credential storage presenter.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -9,13 +14,21 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Troubleshooting\InstallationFacts;
 
 /**
- * Builds the privileged Settings payload without exposing private paths to
- * redirects, logs, notices or other admin screens.
+ * Builds the privileged Settings payload without exposing private paths, UIDs, or
+ * open_basedir values to redirects, logs, notices, SupportReport, or unprivileged screens.
+ *
+ * @phpstan-import-type DiagnosticDetails from SecretsStorageProvisioningResult
  */
 final readonly class SecretsStorageSetupPresenter {
 
 	/**
 	 * @param array<string, mixed>|null $recovery Recovery state fields, normalized for display.
+	 * @param array{
+	 *     php_uid?: int|null,
+	 *     php_user?: string|null,
+	 *     document_root?: string|null,
+	 *     open_basedir?: string|null
+	 * }|null $environment_override Optional deterministic runtime snapshot for tests; defaults to live PHP/server values.
 	 * @return array{
 	 *     status: string,
 	 *     reason_code: string,
@@ -24,6 +37,20 @@ final readonly class SecretsStorageSetupPresenter {
 	 *     candidate_directory: string|null,
 	 *     path_source: string|null,
 	 *     discarded_candidates: list<array{directory:string,code:string,reason:string,component:string|null}>,
+	 *     diagnostic_details: array{
+	 *         cause_code: string,
+	 *         cause_summary: string,
+	 *         rule_code: string|null,
+	 *         component: string|null,
+	 *         ownership_summary: string|null,
+	 *         open_basedir: string|null
+	 *     }|null,
+	 *     environment_context: array{
+	 *         php_process_identity: string,
+	 *         detected_webroot: string|null,
+	 *         webroot_source: 'document_root'|'abspath'|'unavailable',
+	 *         open_basedir: string|null
+	 *     }|null,
 	 *     can_provision: bool,
 	 *     file_mods_disabled: bool,
 	 *     file_mods_disabled_cause: string|null,
@@ -49,7 +76,8 @@ final readonly class SecretsStorageSetupPresenter {
 		string $action_url,
 		string $wordpress_root = '',
 		bool $include_sensitive_details = true,
-		?array $recovery = null
+		?array $recovery = null,
+		?array $environment_override = null
 	): array {
 
 		$file_mods_disabled       = PackageMutationGuard::file_mods_disabled();
@@ -120,6 +148,12 @@ final readonly class SecretsStorageSetupPresenter {
 		$discarded_candidates = $include_sensitive_details
 			? $this->localized_discarded_candidates( $result->discarded_candidates() )
 			: array();
+		$diagnostic_details   = $include_sensitive_details
+			? $this->localized_diagnostic_details( $result->diagnostic_details() )
+			: null;
+		$environment_context  = $include_sensitive_details
+			? $this->privileged_environment_context( $wordpress_root, $environment_override )
+			: null;
 
 		return array(
 			'status'                   => $result->status(),
@@ -130,6 +164,8 @@ final readonly class SecretsStorageSetupPresenter {
 
 			'path_source'              => $include_sensitive_details ? $result->path_source() : null,
 			'discarded_candidates'     => $discarded_candidates,
+			'diagnostic_details'       => $diagnostic_details,
+			'environment_context'      => $environment_context,
 
 			'can_provision'            => ! $file_mods_disabled && $include_sensitive_details && $result->can_provision_automatically(),
 			'file_mods_disabled'       => $file_mods_disabled,
@@ -184,28 +220,197 @@ final readonly class SecretsStorageSetupPresenter {
 	}
 
 	/**
+	 * Build privileged PHP identity, detected webroot, and open_basedir boundaries for Settings only.
+	 *
+	 * @param array{
+	 *     php_uid?: int|null,
+	 *     php_user?: string|null,
+	 *     document_root?: string|null,
+	 *     open_basedir?: string|null
+	 * }|null $override
+	 * @return array{
+	 *     php_process_identity: string,
+	 *     detected_webroot: string|null,
+	 *     webroot_source: 'document_root'|'abspath'|'unavailable',
+	 *     open_basedir: string|null
+	 * }
+	 */
+	private function privileged_environment_context( string $wordpress_root, ?array $override = null ): array {
+		if ( null !== $override && array_key_exists( 'php_uid', $override ) ) {
+			$php_uid  = $override['php_uid'];
+			$php_user = array_key_exists( 'php_user', $override ) ? $override['php_user'] : null;
+		} elseif ( function_exists( 'posix_geteuid' ) ) {
+			$php_uid  = posix_geteuid();
+			$php_user = null;
+			if ( function_exists( 'posix_getpwuid' ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort local passwd lookup falls back cleanly to numeric UID.
+				$entry = @posix_getpwuid( $php_uid );
+				if ( is_array( $entry ) && '' !== trim( $entry['name'] ) ) {
+					$php_user = trim( $entry['name'] );
+				}
+			}
+		} else {
+			$php_uid  = null;
+			$php_user = null;
+		}
+
+		if ( is_int( $php_uid ) ) {
+			$php_process_identity = is_string( $php_user ) && '' !== trim( $php_user )
+				? sprintf(
+					/* translators: 1: PHP process username, 2: numeric POSIX UID. */
+					__( '%1$s (UID %2$d)', 'ran-booster' ),
+					trim( $php_user ),
+					$php_uid
+				)
+				: sprintf(
+					/* translators: %d: numeric POSIX UID. */
+					__( 'UID %d', 'ran-booster' ),
+					$php_uid
+				);
+		} else {
+			$php_process_identity = __( 'Unavailable (POSIX functions not active)', 'ran-booster' );
+		}
+
+		$raw_doc_root = null !== $override && array_key_exists( 'document_root', $override )
+			? $override['document_root']
+			: ( is_string( $_SERVER['DOCUMENT_ROOT'] ?? null ) ? $_SERVER['DOCUMENT_ROOT'] : null );
+		$doc_root     = is_string( $raw_doc_root ) && '' !== trim( $raw_doc_root ) ? trim( $raw_doc_root ) : null;
+		if ( null !== $doc_root ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort canonicalization under open_basedir falls back cleanly to raw DOCUMENT_ROOT.
+			$resolved         = @realpath( $doc_root );
+			$detected_webroot = is_string( $resolved ) ? $resolved : $doc_root;
+			$webroot_source   = 'document_root';
+		} elseif ( '' !== trim( $wordpress_root ) ) {
+			$trimmed_root = trim( $wordpress_root );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort canonicalization under open_basedir falls back cleanly to ABSPATH.
+			$resolved         = @realpath( $trimmed_root );
+			$detected_webroot = is_string( $resolved ) ? $resolved : $trimmed_root;
+			$webroot_source   = 'abspath';
+		} else {
+			$detected_webroot = null;
+			$webroot_source   = 'unavailable';
+		}
+
+		$raw_basedir  = null !== $override && array_key_exists( 'open_basedir', $override )
+			? $override['open_basedir']
+			: ini_get( 'open_basedir' );
+		$open_basedir = is_string( $raw_basedir ) && '' !== trim( $raw_basedir ) ? trim( $raw_basedir ) : null;
+
+		return array(
+			'php_process_identity' => $php_process_identity,
+			'detected_webroot'     => $detected_webroot,
+			'webroot_source'       => $webroot_source,
+			'open_basedir'         => $open_basedir,
+		);
+	}
+
+	/**
+	 * Localize privileged actionable cause details for Settings -> Secure credential storage.
+	 *
+	 * @param DiagnosticDetails $details
+	 * @return array{
+	 *     cause_code: string,
+	 *     cause_summary: string,
+	 *     rule_code: string|null,
+	 *     component: string|null,
+	 *     ownership_summary: string|null,
+	 *     open_basedir: string|null
+	 * }|null
+	 */
+	private function localized_diagnostic_details( array $details ): ?array {
+		$cause_code = is_string( $details['cause_code'] ?? null ) && '' !== $details['cause_code']
+			? $details['cause_code']
+			: null;
+		if ( null === $cause_code ) {
+			return null;
+		}
+
+		$rule_code         = is_string( $details['rule_code'] ?? null ) && '' !== $details['rule_code']
+			? $details['rule_code']
+			: null;
+		$component         = is_string( $details['component'] ?? null ) && '' !== $details['component']
+			? $details['component']
+			: null;
+		$open_basedir      = is_string( $details['open_basedir'] ?? null ) && '' !== $details['open_basedir']
+			? $details['open_basedir']
+			: null;
+		$observed_uid      = is_int( $details['observed_uid'] ?? null ) ? $details['observed_uid'] : null;
+		$expected_uid      = is_int( $details['expected_uid'] ?? null ) ? $details['expected_uid'] : null;
+		$ownership_summary = null;
+		if ( null !== $observed_uid ) {
+			$ownership_summary = null !== $expected_uid
+				? sprintf(
+					/* translators: 1: observed numeric owner UID, 2: expected PHP process numeric UID. */
+					__( 'Observed UID %1$d; expected PHP process UID %2$d.', 'ran-booster' ),
+					$observed_uid,
+					$expected_uid
+				)
+				: sprintf(
+					/* translators: %d: observed numeric owner UID. */
+					__( 'Observed UID %d; expected PHP process UID unavailable (POSIX functions not active).', 'ran-booster' ),
+					$observed_uid
+				);
+		}
+
+		$cause_summary = match ( $cause_code ) {
+			'open_basedir_excluded'   => __( 'The configured storage directory is outside PHP’s active open_basedir restriction.', 'ran-booster' ),
+			'missing_directory'       => __( 'The configured storage directory does not exist yet.', 'ran-booster' ),
+			'missing_parent'          => __( 'A parent directory along the configured path does not exist.', 'ran-booster' ),
+			'symlink_parent'          => __( 'A parent directory along the configured path is a symbolic link.', 'ran-booster' ),
+			'non_executable_parent'   => __( 'PHP lacks execute/traverse permission on a parent directory along the configured path.', 'ran-booster' ),
+			'parent_not_directory'    => __( 'A parent component along the configured path is not a directory.', 'ran-booster' ),
+			'configured_path_unsafe'  => null !== $rule_code
+				? $this->localized_rule_reason( $rule_code, __( 'The configured storage location failed a private-path safety check.', 'ran-booster' ) )
+				: __( 'The configured storage location failed a private-path safety check.', 'ran-booster' ),
+			'ownership_mismatch'      => __( 'A configured storage item is not owned by the current PHP process UID.', 'ran-booster' ),
+			'flock_failed'            => __( 'PHP could not acquire a POSIX advisory file lock (flock) on the lock file.', 'ran-booster' ),
+			'posix_open_basedir'      => __( 'PHP’s active open_basedir restriction blocked access to the configured storage files.', 'ran-booster' ),
+			'posix_read_only'         => __( 'The filesystem hosting the configured storage directory is mounted read-only (EROFS).', 'ran-booster' ),
+			'posix_disk_full'         => __( 'The filesystem hosting the configured storage directory is out of free space or quota (ENOSPC/EDQUOT).', 'ran-booster' ),
+			'posix_permission_denied' => __( 'The operating system denied POSIX file access (EACCES/EPERM).', 'ran-booster' ),
+			'posix_io_error'          => __( 'A local POSIX filesystem call failed while accessing encrypted credential storage.', 'ran-booster' ),
+			default                   => __( 'Review the storage diagnostic details below against your server configuration.', 'ran-booster' ),
+		};
+
+		return array(
+			'cause_code'        => $cause_code,
+			'cause_summary'     => $cause_summary,
+			'rule_code'         => $rule_code,
+			'component'         => $component,
+			'ownership_summary' => $ownership_summary,
+			'open_basedir'      => $open_basedir,
+		);
+	}
+
+	/**
 	 * @param list<array{directory:string,code:string,reason:string,component:string|null}> $candidates
 	 * @return list<array{directory:string,code:string,reason:string,component:string|null}>
 	 */
 	private function localized_discarded_candidates( array $candidates ): array {
 		foreach ( $candidates as $index => $candidate ) {
-			$candidates[ $index ]['reason'] = match ( $candidate['code'] ) {
-				'invalid_candidate_path' => __( 'The candidate is not a valid absolute ran-booster-store.json path.', 'ran-booster' ),
-				'temporary_storage' => __( 'The candidate is inside the operating system temporary directory.', 'ran-booster' ),
-				'inside_unsafe_boundary' => __( 'The candidate is inside a public web or version-control directory.', 'ran-booster' ),
-				'private_anchor_unavailable' => __( 'The private account directory is missing, is not a directory or is a symbolic link.', 'ran-booster' ),
-				'symlink_or_unreadable_component' => __( 'A path component is a symbolic link or could not be inspected.', 'ran-booster' ),
-				'storage_file_not_regular' => __( 'The existing storage target is not a regular file.', 'ran-booster' ),
-				'storage_file_hard_linked' => __( 'The existing storage target has more than one hard link.', 'ran-booster' ),
-				'path_component_not_directory' => __( 'A path component is not a directory.', 'ran-booster' ),
-				'world_writable_host_ancestor' => __( 'A host directory is writable by every local user, so the private account path could be replaced.', 'ran-booster' ),
-				'php_accessible_group_writable_ancestor' => __( 'A group-writable host directory is owned by, writable by or grouped with the PHP process, so the private account path could be replaced.', 'ran-booster' ),
-				'broad_private_path_permissions' => __( 'A private path component is writable by its group or by other users.', 'ran-booster' ),
-				'private_anchor_not_owned' => __( 'The private account directory is not writable and owned by the PHP process user.', 'ran-booster' ),
-				default => $candidate['reason'],
-			};
+			$candidates[ $index ]['reason'] = $this->localized_rule_reason( $candidate['code'], $candidate['reason'] );
 		}
 
 		return $candidates;
+	}
+
+	private function localized_rule_reason( string $code, string $fallback ): string {
+		return match ( $code ) {
+			'invalid_candidate_path'                 => __( 'The candidate is not a valid absolute ran-booster-store.json path.', 'ran-booster' ),
+			'temporary_storage'                      => __( 'The candidate is inside the operating system temporary directory.', 'ran-booster' ),
+			'inside_unsafe_boundary'                 => __( 'The candidate is inside a public web or version-control directory.', 'ran-booster' ),
+			'private_anchor_unavailable'             => __( 'The private account directory is missing, is not a directory or is a symbolic link.', 'ran-booster' ),
+			'symlink_or_unreadable_component'        => __( 'A path component is a symbolic link or could not be inspected.', 'ran-booster' ),
+			'storage_file_not_regular'               => __( 'The existing storage target is not a regular file.', 'ran-booster' ),
+			'storage_file_hard_linked'               => __( 'The existing storage target has more than one hard link.', 'ran-booster' ),
+			'path_component_not_directory'           => __( 'A path component is not a directory.', 'ran-booster' ),
+			'world_writable_host_ancestor'           => __( 'A host directory is writable by every local user, so the private account path could be replaced.', 'ran-booster' ),
+			'php_accessible_group_writable_ancestor' => __( 'A group-writable host directory is owned by, writable by or grouped with the PHP process, so the private account path could be replaced.', 'ran-booster' ),
+			'broad_private_path_permissions'         => __( 'A private path component is writable by its group or by other users.', 'ran-booster' ),
+			'private_anchor_not_owned'               => __( 'The private account directory is not writable and owned by the PHP process user.', 'ran-booster' ),
+			'site_boundaries_unresolvable'           => __( 'One or more WordPress or webroot directories could not be resolved to a real non-symlinked path.', 'ran-booster' ),
+			'automatic_context_unavailable'          => __( 'Automatic storage validation requires a canonical DOCUMENT_ROOT outside named public webroot directories.', 'ran-booster' ),
+			default                                  => $fallback,
+		};
 	}
 }

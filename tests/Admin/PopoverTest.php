@@ -56,7 +56,7 @@ final class PopoverTest extends TestCase {
 		$moved = array(
 			'settings-storage.php' => array(
 				'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.',
-				'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.',
+				'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Reconnecting changes only Booster’s owned wp-config.php pointer; it does not move or delete files.',
 			),
 			'settings-general.php' => array(
 				'Branch packages have a separate expanded-content ceiling of %1$s MiB (%2$s bytes; 4× the download limit).',

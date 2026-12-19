@@ -366,7 +366,7 @@ final class ReleaseManagementDisplay {
 							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
 							<?php if ( null !== $readopt_url ) { ?>
 								<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and adopt again', 'ran-booster' ); ?></a>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and connect again', 'ran-booster' ); ?></a>
 								</div>
 							<?php } ?>
 							<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>

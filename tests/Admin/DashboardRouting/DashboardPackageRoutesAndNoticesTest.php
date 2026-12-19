@@ -474,6 +474,14 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 						self::assertArrayNotHasKey( 'saved_package', $message );
 						self::assertArrayNotHasKey( 'saved_type', $message );
 					}
+					if ( $valid_nonce && in_array( $operation, array( 'unlink', 'unlink-and-delete' ), true ) ) {
+						$expected = 'unlink' === $operation
+							? ( 'plugin' === $type ? 'Plugin is no longer managed by Booster.' : 'Theme is no longer managed by Booster.' )
+							: ( 'plugin' === $type ? 'Plugin was deleted and is no longer managed by Booster.' : 'Theme was deleted and is no longer managed by Booster.' );
+						self::assertCount( 1, $dashboard->messages );
+						self::assertSame( $expected, $dashboard->messages[0]['message'] );
+						self::assertSame( 'package_' . str_replace( '-', '_', $operation ), $dashboard->messages[0]['feedback'] );
+					}
 					if ( ! $valid_nonce || in_array( $operation, array( 'partialreinstall', 'check' ), true ) ) {
 						self::assertNull( $notice );
 						self::assertCount( 0, $dashboard->messages );

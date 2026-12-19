@@ -166,7 +166,7 @@ final class FeedbackFlashTest extends TestCase {
 	public static function action_flash_code_cases(): iterable {
 		yield 'core updates' => array( 'core_updates_checked', 'The Core updates check completed.', false, 'success' );
 		yield 'storage configured' => array( 'storage_configured', 'Secure credential storage was configured.', false, 'success' );
-		yield 'storage adopted' => array( 'storage_adopted', 'Existing credential storage was adopted.', false, 'success' );
+		yield 'storage adopted' => array( 'storage_adopted', 'Existing credential storage was reconnected.', false, 'success' );
 		yield 'storage reset' => array( 'storage_reset', 'Credential storage was reset.', false, 'success' );
 		yield 'deployment runner' => array( 'deployment_runner_requested', 'The deployment runner was requested.', true, 'success' );
 		yield 'deployment runner already scheduled' => array( 'deployment_runner_already_scheduled', 'The deployment runner is already scheduled.', true, 'info' );

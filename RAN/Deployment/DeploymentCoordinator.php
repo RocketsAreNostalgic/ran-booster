@@ -116,7 +116,7 @@ class DeploymentCoordinator {
 	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
-		if ( 'install' !== $command->operation || $command->link_only || null !== $command->expected_identifier ) {
+		if ( 'install' !== $command->operation || $command->connect_existing || null !== $command->expected_identifier ) {
 			throw new RuntimeException( 'The connect request is invalid.' );
 		}
 

@@ -5647,7 +5647,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-99</code>', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-42</code>', $live_html );
-		self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and adopt again</a>', $live_html );
+		self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and connect again</a>', $live_html );
 		self::assertStringContainsString( 'readopt=1#ran-booster-danger-zone', $live_html );
 		self::assertStringContainsString( 'The repository changed identity.', $live_html );
 		self::assertStringNotContainsString( 'reconnect', $live_html );

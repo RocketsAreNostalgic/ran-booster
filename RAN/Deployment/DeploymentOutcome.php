@@ -291,7 +291,7 @@ final readonly class DeploymentOutcome {
 			'provider_repository_missing'       => __( 'The Git provider could not find the repository or revision. Check that it exists and that the selected credential can access it.', 'ran-booster' ),
 			'provider_reference_unavailable'    => __( 'The requested repository revision is no longer available. Review the configured branch or reference.', 'ran-booster' ),
 			'provider_repository_changed'       => __( 'The repository changed identity. Review the package source.', 'ran-booster' ),
-			'provider_redirected'               => __( 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.', 'ran-booster' ),
+			'provider_redirected'               => __( 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package without deleting it, and connect it again under the new repository name.', 'ran-booster' ),
 			'provider_rate_limited'             => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
 			'provider_plan_feature_unavailable' => __( 'The Git provider plan does not include this feature.', 'ran-booster' ),
 			'provider_selection_changed'        => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),

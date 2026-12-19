@@ -272,7 +272,7 @@ final class ProviderRepositoryRowsNormalizer {
 			$identity_packages = $this->package_summaries( $repository['identity_packages'] ?? array() );
 			$identity_reason   = match ( true ) {
 				in_array( 'repository_identity_conflict', $reason_codes, true ) => __( 'These packages disagree about this repository\'s name or ID.', 'ran-booster' ),
-				in_array( 'repository_identity_unavailable', $reason_codes, true ) => _n( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', max( 1, count( $identity_packages ) ), 'ran-booster' ),
+				in_array( 'repository_identity_unavailable', $reason_codes, true ) => _n( 'No repository ID is saved for this package. To record one, stop managing it and connect it again.', 'No repository ID is saved for these packages. To record one, stop managing each one and connect it again.', max( 1, count( $identity_packages ) ), 'ran-booster' ),
 				default => '',
 			};
 			$historical                = $historical || array() !== array_intersect( $reason_codes, array( 'repository_identity_unavailable', 'repository_identity_conflict' ) );

@@ -536,16 +536,16 @@ final readonly class PackageRemovalService {
 		}
 
 		return match ( $code ) {
-			'package_unlinked' => __( 'Package unlinked from Booster.', 'ran-booster' ),
-			'package_recovery_unlinked' => __( 'Package unlinked through recovery.', 'ran-booster' ),
-			'package_deleted' => __( 'Package deleted and unlinked from Booster.', 'ran-booster' ),
+			'package_unlinked' => __( 'Booster stopped managing this package.', 'ran-booster' ),
+			'package_recovery_unlinked' => __( 'Booster stopped managing this package through recovery.', 'ran-booster' ),
+			'package_deleted' => __( 'Package deleted and no longer managed by Booster.', 'ran-booster' ),
 			'package_removal.unconfirmed' => __( 'Package removal state could not be confirmed.', 'ran-booster' ),
 			'operation_in_progress' => __( 'Another package operation is in progress.', 'ran-booster' ),
 			'working_copy' => __( 'Package deletion was blocked because the installed package is a version-controlled working copy.', 'ran-booster' ),
-			'package_recovery_failed' => __( 'Package recovery unlink failed.', 'ran-booster' ),
-			'package_unlink_failed' => __( 'Package unlink failed.', 'ran-booster' ),
+			'package_recovery_failed' => __( 'Stopping management through recovery failed.', 'ran-booster' ),
+			'package_unlink_failed' => __( 'Stopping management for this package failed.', 'ran-booster' ),
 			default => 'package.unlink' === $operation
-				? __( 'Package unlink did not complete.', 'ran-booster' )
+				? __( 'Stopping management for this package did not complete.', 'ran-booster' )
 				: __( 'Package deletion did not complete.', 'ran-booster' ),
 		};
 	}

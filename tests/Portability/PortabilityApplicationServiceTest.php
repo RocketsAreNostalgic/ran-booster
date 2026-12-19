@@ -1142,7 +1142,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$result = $service->apply( $blueprint, 0, 'adopt', array(), 'profile', true, true, null );
 		if ( 'uncertain' === $mode ) {
 			self::assertSame( 'failed', $result['status'] );
-			self::assertStringContainsString( 'could not confirm the release adoption outcome', $result['message'] );
+			self::assertStringContainsString( 'could not confirm whether the release was connected', $result['message'] );
 			self::assertNotSame( 'adopted', $result['status'] );
 			self::assertSame( 1, $writes );
 			return;
@@ -2404,7 +2404,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$result = $service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null );
 
 			self::assertSame( 'failed', $result['status'] );
-			self::assertStringContainsString( 'could not confirm the release adoption outcome', $result['message'] );
+			self::assertStringContainsString( 'could not confirm whether the release was connected', $result['message'] );
 			self::assertCount( 0, $connection->inserted, 'Uncertain lock release must write ZERO Activity rows.' );
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );

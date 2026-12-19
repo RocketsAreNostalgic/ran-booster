@@ -25,7 +25,7 @@ $delete_checkbox_id         = 'ran-booster-confirm-delete-' . $package_type;
 $delete_description_id      = 'ran-booster-confirm-delete-' . $package_type . '-description';
 $delete_description         = 'plugin' === $package_type
 	? __( 'WordPress will deactivate the plugin and run its package-defined uninstall before deletion. Settings may be permanently removed, while incomplete cleanup may leave incompatible data. This is not a rollback.', 'ran-booster' )
-	: __( 'WordPress will delete the inactive theme before Booster unlinks it. Active, parent and depended-on themes are protected. Theme deletion is not a database rollback.', 'ran-booster' );
+	: __( 'WordPress will delete the inactive theme before Booster stops managing it. Active, parent and depended-on themes are protected. Theme deletion is not a database rollback.', 'ran-booster' );
 $package_file_mods_disabled = \RAN\Deployment\PackageMutationGuard::file_mods_disabled();
 $delete_capabilities        = 'theme' === $package_type
 	? array( 'manage_options', 'update_themes', 'delete_themes' )
@@ -71,7 +71,7 @@ foreach ( $delete_capabilities as $delete_capability ) {
 			$working_copy_delete_message = 'plugin' === $package_type
 				? sprintf(
 					/* translators: 1: .git code literal, 2: .svn code literal, 3: .hg code literal, 4: .bzr code literal, 5: stop managing action label. */
-					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to unlink it in Booster, then delete the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' ),
+					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to remove it from Booster management, then delete the folder on disk or from WordPress’s Plugins screen.', 'ran-booster' ),
 					'<code>.git</code>',
 					'<code>.svn</code>',
 					'<code>.hg</code>',
@@ -80,7 +80,7 @@ foreach ( $delete_capabilities as $delete_capability ) {
 				)
 				: sprintf(
 					/* translators: 1: .git code literal, 2: .svn code literal, 3: .hg code literal, 4: .bzr code literal, 5: stop managing action label. */
-					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to unlink it in Booster, then delete the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
+					__( 'Booster will not delete a version-controlled working copy (%1$s, %2$s, %3$s, or %4$s) from disk. Use <strong>%5$s</strong> to remove it from Booster management, then delete the folder on disk or from WordPress’s Themes screen.', 'ran-booster' ),
 					'<code>.git</code>',
 					'<code>.svn</code>',
 					'<code>.hg</code>',

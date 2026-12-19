@@ -140,7 +140,7 @@ keep the backups described above.
 | Target state/control | Operator meaning |
 | --- | --- |
 | **Ready to install** / **Install package** | An eligible absent, unmanaged target can be installed. |
-| **Available to adopt** / **Adopt with Booster** | Eligible existing files can be brought under management without replacement; deployment starts Disabled. |
+| **Available to connect** / **Connect with Booster** | Eligible existing files can be brought under management without replacement; deployment starts Disabled. |
 | **Already managed** / **No change** | No package operation is proposed. **Import credential only** may be offered for explicit credential recovery; it does not change the package's saved credential selection. |
 | **Protected** / **Leave unchanged** | Existing management is different, stale or unreadable. Do not overwrite it through this import. |
 | **Blocked** / **Cannot apply** | Read the reason and resolve access, Git provider, destination or unsupported-operation problems before a fresh review. |

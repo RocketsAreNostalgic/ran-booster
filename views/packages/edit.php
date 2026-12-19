@@ -250,7 +250,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 						'<p>' . wp_kses_post(
 							sprintf(
 								/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
-								esc_html__( 'Booster will not reinterpret this package as a branch deployment. Restore the update source %1$sadd-on%2$s to manage updates or unlink the package.', 'ran-booster' ),
+								esc_html__( 'Booster will not reinterpret this package as a branch deployment. Restore the update source %1$sadd-on%2$s to manage updates or stop managing the package.', 'ran-booster' ),
 								current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( 'page', 'ran-booster-extensions', $admin_url ) ) . '">' : '',
 								current_user_can( 'manage_options' ) ? '</a>' : ''
 							)

@@ -516,7 +516,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'display_name' => 'Other <Plugin>',
 			'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=other%2Fother.php',
 		);
-		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.' );
+		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and connect it again.' );
 		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different name or ID for this repository. Use Check now.' );
 		yield 'two other packages' => array(
 			'1315521150',
@@ -650,7 +650,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				'repository_id' => '999',
 			),
 			'warning',
-			'The Git provider has a different repository at <code>owner/booster-fixture-plugin</code> (ID <code>999</code>) than the one this package records (ID <code>1315521150</code>). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.',
+			'The Git provider has a different repository at <code>owner/booster-fixture-plugin</code> (ID <code>999</code>) than the one this package records (ID <code>1315521150</code>). A repository created again under an old name may belong to someone else. To use it, stop managing this package and connect it again.',
 		);
 		yield 'unavailable' => array( array( 'outcome' => 'unavailable' ), 'error', 'Booster couldn&#039;t look the repository up on the Git provider. Try again later.' );
 	}
@@ -1230,7 +1230,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 	public static function branch_notice_states(): iterable {
 		$states = array(
 			'branch_unavailable'       => 'The saved branch could not be found. Check the branch name on the provider.',
-			'branch_redirected'        => 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package (unlink without deleting), and adopt it again under the new repository name.',
+			'branch_redirected'        => 'The repository or branch lookup was redirected. If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package without deleting it, and connect it again under the new repository name.',
 			'provider_unavailable'     => 'The saved Git provider is unavailable, so Booster could not check the repository and branch.',
 			'unable_to_check'          => 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.',
 			'credential_rejected'      => 'The Git provider rejected the selected credential. Replace or update it.',
@@ -2165,7 +2165,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $different_html );
 			self::assertStringContainsString( 'class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline is-compact ran-wp-ui-notice__action-button"', $different_html );
 			self::assertStringContainsString( 'href="' . $expected_href . '"', $different_html );
-			self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and adopt again</a>', $different_html );
+			self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and connect again</a>', $different_html );
 			self::assertSame( 1, substr_count( $different_html, 'data-ran-booster-readopt-shortcut' ) );
 
 			// Omitted for every non-different outcome even with full capabilities.
@@ -2178,7 +2178,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				'unavailable' => array( 'outcome' => 'unavailable' ),
 			) as $label => $result ) {
 				$other_html = $render( $result );
-				self::assertStringNotContainsString( 'Stop managing and adopt again', $other_html, $label );
+				self::assertStringNotContainsString( 'Stop managing and connect again', $other_html, $label );
 				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $other_html, $label );
 			}
 
@@ -2196,8 +2196,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 						'repository_id' => '999',
 					)
 				);
-				self::assertStringContainsString( 'To use it, stop managing this package and adopt it again.', $restricted_html, $missing_cap );
-				self::assertStringNotContainsString( 'Stop managing and adopt again', $restricted_html, $missing_cap );
+				self::assertStringContainsString( 'To use it, stop managing this package and connect it again.', $restricted_html, $missing_cap );
+				self::assertStringNotContainsString( 'Stop managing and connect again', $restricted_html, $missing_cap );
 				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $restricted_html, $missing_cap );
 			}
 		} finally {

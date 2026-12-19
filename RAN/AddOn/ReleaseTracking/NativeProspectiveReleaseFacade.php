@@ -1994,14 +1994,14 @@ class NativeProspectiveReleaseFacade {
 		if ( ! in_array( $code, array( 'installed', 'connected', 'connected_unchanged' ), true ) ) {
 			return;
 		}
-		$link_only = 'connected_unchanged' === $code;
-		$operation = $link_only ? 'package.adopt' : 'package.install';
-		$reason    = $link_only ? 'package_adopted' : 'package_installed';
-		$message   = $link_only
-			? __( 'Installed package adopted for published releases.', 'ran-booster' )
+		$connect_existing = 'connected_unchanged' === $code;
+		$operation        = $connect_existing ? 'package.adopt' : 'package.install';
+		$reason           = $connect_existing ? 'package_adopted' : 'package_installed';
+		$message          = $connect_existing
+			? __( 'Installed package connected for published releases.', 'ran-booster' )
 			: __( 'Published release installed and managed by Booster.', 'ran-booster' );
-		$token     = null !== $adopted_package ? AdoptionIdentity::of( $adopted_package ) : null;
-		$reference = null;
+		$token            = null !== $adopted_package ? AdoptionIdentity::of( $adopted_package ) : null;
+		$reference        = null;
 		if ( null !== $token && AdoptionIdentity::matches( $token, $descriptor->provider->value, $descriptor->provider_repository_id ) ) {
 			try {
 				$reference = RepositoryReference::from_descriptor( $descriptor );

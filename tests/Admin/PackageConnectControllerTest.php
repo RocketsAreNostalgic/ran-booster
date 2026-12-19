@@ -101,10 +101,10 @@ final class PackageConnectControllerTest extends TestCase {
 			$request['confirm_replace'] = '1';
 		}
 		if ( $forged_dry_run ) {
-			$request['dry-run']           = '1';
-			$request['exact_identifier']  = '1';
-			$request['connect_verified']  = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
-			$request['connect_link_only'] = '1';
+			$request['dry-run']          = '1';
+			$request['exact_identifier'] = '1';
+			$request['connect_verified'] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
+			$request['connect_existing'] = '1';
 			$request[ 'install-plugin' === $action ? 'file' : 'stylesheet' ] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
 		}
 		$captured  = null;
@@ -129,14 +129,14 @@ final class PackageConnectControllerTest extends TestCase {
 		if ( ! $should_refuse ) {
 			self::assertIsArray( $captured );
 			self::assertArrayNotHasKey( 'connect_verified', $captured );
-			self::assertArrayNotHasKey( 'connect_link_only', $captured );
+			self::assertArrayNotHasKey( 'connect_existing', $captured );
 			$operation = PackageOperation::from_input( $action, $captured );
-			self::assertFalse( $operation->link_only );
+			self::assertFalse( $operation->connect_existing );
 			self::assertNull( $operation->identifier );
 		}
 	}
 
-	public function test_admit_connect_still_sets_link_only_for_working_copy_with_update_capability(): void {
+	public function test_admit_connect_still_sets_connect_existing_for_working_copy_with_update_capability(): void {
 		$identifier = 'wc-example/wc-example.php';
 		$plugin_dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/wc-example';
 		$git_dir    = $plugin_dir . '/.git';
@@ -186,9 +186,9 @@ final class PackageConnectControllerTest extends TestCase {
 			self::assertArrayNotHasKey( 'dry-run', $captured );
 			self::assertArrayNotHasKey( 'exact_identifier', $captured );
 			self::assertSame( $identifier, $captured['connect_verified'] ?? null );
-			self::assertTrue( $captured['connect_link_only'] ?? null );
+			self::assertTrue( $captured['connect_existing'] ?? null );
 			$operation = PackageOperation::from_input( 'install-plugin', $captured, true, $identifier );
-			self::assertTrue( $operation->link_only );
+			self::assertTrue( $operation->connect_existing );
 			self::assertSame( $identifier, $operation->identifier );
 		} finally {
 			foreach ( array( $git_dir, $plugin_dir, WP_PLUGIN_DIR ) as $cleanup_dir ) {

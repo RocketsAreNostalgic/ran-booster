@@ -81,7 +81,7 @@ const htmxFragmentError = (status, fallback = '', { branch = false } = {}) => {
 					'ran-booster'
 				)
 			: __(
-					'The published release request was invalid. No package was installed or adopted. Reload and try again.',
+					'The published release request was invalid. No package was installed or connected. Reload and try again.',
 					'ran-booster'
 				);
 	}
@@ -92,7 +92,7 @@ const htmxFragmentError = (status, fallback = '', { branch = false } = {}) => {
 					'ran-booster'
 				)
 			: __(
-					'You are not authorized to perform this published release operation. No package was installed or adopted.',
+					'You are not authorized to perform this published release operation. No package was installed or connected.',
 					'ran-booster'
 				);
 	}

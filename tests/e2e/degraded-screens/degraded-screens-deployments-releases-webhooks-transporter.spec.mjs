@@ -1686,7 +1686,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			.filter({ hasText: 'Blueprint Expected Plugin Name' })
 			.first();
 		await expect(
-			adoptRow.getByRole('checkbox', { name: 'Adopt with Booster' })
+			adoptRow.getByRole('checkbox', { name: 'Connect with Booster' })
 		).not.toBeChecked();
 
 		await captureDegradedScenario(page, {

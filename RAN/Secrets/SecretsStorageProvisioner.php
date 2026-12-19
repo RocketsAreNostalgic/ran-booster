@@ -554,7 +554,7 @@ class SecretsStorageProvisioner {
 			return array(
 				'state'          => 'blocked',
 				'message'        => __(
-					'Booster found prior storage material, but no database key is available to authenticate it. Restore the matching database key before adopting or resetting storage.',
+					'Booster found prior storage material, but no database key is available to authenticate it. Restore the matching database key before reconnecting or resetting storage.',
 					'ran-booster'
 				),
 				'candidate_path' => null,
@@ -593,8 +593,8 @@ class SecretsStorageProvisioner {
 			return array(
 				'state'          => 'manual_required',
 				'message'        => null === $config
-					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' )
-					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' ),
+					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' )
+					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' ),
 				'candidate_path' => $candidate['candidate_path'],
 				'token'          => null,
 				'confirmation'   => null,
@@ -745,7 +745,7 @@ class SecretsStorageProvisioner {
 				$this->wp_config_write_failure_message( $exception->reason() )
 			);
 		} catch ( Throwable ) {
-			return $this->recovery_failure( $current, 'recovery_write_failed', __( 'The recoverable storage path could not be adopted safely.', 'ran-booster' ) );
+			return $this->recovery_failure( $current, 'recovery_write_failed', __( 'The recoverable storage path could not be reconnected safely.', 'ran-booster' ) );
 		}
 
 		if ( ! $result ) {

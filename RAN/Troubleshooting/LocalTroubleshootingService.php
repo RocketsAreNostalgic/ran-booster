@@ -294,7 +294,7 @@ class LocalTroubleshootingService {
 				),
 				'steps'   => array(
 					__( 'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.', 'ran-booster' ),
-					__( 'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.', 'ran-booster' ),
+					__( 'Repair or remove the invalid package record in Booster’s package table, or connect the package again after verifying its provider and repository.', 'ran-booster' ),
 					__( 'Reload Troubleshooting to confirm Managed Plugins & Themes reports Available.', 'ran-booster' ),
 				),
 			);

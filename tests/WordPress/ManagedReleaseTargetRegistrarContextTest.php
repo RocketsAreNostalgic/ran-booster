@@ -723,7 +723,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 4, $authority_reads );
 	}
 
-	public function test_link_only_adoption_invalidates_registrar_offer_cache_in_same_request(): void {
+	public function test_connect_existing_adoption_invalidates_registrar_offer_cache_in_same_request(): void {
 		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
 		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies minimal translation shim for PackageMutationResult.
 		eval( 'function __( string $text, string $domain = "default" ): string { unset( $domain ); return $text; }' );

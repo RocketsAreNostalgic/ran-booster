@@ -84,7 +84,7 @@ final readonly class PackageOperationService {
 
 	/**
 	 * Connect an installed, unmanaged package chosen on the install form (#1424). A version-control
-	 * working copy is adopted link-only with Updates Disabled and no file touched. Any other package
+	 * working copy is connected without replacing files, with Updates Disabled. Any other package
 	 * has its files replaced from the branch and is adopted before the updater lock is released.
 	 * `$ready` repeats the form's eligibility and repository checks under that lock.
 	 *
@@ -95,7 +95,7 @@ final readonly class PackageOperationService {
 	public function connect( PackageOperation $operation, string $identifier, \Closure $ready ): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
 		if ( 'install' !== $operation->operation || '' === $identifier
-			|| ( $operation->link_only && ( $identifier !== $operation->identifier || DeploymentPolicy::DISABLED !== $operation->deployment_policy ) ) ) {
+			|| ( $operation->connect_existing && ( $identifier !== $operation->identifier || DeploymentPolicy::DISABLED !== $operation->deployment_policy ) ) ) {
 			throw new RuntimeException( 'The connect operation is invalid.' );
 		}
 		if ( ! PackageConnectionEligibility::is_supported_identifier( $operation->package_type, $identifier ) ) {
@@ -112,7 +112,7 @@ final readonly class PackageOperationService {
 				'package connect refused',
 				$this->adoption_log_context( $operation, $identifier, 'package_connect', 'connect', $outcome_code )
 			);
-			if ( $operation->link_only ) {
+			if ( $operation->connect_existing ) {
 				if ( 'already-managed' === $existing['status'] ) {
 					$this->record_adoption_outcome( $operation, $existing['package'], 'skipped', 'package_already_managed', __( 'Installed package is already managed by Booster.', 'ran-booster' ) );
 				} else {
@@ -121,7 +121,7 @@ final readonly class PackageOperationService {
 			}
 			return $existing;
 		}
-		if ( $operation->link_only ) {
+		if ( $operation->connect_existing ) {
 			return $this->execute_link_working_copy( $operation, $identifier, $ready );
 		}
 		try {
@@ -307,7 +307,7 @@ final readonly class PackageOperationService {
 		callable $ready
 	): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
-		if ( 'install' !== $operation->operation || ! $operation->link_only
+		if ( 'install' !== $operation->operation || ! $operation->connect_existing
 			|| null === $operation->identifier || null !== $operation->subdirectory
 			|| DeploymentPolicy::DISABLED !== $operation->deployment_policy ) {
 			throw new RuntimeException( 'The release adoption operation is invalid.' );
@@ -374,7 +374,7 @@ final readonly class PackageOperationService {
 			'release adoption completed',
 			$this->adoption_log_context( $operation, $operation->identifier, 'release_adoption', 'adopt_release', 'package_adopted' )
 		);
-		$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package adopted for published releases.', 'ran-booster' ) );
+		$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package connected for published releases.', 'ran-booster' ) );
 
 		return $result;
 	}
@@ -776,7 +776,7 @@ final readonly class PackageOperationService {
 			: $this->repository( $operation, $this->provider_repository_id_for_edit( $operation, $existing ) );
 		if ( $repository->provider->value !== $existing->get_provider_code()
 			|| $repository->reference->provider_repository_id !== $existing->get_provider_repository_id() ) {
-			throw new PackageRepositoryChangeRejected( 'Stop managing this package before adopting a different repository.' );
+			throw new PackageRepositoryChangeRejected( 'Stop managing this package before connecting a different repository.' );
 		}
 		$branch_changed = ! $release_managed && (string) $existing->get_branch() !== $repository->branch;
 		if ( $branch_changed ) {
@@ -1089,7 +1089,7 @@ final readonly class PackageOperationService {
 	/** @param array{status: string, package: Package} $result */
 	private function record_link_result( PackageOperation $operation, array $result ): void {
 		if ( 'linked' === $result['status'] ) {
-			$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package adopted by Booster.', 'ran-booster' ) );
+			$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package connected by Booster.', 'ran-booster' ) );
 		} elseif ( 'already-managed' === $result['status'] ) {
 			$this->record_adoption_outcome( $operation, $result['package'], 'skipped', 'package_already_managed', __( 'Installed package is already managed by Booster.', 'ran-booster' ) );
 		}
@@ -1153,7 +1153,7 @@ final readonly class PackageOperationService {
 				$identifier,
 				$paused ? 'skipped' : 'rejected',
 				$failure->outcome_code,
-				$paused ? __( 'Updates are paused by a site setting.', 'ran-booster' ) : __( 'Package adoption was rejected.', 'ran-booster' )
+				$paused ? __( 'Updates are paused by a site setting.', 'ran-booster' ) : __( 'Connecting the package was rejected.', 'ran-booster' )
 			);
 			return;
 		}
@@ -1170,7 +1170,7 @@ final readonly class PackageOperationService {
 			$this->record_adoption_target_outcome( $operation, $identifier, 'failed', 'adoption_failed', __( 'Booster could not save the package management record.', 'ran-booster' ) );
 			return;
 		}
-		$this->record_adoption_target_outcome( $operation, $identifier, 'failed', 'adoption_failed', __( 'Package adoption failed.', 'ran-booster' ) );
+		$this->record_adoption_target_outcome( $operation, $identifier, 'failed', 'adoption_failed', __( 'Connecting the package failed.', 'ran-booster' ) );
 	}
 
 	private function record_adoption_unconfirmed( PackageOperation $operation, ?string $identifier ): void {
@@ -1188,7 +1188,7 @@ final readonly class PackageOperationService {
 			null,
 			null,
 			'adoption.unconfirmed',
-			__( 'Package adoption could not be confirmed after writing management state.', 'ran-booster' )
+			__( 'Connecting the package could not be confirmed after writing management state.', 'ran-booster' )
 		);
 	}
 

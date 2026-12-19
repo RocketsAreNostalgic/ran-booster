@@ -43,7 +43,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 			self::assertCount( 1, $dashboard->messages, $case );
 			self::assertSame( 'error', $dashboard->messages[0]['type'], $case );
 			self::assertSame( 'ran_booster_package_repository_change_rejected', $dashboard->messages[0]['code'], $case );
-			self::assertSame( 'To use a different Git provider or repository, stop managing this package and adopt it again.', $dashboard->messages[0]['message'], $case );
+			self::assertSame( 'To use a different Git provider or repository, stop managing this package and connect it again.', $dashboard->messages[0]['message'], $case );
 			self::assertStringNotContainsString( 'Reference:', $dashboard->messages[0]['message'], $case );
 			unset( $GLOBALS['ran_booster_test_status_header'] );
 
@@ -53,7 +53,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 			require dirname( __DIR__, 2 ) . '/views/notices.php';
 			$html = (string) ob_get_clean();
 			self::assertStringContainsString( '<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-feedback-key="package_edit_failed" role="alert"', $html, $case );
-			self::assertStringContainsString( '<p>To use a different Git provider or repository, stop managing this package and adopt it again.</p>', $html, $case );
+			self::assertStringContainsString( '<p>To use a different Git provider or repository, stop managing this package and connect it again.</p>', $html, $case );
 		}
 	}
 

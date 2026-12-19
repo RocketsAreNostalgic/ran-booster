@@ -26,7 +26,7 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		phase: 2,
 		status: 'partial',
 		summary:
-			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, orphaned ciphertext RESET STORAGE recovery, Adopt existing storage offer, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
+			'Missing storage and manual setup, database key without configured path reset recovery, DISALLOW_FILE_MODS disabled fallback, orphaned ciphertext RESET STORAGE recovery, Reconnect existing storage offer, non-HTTPS admin warnings, and Troubleshooting worst-case rollup.',
 		remaining: Object.freeze([
 			'Staging-copy origin mismatch (#1826)',
 			'Unreadable storage (distinct from missing database key)',
@@ -198,7 +198,7 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 			'Heading h4: Reset database encryption key',
 			'Typed confirmation input requiring RESET DATABASE KEY',
 			'Invalid confirmation sets aria-invalid="true" with explicit error message',
-			'Zero Adopt existing storage button',
+			'Zero Reconnect existing storage button',
 		]),
 	}),
 	Object.freeze({
@@ -212,7 +212,7 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 			'Heading h4: Reset database encryption key',
 			'Disabled Reset database key button with aria-disabled="true"',
 			'File-mods explanation bound via aria-describedby',
-			'Zero Adopt existing storage button',
+			'Zero Reconnect existing storage button',
 		]),
 	}),
 	Object.freeze({
@@ -274,11 +274,11 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 		title: 'Adopt existing authenticated sibling storage offer',
 		screen: 'Settings -> Secure credential storage',
 		description:
-			'Provisions encrypted storage in one verified leaf under .ran-booster/, writes a valid credential, then retargets the Booster-owned wp-config.php constant to a sibling empty leaf. Verifies Existing Booster storage found heading, verified directory path, and Adopt existing storage action.',
+			'Provisions encrypted storage in one verified leaf under .ran-booster/, writes a valid credential, then retargets the Booster-owned wp-config.php constant to a sibling empty leaf. Verifies Existing Booster storage found heading, verified directory path, and Reconnect existing storage action.',
 		expectedSignals: Object.freeze([
 			'Heading h4: Existing Booster storage found',
 			'Verified storage directory displayed',
-			'Primary Adopt existing storage button with What this check proves popover',
+			'Primary Reconnect existing storage button with What this check proves popover',
 		]),
 	}),
 	Object.freeze({

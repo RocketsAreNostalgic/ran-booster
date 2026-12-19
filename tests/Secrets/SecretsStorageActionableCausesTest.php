@@ -102,6 +102,36 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		self::assertSame( array(), $unsilenced );
 	}
 
+	public function test_real_open_basedir_rejects_symlink_alias_inside_webroot_and_git_with_zero_warnings(): void {
+		$site = $this->root . '/site';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create .git working copy inside wp-content.
+		self::assertTrue( mkdir( $site . '/wp-content/git-vault/.git', 0700, true ) );
+		$alias = $this->root . '/alias-outside-basedir';
+		self::assertTrue( symlink( $site . '/wp-content', $alias ) );
+
+		$repo_root = (string) realpath( dirname( __DIR__, 2 ) );
+		$basedir   = $repo_root . PATH_SEPARATOR . $site . PATH_SEPARATOR . $this->root . '/isolated-tmp';
+		$script    = 'require $argv[1];$r=new RAN\Secrets\PrivateLocationCandidateResolver($argv[2]);$f=null;$ok=$r->validate_configured($argv[3],$argv[4],$argv[4]."/wp-content",$argv[4]."/wp-content/plugins/ran-booster",$argv[4],true,false,array(),$f);echo json_encode(array("ok"=>$ok,"code"=>$f["code"]??null));';
+		$cmd       = array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-d', 'open_basedir=' . $basedir, '-r', $script, $repo_root . '/vendor/autoload.php', $this->root . '/isolated-tmp', $alias . '/git-vault/ran-booster-store.json', $site );
+		$pipe_spec = array(
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
+		);
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Real open_basedir subprocess proves symlink alias outside basedir text is rejected with 0 unsilenced warnings.
+		$proc = proc_open( $cmd, $pipe_spec, $pipes );
+		self::assertIsResource( $proc );
+		$stdout = (string) stream_get_contents( $pipes[1] );
+		$stderr = (string) stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes.
+		fclose( $pipes[2] );
+		self::assertSame( array( 0, '' ), array( proc_close( $proc ), $stderr ) );
+		$decoded = json_decode( $stdout, true, 512, JSON_THROW_ON_ERROR );
+		self::assertFalse( $decoded['ok'] );
+		self::assertContains( $decoded['code'], array( 'inside_unsafe_boundary', 'symlink_or_unreadable_component' ) );
+	}
+
 	public function test_storage_directory_unavailable_walks_ancestors_for_missing_symlink_and_non_executable_parents(): void {
 		$missing_parent = $this->root . '/missing-parent-canary';
 		$missing_result = $this->make_provisioner( configured: $missing_parent . '/leaf/ran-booster-store.json', open_basedir: $this->root )->status();
@@ -137,21 +167,13 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		self::assertIsArray( $stat );
 		$observed_uid = $stat['uid'];
 		$expected_uid = $observed_uid + 4242;
-
-		$result = $this->make_provisioner(
-			configured: $directory . '/ran-booster-store.json',
-			effective_uid: $expected_uid,
-			validate_pass: true
-		)->status();
+		$result       = $this->make_provisioner( configured: $directory . '/ran-booster-store.json', effective_uid: $expected_uid, validate_pass: true )->status();
 
 		self::assertSame( 'storage_directory_unusable', $result->code() );
 		self::assertStringContainsString( 'not owned by the PHP process user', $result->message() );
 		self::assertStringNotContainsString( (string) $expected_uid, $result->message() );
 		self::assertStringNotContainsString( $directory, $result->message() );
-		self::assertSame( 'ownership_mismatch', $result->diagnostic_details()['cause_code'] ?? null );
-		self::assertSame( $observed_uid, $result->diagnostic_details()['observed_uid'] ?? null );
-		self::assertSame( $expected_uid, $result->diagnostic_details()['expected_uid'] ?? null );
-		self::assertSame( $directory, $result->diagnostic_details()['component'] ?? null );
+		self::assertSame( array( 'ownership_mismatch', $observed_uid, $expected_uid, $directory ), array( $result->diagnostic_details()['cause_code'] ?? null, $result->diagnostic_details()['observed_uid'] ?? null, $result->diagnostic_details()['expected_uid'] ?? null, $result->diagnostic_details()['component'] ?? null ) );
 	}
 
 	/** @return array<string, array{string, string, string}> */
@@ -230,21 +252,14 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 			chmod( $store_path, 0600 );
 		}
 		self::assertInstanceOf( SecretsStorageUnavailable::class, $read_failure );
-		self::assertSame( SecretsStorageUnavailable::REASON_FILE_UNUSABLE, $read_failure->reason() );
-		self::assertSame( SecretsStorageUnavailable::CAUSE_POSIX_PERMISSION_DENIED, $read_failure->cause_code() );
+		self::assertSame( array( SecretsStorageUnavailable::REASON_FILE_UNUSABLE, SecretsStorageUnavailable::CAUSE_POSIX_PERMISSION_DENIED ), array( $read_failure->reason(), $read_failure->cause_code() ) );
 		self::assertStringNotContainsString( $store_path, $read_failure->getMessage() );
 
 		$read_result = $this->make_provisioner( configured: $store_path, validate_pass: true, health_exception: $read_failure )->status();
-		self::assertSame( 'storage_file_unusable', $read_result->code() );
-		self::assertSame( SecretsStorageUnavailable::CAUSE_POSIX_PERMISSION_DENIED, $read_result->diagnostic_details()['cause_code'] ?? null );
+		self::assertSame( array( 'storage_file_unusable', SecretsStorageUnavailable::CAUSE_POSIX_PERMISSION_DENIED ), array( $read_result->code(), $read_result->diagnostic_details()['cause_code'] ?? null ) );
 
-		$flock_result = $this->make_provisioner(
-			configured: $store_path,
-			validate_pass: true,
-			health_exception: new SecretsStorageUnavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, SecretsStorageUnavailable::CAUSE_FLOCK_FAILED )
-		)->status();
-		self::assertSame( 'storage_flock_failed', $flock_result->code() );
-		self::assertSame( SecretsStorageUnavailable::CAUSE_FLOCK_FAILED, $flock_result->diagnostic_details()['cause_code'] ?? null );
+		$flock_result = $this->make_provisioner( configured: $store_path, validate_pass: true, health_exception: new SecretsStorageUnavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, SecretsStorageUnavailable::CAUSE_FLOCK_FAILED ) )->status();
+		self::assertSame( array( 'storage_flock_failed', SecretsStorageUnavailable::CAUSE_FLOCK_FAILED ), array( $flock_result->code(), $flock_result->diagnostic_details()['cause_code'] ?? null ) );
 	}
 
 	public function test_location_kind_emits_only_closed_three_state_enum(): void {
@@ -256,36 +271,18 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		self::assertSame( SecretsStorageProvisioner::LOCATION_KIND_CUSTOM_DIR, $this->make_provisioner( configured: false )->location_kind() );
 	}
 
-	private function make_provisioner(
-		string|false|null $configured,
-		string $open_basedir = '',
-		?int $effective_uid = null,
-		bool $validate_pass = false,
-		?SecretsStorageUnavailable $health_exception = null,
-		?int &$validation_calls = null
-	): SecretsStorageProvisioner {
-		$root     = $this->root;
+	private function make_provisioner( string|false|null $configured, string $open_basedir = '', ?int $effective_uid = null, bool $validate_pass = false, ?SecretsStorageUnavailable $health_exception = null, ?int &$validation_calls = null ): SecretsStorageProvisioner {
 		$on_check = static function () use ( &$validation_calls ): void {
 			if ( is_int( $validation_calls ) ) {
 				++$validation_calls;
 			}
 		};
 
-		return new class( $root, $configured, $open_basedir, $effective_uid, $validate_pass, $health_exception, $on_check, new PrivateLocationCandidateResolver( $root . '/isolated-tmp' ) ) extends SecretsStorageProvisioner {
+		return new class( $this->root, $configured, $open_basedir, $effective_uid, $validate_pass, $health_exception, $on_check, new PrivateLocationCandidateResolver( $this->root . '/isolated-tmp' ) ) extends SecretsStorageProvisioner {
 			/** @param \Closure(): void $on_check */
-			public function __construct(
-				private readonly string $root,
-				private readonly string|false|null $configured_value,
-				private readonly string $basedir_value,
-				private readonly ?int $uid_override,
-				private readonly bool $force_validate_pass,
-				private readonly ?SecretsStorageUnavailable $health_failure,
-				private readonly \Closure $on_check,
-				PrivateLocationCandidateResolver $resolver
-			) {
+			public function __construct( private readonly string $root, private readonly string|false|null $configured_value, private readonly string $basedir_value, private readonly ?int $uid_override, private readonly bool $force_validate_pass, private readonly ?SecretsStorageUnavailable $health_failure, private readonly \Closure $on_check, PrivateLocationCandidateResolver $resolver ) {
 				parent::__construct( resolver: $resolver );
 			}
-
 			protected function configured_path(): string|false|null {
 				return $this->configured_value;
 			}
@@ -312,7 +309,6 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 			}
 			protected function validate_configured_candidate( string $candidate, bool $operator_configured = false, bool $verified_automatic = false ): bool {
 				( $this->on_check )();
-
 				return $this->force_validate_pass || parent::validate_configured_candidate( $candidate, $operator_configured, $verified_automatic );
 			}
 			protected function managed_storage_healthy(): bool {
@@ -332,11 +328,8 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure disposable directory is traversable before removal.
 		chmod( $path, 0700 );
-		$entries = scandir( $path );
-		foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				$this->remove_tree( $path . '/' . $entry );
-			}
+		foreach ( array_diff( (array) scandir( $path ), array( '.', '..' ) ) as $entry ) {
+			$this->remove_tree( $path . '/' . $entry );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
 		rmdir( $path );

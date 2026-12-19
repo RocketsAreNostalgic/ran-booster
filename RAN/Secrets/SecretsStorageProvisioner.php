@@ -881,14 +881,10 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function plugin_directory(): string {
-		$dir = dirname( __DIR__, 2 );
-		if ( PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $dir ) ) {
-			return $dir;
-		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted plugin paths fall back cleanly without path-bearing warnings.
-		$path = @realpath( $dir );
+		$path = @realpath( dirname( __DIR__, 2 ) );
 
-		return false === $path ? $dir : $path;
+		return false === $path ? dirname( __DIR__, 2 ) : $path;
 	}
 
 	/**
@@ -898,7 +894,7 @@ class SecretsStorageProvisioner {
 		$plugins_dir = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) )
 			? constant( 'WP_PLUGIN_DIR' )
 			: null;
-		if ( ! is_string( $plugins_dir ) || '' === trim( $plugins_dir ) || PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $plugins_dir ) ) {
+		if ( ! is_string( $plugins_dir ) || '' === trim( $plugins_dir ) ) {
 			return null;
 		}
 

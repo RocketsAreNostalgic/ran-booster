@@ -31,20 +31,17 @@ final class PrivateLocationCandidateResolver {
 	private string $temporary_root;
 
 	public function __construct( ?string $temporary_root = null ) {
-		$raw_temp = $temporary_root ?? sys_get_temp_dir();
-		if ( self::is_excluded_by_open_basedir( $raw_temp ) ) {
-			$this->temporary_root = $raw_temp;
-			return;
-		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unresolvable or open_basedir-restricted temp paths fall back cleanly without path-bearing warnings.
-		$resolved_temporary   = @realpath( $raw_temp );
-		$this->temporary_root = false === $resolved_temporary ? $raw_temp : $resolved_temporary;
+		$resolved_temporary   = @realpath( $temporary_root ?? sys_get_temp_dir() );
+		$this->temporary_root = false === $resolved_temporary ? sys_get_temp_dir() : $resolved_temporary;
 	}
 
 	/**
-	 * Report whether an active open_basedir restriction excludes $path without emitting warnings.
+	 * Report whether an active open_basedir restriction excludes $path for diagnostic reporting.
 	 *
-	 * @internal Shared by candidate boundary checks, wp-config lookup, and storage reachability diagnostics.
+	 * Diagnostic-only helper; security boundary walks must never skip checks based on path text.
+	 *
+	 * @internal Used strictly by storage_directory_unavailable diagnostics.
 	 */
 	public static function is_excluded_by_open_basedir( string $path, ?string $open_basedir = null ): bool {
 		if ( null === $open_basedir ) {
@@ -245,15 +242,13 @@ final class PrivateLocationCandidateResolver {
 			}
 		}
 		for ( $ancestor = dirname( $candidate ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
-			if ( self::is_excluded_by_open_basedir( $ancestor ) ) {
-				continue;
-			}
-			if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- VCS ancestor probes above open_basedir must stay silent without skipping symlinked alias checks.
+			if ( @TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted private anchors fail closed without path-bearing warnings.
-		if ( null !== $private_base && ( self::is_excluded_by_open_basedir( $private_base ) || ! @is_dir( $private_base ) || @is_link( $private_base ) ) ) {
+		if ( null !== $private_base && ( ! @is_dir( $private_base ) || @is_link( $private_base ) ) ) {
 			return $this->failure( 'private_anchor_unavailable', 'The private account directory is missing, is not a directory or is a symbolic link.', $private_base );
 		}
 
@@ -261,9 +256,6 @@ final class PrivateLocationCandidateResolver {
 		$current = '';
 		foreach ( $parts as $index => $part ) {
 			$current .= '/' . $part;
-			if ( self::is_excluded_by_open_basedir( $current ) ) {
-				continue;
-			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted path components are skipped during prefix walk without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				continue;
@@ -377,13 +369,6 @@ final class PrivateLocationCandidateResolver {
 		$anchor         = null;
 		$current        = dirname( $candidate );
 		while ( '/' !== $current && '' !== $current ) {
-			if ( self::is_excluded_by_open_basedir( $current ) ) {
-				if ( null !== $anchor ) {
-					break;
-				}
-				$current = dirname( $current );
-				continue;
-			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted ancestors are skipped while locating the private anchor without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				if ( null !== $anchor ) {
@@ -485,10 +470,8 @@ final class PrivateLocationCandidateResolver {
 			$boundaries[] = $canonical;
 
 			for ( $ancestor = $canonical; '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
-				if ( self::is_excluded_by_open_basedir( $ancestor ) ) {
-					continue;
-				}
-				if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- VCS ancestor probes above open_basedir must stay silent without skipping symlinked alias checks.
+				if ( @TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 					$boundaries[] = $ancestor;
 				}
 			}

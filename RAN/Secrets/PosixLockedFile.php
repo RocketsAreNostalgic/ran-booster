@@ -57,7 +57,7 @@ final class PosixLockedFile {
 	}
 
 	public static function canonical_directory( string $path ): ?string {
-		if ( '' === trim( $path ) || ! stream_is_local( $path ) || PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $path ) ) {
+		if ( '' === trim( $path ) || ! stream_is_local( $path ) ) {
 			return null;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without path-bearing warnings.
@@ -68,9 +68,6 @@ final class PosixLockedFile {
 	}
 
 	public static function canonical_regular_file( string $path ): ?string {
-		if ( PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $path ) ) {
-			return null;
-		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted files fail closed without path-bearing warnings.
 		if ( @is_link( $path ) || ! @is_file( $path ) || ! stream_is_local( $path ) ) {
 			return null;
@@ -118,8 +115,8 @@ final class PosixLockedFile {
 		}
 
 		$parent = dirname( $root );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Parent directories above open_basedir must be skipped without path-bearing warnings.
-		if ( ! PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $parent ) && ! @is_file( $parent . '/wp-settings.php' ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Parent directories above open_basedir stay silent without skipping symlink-aliased roots.
+		if ( ! @is_file( $parent . '/wp-settings.php' ) ) {
 			$above_root = self::canonical_regular_file( $parent . '/wp-config.php' );
 			if ( null !== $above_root ) {
 				$supported[] = $above_root;

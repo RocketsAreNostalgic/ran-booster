@@ -189,15 +189,11 @@ ob_start();
 			<p><?php echo esc_html( $storage_message ); ?></p>
 		<?php } ?>
 		<?php
-		$storage_location_labels = array(
-			'unconfigured' => __( 'Unconfigured', 'ran-booster' ),
-			'auto_default' => __( 'Automatic default directory', 'ran-booster' ),
-			'custom_dir'   => __( 'Custom directory', 'ran-booster' ),
+		$storage_location_kind  = $storage['location_kind'] ?? ( $troubleshooting['storage_location_kind'] ?? null );
+		$storage_location_label = \RAN\Troubleshooting\InstallationFacts::storage_location_kind_label(
+			is_string( $storage_location_kind ) ? $storage_location_kind : null,
+			true
 		);
-		$storage_location_kind   = $storage['location_kind'] ?? ( $troubleshooting['storage_location_kind'] ?? null );
-		$storage_location_label  = is_string( $storage_location_kind ) && isset( $storage_location_labels[ $storage_location_kind ] )
-			? $storage_location_labels[ $storage_location_kind ]
-			: null;
 		?>
 		<?php if ( null !== $storage_location_label || ( ! empty( $storage['details'] ) && is_array( $storage['details'] ) ) ) { ?>
 		<dl class="ran-booster-onboarding__storage-facts">

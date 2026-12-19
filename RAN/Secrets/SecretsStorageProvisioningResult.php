@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded setup and diagnostic status value object for encrypted secrets storage.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

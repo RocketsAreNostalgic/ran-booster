@@ -406,35 +406,43 @@ final class EncryptedSecretsStore {
 		\Closure $replace_file,
 		\Closure $effective_user_id
 	): void {
+		error_clear_last();
 		$created = PosixLockedFile::create_exclusive_temporary( dirname( $path ), '.ran-booster-' );
 		if ( null === $created ) {
-			throw new SecretsStorageUnavailable( 'Could not create a temporary encrypted Booster secrets file.' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
+			throw new SecretsStorageUnavailable( 'Could not create a temporary encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_GENERIC, self::last_native_cause() );
 		}
 		list( $temporary, $handle ) = $created;
 
 		try {
 			try {
+				error_clear_last();
 				if ( ! $change_permissions( $temporary, 0600 ) ) {
-					throw new SecretsStorageUnavailable( 'Could not secure the temporary encrypted Booster secrets file.' );
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
+					throw new SecretsStorageUnavailable( 'Could not secure the temporary encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_GENERIC, self::last_native_cause() );
 				}
 				self::assert_handle_matches_path( $handle, $temporary, 'temporary secrets file' );
 				$stat = fstat( $handle );
 				if ( false === $stat || 0600 !== ( $stat['mode'] & 0777 ) || ! PosixLockedFile::owned_by_process( $stat, false, $effective_user_id() ) ) {
 					throw new SecretsStorageUnavailable( 'Could not verify the temporary encrypted Booster secrets file.' );
 				}
+				error_clear_last();
 				if ( ! PosixLockedFile::write_all( $handle, $contents, $write_handle )
 					|| ! fflush( $handle )
 					|| ( function_exists( 'fsync' ) && ! fsync( $handle ) )
 				) {
-					throw new SecretsStorageUnavailable( 'Could not write the temporary encrypted Booster secrets file.' );
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
+					throw new SecretsStorageUnavailable( 'Could not write the temporary encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_GENERIC, self::last_native_cause() );
 				}
 			} finally {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for atomic local replacement.
 				fclose( $handle );
 			}
 
+			error_clear_last();
 			if ( ! $replace_file( $temporary, $path ) ) {
-				throw new SecretsStorageUnavailable( 'Could not replace the encrypted Booster secrets file.' );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
+				throw new SecretsStorageUnavailable( 'Could not replace the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_GENERIC, self::last_native_cause() );
 			}
 			$temporary = '';
 		} finally {
@@ -729,11 +737,12 @@ final class EncryptedSecretsStore {
 			throw $this->path_not_configured();
 		}
 
+		error_clear_last();
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Native read handles permit bounded reads and handle/path inode validation without leaking paths if raced or unreadable.
 		$handle = @fopen( $this->path, 'rb' );
 		if ( false === $handle ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message, closed reason constant, and closed cause token; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE, self::last_native_cause() );
 		}
 
 		try {
@@ -748,9 +757,11 @@ final class EncryptedSecretsStore {
 				throw $this->unavailable( 'The encrypted Booster secrets file is not a secure bounded file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 			}
 
+			error_clear_last();
 			$contents = PosixLockedFile::read_bounded_handle( $handle, EncryptedSecretsEnvelopeCodec::MAX_BYTES, $stat['size'] );
 			if ( null === $contents ) {
-				throw $this->unavailable( 'The encrypted Booster secrets file could not be read safely.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message, closed reason constant, and closed cause token; escaped at the admin boundary.
+				throw $this->unavailable( 'The encrypted Booster secrets file could not be read safely.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE, self::last_native_cause() );
 			}
 
 			return $contents;
@@ -817,6 +828,7 @@ final class EncryptedSecretsStore {
 		if ( $create && ! file_exists( $lock_path ) ) {
 			$previous_umask = umask( 0077 );
 			try {
+				error_clear_last();
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Exclusive creation never follows symlinks and distinguishes newly created locks from concurrent existing locks.
 				$lock = @fopen( $lock_path, 'x+b' );
 			} finally {
@@ -825,12 +837,13 @@ final class EncryptedSecretsStore {
 			$created = false !== $lock;
 		}
 		if ( false === $lock ) {
+			error_clear_last();
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- The lock requires a native handle for flock and fstat without truncating existing bytes or leaking paths on absence.
 			$lock = @fopen( $lock_path, 'r+b' );
 		}
 		if ( false === $lock ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-			throw new SecretsStorageUnavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message, closed reason constant, and closed cause token; escaped at the admin boundary.
+			throw new SecretsStorageUnavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, self::last_native_cause() );
 		}
 
 		$uid = null !== $effective_user_id ? $effective_user_id() : null;
@@ -845,10 +858,13 @@ final class EncryptedSecretsStore {
 				&& PosixLockedFile::is_regular_single_link( $lock_stat )
 				&& PosixLockedFile::owned_by_process( $lock_stat, false, $uid )
 				&& 0600 !== ( $lock_stat['mode'] & 07777 );
+			$chmod_cause = null;
 			if ( $needs_chmod ) {
+				error_clear_last();
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Repair a newly created lock only when umask 0077 did not yield 0600 without leaking paths if raced.
-				$secured   = null !== $change_permissions ? $change_permissions( $lock_path, 0600 ) : @chmod( $lock_path, 0600 );
-				$lock_stat = $secured ? fstat( $lock ) : false;
+				$secured     = null !== $change_permissions ? $change_permissions( $lock_path, 0600 ) : @chmod( $lock_path, 0600 );
+				$chmod_cause = $secured ? null : self::last_native_cause();
+				$lock_stat   = $secured ? fstat( $lock ) : false;
 			}
 			if ( false === $lock_stat
 				|| ! PosixLockedFile::is_regular_single_link( $lock_stat )
@@ -858,12 +874,14 @@ final class EncryptedSecretsStore {
 				if ( $needs_chmod ) {
 					self::cleanup_unsecured_created_lock( $lock, $lock_path, $store_path, $uid, $remove_file );
 				}
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-				throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message, closed reason constant, and closed cause token; escaped at the admin boundary.
+				throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $chmod_cause );
 			}
-			if ( ! flock( $lock, $operation ) ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-				throw new SecretsStorageUnavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			error_clear_last();
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Capture flock() failure without emitting path-bearing warnings.
+			if ( ! @flock( $lock, $operation ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message, closed reason constant, and closed flock cause token; escaped at the admin boundary.
+				throw new SecretsStorageUnavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, SecretsStorageUnavailable::CAUSE_FLOCK_FAILED );
 			}
 			self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
 
@@ -918,6 +936,7 @@ final class EncryptedSecretsStore {
 		}
 
 		$directory = dirname( $this->path );
+		error_clear_last();
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed directories fail closed without emitting path-bearing lstat warnings.
 		$stat = @lstat( $directory );
 		if ( false === $stat
@@ -928,7 +947,9 @@ final class EncryptedSecretsStore {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The private local storage boundary checks actual PHP-process writability alongside canonical path and inode checks.
 			|| ! is_writable( $directory )
 		) {
-			throw $this->unavailable( 'The encrypted Booster secrets directory is not secure and writable.' );
+			$cause = false === $stat ? self::last_native_cause() : null;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
+			throw $this->unavailable( 'The encrypted Booster secrets directory is not secure and writable.', SecretsStorageUnavailable::REASON_GENERIC, $cause );
 		}
 		if ( is_link( $this->path ) ) {
 			throw $this->unavailable( 'Refusing to write an encrypted Booster secrets file through a symbolic link.' );
@@ -1264,8 +1285,19 @@ final class EncryptedSecretsStore {
 		return $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
 	}
 
-	private function unavailable( string $message, string $reason = SecretsStorageUnavailable::REASON_GENERIC ): SecretsStorageUnavailable {
-		return new SecretsStorageUnavailable( $message, $reason );
+	private function unavailable(
+		string $message,
+		string $reason = SecretsStorageUnavailable::REASON_GENERIC,
+		?string $cause_code = null
+	): SecretsStorageUnavailable {
+		return new SecretsStorageUnavailable( $message, $reason, $cause_code );
+	}
+
+	/** Convert the immediately preceding PHP filesystem error to a closed POSIX/flock cause token. */
+	private static function last_native_cause(): ?string {
+		$last = error_get_last();
+
+		return SecretsStorageUnavailable::classify_native_error( is_array( $last ) ? $last['message'] : null );
 	}
 
 	private function load_key( bool $repair_autoload = true ): ?string {

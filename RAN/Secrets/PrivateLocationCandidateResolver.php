@@ -31,9 +31,61 @@ final class PrivateLocationCandidateResolver {
 	private string $temporary_root;
 
 	public function __construct( ?string $temporary_root = null ) {
+		$raw_temp = $temporary_root ?? sys_get_temp_dir();
+		if ( self::is_excluded_by_open_basedir( $raw_temp ) ) {
+			$this->temporary_root = $raw_temp;
+			return;
+		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unresolvable or open_basedir-restricted temp paths fall back cleanly without path-bearing warnings.
-		$resolved_temporary   = @realpath( $temporary_root ?? sys_get_temp_dir() );
-		$this->temporary_root = false === $resolved_temporary ? sys_get_temp_dir() : $resolved_temporary;
+		$resolved_temporary   = @realpath( $raw_temp );
+		$this->temporary_root = false === $resolved_temporary ? $raw_temp : $resolved_temporary;
+	}
+
+	/**
+	 * Report whether an active open_basedir restriction excludes $path without emitting warnings.
+	 *
+	 * @internal Shared by candidate boundary checks, wp-config lookup, and storage reachability diagnostics.
+	 */
+	public static function is_excluded_by_open_basedir( string $path, ?string $open_basedir = null ): bool {
+		if ( null === $open_basedir ) {
+			$raw          = ini_get( 'open_basedir' );
+			$open_basedir = is_string( $raw ) ? trim( $raw ) : '';
+		} else {
+			$open_basedir = trim( $open_basedir );
+		}
+		if ( '' === $open_basedir ) {
+			return false;
+		}
+
+		$entries = array_filter(
+			array_map( 'trim', explode( PATH_SEPARATOR, $open_basedir ) ),
+			static fn ( string $entry ): bool => '' !== $entry
+		);
+		if ( array() === $entries ) {
+			return false;
+		}
+
+		$normalized_path = PosixLockedFile::normalize_path( $path );
+		foreach ( $entries as $entry ) {
+			if ( self::path_within_basedir_entry( $normalized_path, PosixLockedFile::normalize_path( $entry ) ) ) {
+				return false;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Allowed open_basedir roots may be symlinks or missing; resolve best-effort without warnings.
+			$real_entry = @realpath( $entry );
+			if ( is_string( $real_entry ) && self::path_within_basedir_entry( $normalized_path, PosixLockedFile::normalize_path( $real_entry ) ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static function path_within_basedir_entry( string $path, string $entry ): bool {
+		if ( '/' === $entry ) {
+			return str_starts_with( $path, '/' );
+		}
+
+		return $path === $entry || str_starts_with( $path, $entry . '/' );
 	}
 
 	/**
@@ -193,12 +245,15 @@ final class PrivateLocationCandidateResolver {
 			}
 		}
 		for ( $ancestor = dirname( $candidate ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+			if ( self::is_excluded_by_open_basedir( $ancestor ) ) {
+				continue;
+			}
 			if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted private anchors fail closed without path-bearing warnings.
-		if ( null !== $private_base && ( ! @is_dir( $private_base ) || @is_link( $private_base ) ) ) {
+		if ( null !== $private_base && ( self::is_excluded_by_open_basedir( $private_base ) || ! @is_dir( $private_base ) || @is_link( $private_base ) ) ) {
 			return $this->failure( 'private_anchor_unavailable', 'The private account directory is missing, is not a directory or is a symbolic link.', $private_base );
 		}
 
@@ -206,6 +261,9 @@ final class PrivateLocationCandidateResolver {
 		$current = '';
 		foreach ( $parts as $index => $part ) {
 			$current .= '/' . $part;
+			if ( self::is_excluded_by_open_basedir( $current ) ) {
+				continue;
+			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted path components are skipped during prefix walk without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				continue;
@@ -319,6 +377,13 @@ final class PrivateLocationCandidateResolver {
 		$anchor         = null;
 		$current        = dirname( $candidate );
 		while ( '/' !== $current && '' !== $current ) {
+			if ( self::is_excluded_by_open_basedir( $current ) ) {
+				if ( null !== $anchor ) {
+					break;
+				}
+				$current = dirname( $current );
+				continue;
+			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Non-existent or open_basedir-restricted ancestors are skipped while locating the private anchor without path-bearing warnings.
 			if ( ! @file_exists( $current ) && ! @is_link( $current ) ) {
 				if ( null !== $anchor ) {
@@ -420,6 +485,9 @@ final class PrivateLocationCandidateResolver {
 			$boundaries[] = $canonical;
 
 			for ( $ancestor = $canonical; '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+				if ( self::is_excluded_by_open_basedir( $ancestor ) ) {
+					continue;
+				}
 				if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 					$boundaries[] = $ancestor;
 				}

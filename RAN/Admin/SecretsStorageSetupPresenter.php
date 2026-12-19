@@ -358,7 +358,6 @@ final readonly class SecretsStorageSetupPresenter {
 			'missing_parent'          => __( 'A parent directory along the configured path does not exist.', 'ran-booster' ),
 			'symlink_parent'          => __( 'A parent directory along the configured path is a symbolic link.', 'ran-booster' ),
 			'non_executable_parent'   => __( 'PHP lacks execute/traverse permission on a parent directory along the configured path.', 'ran-booster' ),
-			'parent_not_directory'    => __( 'A parent component along the configured path is not a directory.', 'ran-booster' ),
 			'configured_path_unsafe'  => null !== $rule_code
 				? $this->localized_rule_reason( $rule_code, __( 'The configured storage location failed a private-path safety check.', 'ran-booster' ) )
 				: __( 'The configured storage location failed a private-path safety check.', 'ran-booster' ),

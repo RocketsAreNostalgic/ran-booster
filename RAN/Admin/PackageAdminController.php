@@ -17,6 +17,7 @@ use RAN\Secrets\CredentialAuthority;
 use InvalidArgumentException;
 use LogicException;
 use RAN\Dashboard;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
@@ -27,16 +28,18 @@ use RAN\Deployment\PackageSourceGate;
 use RAN\Internal\AnonymousLookupCooldown;
 use RAN\InvalidPackageSubdirectory;
 use RAN\Package;
+use RAN\PackageArtifactLimit;
 use RAN\PackageFolderMismatch;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRepositoryChangeRejected;
 use RAN\PackageSource;
-use RAN\RepositoryProvider\{GitReferenceSyntax, InvalidProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryLocator, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
+use RAN\RepositoryProvider\{ArchiveRequest, GitReferenceSyntax, InvalidProviderCode, ProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryLocator, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
 use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Storage\{PackageStorageFailure, PluginRepository, ThemeRepository};
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use Throwable;
@@ -2178,11 +2181,34 @@ final class PackageAdminController {
 			}
 			$subdirectory_unverified = 'unverified' === $subdir_status;
 
-			$current_policy   = is_string( $repo_request['deployment_policy'] ?? null ) && '' !== $repo_request['deployment_policy']
+			$current_policy    = is_string( $repo_request['deployment_policy'] ?? null ) && '' !== $repo_request['deployment_policy']
 				? sanitize_key( wp_unslash( $repo_request['deployment_policy'] ) )
 				: $stored_package->get_deployment_policy()->value;
-			$resets_to_manual = DeploymentPolicy::AUTOMATIC->value === $current_policy;
-			$confirm_nonce    = wp_create_nonce(
+			$resets_to_manual  = DeploymentPolicy::AUTOMATIC->value === $current_policy;
+			$installed_version = trim( $stored_package->get_version() );
+			if ( '' === $installed_version ) {
+				$installed_slug    = PackageDirectory::installed_slug( $package_type, (string) $stored_package->get_identifier() );
+				$installed_headers = '' !== $installed_slug ? $this->installed_headers_for_slug( $package_type, $installed_slug ) : null;
+				$installed_version = is_string( $installed_headers['version'] ?? null ) ? trim( $installed_headers['version'] ) : '';
+			}
+			$candidate_version = '' !== $installed_version
+				? $this->inspect_branch_candidate_version(
+					$package_type,
+					$stored_package,
+					$provider_code,
+					$repo_id,
+					is_string( $resolved['repository'] ?? null ) ? $resolved['repository'] : $repository,
+					$resolved_name,
+					$resolved_ref,
+					$subdirectory,
+					$resolved,
+					$lookup_profile
+				)
+				: '';
+			$is_older          = '' !== $installed_version
+				&& '' !== $candidate_version
+				&& version_compare( $candidate_version, $installed_version, '<' );
+			$confirm_nonce     = wp_create_nonce(
 				self::branch_switch_confirm_nonce_action(
 					$package_type,
 					(string) $stored_package->get_identifier(),
@@ -2208,6 +2234,9 @@ final class PackageAdminController {
 					'subdirectory_unverified' => $subdirectory_unverified,
 					'current_policy'          => $current_policy,
 					'resets_to_manual'        => $resets_to_manual,
+					'installed_version'       => $installed_version,
+					'target_version'          => $candidate_version,
+					'is_older'                => $is_older,
 					'provider_repository_id'  => $repo_id,
 					'confirm_nonce'           => $confirm_nonce,
 				),
@@ -2253,6 +2282,74 @@ final class PackageAdminController {
 		} catch ( Throwable $failure ) {
 			$this->log_branch_exception( $log_message, $failure, $operation, 'subdirectory_check', $provider_code );
 			return 'unverified';
+		}
+	}
+
+	/**
+	 * Best-effort inspect the target branch archive header version so Branch switch preflight can flag downgrades.
+	 *
+	 * @param array<string, mixed>           $resolved
+	 * @param array{profile_id: string}|null $lookup_profile
+	 */
+	private function inspect_branch_candidate_version(
+		string $package_type,
+		Package $stored_package,
+		string $provider_code,
+		string $repo_id,
+		string $repository,
+		string $branch,
+		string $resolved_ref,
+		string $subdirectory,
+		array $resolved,
+		?array $lookup_profile
+	): string {
+		if ( is_string( $resolved['branch_version'] ?? null ) && '' !== trim( $resolved['branch_version'] ) ) {
+			return trim( $resolved['branch_version'] );
+		}
+		if ( ( 'plugin' !== $package_type && 'theme' !== $package_type ) || '' === $repo_id || null === $this->providers || ! function_exists( 'wp_safe_remote_get' ) ) {
+			return '';
+		}
+
+		$identifier = (string) $stored_package->get_identifier();
+		$slug       = PackageDirectory::installed_slug( $package_type, $identifier );
+		if ( '' === $slug ) {
+			return '';
+		}
+
+		$inspect_cred     = is_string( $resolved['credential_id'] ?? null ) && '' !== $resolved['credential_id']
+			? $resolved['credential_id']
+			: ( $lookup_profile['profile_id'] ?? null );
+		$resolved_private = '1' === ( $resolved['private'] ?? '0' );
+		$artifact         = null;
+		try {
+			$provider    = ProviderCode::parse( $provider_code );
+			$repo_ref    = new RepositoryReference( $repository, $repo_id, $resolved_private, $inspect_cred );
+			$declaration = new BranchDeploymentDeclaration( 'branch-switch-preflight', $package_type, $slug, $repo_ref->locator, $repo_id, $branch, $resolved_ref, 'update', $subdirectory, $identifier );
+			$prepared    = BranchArchiveTransfer::prepare_validated_archive(
+				$this->providers,
+				$provider,
+				new ArchiveRequest( $repo_ref, $branch ),
+				$declaration,
+				PackageArtifactLimit::resolve(),
+				array(
+					'operation' => 'branch_switch_preflight',
+					'provider'  => $provider->value,
+				),
+				null,
+				false
+			);
+			$artifact    = $prepared['artifact'];
+
+			return trim( $artifact->expected_version() );
+		} catch ( Throwable ) {
+			return '';
+		} finally {
+			if ( null !== $artifact ) {
+				try {
+					$artifact->cleanup();
+				} catch ( Throwable ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort temp archive cleanup in preflight preview.
+				}
+			}
 		}
 	}
 

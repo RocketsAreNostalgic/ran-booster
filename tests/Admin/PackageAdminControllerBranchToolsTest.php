@@ -12,6 +12,7 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
 use RAN\PackageRepositoryRequestResolver;
@@ -78,14 +79,15 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		DeploymentPolicy $policy = DeploymentPolicy::AUTOMATIC,
 		string $subdirectory = '',
 		string $credential_id = '',
-		int $revision = 4
+		int $revision = 4,
+		string $version = '1.0.0'
 	): Plugin {
 		$plugin = Plugin::from_wp_array(
 			'example/example.php',
 			array(
 				'Name'        => 'Example',
 				'PluginURI'   => '',
-				'Version'     => '1.0.0',
+				'Version'     => $version,
 				'Description' => '',
 				'Author'      => '',
 				'AuthorURI'   => '',
@@ -1379,5 +1381,95 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 		self::assertStringContainsString( 'data-ran-booster-branch-reason="forbidden"', $html );
 		self::assertStringNotContainsString( 'invalid_nonce', $html );
+	}
+
+	#[RunInSeparateProcess]
+	public function test_branch_switch_preflight_flags_downgrade_with_amber_tone_and_caution_cta(): void {
+		require_once dirname( __DIR__ ) . '/Deployment/BranchUpdaterShutdownLockWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		$older_zip = sys_get_temp_dir() . '/ran-booster-branch-older-' . uniqid( '', true ) . '.zip';
+		$newer_zip = sys_get_temp_dir() . '/ran-booster-branch-newer-' . uniqid( '', true ) . '.zip';
+		$make_zip  = static function ( string $path, string $root, string $version ): void {
+			$zip = new \ZipArchive();
+			self::assertSame( true, $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+			$zip->addFromString(
+				$root . '/example.php',
+				"<?php\n/*\nPlugin Name: Example\nVersion: {$version}\n*/\n"
+			);
+			$zip->close();
+		};
+		$make_zip( $older_zip, 'owner-repo-aaaaaaa', '1.0.0' );
+		$make_zip( $newer_zip, 'owner-repo-bbbbbbb', '2.1.0' );
+
+		$older_url                                       = 'https://example.test/archive-older.zip';
+		$newer_url                                       = 'https://example.test/archive-newer.zip';
+		$commit_old                                      = str_repeat( 'a', 40 );
+		$commit_new                                      = str_repeat( 'b', 40 );
+		$GLOBALS['ran_booster_branch_shutdown_archives'] = array(
+			$older_url => $older_zip,
+			$newer_url => $newer_zip,
+		);
+		$GLOBALS['ran_booster_test_capabilities']        = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+
+		try {
+			$stored     = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 7, version: '2.0.0' );
+			$provider   = $this->make_lister_provider(
+				on_archive: static function ( ArchiveRequest $request ) use ( $older_url, $newer_url, $commit_old, $commit_new ): PreparedArchive {
+					$is_legacy = 'legacy' === $request->ref;
+					return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive(
+						$is_legacy ? $older_url : $newer_url,
+						$is_legacy ? $commit_old : $commit_new
+					);
+				}
+			);
+			$controller = $this->controller_for( $provider, $stored );
+			$nonce      = wp_create_nonce( PackageAdminController::BRANCH_NONCE_ACTION );
+
+			$downgrade = $controller->process_branch_switch_preflight_htmx_request(
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'nonce'                    => $nonce,
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+					'branch'                   => 'legacy',
+				)
+			);
+			self::assertSame( 200, $downgrade['status'] );
+			self::assertStringContainsString( 'data-ran-booster-dialog-tone="amber"', $downgrade['html'] );
+			self::assertStringContainsString( 'data-ran-booster-transition-tone="amber"', $downgrade['html'] );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $downgrade['html'] );
+			self::assertStringContainsString( 'ran-booster-button--caution', $downgrade['html'] );
+
+			$upgrade = $controller->process_branch_switch_preflight_htmx_request(
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'nonce'                    => $nonce,
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+					'branch'                   => 'develop',
+				)
+			);
+			self::assertSame( 200, $upgrade['status'] );
+			self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $upgrade['html'] );
+			self::assertStringContainsString( 'data-ran-booster-transition-tone="mist"', $upgrade['html'] );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $upgrade['html'] );
+			self::assertStringNotContainsString( 'ran-booster-button--caution', $upgrade['html'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_branch_shutdown_archives'] );
+			if ( is_file( $older_zip ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated temp fixture cleanup.
+				unlink( $older_zip );
+			}
+			if ( is_file( $newer_zip ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated temp fixture cleanup.
+				unlink( $newer_zip );
+			}
+		}
 	}
 }

@@ -853,3 +853,370 @@ test('managed release channel switch holds Saving… across 2xx HX-Location redi
 		undefined
 	);
 });
+
+function extractReleaseManagementFunction(name) {
+	const signature = `\tfunction ${name}(`;
+	const start = source.indexOf(signature);
+	assert.notEqual(start, -1, `${name} must exist in release-management.js`);
+	let depth = 0;
+	let end = -1;
+	for (
+		let index = source.indexOf('{', start);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				end = index + 1;
+				break;
+			}
+		}
+	}
+	assert.notEqual(end, -1, `${name} body must be balanced`);
+	return source.slice(start, end);
+}
+
+test('Switch to releases radio toggle keeps submit CTA unblocked after consent and toggles cleanly back to latest', () => {
+	const heldSubmissions = [];
+	const wireSwitchDialogForms = Function(
+		'switchProgress',
+		'holdSwitchProgress',
+		'closeDialogOnEnd',
+		`"use strict";
+		${extractReleaseManagementFunction('gateSwitchConsent')}
+		${extractReleaseManagementFunction('wireSwitchDialogForms')}
+		return wireSwitchDialogForms;`
+	)(
+		new WeakSet(),
+		(form, submitBtn, options) => {
+			heldSubmissions.push({ form, submitBtn, options });
+		},
+		() => {}
+	);
+
+	class SwitchEl {
+		constructor(tagName, attrs = {}) {
+			this.tagName = tagName.toUpperCase();
+			this.attrs = new Map(
+				Object.entries(attrs).map(([k, v]) => [k, String(v)])
+			);
+			this.children = [];
+			this.listeners = new Map();
+			this.disabled = false;
+			this.checked = false;
+			this.id = attrs.id || '';
+			this.value = attrs.value || '';
+			this.textContent = '';
+			const classes = new Set(
+				(attrs.class || '').split(/\s+/).filter(Boolean)
+			);
+			this.classList = {
+				add: (...names) => names.forEach((n) => classes.add(n)),
+				remove: (...names) => names.forEach((n) => classes.delete(n)),
+				toggle: (name, force) =>
+					force ? classes.add(name) : classes.delete(name),
+				contains: (name) => classes.has(name),
+			};
+		}
+
+		setAttribute(name, value) {
+			this.attrs.set(name, String(value));
+		}
+
+		getAttribute(name) {
+			return this.attrs.has(name) ? this.attrs.get(name) : null;
+		}
+
+		removeAttribute(name) {
+			this.attrs.delete(name);
+		}
+
+		appendChild(node) {
+			this.children.push(node);
+			return node;
+		}
+
+		replaceChildren(...nodes) {
+			this.children = nodes.flatMap((n) => {
+				if (n?.isFragment) {
+					return n.children;
+				}
+				return n ? [n] : [];
+			});
+		}
+
+		cloneNode() {
+			const copy = new SwitchEl(
+				this.tagName,
+				Object.fromEntries(this.attrs.entries())
+			);
+			copy.textContent = this.textContent;
+			copy.children = this.children.map((child) => child.cloneNode(true));
+			return copy;
+		}
+
+		addEventListener(type, fn) {
+			this.listeners.set(type, [...(this.listeners.get(type) || []), fn]);
+		}
+
+		dispatch(type, event = {}) {
+			event.defaultPrevented = false;
+			event.preventDefault = () => {
+				event.defaultPrevented = true;
+			};
+			event.stopPropagation = () => {};
+			(this.listeners.get(type) || []).forEach((fn) => fn(event));
+			return event;
+		}
+
+		findAll(predicate) {
+			return this.children.flatMap((child) => [
+				...(predicate(child) ? [child] : []),
+				...child.findAll(predicate),
+			]);
+		}
+
+		querySelector(selector) {
+			return this.querySelectorAll(selector)[0] || null;
+		}
+
+		querySelectorAll(selector) {
+			if (selector === 'form.ran-booster-switch-confirmation__form') {
+				return this.findAll(
+					(el) =>
+						el.tagName === 'FORM' &&
+						el.classList.contains(
+							'ran-booster-switch-confirmation__form'
+						)
+				);
+			}
+			const bareAttr = selector.match(/^\[([a-z0-9-]+)\]$/i);
+			if (bareAttr) {
+				return this.findAll(
+					(el) => el.getAttribute(bareAttr[1]) !== null
+				);
+			}
+			const submitMatch = selector.match(
+				/^button\[type="submit"\]\[form="([^"]+)"\]$/
+			);
+			if (submitMatch) {
+				return this.findAll(
+					(el) =>
+						el.tagName === 'BUTTON' &&
+						el.getAttribute('type') === 'submit' &&
+						el.getAttribute('form') === submitMatch[1]
+				);
+			}
+			const tplMatch = selector.match(
+				/^template\[([a-z0-9-]+)="([^"]+)"\]$/i
+			);
+			if (tplMatch) {
+				return this.findAll(
+					(el) =>
+						el.tagName === 'TEMPLATE' &&
+						el.getAttribute(tplMatch[1]) === tplMatch[2]
+				);
+			}
+			return [];
+		}
+	}
+
+	const makeTemplate = (attr, idx, nodes) => {
+		const tpl = new SwitchEl('template', { [attr]: idx });
+		tpl.content = {
+			children: nodes,
+			cloneNode: () => ({
+				isFragment: true,
+				children: nodes.map((n) => n.cloneNode(true)),
+			}),
+		};
+		return tpl;
+	};
+
+	const hiddenInput = (name, value) =>
+		new SwitchEl('input', { type: 'hidden', name, value });
+	const hiddenMap = (host) =>
+		Object.fromEntries(
+			host.children.map((el) => [
+				el.getAttribute('name'),
+				el.getAttribute('value'),
+			])
+		);
+
+	const body = new SwitchEl('div');
+	const footer = new SwitchEl('div');
+	const card = new SwitchEl('div', {
+		'data-ran-booster-transition-card': '',
+		'data-ran-booster-transition-tone': 'mist',
+		class: 'ran-booster-transition-card is-tone-mist',
+	});
+	const radioLatest = new SwitchEl('input', {
+		type: 'radio',
+		value: '0',
+		'data-ran-booster-switch-target-radio': '0',
+		'data-choice-label': 'Switch to releases',
+		'data-choice-tone': 'mist',
+		'data-choice-older-field': '',
+		'data-choice-consent-label': 'I understand (latest).',
+	});
+	radioLatest.checked = true;
+	const radioOlder = new SwitchEl('input', {
+		type: 'radio',
+		value: '1',
+		'data-ran-booster-switch-target-radio': '1',
+		'data-choice-label': 'Switch to v1.3.0',
+		'data-choice-tone': 'amber',
+		'data-choice-older-field': 'confirm_older_release',
+		'data-choice-consent-label': 'I understand (older).',
+	});
+	card.appendChild(radioLatest);
+	card.appendChild(radioOlder);
+	body.appendChild(card);
+
+	const noticeSlot = new SwitchEl('div', {
+		'data-ran-booster-switch-notice-slot': '',
+		'aria-live': 'polite',
+	});
+	body.appendChild(noticeSlot);
+
+	const form = new SwitchEl('form', {
+		id: 'ran-booster-switch-form-1',
+		class: 'ran-booster-switch-confirmation__form',
+	});
+	const hiddenHost = new SwitchEl('div', {
+		'data-ran-booster-switch-choice-hidden': '',
+	});
+	hiddenHost.appendChild(hiddenInput('confirmed_release_tag', 'v2.0.0'));
+	hiddenHost.appendChild(hiddenInput('artifact_identity', 'sha256:latest'));
+	hiddenHost.appendChild(
+		hiddenInput('confirmed_release_nonce', 'nonce-latest')
+	);
+	const consent = new SwitchEl('input', {
+		type: 'checkbox',
+		'data-ran-booster-switch-consent': '',
+	});
+	const consentLabel = new SwitchEl('span', {
+		'data-ran-booster-switch-consent-label': '',
+	});
+	form.appendChild(hiddenHost);
+	form.appendChild(consent);
+	form.appendChild(consentLabel);
+	body.appendChild(form);
+
+	body.appendChild(
+		makeTemplate('data-ran-booster-switch-choice-fields', '0', [
+			hiddenInput('confirmed_release_tag', 'v2.0.0'),
+			hiddenInput('artifact_identity', 'sha256:latest'),
+			hiddenInput('confirmed_release_nonce', 'nonce-latest'),
+		])
+	);
+	body.appendChild(
+		makeTemplate('data-ran-booster-switch-choice-fields', '1', [
+			hiddenInput('confirmed_release_tag', 'v1.3.0'),
+			hiddenInput('artifact_identity', 'sha256:older'),
+			hiddenInput('confirmed_release_nonce', 'nonce-older'),
+			hiddenInput('confirmed_release_older', '1'),
+		])
+	);
+	body.appendChild(
+		makeTemplate('data-ran-booster-switch-choice-notice', '0', [])
+	);
+	body.appendChild(
+		makeTemplate('data-ran-booster-switch-choice-notice', '1', [
+			new SwitchEl('div', {
+				'data-ran-booster-ui-notice-intent': 'warning',
+			}),
+		])
+	);
+
+	const cancelBtn = new SwitchEl('button', {
+		type: 'button',
+		'data-ran-booster-switch-dialog-cancel': '',
+	});
+	const submitBtn = new SwitchEl('button', {
+		type: 'submit',
+		form: 'ran-booster-switch-form-1',
+	});
+	submitBtn.disabled = true;
+	footer.appendChild(cancelBtn);
+	footer.appendChild(submitBtn);
+
+	const appliedTones = [];
+	wireSwitchDialogForms({
+		body,
+		footer,
+		handle: {
+			setTone(tone) {
+				appliedTones.push(tone);
+			},
+			close() {},
+		},
+	});
+
+	// 1. Toggle to the matching/older release choice.
+	radioLatest.checked = false;
+	radioOlder.checked = true;
+	radioOlder.dispatch('change');
+
+	assert.equal(submitBtn.disabled, true);
+	assert.equal(submitBtn.getAttribute('aria-disabled'), null);
+	assert.equal(submitBtn.textContent, 'Switch to v1.3.0');
+	assert.equal(
+		submitBtn.classList.contains('ran-booster-button--caution'),
+		true
+	);
+	assert.equal(consent.checked, false);
+	assert.equal(consent.getAttribute('name'), 'confirm_older_release');
+	assert.equal(consent.getAttribute('value'), '1');
+	assert.equal(noticeSlot.children.length, 1);
+	assert.deepEqual(hiddenMap(hiddenHost), {
+		confirmed_release_tag: 'v1.3.0',
+		artifact_identity: 'sha256:older',
+		confirmed_release_nonce: 'nonce-older',
+		confirmed_release_older: '1',
+	});
+
+	// 2. Check consent and verify CTA is genuinely enabled and submits cleanly.
+	consent.checked = true;
+	consent.dispatch('change');
+	assert.equal(submitBtn.disabled, false);
+	assert.equal(submitBtn.getAttribute('aria-disabled'), null);
+
+	const olderSubmit = form.dispatch('submit');
+	assert.equal(olderSubmit.defaultPrevented, false);
+	assert.equal(heldSubmissions.length, 1);
+	assert.equal(heldSubmissions[0].submitBtn, submitBtn);
+
+	// 3. Toggle back to latest release, re-check consent, and verify clean submit.
+	radioOlder.checked = false;
+	radioLatest.checked = true;
+	radioLatest.dispatch('change');
+
+	assert.equal(submitBtn.disabled, true);
+	assert.equal(submitBtn.getAttribute('aria-disabled'), null);
+	assert.equal(
+		submitBtn.classList.contains('ran-booster-button--caution'),
+		false
+	);
+	assert.equal(consent.checked, false);
+	assert.equal(consent.getAttribute('name'), null);
+	assert.equal(noticeSlot.children.length, 0);
+	assert.deepEqual(hiddenMap(hiddenHost), {
+		confirmed_release_tag: 'v2.0.0',
+		artifact_identity: 'sha256:latest',
+		confirmed_release_nonce: 'nonce-latest',
+	});
+	assert.deepEqual(appliedTones, ['amber', 'mist']);
+
+	consent.checked = true;
+	consent.dispatch('change');
+	assert.equal(submitBtn.disabled, false);
+	assert.equal(submitBtn.getAttribute('aria-disabled'), null);
+
+	const latestSubmit = form.dispatch('submit');
+	assert.equal(latestSubmit.defaultPrevented, false);
+	assert.equal(heldSubmissions.length, 2);
+});

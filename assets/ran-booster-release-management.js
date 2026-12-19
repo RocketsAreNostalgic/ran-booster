@@ -2961,7 +2961,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						tone === 'amber'
 					);
 					submitBtn.disabled = true;
-					submitBtn.setAttribute('aria-disabled', 'true');
+					submitBtn.removeAttribute?.('aria-disabled');
 				}
 				if (transitionCard) {
 					transitionCard.classList?.remove(

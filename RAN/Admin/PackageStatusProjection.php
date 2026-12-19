@@ -1588,6 +1588,10 @@ final class PackageStatusProjection {
 			$word_press_screen_url = add_query_arg( $word_press_search_key, rawurlencode( $word_press_search ), $word_press_screen_url );
 		}
 
+		$direct_filesystem_warning = ! $release_managed && ! $package_source_unavailable
+			? self::direct_filesystem_warning( false )
+			: null;
+
 		return array(
 			'provider_options'                    => $provider_options,
 			'submitted_action'                    => $submitted_action,
@@ -1662,7 +1666,7 @@ final class PackageStatusProjection {
 			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
 			'reinstall_eligibility'               => self::reinstall_eligibility_from_readiness( $package, $readiness, $latest_attempt, $package_working_copy ),
-		);
+		) + ( null !== $direct_filesystem_warning ? array( 'direct_filesystem_warning' => $direct_filesystem_warning ) : array() );
 	}
 
 	/**
@@ -2381,21 +2385,9 @@ final class PackageStatusProjection {
 			);
 		}
 		// Passive constant-only check so opening package Edit settings never triggers filesystem write probes.
-		$configured_fs_method = 'package_page' === $surface ? LocalTroubleshootingService::configured_non_direct_filesystem_method() : null;
-		if ( null !== $configured_fs_method ) {
-			$can_open_diagnostics = function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
-			$warnings[]           = array(
-				'key'       => 'direct_filesystem_unavailable',
-				'label'     => __( 'Direct filesystem writes unavailable', 'ran-booster' ),
-				'state'     => 'is-warning',
-				'message'   => sprintf(
-					/* translators: %s: WordPress filesystem method configured via FS_METHOD, such as ftpext or ssh2. */
-					__( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended release updates.', 'ran-booster' ),
-					$configured_fs_method
-				),
-				'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ) : null,
-				'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
-			);
+		$direct_fs_warning = 'package_page' === $surface ? self::direct_filesystem_warning( true ) : null;
+		if ( null !== $direct_fs_warning ) {
+			$warnings[] = $direct_fs_warning;
 		}
 
 		$total_count = count( $gates );
@@ -2418,6 +2410,39 @@ final class PackageStatusProjection {
 			'badge_intent' => $badge_intent,
 			'is_ready'     => $is_ready,
 			'checked_at'   => $checked_at,
+		);
+	}
+
+	/**
+	 * Passive FS_METHOD warning shared by Release readiness and Branch readiness on package Edit screens.
+	 *
+	 * Reads only the configured FS_METHOD constant so routine Edit GET requests never trigger
+	 * WordPress get_filesystem_method() temporary-file writes.
+	 *
+	 * @internal
+	 * @return array{key:string, label:string, state:'is-warning', message:string, fix_url:?string, fix_label:?string}|null
+	 */
+	public static function direct_filesystem_warning( bool $release_managed = false ): ?array {
+		$configured_fs_method = LocalTroubleshootingService::configured_non_direct_filesystem_method();
+		if ( null === $configured_fs_method ) {
+			return null;
+		}
+		$can_open_diagnostics = function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+
+		return array(
+			'key'       => 'direct_filesystem_unavailable',
+			'label'     => __( 'Direct filesystem writes unavailable', 'ran-booster' ),
+			'state'     => 'is-warning',
+			'message'   => sprintf(
+				$release_managed
+					/* translators: %s: WordPress filesystem method configured via FS_METHOD, such as ftpext or ssh2. */
+					? __( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended release updates.', 'ran-booster' )
+					/* translators: %s: WordPress filesystem method configured via FS_METHOD, such as ftpext or ssh2. */
+					: __( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended package updates.', 'ran-booster' ),
+				$configured_fs_method
+			),
+			'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ) : null,
+			'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
 		);
 	}
 

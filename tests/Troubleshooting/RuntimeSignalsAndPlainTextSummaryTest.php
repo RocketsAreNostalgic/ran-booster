@@ -205,7 +205,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		self::assertSame( array( false, 'unknown', 'unknown' ), array( $records[5]['active'], $records[5]['theme_kind'], $records[5]['theme_hierarchy'] ) );
 
 		$summary = SupportReport::plain_text_summary( $captured['text'] );
-		foreach ( array( 'Booster: 1.0.0-beta.60', 'WordPress: 7.0.2', 'PHP INI error_log: Configured; value withheld', 'Storage: healthy (source=none)', 'Worker health: warning (local.deployment_worker.cron_disabled)', 'ref:' . str_repeat( '1', 32 ), 'ref:' . str_repeat( '5', 32 ) ) as $expected ) {
+		foreach ( array( 'Booster: 1.0.0-beta.60', 'WordPress: 7.0.2', 'PHP INI error_log: Configured; value withheld', 'Storage: healthy (source=none, location=unconfigured)', 'Worker health: warning (local.deployment_worker.cron_disabled)', 'ref:' . str_repeat( '1', 32 ), 'ref:' . str_repeat( '5', 32 ) ) as $expected ) {
 			self::assertStringContainsString( $expected, $summary );
 		}
 		self::assertStringNotContainsString( 'ref:' . str_repeat( '6', 32 ), $summary );
@@ -215,8 +215,8 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		}
 
 		// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- Lowercase JSON key matching SupportReport::environment_keys().
-		$safe = SupportReport::plain_text_summary( '{"capture_started_at":"/etc/passwd","coverage":"ghp_leakedToken","sections":{"environment":{"data":{"wordpress":"7.0.2+secret","php_ini_error_log":"/var/log/secret.log"}},"installation":{"data":{"version":"evil-version"}},"storage":{"state":"Included","data":{"state":"/var/secrets/vault.json"}},"activity":{"state":"Included","data":{"records":[{"started_at":"bad","operation":"evil.op","status":"evil","reason":"evil","subject":"secret-plugin-slug","correlation":"not-hex-token"}]}}}}' );
-		foreach ( array( '/etc/passwd', 'ghp_leakedToken', '/var/log/secret.log', 'evil-version', '/var/secrets/vault.json', 'secret-plugin-slug', 'not-hex-token' ) as $injected ) {
+		$safe = SupportReport::plain_text_summary( '{"capture_started_at":"/etc/passwd","coverage":"ghp_leakedToken","sections":{"environment":{"data":{"wordpress":"7.0.2+secret","php_ini_error_log":"/var/log/secret.log"}},"installation":{"data":{"version":"evil-version"}},"storage":{"state":"Included","data":{"state":"/var/secrets/vault.json","location_kind":"/srv/private/location-canary"}},"activity":{"state":"Included","data":{"records":[{"started_at":"bad","operation":"evil.op","status":"evil","reason":"evil","subject":"secret-plugin-slug","correlation":"not-hex-token"}]}}}}' );
+		foreach ( array( '/etc/passwd', 'ghp_leakedToken', '/var/log/secret.log', 'evil-version', '/var/secrets/vault.json', '/srv/private/location-canary', 'location=', 'secret-plugin-slug', 'not-hex-token' ) as $injected ) {
 			self::assertStringNotContainsString( $injected, $safe );
 		}
 		self::assertSame( '', SupportReport::plain_text_summary( 'not json' ) );

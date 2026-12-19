@@ -117,6 +117,23 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		}
 	}
 
+	public function test_candidate_validation_preserves_php_and_wordpress_incompatibility_reasons(): void {
+		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $code ) {
+			$native = new RepositoryReleaseNativeTargetStatus(
+				true,
+				version_relationship: 'newer',
+				candidate_code: $code,
+				candidate_release_tag: 'v2.0.0',
+				candidate_release_version: '2.0.0',
+				candidate_package_header_version: '2.0.0'
+			);
+			$status = $this->project( 'plugin', $native );
+
+			self::assertNotNull( $status->preflight(), $code );
+			self::assertSame( $code, $status->preflight()->reason_code() );
+		}
+	}
+
 	/** The status a selected updater reports before any check has run in this request. */
 	private static function unchecked(): RepositoryReleaseNativeTargetStatus {
 		return new RepositoryReleaseNativeTargetStatus( true );

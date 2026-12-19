@@ -19,6 +19,7 @@ use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -1676,16 +1677,28 @@ final class SupportReport {
 			: 'Unknown';
 	}
 
-	/** @param array<string, mixed> $storage_data */
+	/**
+	 * Format the storage line for plain_text_summary(), strictly allowlisting closed state, source, and location_kind values.
+	 *
+	 * @param array<string, mixed> $storage_data
+	 */
 	private static function summary_storage_status( mixed $section_state, array $storage_data ): string {
 		$state = self::choice( $section_state, array( 'Included', 'Partial', 'Unavailable', 'Truncated', 'Not included' ) );
 		if ( 'Included' !== $state ) {
 			return $state;
 		}
-		$status = self::choice( $storage_data['state'] ?? null, array( 'actionable', 'configured', 'unknown', 'unavailable', 'healthy', 'not_configured' ) );
-		$source = self::closed_string( $storage_data['configuration_source'] ?? null, array( 'constant', 'none' ) );
+		$status   = self::choice( $storage_data['state'] ?? null, array( 'actionable', 'configured', 'unknown', 'unavailable', 'healthy', 'not_configured' ) );
+		$source   = self::closed_string( $storage_data['configuration_source'] ?? null, array( 'constant', 'none' ) );
+		$location = self::closed_string( $storage_data['location_kind'] ?? null, SecretsStorageProvisioner::LOCATION_KINDS );
+		$details  = array();
+		if ( null !== $source ) {
+			$details[] = 'source=' . $source;
+		}
+		if ( null !== $location ) {
+			$details[] = 'location=' . $location;
+		}
 
-		return null !== $source ? $status . ' (source=' . $source . ')' : $status;
+		return array() !== $details ? $status . ' (' . implode( ', ', $details ) . ')' : $status;
 	}
 
 	/** @param array<string, mixed> $diagnostics_data */

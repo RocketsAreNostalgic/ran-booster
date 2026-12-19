@@ -71,6 +71,7 @@ final class InstallationFactsTest extends TestCase {
 		$rows     = $facts->core_configuration();
 		self::assertSame( 'Enabled; source=code; locked', $rows['RAN_BOOSTER_ALLOW_BRANCH_SOURCES'] );
 		self::assertSame( 'Enabled; source=default', $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+		self::assertSame( 'Enabled; source=default', $rows['RAN_BOOSTER_ADVISORIES'] );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $rows );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $rows );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_GITHUB_TOKEN', $rows );
@@ -187,6 +188,40 @@ final class InstallationFactsTest extends TestCase {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
 		self::assertSame( $expected, $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+	}
+
+	/** @return array<string,array{mixed,string}> */
+	public static function advisories_constant_states(): array {
+		return array(
+			'enabled constant'  => array( true, 'Enabled; source=code; locked' ),
+			'disabled constant' => array( false, 'Disabled; source=code; locked' ),
+			'invalid string'    => array( 'yes', 'Invalid; effective default Disabled' ),
+			'invalid integer'   => array( 1, 'Invalid; effective default Disabled' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'advisories_constant_states' )]
+	public function test_core_configuration_reports_advisories_constant( mixed $constant_value, string $expected ): void {
+		define( 'RAN_BOOSTER_ADVISORIES', $constant_value );
+		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+		self::assertSame( $expected, $rows['RAN_BOOSTER_ADVISORIES'] );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_core_configuration_reports_saved_advisories_preference(): void {
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_general_preference_raw'] = array( 'security_advisories' => false );
+		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
+
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+		self::assertSame( 'Disabled; source=saved', $rows['RAN_BOOSTER_ADVISORIES'] );
 	}
 
 	/** @return array<string,array{mixed,string}> */

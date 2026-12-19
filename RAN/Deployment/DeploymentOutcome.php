@@ -334,8 +334,12 @@ final readonly class DeploymentOutcome {
 			'package_header_unreadable'         => __( 'Booster could not safely read the package header. Check that the main plugin header or theme style.css is readable text, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_header_missing'            => __( 'The expected package header was not found. Add the main plugin header or theme style.css, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_compatibility_invalid'     => __( 'The package compatibility header is invalid. Correct its Requires PHP or Requires at least value, rebuild the archive, and retry.', 'ran-booster' ),
-			'package_requires_newer_php'        => __( 'The package requires a newer PHP version than this site uses. Update the site PHP version or use a compatible package, then retry.', 'ran-booster' ),
-			'package_requires_newer_wordpress'  => __( 'The package requires a newer WordPress version than this site uses. Update WordPress or use a compatible package, then retry.', 'ran-booster' ),
+			'package_requires_newer_php'        => sprintf(
+				/* translators: %s: current site PHP version. */
+				__( 'The package required a newer PHP version than this site had. This site currently runs PHP %s. Update the site PHP version or use a compatible package, then retry.', 'ran-booster' ),
+				self::site_php_version()
+			),
+			'package_requires_newer_wordpress'  => self::requires_newer_wordpress_message(),
 			'package_subdirectory_missing'      => __( 'The configured package subdirectory is missing from the archive. Correct the package source or subdirectory setting, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_plugin_missing'            => __( 'No plugin package was found in the archive. Include the intended main plugin file, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_theme_missing'             => __( 'No theme package was found in the archive. Include the intended theme style.css, rebuild the archive, and retry.', 'ran-booster' ),
@@ -390,6 +394,26 @@ final readonly class DeploymentOutcome {
 	/** @internal Shared Troubleshooting label referenced by outcome copy and Admin HTML links. */
 	public static function logging_label(): string {
 		return __( 'Troubleshooting logging', 'ran-booster' );
+	}
+
+	private static function requires_newer_wordpress_message(): string {
+		$raw = $GLOBALS['wp_version'] ?? ( function_exists( 'get_bloginfo' ) ? get_bloginfo( 'version' ) : null );
+		$wp  = is_string( $raw ) ? trim( $raw ) : '';
+		if ( '' !== $wp && strlen( $wp ) <= 24 && 1 === preg_match( '/\A\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?\z/iD', $wp ) ) {
+			return sprintf(
+				/* translators: %s: current site WordPress version. */
+				__( 'The package required a newer WordPress version than this site had. This site currently runs WordPress %s. Update WordPress or use a compatible package, then retry.', 'ran-booster' ),
+				$wp
+			);
+		}
+
+		return __( 'The package required a newer WordPress version than this site had. Update WordPress or use a compatible package, then retry.', 'ran-booster' );
+	}
+
+	private static function site_php_version(): string {
+		return 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
+			? $match[1]
+			: PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
 	}
 
 	private static function working_copy_message(): string {

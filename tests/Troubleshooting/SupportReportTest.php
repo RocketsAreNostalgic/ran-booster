@@ -2178,6 +2178,84 @@ final class SupportReportTest extends TestCase {
 		}
 	}
 
+	public function test_plain_text_summary_includes_closed_location_kind_and_fails_closed_on_untrusted_values(): void {
+		$cases = array(
+			'source and custom_dir'     => array(
+				array(
+					'state'                => 'healthy',
+					'configuration_source' => 'constant',
+					'location_kind'        => 'custom_dir',
+				),
+				'Storage: healthy (source=constant, location=custom_dir)',
+			),
+			'source and auto_default'   => array(
+				array(
+					'state'                => 'configured',
+					'configuration_source' => 'none',
+					'location_kind'        => 'auto_default',
+				),
+				'Storage: configured (source=none, location=auto_default)',
+			),
+			'source absent valid kind'  => array(
+				array(
+					'state'         => 'not_configured',
+					'location_kind' => 'unconfigured',
+				),
+				'Storage: not_configured (location=unconfigured)',
+			),
+			'path-bearing kind omitted' => array(
+				array(
+					'state'                => 'healthy',
+					'configuration_source' => 'constant',
+					'location_kind'        => '/srv/private-canary/.ran-booster/secrets',
+				),
+				'Storage: healthy (source=constant)',
+			),
+			'unknown enum omitted'      => array(
+				array(
+					'state'         => 'healthy',
+					'location_kind' => 'custom_outside_wp_content',
+				),
+				'Storage: healthy',
+			),
+			'non-string kind omitted'   => array(
+				array(
+					'state'                => 'healthy',
+					'configuration_source' => 'none',
+					'location_kind'        => array( '/srv/private-canary' ),
+				),
+				'Storage: healthy (source=none)',
+			),
+		);
+
+		foreach ( $cases as $label => [ $storage_data, $expected_line ] ) {
+			$json    = wp_json_encode(
+				array(
+					'sections' => array(
+						'storage' => array(
+							'state' => 'Included',
+							'data'  => $storage_data,
+						),
+					),
+				)
+			);
+			$summary = SupportReport::plain_text_summary( (string) $json );
+			self::assertStringContainsString( $expected_line . "\n", $summary, $label );
+			self::assertStringNotContainsString( 'private-canary', $summary, $label );
+			self::assertStringNotContainsString( '/srv/', $summary, $label );
+		}
+
+		// End-to-end SupportReport JSON also projects effective RAN_BOOSTER_ADVISORIES in installation configuration.
+		unset(
+			$GLOBALS['ran_booster_general_preference_raw'],
+			$GLOBALS['ran_booster_general_preference_cached_option'],
+			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Settings\GeneralPreferenceStore::OPTION_NAME ]
+		);
+		$report  = new SupportReport( new InstallationFacts( new ProviderRegistry() ), themes: $this->empty_themes() );
+		$decoded = json_decode( $report->generate( array( 'state' => 'healthy' ) )['text'], true, 512, JSON_THROW_ON_ERROR );
+		self::assertSame( 'Enabled; source=default', $decoded['sections']['installation']['data']['configuration']['RAN_BOOSTER_ADVISORIES'] ?? null );
+	}
+
 	private function environment(): void {
 		unset( $GLOBALS['ran_booster_support_header_failure'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Selected runtime version fixture for the environment boundary.

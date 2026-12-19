@@ -946,9 +946,17 @@ final readonly class PortabilityApplicationService {
 	}
 
 	private function package_operation( BlueprintPlanItem $item, ?string $credential_id, bool $repository_private ): PackageOperation {
-		$package = $item->package;
-		$adopt   = TargetPackageAction::ADOPT === $item->action;
-		$install = TargetPackageAction::INSTALL === $item->action;
+		$package         = $item->package;
+		$adopt           = TargetPackageAction::ADOPT === $item->action;
+		$install         = TargetPackageAction::INSTALL === $item->action;
+		$selected_commit = null;
+		if ( $install && null !== $package->selection ) {
+			$commit = $package->selection['commit'] ?? null;
+			if ( ! is_string( $commit ) ) {
+				throw new InvalidArgumentException( 'The portability package record is invalid.' );
+			}
+			$selected_commit = $commit;
+		}
 
 		return PackageOperation::for_package_install(
 			$package->type,
@@ -964,7 +972,7 @@ final readonly class PortabilityApplicationService {
 			$package->subdirectory,
 			$adopt,
 			$adopt ? $package->identifier : null,
-			$install && null !== $package->selection ? (string) $package->selection['commit'] : null,
+			$selected_commit,
 			$install && null !== $package->selection ? $package->identifier : null
 		);
 	}

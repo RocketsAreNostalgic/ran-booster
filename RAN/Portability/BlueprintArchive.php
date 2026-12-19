@@ -185,10 +185,8 @@ final class BlueprintArchive {
 	/** @param-out string $code */
 	private static function unseal( string $envelope, #[\SensitiveParameter] string $password, ?string &$code ): string {
 		$code   = 'unseal_failed';
-		$header = json_decode( $envelope, true, 2, JSON_THROW_ON_ERROR );
-		// Only the exact canonical bytes are accepted, so no whitespace, escape or duplicate member variant authenticates as the same header.
-		if ( ! is_array( $header ) || array( 'format', 'version', 'kdf', 'opslimit', 'memlimit', 'salt', 'nonce', 'ciphertext' ) !== array_keys( $header )
-			|| ! hash_equals( self::encode( $header ), $envelope ) || self::SEAL_FORMAT !== $header['format'] || self::SEAL_VERSION !== $header['version'] || 'argon2id13' !== $header['kdf'] ) {
+		$header = self::decode_envelope_header( $envelope );
+		if ( null === $header ) {
 			throw new InvalidArgumentException();
 		}
 		// A crafted header must not choose the memory or time spent deriving the key.
@@ -233,21 +231,46 @@ final class BlueprintArchive {
 		return sodium_base642bin( $value, SODIUM_BASE64_VARIANT_ORIGINAL );
 	}
 
-	/** Pure-PHP public structure check used before advising Sodium when ext-sodium is absent. */
-	private static function has_sealed_envelope_structure( string $envelope ): bool {
+	/**
+	 * Decode and verify canonical key ordering and fixed format metadata for a sealed envelope.
+	 *
+	 * @return array{format: string, version: int, kdf: string, opslimit: mixed, memlimit: mixed, salt: mixed, nonce: mixed, ciphertext: mixed}|null
+	 */
+	private static function decode_envelope_header( string $envelope ): ?array {
 		try {
 			$header = json_decode( $envelope, true, 2, JSON_THROW_ON_ERROR );
 		} catch ( Throwable ) {
-			return false;
+			return null;
 		}
 		if ( ! is_array( $header )
-			|| array( 'format', 'version', 'kdf', 'opslimit', 'memlimit', 'salt', 'nonce', 'ciphertext' ) !== array_keys( $header )
-			|| ! hash_equals( self::encode( $header ), $envelope )
-			|| self::SEAL_FORMAT !== $header['format']
-			|| self::SEAL_VERSION !== $header['version']
-			|| 'argon2id13' !== $header['kdf']
-			|| 2 !== $header['opslimit']
-			|| 67108864 !== $header['memlimit'] ) {
+			|| array( 'format', 'version', 'kdf', 'opslimit', 'memlimit', 'salt', 'nonce', 'ciphertext' ) !== array_keys( $header ) ) {
+			return null;
+		}
+		$normalized = array(
+			'format'     => $header['format'],
+			'version'    => $header['version'],
+			'kdf'        => $header['kdf'],
+			'opslimit'   => $header['opslimit'],
+			'memlimit'   => $header['memlimit'],
+			'salt'       => $header['salt'],
+			'nonce'      => $header['nonce'],
+			'ciphertext' => $header['ciphertext'],
+		);
+		// Only the exact canonical bytes are accepted, so no whitespace, escape or duplicate member variant authenticates as the same header.
+		if ( ! hash_equals( self::encode( $normalized ), $envelope )
+			|| self::SEAL_FORMAT !== $normalized['format']
+			|| self::SEAL_VERSION !== $normalized['version']
+			|| 'argon2id13' !== $normalized['kdf'] ) {
+			return null;
+		}
+
+		return $normalized;
+	}
+
+	/** Pure-PHP public structure check used before advising Sodium when ext-sodium is absent. */
+	private static function has_sealed_envelope_structure( string $envelope ): bool {
+		$header = self::decode_envelope_header( $envelope );
+		if ( null === $header || 2 !== $header['opslimit'] || 67108864 !== $header['memlimit'] ) {
 			return false;
 		}
 

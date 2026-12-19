@@ -581,10 +581,13 @@ final class WebhookStateStore {
 
 		$secret_id       = $raw['created_secret_id'];
 		$secret_revision = $raw['created_secret_revision'];
-		if ( ( null === $secret_id ) !== ( null === $secret_revision ) ) {
+		if ( null !== $secret_id && ( ! is_string( $secret_id ) || ! self::valid_secret_id( $secret_id ) ) ) {
 			return null;
 		}
-		if ( null !== $secret_id && ( ! is_string( $secret_id ) || ! self::valid_secret_id( $secret_id ) || ! is_int( $secret_revision ) || $secret_revision < 1 ) ) {
+		if ( null !== $secret_revision && ( ! is_int( $secret_revision ) || $secret_revision < 1 ) ) {
+			return null;
+		}
+		if ( ( null === $secret_id ) !== ( null === $secret_revision ) ) {
 			return null;
 		}
 		if ( null === $last_verified_at && null === $secret_id ) {

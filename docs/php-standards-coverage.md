@@ -16,7 +16,22 @@ WordPress-Docs standard. The original checkpoint retained PHPStan level 1;
 subsequent #127 tranches raised the floor to levels 5, 6, 7 and now 8.
 Direct coverage of shipped owned PHP is tested independently against the release
 manifest (345 files at the original checkpoint). Generated Admin Shell PHP is
-selected and remains immutable. Levels 9 and 10 are outside this programme. The three exact foreign
+selected and remains immutable. Repository-wide PHPStan remains at level 8 to
+avoid WordPress hook and view boilerplate, while a selective level-9 gate
+(`phpstan-level9.neon`, run by `composer analyze:level9` and enforced inside
+`composer analyze:production`, `composer check`, and CI `composer check:repository`)
+covers Core's four pure untrusted-input, cryptographic, and wire-contract trust
+boundaries with zero baselines and zero `ignoreErrors`:
+
+- `RAN/Secrets/`
+- `RAN/Webhook/`
+- `RAN/RepositoryProvider/` (including `Support/`)
+- `RAN/Portability/`
+
+`ProductionAnalysisCoverageTest` guards the level-9 floor, empty `ignoreErrors`,
+exact four-directory scope, shipped-file inclusion, and reviewed bootstraps on
+`phpstan-level9.neon` alongside the level-8 profiles. Repository-wide level 9
+and level 10 remain outside this programme. The three exact foreign
 update-transient property exceptions are documented in `CONTRIBUTING.md`; broader
 changes to retained exceptions still require their own evidence and review.
 

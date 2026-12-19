@@ -41,6 +41,8 @@ const ALLOWED_BRIDGE_CONSTANTS = new Set([
 	'DISALLOW_FILE_MODS',
 	'WP_ENVIRONMENT_TYPE',
 	'RAN_BOOSTER_SELF_UPDATE_MODE',
+	'RAN_BOOSTER_GH_TOKEN',
+	'RAN_BOOSTER_GITHUB_TOKEN',
 ]);
 
 /**
@@ -170,7 +172,7 @@ export function installDegradedConstantsBridge(runtime) {
 			`	$ran_e2e_ds_raw = file_get_contents( '${escapedPath}' );`,
 			`	$ran_e2e_ds_map = is_string( $ran_e2e_ds_raw ) ? json_decode( $ran_e2e_ds_raw, true ) : null;`,
 			`	if ( is_array( $ran_e2e_ds_map ) ) {`,
-			`		foreach ( array( 'DISALLOW_FILE_MODS', 'WP_ENVIRONMENT_TYPE', 'RAN_BOOSTER_SELF_UPDATE_MODE' ) as $ran_e2e_ds_name ) {`,
+			`		foreach ( array( 'DISALLOW_FILE_MODS', 'WP_ENVIRONMENT_TYPE', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_GH_TOKEN', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $ran_e2e_ds_name ) {`,
 			`			if ( array_key_exists( $ran_e2e_ds_name, $ran_e2e_ds_map ) && ! defined( $ran_e2e_ds_name ) ) {`,
 			`				define( $ran_e2e_ds_name, $ran_e2e_ds_map[ $ran_e2e_ds_name ] );`,
 			`			}`,

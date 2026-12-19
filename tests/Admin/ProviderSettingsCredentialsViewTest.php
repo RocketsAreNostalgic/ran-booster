@@ -591,6 +591,60 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( '/absolute/path-secret-canary', $html );
 	}
 
+	public function test_provider_credentials_view_renders_constant_profile_and_validate_while_storage_is_unavailable(): void {
+		$provider                                = $this->provider_without_optional_settings();
+		$provider['credential_kinds']            = array(
+			array(
+				'code'               => 'classic',
+				'label'              => 'Classic PAT',
+				'short_label'        => 'Classic',
+				'secret_label'       => 'Token',
+				'secret_placeholder' => '',
+				'fields'             => array(),
+			),
+		);
+		$provider['capabilities']['credentials'] = true;
+		$credential_profiles                     = array(
+			array(
+				'id'            => 'constant',
+				'label'         => 'Deployment configuration (RAN_BOOSTER_GH_TOKEN)',
+				'kind'          => 'classic',
+				'configuration' => array(),
+				'source'        => 'constant',
+				'immutable'     => true,
+				'configured'    => true,
+				'editable'      => false,
+				'usage'         => array(
+					'available' => true,
+					'total'     => 0,
+					'packages'  => array(),
+				),
+			),
+		);
+		$webhook_profiles                        = array();
+		$secrets_storage_unavailable             = true;
+		$provider_view                           = 'credentials';
+
+		$provider_view_data = $this->provider_view_data( get_defined_vars() );
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-provider-storage-notice', $html );
+		self::assertStringContainsString( 'Saved credentials are unavailable.', $html );
+		self::assertStringContainsString( 'Deployment configuration (RAN_BOOSTER_GH_TOKEN)', $html );
+		self::assertStringContainsString( 'Managed by deployment configuration', $html );
+		self::assertStringContainsString( 'value="validate-access-profile"', $html );
+		self::assertStringContainsString( '>Validate</button>', $html );
+		self::assertStringNotContainsString( 'Add credential', $html );
+		self::assertStringNotContainsString( '>Edit<', $html );
+		self::assertStringNotContainsString( '>Delete<', $html );
+		self::assertStringNotContainsString( 'Swap consumers', $html );
+		self::assertStringNotContainsString( 'data-credential-modal=', $html );
+	}
+
 	public function test_provider_settings_shows_one_public_lookup_dropdown_without_aprofile_checkbox(): void {
 		$provider                     = $this->provider_without_optional_settings();
 		$provider['credential_kinds'] = array(

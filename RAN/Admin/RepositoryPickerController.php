@@ -437,8 +437,7 @@ final class RepositoryPickerController {
 					if ( ! current_user_can( 'activate_plugins' ) ) {
 						return $this->refuse_credential_authority( $provider_name, 'repository_browse' );
 					}
-					$profiles = $this->secrets->credential_profiles( $provider_code );
-					$profile  = $this->find_profile( $profiles, $chosen_credential_id );
+					$profile = $this->credential_profile_for_request( $provider_code, $chosen_credential_id );
 					if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
 						return array(
 							'success' => false,
@@ -491,9 +490,8 @@ final class RepositoryPickerController {
 				}
 				$browser       = $this->providers->require_capability( $provider_code, RepositoryBrowser::class );
 				$credential_id = $this->credential_id( $credential_input, false );
-				$profiles      = $this->secrets->credential_profiles( $provider_code );
 				$anonymous     = false;
-				$profile       = $this->find_profile( $profiles, $credential_id );
+				$profile       = $this->credential_profile_for_request( $provider_code, $credential_id );
 				if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
 					return array(
 						'success' => false,
@@ -634,8 +632,7 @@ final class RepositoryPickerController {
 			if ( ! current_user_can( 'activate_plugins' ) ) {
 				return $this->refuse_credential_authority( $provider_name, 'repository_lookup' );
 			}
-			$profiles = $this->secrets->credential_profiles( $provider_code );
-			$profile  = $this->find_profile( $profiles, $chosen_credential_id );
+			$profile = $this->credential_profile_for_request( $provider_code, $chosen_credential_id );
 			if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
 				return array(
 					'success' => false,
@@ -1124,13 +1121,34 @@ final class RepositoryPickerController {
 			return null;
 		}
 
-		$profiles = $this->secrets->credential_profiles( $provider );
-		$profile  = $this->find_profile( $profiles, $profile_id );
+		$profile = $this->credential_profile_for_request( $provider, $profile_id );
 		if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
 			return null;
 		}
 
 		return $profile;
+	}
+
+	/**
+	 * Resolve a requested credential profile, falling back to constant-only readback when sidecar storage is unavailable.
+	 *
+	 * @return array{id: string, label: string, editable: bool, profile: array<string, mixed>}|null
+	 */
+	private function credential_profile_for_request( ProviderCode $provider, string $credential_id ): ?array {
+		try {
+			$profiles = $this->secrets->credential_profiles( $provider );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			if ( SecretsFile::CONSTANT_PROFILE !== $credential_id ) {
+				throw $failure;
+			}
+			$constant = $this->secrets->constant_credential_profile( $provider );
+			if ( null === $constant ) {
+				throw $failure;
+			}
+			$profiles = array( SecretsFile::CONSTANT_PROFILE => $constant );
+		}
+
+		return $this->find_profile( $profiles, $credential_id );
 	}
 
 	/**

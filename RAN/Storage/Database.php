@@ -319,7 +319,7 @@ class Database {
 		$fresh = null === $installed_version && ! in_array( false, $missing_tables, true )
 			&& isset( $wpdb->options ) && is_string( $wpdb->options ) && '' !== $wpdb->options
 			&& ! defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-			&& ! defined( 'RAN_BOOSTER_GITHUB_TOKEN' );
+			&& ! $this->has_provider_token_constant();
 		if ( $fresh ) {
 			$wpdb->last_error = '';
 			$query            = $wpdb->prepare(
@@ -376,6 +376,21 @@ class Database {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Detect any standardized provider token constant without depending on provider registration or reading constant values.
+	 */
+	private function has_provider_token_constant(): bool {
+		$constants = get_defined_constants( true );
+		$user      = is_array( $constants['user'] ?? null ) ? $constants['user'] : array();
+		foreach ( array_keys( $user ) as $name ) {
+			if ( is_string( $name ) && 1 === preg_match( '/\ARAN_BOOSTER_[A-Z][A-Z0-9_]{0,31}_TOKEN\z/D', $name ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/** @phpstan-impure */

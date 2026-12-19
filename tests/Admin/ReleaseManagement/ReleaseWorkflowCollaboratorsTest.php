@@ -254,6 +254,14 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 				'The release ZIP requires a different PHP version.',
 				$presenter->diagnostic_message( 'archive_php_requirement_incompatible', '', 'v2.0.0' )
 			);
+			self::assertSame(
+				'The installed package requires WordPress 9.9 (this site runs WordPress 6.7.2). The installed package requires PHP 9.0 (this site runs PHP ' . $site_php . ').',
+				$presenter->diagnostic_message( 'github_updater_installed_requirement_incompatible', '', 'php:9.0,wp:9.9' )
+			);
+			self::assertSame(
+				'This site does not meet the PHP or WordPress version required by the installed package header.',
+				$presenter->diagnostic_message( 'github_updater_installed_requirement_incompatible' )
+			);
 		} finally {
 			if ( $had_wp ) {
 				$GLOBALS['wp_version'] = $prev_wp; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.

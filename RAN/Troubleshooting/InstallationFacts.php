@@ -448,9 +448,10 @@ final class InstallationFacts {
 			'branch_sources'               => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
 			'mutable_release_auto_updates' => 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES',
 			'deployment_failure_emails'    => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
+			'security_advisories'          => 'RAN_BOOSTER_ADVISORIES',
 		);
 		try {
-			foreach ( ( new GeneralPreferenceStore() )->projection() as $key => $field ) {
+			foreach ( ( new GeneralPreferenceStore() )->projection( include_advisories: true ) as $key => $field ) {
 				$name  = $preference_constants[ $key ];
 				$value = is_bool( $field['value'] ) ? ( $field['value'] ? 'Enabled' : 'Disabled' ) : (string) $field['value'];
 				if ( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' === $name && 'invalid_code' === ( $field['error'] ?? null ) ) {

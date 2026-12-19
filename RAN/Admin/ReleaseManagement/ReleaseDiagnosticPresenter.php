@@ -376,7 +376,8 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_installed_update_uri_mismatch' => __( 'The installed package Update URI header does not match its configured repository.', 'ran-booster' ),
 			'github_updater_installed_header_ambiguous',
 			'github_updater_installed_header_invalid' => __( 'The installed plugin or theme header is invalid or ambiguous.', 'ran-booster' ),
-			'github_updater_installed_requirement_incompatible' => __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' ),
+			'github_updater_installed_requirement_incompatible' => $this->compatibility_detail_message( false, false, $detail, true )
+				?? __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' ),
 			'github_updater_installed_file_invalid',
 			'github_updater_installed_file_missing',
 			'github_updater_installed_file_unreadable',
@@ -935,9 +936,9 @@ final readonly class ReleaseDiagnosticPresenter {
 		return sprintf( __( "The selected release didn't pass its checks. No files were changed. %s", 'ran-booster' ), $next_step );
 	}
 
-	private function compatibility_detail_message( bool $php_unmet, bool $wp_unmet, string $detail ): ?string {
+	private function compatibility_detail_message( bool $php_unmet, bool $wp_unmet, string $detail, bool $installed = false ): ?string {
 		$compat = ManagedReleaseSourceBridge::decode_compatibility_requirements( $detail );
-		return PackageStatusProjection::format_release_compatibility_message( $php_unmet, $wp_unmet, $compat['requires_php'], $compat['requires_wordpress'] );
+		return PackageStatusProjection::format_release_compatibility_message( $php_unmet, $wp_unmet, $compat['requires_php'], $compat['requires_wordpress'], $installed );
 	}
 
 	/** @param list<string> $rejection_reasons */

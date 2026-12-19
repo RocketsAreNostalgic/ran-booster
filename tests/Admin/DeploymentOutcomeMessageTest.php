@@ -320,6 +320,45 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertStringContainsString( 'contents', DeploymentOutcome::message_for_code( 'archive_integrity_failed' ) );
 	}
 
+	public function test_branch_compatibility_outcomes_include_site_php_and_wordpress_versions(): void {
+		$had_wp   = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp  = $GLOBALS['wp_version'] ?? null;
+		$site_php = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
+			? $match[1]
+			: PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+
+		try {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for branch compatibility assertions.
+			$GLOBALS['wp_version'] = '6.8.1';
+			self::assertSame(
+				'The package requires a newer PHP version than this site uses (PHP ' . $site_php . '). Update the site PHP version or use a compatible package, then retry.',
+				DeploymentOutcome::message_for_code( 'package_requires_newer_php' )
+			);
+			self::assertSame(
+				'The package requires a newer WordPress version than this site uses (WordPress 6.8.1). Update WordPress or use a compatible package, then retry.',
+				DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' )
+			);
+			self::assertStringContainsString( '(WordPress 6.8.1)', DeploymentOutcomeMessage::for_code_html( 'package_requires_newer_wordpress' ) );
+
+			// Invalid or unparseable site WordPress version falls back cleanly without leaking raw strings.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins invalid WordPress version fixture to verify fallback.
+			$GLOBALS['wp_version'] = '6.8-evil.example';
+			$fallback_wp           = DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' );
+			self::assertSame(
+				'The package requires a newer WordPress version than this site uses. Update WordPress or use a compatible package, then retry.',
+				$fallback_wp
+			);
+			self::assertStringNotContainsString( 'evil.example', $fallback_wp );
+		} finally {
+			if ( $had_wp ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
+				$GLOBALS['wp_version'] = $prev_wp;
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
+
 	public function test_generic_failures_escalate_without_leaking_input(): void {
 		$preflight = DeploymentOutcome::message_for_code( 'preflight_failed' );
 		$unknown   = DeploymentOutcome::message_for_code( 'Authorization: Bearer secret-canary' );

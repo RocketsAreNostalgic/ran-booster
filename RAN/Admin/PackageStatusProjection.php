@@ -2215,7 +2215,8 @@ final class PackageStatusProjection {
 			$manage_credentials_url,
 			$provider_access_reason,
 			$context['requires_php'] ?? null,
-			$context['requires_wordpress'] ?? null
+			$context['requires_wordpress'] ?? null,
+			$status?->identifier() ?? ''
 		);
 		$failures = $resolved['failures'];
 		if ( array() !== $failures && 'succeeded' === $check_status && 'no_candidates' !== $check_reason ) {
@@ -2590,7 +2591,8 @@ final class PackageStatusProjection {
 		?string $manage_credentials_url,
 		?string $provider_access_reason,
 		mixed $requires_php = null,
-		mixed $requires_wordpress = null
+		mixed $requires_wordpress = null,
+		string $package_identifier = ''
 	): array {
 		$make   = static fn ( string $state, string $message, ?string $fix_url = null, ?string $fix_label = null ): array => array(
 			'state'     => 'is-warning' === $state ? 'is-warning' : 'is-error',
@@ -2633,6 +2635,8 @@ final class PackageStatusProjection {
 					=> __( 'The installed package contains more than one possible WordPress package header.', 'ran-booster' ),
 				ReleaseTrackingEligibility::MISMATCHED_UPDATE_URI === $eligibility_code || 'github_updater_installed_update_uri_mismatch' === $failure_code
 					=> __( 'Does not match the configured repository.', 'ran-booster' ),
+				'github_updater_installed_requirement_incompatible' === $failure_code
+					=> self::installed_compatibility_failure_message( $is_theme ? 'theme' : 'plugin', $package_identifier ),
 				ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER === $eligibility_code
 					=> __( 'Matches, but this package already registers its own updater.', 'ran-booster' ),
 				ReleaseTrackingEligibility::INVALID_PACKAGE_IDENTITY === $eligibility_code
@@ -2929,8 +2933,8 @@ final class PackageStatusProjection {
 		return $result( $failures );
 	}
 
-	/** @internal Format a concise release-ZIP compatibility sentence showing required vs site PHP/WP versions. */
-	public static function format_release_compatibility_message( bool $php_unmet, bool $wp_unmet, mixed $requires_php = null, mixed $requires_wordpress = null ): ?string {
+	/** @internal Format a concise release-ZIP or installed-package compatibility sentence showing required vs site PHP/WP versions. */
+	public static function format_release_compatibility_message( bool $php_unmet, bool $wp_unmet, mixed $requires_php = null, mixed $requires_wordpress = null, bool $installed = false ): ?string {
 		if ( ! $php_unmet && ! $wp_unmet ) {
 			$php_unmet = '' !== ManagedReleaseSourceBridge::valid_compatibility_version( $requires_php );
 			$wp_unmet  = '' !== ManagedReleaseSourceBridge::valid_compatibility_version( $requires_wordpress );
@@ -2940,25 +2944,94 @@ final class PackageStatusProjection {
 		if ( '' === $req_php && '' === $req_wp ) {
 			return null;
 		}
-		$site_php  = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
-			? $match[1] : PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
-		$site_wp   = ManagedReleaseSourceBridge::valid_compatibility_version( $GLOBALS['wp_version'] ?? ( function_exists( 'get_bloginfo' ) ? get_bloginfo( 'version' ) : null ) );
+		$site_php  = self::site_php_version();
+		$site_wp   = self::site_wordpress_version();
 		$sentences = array();
 		if ( $wp_unmet ) {
-			$sentences[] = match ( true ) {
-				/* translators: 1: required WordPress version, 2: current site WordPress version. */
-				'' !== $req_wp && '' !== $site_wp => sprintf( __( 'The release ZIP requires WordPress %1$s (this site runs WordPress %2$s).', 'ran-booster' ), $req_wp, $site_wp ),
-				/* translators: %s: required WordPress version. */
-				'' !== $req_wp => sprintf( __( 'The release ZIP requires WordPress %s.', 'ran-booster' ), $req_wp ),
-				default => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
-			};
+			if ( $installed ) {
+				$sentences[] = match ( true ) {
+					/* translators: 1: required WordPress version, 2: current site WordPress version. */
+					'' !== $req_wp && '' !== $site_wp => sprintf( __( 'The installed package requires WordPress %1$s (this site runs WordPress %2$s).', 'ran-booster' ), $req_wp, $site_wp ),
+					/* translators: %s: required WordPress version. */
+					'' !== $req_wp => sprintf( __( 'The installed package requires WordPress %s.', 'ran-booster' ), $req_wp ),
+					default => __( 'The installed package requires a different WordPress version.', 'ran-booster' ),
+				};
+			} else {
+				$sentences[] = match ( true ) {
+					/* translators: 1: required WordPress version, 2: current site WordPress version. */
+					'' !== $req_wp && '' !== $site_wp => sprintf( __( 'The release ZIP requires WordPress %1$s (this site runs WordPress %2$s).', 'ran-booster' ), $req_wp, $site_wp ),
+					/* translators: %s: required WordPress version. */
+					'' !== $req_wp => sprintf( __( 'The release ZIP requires WordPress %s.', 'ran-booster' ), $req_wp ),
+					default => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
+				};
+			}
 		}
 		if ( $php_unmet ) {
-			/* translators: 1: required PHP version, 2: current site PHP version. */
-			$sentences[] = '' !== $req_php ? sprintf( __( 'The release ZIP requires PHP %1$s (this site runs PHP %2$s).', 'ran-booster' ), $req_php, $site_php ) : __( 'The release ZIP requires a different PHP version.', 'ran-booster' );
+			if ( $installed ) {
+				/* translators: 1: required PHP version, 2: current site PHP version. */
+				$sentences[] = '' !== $req_php ? sprintf( __( 'The installed package requires PHP %1$s (this site runs PHP %2$s).', 'ran-booster' ), $req_php, $site_php ) : __( 'The installed package requires a different PHP version.', 'ran-booster' );
+			} else {
+				/* translators: 1: required PHP version, 2: current site PHP version. */
+				$sentences[] = '' !== $req_php ? sprintf( __( 'The release ZIP requires PHP %1$s (this site runs PHP %2$s).', 'ran-booster' ), $req_php, $site_php ) : __( 'The release ZIP requires a different PHP version.', 'ran-booster' );
+			}
 		}
 
 		return implode( ' ', $sentences );
+	}
+
+	/** Read installed package compatibility headers safely and format unmet PHP/WordPress requirements against this site. */
+	private static function installed_compatibility_failure_message( string $package_type, string $identifier ): string {
+		$fallback = __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' );
+		if ( '' === $identifier || ! function_exists( 'get_file_data' ) || str_contains( $identifier, '..' ) || str_contains( $identifier, '\\' ) || str_starts_with( $identifier, '/' ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $identifier ) ) {
+			return $fallback;
+		}
+		$root = match ( $package_type ) {
+			'plugin' => defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
+			'theme'  => function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '',
+			default  => '',
+		};
+		if ( '' === $root ) {
+			return $fallback;
+		}
+		$path = 'plugin' === $package_type
+			? $root . '/' . $identifier
+			: $root . '/' . $identifier . '/style.css';
+		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+			return $fallback;
+		}
+		$real_root = realpath( $root );
+		$real_path = realpath( $path );
+		if ( false === $real_root || false === $real_path || ! str_starts_with( $real_path, rtrim( $real_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			return $fallback;
+		}
+		$headers   = get_file_data(
+			$real_path,
+			array(
+				'requires_php'       => 'Requires PHP',
+				'requires_wordpress' => 'Requires at least',
+			)
+		);
+		$req_php   = ManagedReleaseSourceBridge::valid_compatibility_version( $headers['requires_php'] ?? null );
+		$req_wp    = ManagedReleaseSourceBridge::valid_compatibility_version( $headers['requires_wordpress'] ?? null );
+		$site_php  = self::site_php_version();
+		$site_wp   = self::site_wordpress_version();
+		$php_unmet = '' !== $req_php && version_compare( $site_php, $req_php, '<' );
+		$wp_unmet  = '' !== $req_wp && '' !== $site_wp && version_compare( explode( '-', $site_wp, 2 )[0], $req_wp, '<' );
+		if ( ! $php_unmet && ! $wp_unmet ) {
+			return $fallback;
+		}
+
+		return self::format_release_compatibility_message( $php_unmet, $wp_unmet, $req_php, $req_wp, true ) ?? $fallback;
+	}
+
+	private static function site_php_version(): string {
+		return 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
+			? $match[1]
+			: PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+	}
+
+	private static function site_wordpress_version(): string {
+		return ManagedReleaseSourceBridge::valid_compatibility_version( $GLOBALS['wp_version'] ?? ( function_exists( 'get_bloginfo' ) ? get_bloginfo( 'version' ) : null ) );
 	}
 
 	private static function single_zip_failure_message( string $reason, string $failure_code, string $failure_detail ): string {

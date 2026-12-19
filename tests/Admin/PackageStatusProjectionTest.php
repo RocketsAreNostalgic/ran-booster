@@ -1471,6 +1471,75 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 'is-ok', $legacy['gates'][7]['state'] );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_release_readiness_installed_requirement_incompatible_shows_required_vs_site_versions(): void {
+		$plugins_dir = sys_get_temp_dir() . '/ran-booster-installed-compat-' . bin2hex( random_bytes( 6 ) );
+		foreach ( array( 'demo-php', 'demo-wp', 'demo-both' ) as $slug ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Temporary plugin directory fixture outside WordPress bootstrap.
+			mkdir( $plugins_dir . '/' . $slug, 0700, true );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary plugin file fixture outside WordPress bootstrap.
+			file_put_contents( $plugins_dir . '/' . $slug . '/' . $slug . '.php', "<?php\n" );
+		}
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated plugin directory fixture for installed-header test.
+		define( 'WP_PLUGIN_DIR', $plugins_dir );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for installed compatibility assertions.
+		$GLOBALS['wp_version'] = '6.7.2';
+		$site_php              = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
+			? $match[1]
+			: PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+
+		try {
+			$run = function ( string $identifier, array $headers = array() ): array {
+				$GLOBALS['ran_booster_admin_view_plugin_headers'] = $headers;
+				$status = $this->release_status( 'plugin', $identifier, failure_code: 'github_updater_installed_requirement_incompatible' );
+				$ready  = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, null, DeploymentPolicy::MANUAL );
+				foreach ( $ready['gates'] as $gate ) {
+					if ( 'installed_identity' === $gate['key'] ) {
+						return $gate;
+					}
+				}
+				self::fail( 'Expected installed_identity gate.' );
+			};
+
+			$php_gate = $run( 'demo-php/demo-php.php', array( 'requires_php' => '9.4' ) );
+			self::assertSame( 'is-error', $php_gate['state'] );
+			self::assertSame( 'The installed package requires PHP 9.4 (this site runs PHP ' . $site_php . ').', $php_gate['message'] );
+
+			$wp_gate = $run( 'demo-wp/demo-wp.php', array( 'requires_wordpress' => '9.8' ) );
+			self::assertSame( 'is-error', $wp_gate['state'] );
+			self::assertSame( 'The installed package requires WordPress 9.8 (this site runs WordPress 6.7.2).', $wp_gate['message'] );
+
+			$both_gate = $run(
+				'demo-both/demo-both.php',
+				array(
+					'requires_php'       => '9.4',
+					'requires_wordpress' => '9.8',
+				)
+			);
+			self::assertSame( 'is-error', $both_gate['state'] );
+			self::assertSame(
+				'The installed package requires WordPress 9.8 (this site runs WordPress 6.7.2). The installed package requires PHP 9.4 (this site runs PHP ' . $site_php . ').',
+				$both_gate['message']
+			);
+
+			$invalid_gate = $run( 'demo-php/demo-php.php', array( 'requires_php' => '9.4-evil.example' ) );
+			self::assertSame( 'is-error', $invalid_gate['state'] );
+			self::assertSame( 'This site does not meet the PHP or WordPress version required by the installed package header.', $invalid_gate['message'] );
+
+			$missing_gate = $run( 'missing/missing.php', array( 'requires_php' => '9.4' ) );
+			self::assertSame( 'is-error', $missing_gate['state'] );
+			self::assertSame( 'This site does not meet the PHP or WordPress version required by the installed package header.', $missing_gate['message'] );
+		} finally {
+			foreach ( array( 'demo-php/demo-php.php', 'demo-wp/demo-wp.php', 'demo-both/demo-both.php' ) as $rel ) {
+				@unlink( $plugins_dir . '/' . $rel ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup.
+				@rmdir( dirname( $plugins_dir . '/' . $rel ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup.
+			}
+			@rmdir( $plugins_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup.
+		}
+	}
+
 	public function test_release_readiness_warnings_are_separate_uncounted_and_keep_badge_amber(): void {
 		$status  = $this->release_status( 'plugin', 'example/example.php' );
 		$checked = array(

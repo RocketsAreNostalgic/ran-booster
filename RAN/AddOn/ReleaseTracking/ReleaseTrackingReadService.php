@@ -1803,6 +1803,8 @@ final readonly class ReleaseTrackingReadService {
 			'package_update_uri_invalid',
 			'package_compatibility_missing',
 			'package_compatibility_invalid',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible',
 			'package_header_ambiguous' => $target_status->candidate_code,
 			'github_updater_release_incompatible' => 'release_incompatible',
 			default => 'invalid_release',

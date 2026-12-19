@@ -631,10 +631,19 @@ final class SettingsPageTest extends TestCase {
 		);
 
 		$description = trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-mutable-release-auto-updates-description"])' ) );
-		self::assertStringContainsString( 'replaced in place', $description );
-		self::assertStringContainsString( 'lack a published digest', $description );
-		self::assertStringContainsString( 'exact-commit', $description );
-		self::assertStringContainsString( 'provenance/attestation', $description );
+		self::assertStringContainsString( 'Lets Automatic install releases whose files can still be changed after they’re published.', $description );
+		self::assertStringContainsString( 'Read the risk first', $description );
+		$risk_href = (string) $xpath->evaluate( 'string(//p[@id="ran-booster-mutable-release-auto-updates-description"]/a/@href)' );
+		self::assertStringContainsString( 'admin.php?page=ran-booster&tab=documentation#ran-booster-automatic-release-updates', $risk_href );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local view template file in unit test.
+		$docs_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/documentation.php' );
+		self::assertStringContainsString( 'id="ran-booster-automatic-release-updates"', $docs_source );
+		self::assertStringContainsString( 'so its files can’t be replaced', $docs_source );
+		self::assertStringContainsString( 'exact commit', $docs_source );
+		self::assertStringContainsString( 'ZIP’s SHA-256', $docs_source );
+		self::assertStringContainsString( 'vouch for the release', $docs_source );
+		self::assertStringContainsString( 'turns itself off if the site’s address changes', $docs_source );
 	}
 
 	/** @param array<string,mixed> $bindings */

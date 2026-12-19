@@ -235,7 +235,7 @@
 	margin: 0;
 }
 
-.ran-booster-branch-picker__item:not([hidden]) {
+.ran-booster-branch-picker__item:where(:not([hidden])) {
 	display: flex;
 	inline-size: 100%;
 	min-block-size: 40px;

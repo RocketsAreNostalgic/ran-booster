@@ -1919,6 +1919,11 @@ final readonly class PortabilityController {
 		$portability_credential_rows        = $credentials;
 		$non_bundled_provider_trust_notices = $provider_trust_notices;
 		$portability_selected_rows          = $selected_rows;
+		try {
+			$provider_extensions = $this->provider_settings->provider_extensions();
+		} catch ( Throwable ) {
+			$provider_extensions = array();
+		}
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
 

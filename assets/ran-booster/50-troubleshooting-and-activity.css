@@ -196,19 +196,20 @@
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(2) {
-	inline-size: 14%;
+	inline-size: 136px;
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(3) {
-	inline-size: 36%;
+	inline-size: auto;
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__table th:nth-child(4) {
-	inline-size: 28%;
+	inline-size: 24%;
 }
 
 .ran-booster-admin .ran-booster-diagnostic-status {
 	vertical-align: top;
+	white-space: nowrap;
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__results textarea {

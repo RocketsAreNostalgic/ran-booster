@@ -51,7 +51,7 @@
 	margin-inline: var(--ran-booster-space-24);
 }
 
-.ran-booster-admin .ran-booster-webhook-url:not([hidden]) {
+.ran-booster-admin .ran-booster-webhook-url:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	min-inline-size: 0;

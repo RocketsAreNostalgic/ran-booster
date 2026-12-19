@@ -613,7 +613,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 					'[data-ran-booster-ui-disclosure="package-branch-advanced"]'
 				)
 				.getByRole('button', {
-					name: /Advanced: branch and subfolder/i,
+					name: /Advanced: branch and subdirectory/i,
 				})
 				.click();
 		}

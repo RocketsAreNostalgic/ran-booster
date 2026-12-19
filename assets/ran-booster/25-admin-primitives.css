@@ -1480,7 +1480,7 @@
 	display: none;
 }
 
-.ran-booster-popover__host:not([hidden]) {
+.ran-booster-popover__host:where(:not([hidden])) {
 	display: inline-flex;
 	vertical-align: middle;
 }
@@ -1617,7 +1617,7 @@ div:has(> .ran-booster-popover__popup) {
 	margin-block-start: var(--ran-booster-space-4);
 }
 
-.ran-booster-secret-field:not([hidden]) {
+.ran-booster-secret-field:where(:not([hidden])) {
 	position: relative;
 	display: flex;
 	flex: 1 1 220px;
@@ -1811,7 +1811,7 @@ label + .ran-booster-secret-field {
  * same sizing and semantic colours.
  */
 
-.ran-booster-status-icon:not([hidden]) {
+.ran-booster-status-icon:where(:not([hidden])) {
 	display: block;
 	flex: 0 0 auto;
 	inline-size: var(--ran-booster-space-20);
@@ -1861,7 +1861,7 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-icon-brand-color, currentColor);
 }
 
-.ran-booster-inline-label:not([hidden]) {
+.ran-booster-inline-label:where(:not([hidden])) {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--ran-booster-space-6);

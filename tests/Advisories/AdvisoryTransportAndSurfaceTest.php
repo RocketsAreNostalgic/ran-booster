@@ -316,12 +316,15 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-security-advisories-help"', $html );
 		self::assertStringContainsString( 'RAN_BOOSTER_ADVISORIES', $html );
 		self::assertStringContainsString(
-			'When Core update checks are active, Booster fetches a static, Ed25519-signed advisories.json file from RocketsAreNostalgic/ran-booster-advisories on GitHub every 12–24 hours (sending only User-Agent: RAN-Booster/&lt;version&gt;, with no site URL, installation ID, credentials, or usage statistics; GitHub processes the HTTPS request under GitHub&#039;s privacy policy and provides no IP or access logs to Rockets Are Nostalgic). Advisory checks carry security and compatibility notices only, are a best-effort informational convenience provided AS-IS under GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace testing updates or subscribing to GitHub Security Advisories. Disable anytime in Booster → Settings or with define( &#039;RAN_BOOSTER_ADVISORIES&#039;, false ); in wp-config.php.',
+			'Checks GitHub every 12–24 hours for signed security and compatibility notices about Booster.',
 			$html
 		);
 		self::assertStringContainsString(
-			'Booster sends no usage statistics today. If optional usage statistics are offered in a future release, they will always be off by default and require explicit opt-in.',
+			'href="https://github.com/RocketsAreNostalgic/ran-booster/blob/main/SECURITY.md#security-advisories"',
 			$html
 		);
+		self::assertStringContainsString( 'What this check sends', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-security-advisories-disclosure"', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-security-advisories-transparency"', $html );
 	}
 }

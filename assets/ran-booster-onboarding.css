@@ -277,7 +277,8 @@
 	align-items: end;
 }
 
-.ran-booster-admin .ran-booster-portability__import-actions:not([hidden]) {
+.ran-booster-admin
+	.ran-booster-portability__import-actions:where(:not([hidden])) {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
@@ -629,7 +630,7 @@
  * tables: the group owns the 1px divider and the alternating surface.
  */
 
-.ran-booster-admin .ran-booster-portability__toolbar:not([hidden]) {
+.ran-booster-admin .ran-booster-portability__toolbar:where(:not([hidden])) {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
@@ -1001,7 +1002,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-portability__credential-decision-state:not([hidden]) {
+	.ran-booster-portability__credential-decision-state:where(:not([hidden])) {
 	display: flex;
 	align-items: baseline;
 	gap: var(--ran-booster-space-8);
@@ -1978,7 +1979,8 @@
 /*
  * Launchpad Cream callout on Onboarding's local-development notice only.
  * Preserves the shared AdminNotice grid, dismissal persistence, and copy while
- * pairing the welcome band's navy/cream palette with a 40x40 rocket mark.
+ * pairing the welcome band's navy/cream palette with an unboxed 24x24 rocket
+ * icon in column 1 and locked right-column text/actions in column 2.
  */
 
 .ran-booster-admin
@@ -2001,34 +2003,33 @@
 .ran-booster-admin
 	.ran-booster-onboarding__launchpad-callout
 	> .ran-booster-onboarding__launchpad-mark.ran-wp-ui-notice__icon {
-	box-sizing: border-box;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	inline-size: 40px;
-	block-size: 40px;
-	border: 1px solid var(--ran-booster-shell-gradient-start);
-	border-radius: var(--ran-booster-radius-card);
-	background:
-		radial-gradient(
-			circle at 82% 18%,
-			transparent 55%,
-			color-mix(
-					in srgb,
-					var(--ran-booster-welcome-cream) 22%,
-					transparent
-				)
-				56%,
-			color-mix(
-					in srgb,
-					var(--ran-booster-welcome-cream) 22%,
-					transparent
-				)
-				59%,
-			transparent 60%
-		),
-		var(--ran-booster-shell-gradient-start);
-	color: var(--ran-booster-welcome-cream);
+	inline-size: 24px;
+	block-size: 24px;
+	grid-column: 1;
+	grid-row: 1 / -1;
+	align-self: start;
+	margin-inline-end: var(--ran-booster-space-8);
+	color: var(--ran-booster-shell-gradient-start);
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__launchpad-callout
+	> :is(
+		.ran-wp-ui-notice__title,
+		.ran-wp-ui-notice__description,
+		.ran-wp-ui-notice__actions
+	) {
+	grid-column: 2;
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__launchpad-callout
+	> .ran-wp-ui-notice__description {
+	padding-block: 0;
+	margin-block-start: var(--ran-booster-space-4);
 }
 
 @media screen and (max-width: 782px) {
@@ -2165,12 +2166,15 @@
 
 	.ran-booster-admin
 		.ran-booster-onboarding
-		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice,
+		> .ran-booster-onboarding__launchpad-callout.ran-wp-ui-notice {
+		border-color: CanvasText;
+		background: Canvas;
+		color: CanvasText;
+	}
+
 	.ran-booster-admin
 		.ran-booster-onboarding__launchpad-callout
 		> .ran-booster-onboarding__launchpad-mark.ran-wp-ui-notice__icon {
-		border-color: CanvasText;
-		background: Canvas;
 		color: CanvasText;
 	}
 

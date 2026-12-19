@@ -119,8 +119,8 @@ $repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or
 							if ( 'managed' === $lookup_match[0] ) {
 								$lookup_match_body = '<p>' . esc_html__( 'Already managed by Booster.', 'ran-booster' ) . ' <a href="' . esc_url( $lookup_match[2] ) . '">' . esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ) . '</a></p>'
 									. '<p>'
-									. esc_html__( 'Installing from a subfolder?', 'ran-booster' ) . ' '
-									. '<a href="#ran-booster-repository-subdirectory" data-ran-booster-managed-match-subfolder>' . esc_html__( 'Open Advanced: branch and subfolder', 'ran-booster' ) . '</a>, '
+									. esc_html__( 'Installing from a subdirectory?', 'ran-booster' ) . ' '
+									. '<a href="#ran-booster-repository-subdirectory" data-ran-booster-managed-match-subfolder>' . esc_html__( 'Open Advanced: branch and subdirectory', 'ran-booster' ) . '</a>, '
 									. esc_html__( 'enter a repository subdirectory, then select Look up again before installing.', 'ran-booster' )
 									. '</p>';
 							} else {

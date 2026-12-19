@@ -298,6 +298,105 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'Missing &lt;script&gt;update&lt;/script&gt; permission.', $review_html );
 	}
 
+	public function test_controller_render_review_forwards_provider_extension_icons(): void {
+		$brand_path = 'M2 2h12v12H2z';
+		$providers  = new \RAN\RepositoryProvider\ProviderRegistry();
+		$providers->register(
+			new class( $brand_path ) implements \RAN\RepositoryProvider\RepositoryProvider {
+				public function __construct( private readonly string $brand_path ) {}
+
+				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+					return new \RAN\RepositoryProvider\ProviderMetadata(
+						\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+						'GitHub',
+						'https://github.com',
+						'Owner',
+						null,
+						1,
+						new \RAN\Extension\ExtensionMetadata(
+							icon_paths: array( $this->brand_path ),
+							icon_view_box: '0 0 16 16',
+						)
+					);
+				}
+
+				public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
+					return new class() implements \RAN\RepositoryProvider\ProviderDiagnostics {
+						// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Interface stub method intentionally ignores $request.
+						public function diagnose( \RAN\RepositoryProvider\ProviderDiagnosticRequest $request ): array {
+							return array();
+						}
+					};
+				}
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Interface stub method intentionally ignores $request.
+				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+					throw new \RuntimeException( 'Not used in render test.' );
+				}
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Interface stub method intentionally ignores $request.
+				public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+					throw new \RuntimeException( 'Not used in render test.' );
+				}
+			}
+		);
+
+		$plugins     = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$themes      = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$secrets     = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$lock        = $this->createStub( \RAN\WordPress\WordPressUpdaterLock::class );
+		$operations  = new \RAN\PackageOperationService(
+			$plugins,
+			$themes,
+			$this->createStub( \RAN\Deployment\DeploymentCoordinator::class ),
+			new \RAN\PackageRemoval\PackageRemovalService(
+				$plugins,
+				$themes,
+				$this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ),
+				null,
+				$lock
+			),
+			$lock
+		);
+		$application = new \RAN\Portability\PortabilityApplicationService(
+			new \RAN\Portability\BlueprintReviewer( $plugins, $themes ),
+			new \RAN\Portability\BlueprintRepositoryVerifier( $providers, $secrets ),
+			$operations,
+			$secrets
+		);
+		$presenter   = new \RAN\Admin\ProviderSettingsPresenter(
+			$providers,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader()
+		);
+		$controller  = new \RAN\Admin\PortabilityController(
+			new \RAN\Portability\ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
+			new \RAN\Portability\BlueprintArchive(),
+			$application,
+			$presenter
+		);
+
+		$render = new \ReflectionMethod( \RAN\Admin\PortabilityController::class, 'render_review' );
+		$html   = (string) $render->invoke(
+			$controller,
+			array(
+				$this->row( 'Example Plugin', 'example/example.php', 'install', 'Ready.' ),
+			),
+			array(
+				array(
+					'provider'       => 'gh',
+					'provider_label' => 'GitHub',
+					'label'          => 'Deploy token',
+					'kind_label'     => 'Personal access token (classic)',
+					'status'         => 'ready',
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'd="' . $brand_path . '"', $html );
+		self::assertStringContainsString( 'Deploy token', $html );
+	}
+
 	/**
 	 * @param array<int, array<string, mixed>> $rows Review rows.
 	 * @param list<array<string, mixed>>|null  $export_rows Export rows.

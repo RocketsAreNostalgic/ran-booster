@@ -380,7 +380,7 @@ test('the inset secret field also works outside the admin shell in the credentia
 	);
 	assert.match(
 		css,
-		/^\.ran-booster-secret-field:not\(\[hidden\]\) \{\s*position: relative;/m
+		/^\.ran-booster-secret-field:where\(:not\(\[hidden\]\)\) \{\s*position: relative;/m
 	);
 	assert.match(
 		css,

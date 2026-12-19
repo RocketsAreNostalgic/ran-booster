@@ -639,7 +639,7 @@
 }
 
 .ran-booster-admin
-	.ran-booster-deployment-policy-field--operation:not([hidden]) {
+	.ran-booster-deployment-policy-field--operation:where(:not([hidden])) {
 	display: grid;
 	gap: var(--ran-booster-space-12);
 	min-inline-size: 0;
@@ -667,7 +667,7 @@
 	overflow-wrap: anywhere;
 }
 
-.ran-booster-admin .ran-booster-deployment-policy-row:not([hidden]) {
+.ran-booster-admin .ran-booster-deployment-policy-row:where(:not([hidden])) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	align-items: end;
@@ -1069,7 +1069,9 @@
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
+}
 
+@media screen and (min-width: 783px) and (max-width: 960px) {
 	.ran-booster-admin
 		.ran-booster-package-settings--create
 		.ran-booster-package-summary {
@@ -1721,7 +1723,7 @@ body.js:not(.ran-booster-settings-ready)
 
 .ran-booster-admin
 	[data-ran-booster-ui-switch]
-	> [data-ran-booster-ui-switch-mount]:not([hidden]) {
+	> [data-ran-booster-ui-switch-mount]:where(:not([hidden])) {
 	display: inline-flex;
 }
 

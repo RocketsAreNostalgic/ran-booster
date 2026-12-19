@@ -349,7 +349,7 @@ final readonly class PortabilityApplicationService {
 		if ( PortabilityReviewResult::ADOPT !== $review->action
 			|| ! $context['package'] instanceof BlueprintPackage
 			|| ! is_bool( $context['private'] ) ) {
-			$this->record_apply_activity( $candidate->provider_code, $candidate->type, $candidate->identifier, 'rejected', 'apply_rejected', __( 'The package could not be adopted.', 'ran-booster' ) );
+			$this->record_apply_activity( $candidate->provider_code, $candidate->type, $candidate->identifier, 'rejected', 'apply_rejected', __( 'The package could not be connected.', 'ran-booster' ) );
 			return new PortabilityApplyResult(
 				PortabilityApplyResult::BLOCKED,
 				$review->reason,
@@ -473,7 +473,7 @@ final readonly class PortabilityApplicationService {
 			return $this->result( 'failed', __( 'You do not have permission to apply this package type.', 'ran-booster' ) );
 		}
 		if ( TargetPackageAction::ADOPT === $item->action && ! $adopt ) {
-			return $this->result( 'skipped', __( 'This installed package was not selected for adoption.', 'ran-booster' ) );
+			return $this->result( 'skipped', __( 'This installed package was not selected to connect.', 'ran-booster' ) );
 		}
 		if ( BlueprintCredentialAction::IMPORT === $credential_action && ! $release_install ) {
 			// Fail fast before provider verification when storage is unavailable and cannot auto-provision; defer writes until verification passes.
@@ -606,11 +606,11 @@ final readonly class PortabilityApplicationService {
 					return $this->result( 'failed', TargetPackageReason::LOCK_UNAVAILABLE->message(), $credential_state );
 				}
 				if ( 'uncertain' === ( $result['status'] ?? null ) ) {
-					return $this->result( 'failed', __( 'Booster could not confirm the release adoption outcome. Review again before making another change.', 'ran-booster' ), $credential_state );
+					return $this->result( 'failed', __( 'Booster could not confirm whether the release was connected. Review again before making another change.', 'ran-booster' ), $credential_state );
 				}
 				$this->assert_disabled_result_or_record( $result, $item->package, $credential_id, $repository_private, $verification_recorded );
 
-				return $this->result( 'adopted', __( 'Adopted: deployment disabled', 'ran-booster' ), $credential_state );
+				return $this->result( 'adopted', __( 'Connected: deployment disabled', 'ran-booster' ), $credential_state );
 			}
 			if ( 'succeeded' === ( $result['status'] ?? null ) ) {
 				$this->assert_disabled_result_or_record( $result, $item->package, $credential_id, $repository_private, $verification_recorded );
@@ -1174,7 +1174,7 @@ final readonly class PortabilityApplicationService {
 				return;
 			}
 			if ( TargetPackageAction::ADOPT === $item->action && $this->is_pre_recorder_refusal( $failure ) ) {
-				$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this package before adoption.', 'ran-booster' ) );
+				$this->record_package_apply_activity( $item->package, 'rejected', 'apply_rejected', __( 'Booster rejected this package before connecting it.', 'ran-booster' ) );
 			}
 			return;
 		}
@@ -1191,7 +1191,7 @@ final readonly class PortabilityApplicationService {
 			return;
 		}
 		if ( 'release_adoption_unavailable' === $step ) {
-			$this->record_package_apply_activity( $item->package, 'failed', 'release_adoption_unavailable', __( 'Published release adoption is unavailable for this package.', 'ran-booster' ) );
+			$this->record_package_apply_activity( $item->package, 'failed', 'release_adoption_unavailable', __( 'Connecting to published releases is unavailable for this package.', 'ran-booster' ) );
 			return;
 		}
 		$this->record_package_apply_activity( $item->package, 'failed', 'apply_failed', __( 'Booster could not apply this package.', 'ran-booster' ) );

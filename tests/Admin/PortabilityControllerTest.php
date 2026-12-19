@@ -5444,7 +5444,7 @@ PHP;
 
 		self::assertTrue( $result['success'] );
 		self::assertSame( 'skipped', $result['data']['status'] );
-		self::assertStringContainsString( 'not selected for adoption', $result['data']['message'] );
+		self::assertStringContainsString( 'not selected to connect', $result['data']['message'] );
 	}
 
 	/** @param array<string, bool> $capabilities */
@@ -5661,7 +5661,7 @@ PHP;
 				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
 				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
 				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
-				self::assertStringContainsString( 'Connect unavailable', $state_cell );
+				self::assertStringContainsString( 'Cannot connect', $state_cell );
 				self::assertStringContainsString( 'Repository owner/repository verified; existing files and activation remain unchanged.', $state_cell );
 				self::assertStringNotContainsString( 'Available to connect', $state_cell );
 				self::assertStringNotContainsString( 'ready to connect', $state_cell );

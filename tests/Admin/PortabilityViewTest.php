@@ -292,7 +292,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@data-portability-select-all and @disabled])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-portability-native-apply-submit and @disabled])' ) );
 		self::assertSame( '0 selected', trim( (string) $xpath->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
-		self::assertStringContainsString( 'Connect unavailable', $review_html );
+		self::assertStringContainsString( 'Cannot connect', $review_html );
 		self::assertStringNotContainsString( 'Available to connect', $review_html );
 		self::assertStringNotContainsString( '<script>', $review_html );
 		self::assertStringContainsString( 'Missing &lt;script&gt;update&lt;/script&gt; permission.', $review_html );

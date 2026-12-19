@@ -563,7 +563,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					</td>
 					<?php
 					$row_state_label = '' !== $adopt_unavailable_reason
-						? __( 'Connect unavailable', 'ran-booster' )
+						? __( 'Cannot connect', 'ran-booster' )
 						: $portability_action_labels[ $review_action ][0];
 					$row_state_tone  = '' !== $adopt_unavailable_reason
 						? 'warning'

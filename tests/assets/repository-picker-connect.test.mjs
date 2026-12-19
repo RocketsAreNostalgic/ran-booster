@@ -2061,3 +2061,85 @@ test('initConnectSelect keeps subfolder install discoverable when root package i
 	);
 	assert.equal(dom.announcements.length, announcesBeforeChange + 1);
 });
+
+test('Branch Connect sets mist/sage dialog tones and confirmAction forwards warning intent', () => {
+	const click = (dom) =>
+		dom.primary.dispatchEvent(
+			new dom.FakeEvent('click', { bubbles: true, cancelable: true })
+		);
+	const replaceDom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+	click(replaceDom);
+	assert.equal(replaceDom.dialogs[0].options.headerTone, 'mist');
+
+	const workingDom = buildConnectDom({
+		withDialog: true,
+		widgetWorkingCopy: '.git',
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+	click(workingDom);
+	assert.equal(workingDom.dialogs[0].options.headerTone, 'sage');
+	assert.equal(workingDom.dialogs[0].checkbox, null);
+	assert.equal(workingDom.dialogs[0].confirmButton.disabled, false);
+	workingDom.dialogs[0].onConfirm();
+	assert.equal(workingDom.submissions.length, 1);
+
+	let popupProps = null;
+	const confirmAction = Function(
+		'window',
+		'confirming',
+		'confirmSequence',
+		`"use strict"; ${loadFunctionFrom(dialogSource, 'confirmAction')} return confirmAction;`
+	)(
+		{
+			ranBoosterUI: {
+				version: '0.26.0',
+				AlertDialog: { Root: 'R', Popup: 'P' },
+			},
+			wp: {
+				element: {
+					createElement: (type, props) => {
+						if (type === 'P') {
+							popupProps = props;
+						}
+						return {};
+					},
+					createRoot: () => ({ render() {}, unmount() {} }),
+					flushSync: (fn) => fn(),
+				},
+			},
+		},
+		false,
+		0
+	);
+	const trigger = {
+		ownerDocument: {
+			body: { append() {} },
+			createElement: () => ({ className: '', remove() {} }),
+			addEventListener() {},
+			removeEventListener() {},
+		},
+		isConnected: true,
+		focus() {},
+	};
+	assert.equal(
+		confirmAction(
+			trigger,
+			'Caution',
+			'Proceed?',
+			() => {},
+			() => {},
+			{
+				intent: 'warning',
+				confirmButtonText: 'Discard',
+			}
+		),
+		true
+	);
+	assert.equal(popupProps.intent, 'warning');
+	assert.equal(popupProps.confirmButtonText, 'Discard');
+});

@@ -1380,4 +1380,35 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-branch-reason="forbidden"', $html );
 		self::assertStringNotContainsString( 'invalid_nonce', $html );
 	}
+
+	public function test_branch_switch_preflight_htmx_renders_mist_transition_card(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		$stored                                   = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 7 );
+		$controller                               = $this->controller_for( $this->make_lister_provider(), $stored );
+
+		$response = $controller->process_branch_switch_preflight_htmx_request(
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'nonce'                    => wp_create_nonce( PackageAdminController::BRANCH_NONCE_ACTION ),
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '7',
+				'branch'                   => 'develop',
+			)
+		);
+
+		self::assertSame( 200, $response['status'] );
+		self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $response['html'] );
+		self::assertStringContainsString( 'data-ran-booster-transition-tone="mist"', $response['html'] );
+		self::assertStringContainsString( 'ran-booster-transition-card__connector--arrow', $response['html'] );
+		self::assertStringContainsString( '>main<', $response['html'] );
+		self::assertStringContainsString( '>develop @ abcdef1<', $response['html'] );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $response['html'] );
+		self::assertStringNotContainsString( 'ran-booster-button--caution', $response['html'] );
+	}
 }

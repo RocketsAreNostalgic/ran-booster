@@ -465,3 +465,323 @@
 	+ .ran-booster-release-track-control {
 	margin-block-start: var(--ran-booster-space-16);
 }
+
+/*
+ * Tier 1 package transition & connect dialogs (#1781 / #2165): tinted header
+ * bands, equal-height Current -> After transition cards, inline hasMatching
+ * target radios, and amber caution CTAs. Scoped to .ran-booster-ui-dialog-portal
+ * so Dialog.Footer stays transparent and WordPress admin chrome is untouched.
+ */
+
+.ran-booster-ui-dialog-portal .ran-booster-transition-dialog__header {
+	padding-block: var(--ran-booster-space-18) var(--ran-booster-space-16);
+	border-block-end: 1px solid var(--ran-booster-border);
+}
+
+.ran-booster-ui-dialog-portal
+	.ran-booster-transition-dialog__header.is-tone-mist {
+	background-color: #f3f7fc;
+	border-block-end-color: #d5e2f0;
+}
+
+.ran-booster-ui-dialog-portal
+	.ran-booster-transition-dialog__header.is-tone-sage {
+	background-color: #f1f8f3;
+	border-block-end-color: #cce3d2;
+}
+
+.ran-booster-ui-dialog-portal
+	.ran-booster-transition-dialog__header.is-tone-amber {
+	background-color: #fdf7e9;
+	border-block-end-color: #ebd7a7;
+}
+
+.ran-booster-ui-dialog-portal
+	.ran-booster-transition-dialog__header
+	~ [data-wp-ui-overlay-scroll-container] {
+	padding-block-start: var(--ran-booster-space-16);
+}
+
+.ran-booster-connect-release-dialog {
+	display: grid;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-connect-release-dialog > p {
+	margin: 0;
+}
+
+/* Keep the aria-live="polite" slot mounted in the a11y tree while collapsing its empty grid gap. */
+.ran-booster-switch-confirmation__notice-slot:empty + * {
+	margin-block-start: calc(var(--ran-booster-space-12) * -1);
+}
+
+.ran-booster-transition-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	align-items: stretch;
+	gap: var(--ran-booster-space-10);
+}
+
+.ran-booster-transition-card__side {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--ran-booster-space-4);
+	min-inline-size: 0;
+	padding: var(--ran-booster-space-12);
+	border: 1px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-card);
+}
+
+.ran-booster-transition-card__side--current {
+	background-color: var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-transition-card__side--after {
+	background-color: var(--ran-booster-surface);
+}
+
+.ran-booster-transition-card.is-tone-mist
+	.ran-booster-transition-card__side--after {
+	border-color: #c4d6e8;
+}
+
+.ran-booster-transition-card.is-tone-sage
+	.ran-booster-transition-card__side--after {
+	border-color: #bad9c2;
+}
+
+.ran-booster-transition-card.is-tone-amber
+	.ran-booster-transition-card__side--after {
+	border-color: #dfc280;
+}
+
+.ran-booster-transition-card__side-head {
+	display: flex;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	margin-block-end: var(--ran-booster-space-4);
+}
+
+.ran-booster-transition-card__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	inline-size: 32px;
+	block-size: 32px;
+	border: 1px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-inset);
+	background-color: var(--ran-booster-surface);
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-transition-card__icon--target {
+	border-color: transparent;
+	color: var(--ran-booster-color-neutral-0);
+}
+
+.ran-booster-transition-card.is-tone-mist
+	.ran-booster-transition-card__icon--target {
+	background-color: #10364e;
+}
+
+.ran-booster-transition-card.is-tone-sage
+	.ran-booster-transition-card__icon--target {
+	background-color: #135c2d;
+}
+
+.ran-booster-transition-card.is-tone-amber
+	.ran-booster-transition-card__icon--target {
+	background-color: #8a5a00;
+}
+
+.ran-booster-transition-card__label {
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-tight);
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-transition-card.is-tone-mist
+	.ran-booster-transition-card__side--after
+	.ran-booster-transition-card__label {
+	color: #10364e;
+}
+
+.ran-booster-transition-card.is-tone-sage
+	.ran-booster-transition-card__side--after
+	.ran-booster-transition-card__label {
+	color: #135c2d;
+}
+
+.ran-booster-transition-card.is-tone-amber
+	.ran-booster-transition-card__side--after
+	.ran-booster-transition-card__label {
+	color: #8a5a00;
+}
+
+.ran-booster-transition-card__value {
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-tight);
+	color: var(--ran-booster-text);
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-transition-card__meta {
+	font-size: var(--ran-booster-font-size-sm);
+	line-height: var(--ran-booster-line-height-base);
+	color: var(--ran-booster-text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-transition-card__connector {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	align-self: center;
+	inline-size: 28px;
+	block-size: 28px;
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-transition-card__connector--lock {
+	border: 1px solid #bad9c2;
+	border-radius: var(--ran-booster-radius-inset);
+	background-color: #f1f8f3;
+	color: #135c2d;
+}
+
+.ran-booster-transition-card__connector--arrow:dir(rtl) svg {
+	transform: scaleX(-1);
+}
+
+.ran-booster-transition-card__choices {
+	display: grid;
+	gap: var(--ran-booster-space-6);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+
+.ran-booster-transition-card__choice {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-8);
+	min-block-size: 24px;
+	padding: var(--ran-booster-space-6) var(--ran-booster-space-8);
+	border: 1px solid var(--ran-booster-control-border);
+	border-radius: var(--ran-booster-radius-inset);
+	background-color: var(--ran-booster-surface);
+	cursor: pointer;
+}
+
+.ran-booster-transition-card__choice > input[type="radio"] {
+	flex: none;
+	margin: 2px 0 0;
+}
+
+.ran-booster-transition-card.is-tone-mist
+	.ran-booster-transition-card__choice:has(input:checked) {
+	border-color: #10364e;
+	background-color: #f3f7fc;
+}
+
+.ran-booster-transition-card.is-tone-amber
+	.ran-booster-transition-card__choice:has(input:checked) {
+	border-color: #8a5a00;
+	background-color: #fdf7e9;
+}
+
+.ran-booster-transition-card__choice-body {
+	display: grid;
+	gap: var(--ran-booster-space-2);
+	min-inline-size: 0;
+}
+
+.ran-booster-transition-card__choice-version {
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-tight);
+	color: var(--ran-booster-text);
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-transition-card__choice-meta {
+	font-size: var(--ran-booster-font-size-sm);
+	line-height: var(--ran-booster-line-height-tight);
+	color: var(--ran-booster-text-muted);
+}
+
+/* Amber caution CTA for downgrade confirmations and warning AlertDialogs. */
+.ran-booster-ui-dialog-portal
+	.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
+		:disabled,
+		[aria-disabled="true"]
+	),
+.ran-booster-confirm-dialog.is-warning > div:last-child button:last-of-type {
+	--wp-ui-button-background-color: #8a5a00;
+	--wp-ui-button-background-color-active: #6e4700;
+	--wp-ui-button-border-color: #8a5a00;
+	--wp-ui-button-border-color-active: #6e4700;
+	--wp-ui-button-foreground-color: var(--ran-booster-color-neutral-0);
+	--wp-ui-button-foreground-color-active: var(--ran-booster-color-neutral-0);
+}
+
+@media screen and (max-width: 500px) {
+	.ran-booster-transition-card {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ran-booster-transition-card__connector {
+		justify-self: center;
+	}
+
+	.ran-booster-transition-card__connector--arrow svg,
+	.ran-booster-transition-card__connector--arrow:dir(rtl) svg {
+		transform: rotate(90deg);
+	}
+}
+
+@media (forced-colors: active) {
+	.ran-booster-ui-dialog-portal .ran-booster-transition-dialog__header {
+		background-color: Canvas;
+		border-block-end-color: CanvasText;
+	}
+
+	.ran-booster-transition-card__side,
+	.ran-booster-transition-card__icon,
+	.ran-booster-transition-card__connector--lock {
+		background-color: Canvas;
+		border-color: CanvasText;
+		color: CanvasText;
+	}
+
+	.ran-booster-transition-card__icon--target {
+		background-color: Canvas;
+		border-width: 2px;
+		border-color: Highlight;
+		color: Highlight;
+	}
+
+	.ran-booster-transition-card__choice:has(input:checked) {
+		background-color: Canvas;
+		border-width: 2px;
+		border-color: Highlight;
+	}
+
+	.ran-booster-ui-dialog-portal
+		.ran-wp-ui-button.ran-booster-button--caution.is-solid:not(
+			:disabled,
+			[aria-disabled="true"]
+		),
+	.ran-booster-confirm-dialog.is-warning
+		> div:last-child
+		button:last-of-type {
+		background-color: ButtonFace;
+		border-color: ButtonBorder;
+		color: ButtonText;
+	}
+}

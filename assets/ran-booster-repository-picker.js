@@ -1629,6 +1629,7 @@
 		);
 		let previousPolicy = policy ? policy.value : '';
 		let confirmedReplaceSubmitInFlight = false;
+		let confirmedWorkingSubmitInFlight = false;
 		let dialogRuntimeFailed = false;
 		const initialAutoSelectedConnect =
 			form.getAttribute?.('data-ran-booster-auto-selected-connect') || '';
@@ -2234,6 +2235,27 @@
 			);
 		};
 
+		const branchTargetTitle = function () {
+			const branchName = (branchInput?.value || '').trim();
+			const shortSha = boundBranchShortCommit();
+			if (branchName && shortSha) {
+				return sprintf(
+					/* translators: 1: repository branch name, 2: short commit hash. */
+					__('Branch %1$s @ %2$s', 'ran-booster'),
+					branchName,
+					shortSha
+				);
+			}
+			if (branchName) {
+				return sprintf(
+					/* translators: %s: repository branch name. */
+					__('Branch %s', 'ran-booster'),
+					branchName
+				);
+			}
+			return __('Default branch', 'ran-booster');
+		};
+
 		const openReplaceDialog = function (event, trigger) {
 			if (
 				event.defaultPrevented ||
@@ -2252,13 +2274,17 @@
 			if (wasDowngradeActive && !olderConsentActive) {
 				syncBranchReplaceConfirm(mode);
 			}
-			if (
-				mode !== 'replace' ||
-				!confirmReplace ||
-				confirmReplace.checked ||
-				!hasReplaceDialog() ||
-				olderConsentActive
-			) {
+			const isWorkingConnect =
+				mode === 'working' &&
+				!confirmedWorkingSubmitInFlight &&
+				hasReplaceDialog();
+			const isReplaceConnect =
+				mode === 'replace' &&
+				Boolean(confirmReplace) &&
+				!confirmReplace.checked &&
+				hasReplaceDialog() &&
+				!olderConsentActive;
+			if (!isWorkingConnect && !isReplaceConnect) {
 				return false;
 			}
 			if (typeof deps.validate === 'function' && !deps.validate(form)) {
@@ -2268,10 +2294,121 @@
 			}
 			const name = (option.textContent || '').trim();
 			const focusTarget = primary || trigger;
-			const title =
-				type === 'theme'
-					? __('Connect installed theme', 'ran-booster')
-					: __('Connect installed plugin', 'ran-booster');
+			const isTheme = type === 'theme';
+			const providerLabel = selectedProviderLabel();
+			const targetTitle = branchTargetTitle();
+
+			if (isWorkingConnect) {
+				const marker =
+					option.getAttribute('data-working-copy') || '.git';
+				const typeWord = isTheme
+					? __('theme', 'ran-booster')
+					: __('plugin', 'ran-booster');
+				const executeWorkingSubmit = function () {
+					if (
+						!form.isConnected ||
+						isReleasesSelected() ||
+						primary?.disabled ||
+						connectMode(
+							select.selectedOptions
+								? select.selectedOptions[0]
+								: null
+						) !== 'working'
+					) {
+						return;
+					}
+					if (
+						typeof deps.validate === 'function' &&
+						!deps.validate(form)
+					) {
+						return;
+					}
+					confirmedWorkingSubmitInFlight = true;
+					try {
+						if (typeof form.requestSubmit === 'function') {
+							if (primary && !primary.disabled) {
+								form.requestSubmit(primary);
+							} else {
+								form.requestSubmit();
+							}
+						} else {
+							form.submit?.();
+						}
+					} finally {
+						confirmedWorkingSubmitInFlight = false;
+					}
+				};
+				const workingHandle = window.ranBoosterOpenDialog?.consent?.(
+					focusTarget || form,
+					{
+						form,
+						document: doc,
+						hostAttribute:
+							'data-ran-booster-connect-branch-dialog-host',
+						className:
+							'ran-booster-connect-branch-confirmation-dialog',
+						headerTone: 'sage',
+						title: sprintf(
+							/* translators: %s: plugin or theme name. */
+							__(
+								'Connect %s without changing files?',
+								'ran-booster'
+							),
+							name
+						),
+						summaryText: sprintf(
+							/* translators: 1: plugin or theme, 2: version-control folder such as .git. */
+							__(
+								'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.',
+								'ran-booster'
+							),
+							typeWord,
+							marker
+						),
+						transition: {
+							tone: 'sage',
+							currentIcon: isTheme ? 'site-frame' : 'blocks',
+							currentLabel: __('Current', 'ran-booster'),
+							currentTitle: name,
+							currentMeta: sprintf(
+								/* translators: %s: version-control folder such as .git. */
+								__('Working copy (%s)', 'ran-booster'),
+								marker
+							),
+							connector: 'lock',
+							targetIcon: 'repo',
+							targetLabel: __('After', 'ran-booster'),
+							targetTitle,
+							targetMeta: sprintf(
+								/* translators: %s: Git provider label. */
+								__('%s · Updates: Disabled', 'ran-booster'),
+								providerLabel
+							),
+						},
+						consents: [],
+						cancelLabel: __('Cancel', 'ran-booster'),
+						confirmLabel: isTheme
+							? __('Connect theme', 'ran-booster')
+							: __('Connect plugin', 'ran-booster'),
+						confirmAttribute:
+							'data-ran-booster-connect-branch-confirm',
+						onConfirm: executeWorkingSubmit,
+						onCancel() {
+							focusTarget?.focus?.();
+						},
+					}
+				);
+				if (workingHandle) {
+					event.preventDefault();
+					event.stopImmediatePropagation?.();
+					return true;
+				}
+				return false;
+			}
+
+			const title = isTheme
+				? __('Connect installed theme', 'ran-booster')
+				: __('Connect installed plugin', 'ran-booster');
 			const subheading = sprintf(
 				/* translators: %s: plugin or theme name. */
 				__('Replace the files of %s?', 'ran-booster'),
@@ -2338,9 +2475,24 @@
 					hostAttribute:
 						'data-ran-booster-connect-branch-dialog-host',
 					className: 'ran-booster-connect-branch-confirmation-dialog',
+					headerTone: 'mist',
 					title,
 					description: subheading,
 					summaryText: branchReplaceBodyText(),
+					transition: {
+						tone: 'mist',
+						currentIcon: isTheme ? 'site-frame' : 'blocks',
+						currentLabel: __('Current', 'ran-booster'),
+						currentTitle: name,
+						currentMeta: isTheme
+							? __('Installed theme', 'ran-booster')
+							: __('Installed plugin', 'ran-booster'),
+						connector: 'arrow',
+						targetIcon: 'repo',
+						targetLabel: __('After', 'ran-booster'),
+						targetTitle,
+						targetMeta: providerLabel,
+					},
 					consents: [
 						{
 							attribute:

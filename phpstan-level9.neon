@@ -1,0 +1,12 @@
+includes:
+	- phpstan.neon
+
+parameters:
+	tmpDir: vendor/.phpstan-cache/level9
+	level: 9
+	# Restrict Level 9 enforcement to Core's four untrusted-input / crypto / wire-contract trust boundaries.
+	paths!:
+		- RAN/Secrets
+		- RAN/Webhook
+		- RAN/RepositoryProvider
+		- RAN/Portability

@@ -205,12 +205,27 @@ final readonly class ManagedPackageBlueprintExporter {
 				throw new InvalidArgumentException( 'The managed package credential selection is invalid.' );
 			}
 
+			$label         = $material['label'] ?? null;
+			$kind          = $material['kind'] ?? null;
+			$configuration = $material['configuration'] ?? null;
+			$secret        = $material['secret'] ?? null;
+			if ( ! is_string( $label ) || ! is_string( $kind ) || ! is_array( $configuration ) || ! is_string( $secret ) ) {
+				throw new InvalidArgumentException( 'The managed package credential selection is invalid.' );
+			}
+			$normalized_configuration = array();
+			foreach ( $configuration as $config_key => $config_value ) {
+				if ( ! is_string( $config_key ) ) {
+					throw new InvalidArgumentException( 'The managed package credential selection is invalid.' );
+				}
+				$normalized_configuration[ $config_key ] = $config_value;
+			}
+
 			$record = array(
 				'provider'      => $provider,
-				'label'         => $material['label'] ?? null,
-				'kind'          => $material['kind'] ?? null,
-				'configuration' => $material['configuration'] ?? null,
-				'secret'        => $material['secret'] ?? null,
+				'label'         => $label,
+				'kind'          => $kind,
+				'configuration' => $normalized_configuration,
+				'secret'        => $secret,
 			);
 			try {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical in-memory deduplication never reaches output directly.

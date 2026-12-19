@@ -15,7 +15,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use FilesystemIterator;
 
-/** Verifies PHPStan level-8 coverage, profile guards, and runner isolation across shipped and development PHP. */
+/** Verifies PHPStan level-8 coverage, selective level-9 trust-boundary enforcement, profile guards, and runner isolation. */
 final class ProductionAnalysisCoverageTest extends TestCase {
 
 	public function test_every_shipped_core_php_file_is_directly_analysed(): void {
@@ -120,9 +120,15 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		);
 		self::assertSame( '@i18n:check', $scripts['check'][0] );
 		self::assertSame( '@i18n:check', $scripts['check:repository'][0] );
-		$analysis = array( 'phpstan analyse --configuration=phpstan.neon --no-progress --memory-limit=2G -vv', 'Composer\\Config::disableProcessTimeout', '@php scripts/analyze-development.php' );
-		self::assertSame( array_slice( $analysis, 0, 1 ), $expand( 'analyze:production' ) );
-		self::assertSame( array_slice( $analysis, 1 ), $expand( 'analyze:development' ) );
+		$analysis = array(
+			'phpstan analyse --configuration=phpstan.neon --no-progress --memory-limit=2G -vv',
+			'phpstan analyse --configuration=phpstan-level9.neon --no-progress --memory-limit=2G -vv',
+			'Composer\\Config::disableProcessTimeout',
+			'@php scripts/analyze-development.php',
+		);
+		self::assertSame( array_slice( $analysis, 0, 2 ), $expand( 'analyze:production' ) );
+		self::assertSame( array_slice( $analysis, 1, 1 ), $expand( 'analyze:level9' ) );
+		self::assertSame( array_slice( $analysis, 2 ), $expand( 'analyze:development' ) );
 		self::assertSame( $analysis, $expand( 'analyze' ), 'Keep production first, timeout disabled before the complete development runner.' );
 		self::assertSame( array_merge( $expand( 'i18n:check' ), $expand( 'check:common' ), $analysis ), $expand( 'check' ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bind command equivalence to the real CI entrypoints.
@@ -569,6 +575,61 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 	}
 
+	public function test_selective_level_nine_profile_covers_trust_boundaries_without_baselines(): void {
+		$root      = $this->root();
+		$expected  = array(
+			$root . '/RAN/Secrets',
+			$root . '/RAN/Webhook',
+			$root . '/RAN/RepositoryProvider',
+			$root . '/RAN/Portability',
+		);
+		$container = $this->analysis_container( $root . '/phpstan-level9.neon', 9 );
+		self::assertSame( $expected, $container->getParameter( 'paths' ), 'Selective Level 9 must target only the four reviewed trust boundaries.' );
+		$analysed = $container->getService( 'fileFinderAnalyse' )->findFiles( $container->getParameter( 'paths' ) )->getFiles();
+		$shipped  = array_values(
+			array_filter(
+				$this->shipped_php_files(),
+				static function ( string $file ) use ( $expected ): bool {
+					foreach ( $expected as $directory ) {
+						if ( str_starts_with( $file, $directory . '/' ) ) {
+							return true;
+						}
+					}
+					return false;
+				}
+			)
+		);
+		self::assertNotEmpty( $shipped );
+		self::assertSame( array(), array_values( array_diff( $shipped, $analysed ) ), 'Every shipped trust-boundary PHP file must enter the selective Level 9 pass.' );
+		self::assertSame( 8, $this->analysis_container()->getParameter( 'level' ), 'Repository-wide production PHPStan floor remains at level 8.' );
+
+		$fixture = sys_get_temp_dir() . '/ran-level9-profile-' . bin2hex( random_bytes( 8 ) );
+		$paths   = array();
+		try {
+			foreach ( array(
+				'Production PHP requires at least level 9.' => "\tlevel: 8\n",
+				'Production analysis cannot hide diagnostics.' => "\tignoreErrors:\n\t\t- '#unreviewed suppression#'\n",
+			) as $expected_error => $mutation ) {
+				$path    = $fixture . '-' . count( $paths ) . '.neon';
+				$paths[] = $path;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Mutate only a private profile inheriting phpstan-level9.neon, never the canonical file.
+				file_put_contents( $path, "includes:\n\t- " . $root . "/phpstan-level9.neon\nparameters:\n" . $mutation );
+				try {
+					$this->analysis_container( $path, 9 );
+				} catch ( \PHPUnit\Framework\AssertionFailedError $failure ) {
+					self::assertStringContainsString( $expected_error, $failure->getMessage() );
+					continue;
+				}
+				self::fail( 'The selective Level 9 guard accepted a weakened effective configuration.' );
+			}
+		} finally {
+			foreach ( $paths as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the unique private configuration fixture.
+				unlink( $path );
+			}
+		}
+	}
+
 	public function test_development_profile_level_seven_is_rejected_by_the_real_guard(): void {
 		$path = sys_get_temp_dir() . '/ran-development-level-' . bin2hex( random_bytes( 8 ) ) . '.neon';
 		try {
@@ -598,7 +659,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			file_put_contents( $fixture . '/invalid.php', '<?php function ran_bootstrap_probe( array $values ): void {}' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The disposable bootstrap intentionally terminates only its analyzer subprocess.
 			file_put_contents( $fixture . '/stop.php', '<?php exit( 0 );' );
-			foreach ( array( 'phpstan.neon', 'phpstan-development.neon', 'phpstan-integration.neon' ) as $profile ) {
+			foreach ( array( 'phpstan.neon', 'phpstan-level9.neon', 'phpstan-development.neon', 'phpstan-integration.neon' ) as $profile ) {
 				$config = "includes:\n\t- " . $this->root() . '/' . $profile . "\n";
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Preserve the canonical profile and mutate only this private inherited configuration.
 				file_put_contents( $fixture . '/analysis.neon', $config );
@@ -616,8 +677,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				self::assertSame( 0, $status, $diagnostic );
 				self::assertSame( '', $stdout, $diagnostic );
 				try {
-					if ( 'phpstan.neon' === $profile ) {
-						$this->analysis_container( $fixture . '/analysis.neon' );
+					if ( in_array( $profile, array( 'phpstan.neon', 'phpstan-level9.neon' ), true ) ) {
+						$this->analysis_container( $fixture . '/analysis.neon', 'phpstan-level9.neon' === $profile ? 9 : 8 );
 					} else {
 						$this->development_analysed_files( $fixture . '/analysis.neon' );
 					}
@@ -861,7 +922,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		return $files;
 	}
 
-	private function analysis_container( ?string $config = null ): Container {
+	private function analysis_container( ?string $config = null, int $minimum_level = 8 ): Container {
 		$container = ( new ContainerFactory( $this->root() ) )->create(
 			$this->root() . '/.phpunit.cache/analysis-coverage',
 			array( $config ?? $this->root() . '/phpstan.neon' ),
@@ -869,7 +930,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		);
 		$this->assert_analysis_bootstraps( $container );
 		$level = $container->getParameter( 'level' );
-		self::assertTrue( 'max' === $level || (int) $level >= 8, 'Production PHP requires at least level 8.' );
+		self::assertTrue( 'max' === $level || (int) $level >= $minimum_level, sprintf( 'Production PHP requires at least level %d.', $minimum_level ) );
 		self::assertSame( array(), $container->getParameter( 'ignoreErrors' ), 'Production analysis cannot hide diagnostics.' );
 		// @phpstan-ignore phpstanApi.constructor (Use the locked analyzer's real stub matching instead of counting scanned declarations as analyzed bodies.)
 		$stubs = new FileExcluder( $container->getByType( FileHelper::class ), $container->getParameter( 'stubFiles' ) );

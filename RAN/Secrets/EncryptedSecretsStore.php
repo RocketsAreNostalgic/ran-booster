@@ -107,7 +107,7 @@ final class EncryptedSecretsStore {
 		}
 
 		$lock = $this->lock_path();
-		if ( ! file_exists( $lock ) && ! is_link( $lock ) ) {
+		if ( ! self::path_present( $lock ) ) {
 			return true;
 		}
 
@@ -119,7 +119,7 @@ final class EncryptedSecretsStore {
 		$lock = $this->lock_path();
 		$this->with_lock(
 			LOCK_EX,
-			! file_exists( $lock ) && ! is_link( $lock ),
+			! self::path_present( $lock ),
 			function (): void {
 				$key = $this->load_key( false );
 				if ( null === $key || $this->has_file() ) {
@@ -218,7 +218,7 @@ final class EncryptedSecretsStore {
 
 		$directory = dirname( $this->path );
 		clearstatcache( true, $directory );
-		if ( null === $has_lock && ! file_exists( $directory ) && ! is_link( $directory ) ) {
+		if ( null === $has_lock && ! self::path_present( $directory ) ) {
 			if ( $remove_automatic_storage ) {
 				$this->remove_empty_automatic_storage_tree( $this->path );
 			}
@@ -346,7 +346,7 @@ final class EncryptedSecretsStore {
 
 	/** @phpstan-impure */
 	public static function has_file_at( ?string $path ): bool {
-		if ( ! is_string( $path ) || '' === $path || ( ! file_exists( $path ) && ! is_link( $path ) ) ) {
+		if ( ! is_string( $path ) || '' === $path || ! self::path_present( $path ) ) {
 			return false;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
@@ -374,7 +374,7 @@ final class EncryptedSecretsStore {
 		clearstatcache( true );
 		$directory = dirname( $path );
 		$names     = array( basename( $path ), basename( $path ) . '.lock' );
-		while ( ! file_exists( $directory ) && ! is_link( $directory ) ) {
+		while ( ! self::path_present( $directory ) ) {
 			$parent = dirname( $directory );
 			if ( $parent === $directory ) {
 				return false;
@@ -382,7 +382,8 @@ final class EncryptedSecretsStore {
 			$names     = array( basename( $directory ) );
 			$directory = $parent;
 		}
-		if ( is_link( $directory ) || ! is_dir( $directory ) || realpath( $directory ) !== $directory || ! is_executable( $directory ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without emitting path-bearing warnings.
+		if ( @is_link( $directory ) || ! @is_dir( $directory ) || @realpath( $directory ) !== $directory || ! @is_executable( $directory ) ) {
 			return false;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- A failed enumeration is an indeterminate read, handled below without leaking a path.
@@ -446,7 +447,8 @@ final class EncryptedSecretsStore {
 			}
 			$temporary = '';
 		} finally {
-			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without emitting path-bearing warnings.
+			if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction without leaking paths if raced.
 				@unlink( $temporary );
 			}
@@ -490,7 +492,8 @@ final class EncryptedSecretsStore {
 			}
 			$candidate = $directory . '/' . $entry;
 			clearstatcache( true, $candidate );
-			if ( is_link( $candidate ) || ! file_exists( $candidate ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing, restricted, or concurrently removed temporary candidates skip cleanly without emitting path-bearing warnings.
+			if ( @is_link( $candidate ) || ! @file_exists( $candidate ) ) {
 				continue;
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal during sweep skips the entry without leaking paths.
@@ -546,7 +549,7 @@ final class EncryptedSecretsStore {
 		}
 
 		$leaf_stat = self::verified_private_directory_stat( $leaf, $effective_user_id, true );
-		if ( null === $leaf_stat || file_exists( $superseded_path ) || is_link( $superseded_path ) ) {
+		if ( null === $leaf_stat || self::path_present( $superseded_path ) ) {
 			return;
 		}
 
@@ -562,7 +565,7 @@ final class EncryptedSecretsStore {
 					return;
 				}
 				clearstatcache( true, $superseded_path );
-				if ( file_exists( $superseded_path ) || is_link( $superseded_path ) ) {
+				if ( self::path_present( $superseded_path ) ) {
 					return;
 				}
 
@@ -645,7 +648,7 @@ final class EncryptedSecretsStore {
 
 		$has_file  = $this->has_file();
 		$lock_path = $this->lock_path();
-		$has_lock  = file_exists( $lock_path ) || is_link( $lock_path );
+		$has_lock  = self::path_present( $lock_path );
 		if ( ! $has_file && null === $key && ! $has_lock ) {
 			$this->assert_managed_files_absent( $path );
 
@@ -681,10 +684,9 @@ final class EncryptedSecretsStore {
 			return false;
 		}
 
-		$has_file = $this->has_file();
-		$lock     = $this->lock_path();
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed lock files fail closed without emitting path-bearing lstat warnings.
-		$lock_stat = file_exists( $lock ) || is_link( $lock ) ? @lstat( $lock ) : false;
+		$has_file  = $this->has_file();
+		$lock      = $this->lock_path();
+		$lock_stat = self::lstat_if_present( $lock );
 		if ( false !== $lock_stat && ( 0100000 !== ( $lock_stat['mode'] & 0170000 ) || 1 !== $lock_stat['nlink'] ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
@@ -694,8 +696,7 @@ final class EncryptedSecretsStore {
 		}
 
 		if ( $has_file || null !== $this->load_key( $repair_autoload ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed lock files fail closed without emitting path-bearing lstat warnings.
-			$lock_stat = file_exists( $lock ) || is_link( $lock ) ? @lstat( $lock ) : false;
+			$lock_stat = self::lstat_if_present( $lock );
 			if ( false !== $lock_stat && 0100000 === ( $lock_stat['mode'] & 0170000 ) && 1 === $lock_stat['nlink'] ) {
 				return true;
 			}
@@ -818,14 +819,16 @@ final class EncryptedSecretsStore {
 		?\Closure $effective_user_id = null,
 		?\Closure $remove_file = null
 	): mixed {
-		if ( is_link( $lock_path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink check fails closed without emitting path-bearing warnings under open_basedir.
+		if ( @is_link( $lock_path ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 
 		$created = false;
 		$lock    = false;
-		if ( $create && ! file_exists( $lock_path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Existence probe stays silent under open_basedir before exclusive creation.
+		if ( $create && ! @file_exists( $lock_path ) ) {
 			$previous_umask = umask( 0077 );
 			try {
 				error_clear_last();
@@ -910,7 +913,7 @@ final class EncryptedSecretsStore {
 			return;
 		}
 		clearstatcache( true, $store_path );
-		if ( file_exists( $store_path ) || is_link( $store_path ) ) {
+		if ( self::path_present( $store_path ) ) {
 			return;
 		}
 		if ( ! PosixLockedFile::handle_matches_path( $lock, $lock_path, true, false, $uid ) ) {
@@ -943,15 +946,17 @@ final class EncryptedSecretsStore {
 			|| 0040000 !== ( $stat['mode'] & 0170000 )
 			|| 0700 !== ( $stat['mode'] & 0777 )
 			|| ! $this->owned_by_process( $stat )
-			|| ! is_readable( $directory )
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The private local storage boundary checks actual PHP-process writability alongside canonical path and inode checks.
-			|| ! is_writable( $directory )
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unreadable or open_basedir-restricted directories fail closed without emitting path-bearing warnings.
+			|| ! @is_readable( $directory )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- The private local storage boundary checks actual PHP-process writability alongside canonical path and inode checks without emitting path-bearing warnings.
+			|| ! @is_writable( $directory )
 		) {
 			$cause = false === $stat ? self::last_native_cause() : null;
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless message and closed POSIX cause token.
 			throw $this->unavailable( 'The encrypted Booster secrets directory is not secure and writable.', SecretsStorageUnavailable::REASON_GENERIC, $cause );
 		}
-		if ( is_link( $this->path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink check fails closed without emitting path-bearing warnings under open_basedir.
+		if ( @is_link( $this->path ) ) {
 			throw $this->unavailable( 'Refusing to write an encrypted Booster secrets file through a symbolic link.' );
 		}
 	}
@@ -960,12 +965,15 @@ final class EncryptedSecretsStore {
 	 * Check whether the configured secrets path passes private-location policy for its provenance.
 	 */
 	private function configured_location_is_private(): bool {
-		$wordpress_root     = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
-		$content_dir        = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
-		$plugins_dir        = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : null;
-		$plugins_real       = is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) ? realpath( $plugins_dir ) : false;
-		$extra_boundaries   = false !== $plugins_real && is_dir( $plugins_real ) ? array( $plugins_real ) : array();
-		$plugin_dir         = realpath( dirname( __DIR__, 2 ) );
+		$wordpress_root = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
+		$content_dir    = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
+		$plugins_dir    = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : null;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted WP_PLUGIN_DIR values fall back cleanly without emitting path-bearing warnings.
+		$plugins_real = is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) ? @realpath( $plugins_dir ) : false;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted WP_PLUGIN_DIR directories fall back cleanly without emitting path-bearing warnings.
+		$extra_boundaries = false !== $plugins_real && @is_dir( $plugins_real ) ? array( $plugins_real ) : array();
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unresolvable or open_basedir-restricted plugin paths fail closed without emitting path-bearing warnings.
+		$plugin_dir         = @realpath( dirname( __DIR__, 2 ) );
 		$document_root      = $_SERVER['DOCUMENT_ROOT'] ?? null;
 		$provisioner        = new SecretsStorageProvisioner();
 		$facts              = $provisioner->configuration_facts();
@@ -987,10 +995,12 @@ final class EncryptedSecretsStore {
 	}
 
 	private function secure_existing_file(): bool {
-		if ( ! is_string( $this->path ) || ! file_exists( $this->path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted targets fail closed without emitting path-bearing warnings.
+		if ( ! is_string( $this->path ) || ! @file_exists( $this->path ) ) {
 			return false;
 		}
-		if ( is_link( $this->path ) || ! is_file( $this->path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink and file checks fail closed without emitting path-bearing warnings.
+		if ( @is_link( $this->path ) || ! @is_file( $this->path ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to secure an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
@@ -1070,7 +1080,7 @@ final class EncryptedSecretsStore {
 
 	private function assert_managed_files_absent( string $path ): void {
 		$directory = dirname( $path );
-		if ( file_exists( $directory ) || is_link( $directory ) ) {
+		if ( self::path_present( $directory ) ) {
 			$this->assert_configured_location();
 		}
 		if ( ! self::managed_files_are_absent( $path ) ) {
@@ -1203,12 +1213,15 @@ final class EncryptedSecretsStore {
 		bool $require_canonical = true
 	): ?array {
 		clearstatcache( true, $directory );
-		if ( ! file_exists( $directory ) && ! is_link( $directory ) ) {
+		if ( ! self::path_present( $directory ) ) {
 			return null;
 		}
-		if ( is_link( $directory )
-			|| ! is_dir( $directory )
-			|| ( $require_canonical && ( PosixLockedFile::has_symlink_component( $directory ) || realpath( $directory ) !== $directory ) )
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without emitting path-bearing warnings.
+		if ( @is_link( $directory )
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Directory check fails closed without emitting path-bearing warnings.
+			|| ! @is_dir( $directory )
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Canonical check fails closed without emitting path-bearing warnings.
+			|| ( $require_canonical && ( PosixLockedFile::has_symlink_component( $directory ) || @realpath( $directory ) !== $directory ) )
 		) {
 			return null;
 		}
@@ -1230,7 +1243,8 @@ final class EncryptedSecretsStore {
 	/** @return array{dev:int,ino:int,mode:int,uid:int,nlink:int}|null */
 	private function verified_deny_stub_stat( string $path, string $expected_contents ): ?array {
 		clearstatcache( true, $path );
-		if ( is_link( $path ) || ! is_file( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted deny stubs fail closed without emitting path-bearing warnings.
+		if ( @is_link( $path ) || ! @is_file( $path ) ) {
 			return null;
 		}
 
@@ -1267,9 +1281,10 @@ final class EncryptedSecretsStore {
 	 */
 	private static function remove_directory_if_empty( string $directory, array $expected_stat ): void {
 		clearstatcache( true, $directory );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Only remove a verified empty directory; raced or non-empty directories remain intact.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Only remove a verified empty directory; raced or non-empty directories remain intact without emitting path-bearing warnings.
 		$entries = @scandir( $directory );
-		if ( array( '.', '..' ) !== $entries || is_link( $directory ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink check fails closed without emitting path-bearing warnings.
+		if ( array( '.', '..' ) !== $entries || @is_link( $directory ) ) {
 			return;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal fails closed without emitting path-bearing lstat warnings.
@@ -1279,6 +1294,17 @@ final class EncryptedSecretsStore {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Remove only the verified empty Booster-owned directory.
 		@rmdir( $directory );
+	}
+
+	private static function path_present( string $path ): bool {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted paths fail closed without emitting path-bearing warnings.
+		return @file_exists( $path ) || @is_link( $path );
+	}
+
+	/** @return array<int|string, int>|false */
+	private static function lstat_if_present( string $path ): array|false {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		return self::path_present( $path ) ? @lstat( $path ) : false;
 	}
 
 	private function path_not_configured(): SecretsStorageUnavailable {

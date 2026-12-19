@@ -174,8 +174,8 @@ final class PosixLockedFile {
 				$stat = $stat_fn( $current );
 			} else {
 				clearstatcache( true, $current );
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed components fail closed without emitting path-bearing lstat warnings.
-				$stat = ( file_exists( $current ) || is_link( $current ) ) ? @lstat( $current ) : false;
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing, open_basedir-restricted, or concurrently removed components fail closed without emitting path-bearing warnings.
+				$stat = ( @file_exists( $current ) || @is_link( $current ) ) ? @lstat( $current ) : false;
 			}
 			if ( ! is_array( $stat ) || 0120000 === ( $stat['mode'] & 0170000 ) ) {
 				return true;
@@ -256,7 +256,8 @@ final class PosixLockedFile {
 		?int $required_mode = null
 	): bool {
 		clearstatcache( true, $path );
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted targets fail closed without emitting path-bearing warnings.
+		if ( ! @file_exists( $path ) && ! @is_link( $path ) ) {
 			return false;
 		}
 
@@ -287,8 +288,8 @@ final class PosixLockedFile {
 	 * @return array{0: string, 1: resource}|null
 	 */
 	public static function create_exclusive_temporary( string $directory, string $prefix, string $suffix = '' ): ?array {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify the local directory before exclusive creation so missing/unwritable paths fail closed without fallback.
-		if ( ! is_dir( $directory ) || is_link( $directory ) || ! is_writable( $directory ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- Verify the local directory before exclusive creation so missing, restricted, or unwritable paths fail closed without fallback or path-bearing warnings.
+		if ( ! @is_dir( $directory ) || @is_link( $directory ) || ! @is_writable( $directory ) ) {
 			return null;
 		}
 
@@ -358,8 +359,8 @@ final class PosixLockedFile {
 	 */
 	public static function unlink_exact( string $path, array $expected, ?callable $remover = null ): bool {
 		clearstatcache( true, $path );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
-		$current = ( file_exists( $path ) || is_link( $path ) ) ? @lstat( $path ) : false;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing, open_basedir-restricted, or concurrently removed targets fail closed without emitting path-bearing warnings.
+		$current = ( @file_exists( $path ) || @is_link( $path ) ) ? @lstat( $path ) : false;
 		if ( false === $current || ! self::is_exact_file_stat( $expected, $current ) ) {
 			return false;
 		}

@@ -92,11 +92,7 @@ class WpConfigSecretsPathWriter {
 	 * Report whether the exact directory definition was inserted by this writer.
 	 */
 	public function has_owned_definition( string $config_path, string $sidecar_path ): bool {
-		$this->assert_absolute_safe_path( $config_path, 'config_path_invalid' );
-		$this->assert_absolute_safe_path( $sidecar_path, 'sidecar_path_invalid' );
-		if ( $config_path === $sidecar_path ) {
-			$this->fail( 'sidecar_path_invalid', 'The encrypted secrets path is not safe for automatic configuration.' );
-		}
+		$this->assert_config_and_sidecar_paths( $config_path, $sidecar_path );
 
 		$preflight = $this->inspect_config_path( $config_path, false );
 		$candidate = $this->build_removal_candidate( $preflight['contents'], $sidecar_path );
@@ -264,18 +260,12 @@ class WpConfigSecretsPathWriter {
 		?string $replacement_sidecar_path,
 		bool &$replacement_attempted = false
 	): bool {
-		$this->assert_absolute_safe_path( $config_path, 'config_path_invalid' );
-		$this->assert_absolute_safe_path( $sidecar_path, 'sidecar_path_invalid' );
+		$this->assert_config_and_sidecar_paths( $config_path, $sidecar_path );
 		if ( null !== $replacement_sidecar_path ) {
 			$this->assert_absolute_safe_path( $replacement_sidecar_path, 'sidecar_path_invalid' );
-		}
-		if ( $config_path === $sidecar_path ) {
-			$this->fail( 'sidecar_path_invalid', 'The encrypted secrets path is not safe for automatic configuration.' );
-		}
-		if ( null !== $replacement_sidecar_path
-			&& ( $config_path === $replacement_sidecar_path || $sidecar_path === $replacement_sidecar_path )
-		) {
-			$this->fail( 'sidecar_path_invalid', 'The replacement encrypted secrets path is not safe for automatic configuration.' );
+			if ( $config_path === $replacement_sidecar_path || $sidecar_path === $replacement_sidecar_path ) {
+				$this->fail( 'sidecar_path_invalid', 'The replacement encrypted secrets path is not safe for automatic configuration.' );
+			}
 		}
 
 		$preflight = null;
@@ -400,7 +390,7 @@ class WpConfigSecretsPathWriter {
 		clearstatcache( true, $path );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrently removed config files fail closed without path-bearing lstat warnings.
 		$after = @lstat( $path );
-		if ( false === $after || ! $this->same_metadata( $path_stat, $after ) ) {
+		if ( false === $after || ! PosixLockedFile::same_metadata( $path_stat, $after ) ) {
 			$this->fail( 'config_changed', 'The WordPress configuration changed while it was read.' );
 		}
 
@@ -444,15 +434,13 @@ class WpConfigSecretsPathWriter {
 		if ( 1 !== count( $marker_at ) ) {
 			$this->fail( 'marker_invalid', 'The WordPress configuration must contain one standard stop-editing marker.' );
 		}
-		if ( $this->contains_literal_constant_definition( $tokens ) ) {
+		if ( in_array( self::DIRECTORY_CONSTANT_NAME, $this->literal_constant_definitions( $tokens ), true ) ) {
 			$this->fail( 'constant_exists', 'The encrypted secrets path constant is already defined.' );
 		}
 
-		$definition  = self::OWNED_MARKER . $line_ending;
-		$definition .= "define( '" . self::DIRECTORY_CONSTANT_NAME . "', " . $this->export_php_string( dirname( $sidecar_path ) ) . ' );' . $line_ending;
-		$definition .= $line_ending;
-
-		return substr( $original, 0, $marker_at[0] ) . $definition . substr( $original, $marker_at[0] );
+		return substr( $original, 0, $marker_at[0] )
+			. $this->owned_definition_block( $sidecar_path, $line_ending )
+			. substr( $original, $marker_at[0] );
 	}
 
 	private function build_removal_candidate( #[\SensitiveParameter] string $original, string $sidecar_path ): ?string {
@@ -628,11 +616,7 @@ class WpConfigSecretsPathWriter {
 				$exception
 			);
 		} finally {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
-			if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction without leaking paths if raced.
-				@unlink( $temporary );
-			}
+			$this->cleanup_temporary( $temporary );
 		}
 	}
 
@@ -689,11 +673,7 @@ class WpConfigSecretsPathWriter {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the staged handle on failure before cleaning up its temporary file.
 				fclose( $handle );
 			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
-			if ( @is_file( $temporary ) || @is_link( $temporary ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed staging step without leaking paths if raced.
-				@unlink( $temporary );
-			}
+			$this->cleanup_temporary( $temporary );
 			throw $failure;
 		}
 	}
@@ -719,11 +699,15 @@ class WpConfigSecretsPathWriter {
 			// The original bytes remain in memory only; rollback is deliberately best-effort.
 			return;
 		} finally {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
-			if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed rollback transaction without leaking paths if raced.
-				@unlink( $temporary );
-			}
+			$this->cleanup_temporary( $temporary );
+		}
+	}
+
+	private function cleanup_temporary( string $temporary ): void {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Temporary cleanup probe fails closed without path-bearing warnings.
+		if ( '' !== $temporary && ( @is_file( $temporary ) || @is_link( $temporary ) ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up only the same-directory temporary entry owned by this failed transaction without leaking paths if raced.
+			@unlink( $temporary );
 		}
 	}
 
@@ -743,13 +727,6 @@ class WpConfigSecretsPathWriter {
 		}
 
 		return $tokens;
-	}
-
-	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 */
-	private function contains_literal_constant_definition( #[\SensitiveParameter] array $tokens ): bool {
-		return in_array( self::DIRECTORY_CONSTANT_NAME, $this->literal_constant_definitions( $tokens ), true );
 	}
 
 	/**
@@ -935,6 +912,14 @@ class WpConfigSecretsPathWriter {
 		return str_contains( $contents, "\r\n" ) ? "\r\n" : "\n";
 	}
 
+	private function assert_config_and_sidecar_paths( string $config_path, string $sidecar_path ): void {
+		$this->assert_absolute_safe_path( $config_path, 'config_path_invalid' );
+		$this->assert_absolute_safe_path( $sidecar_path, 'sidecar_path_invalid' );
+		if ( $config_path === $sidecar_path ) {
+			$this->fail( 'sidecar_path_invalid', 'The encrypted secrets path is not safe for automatic configuration.' );
+		}
+	}
+
 	private function assert_absolute_safe_path( string $path, string $reason ): void {
 		if ( ! PosixLockedFile::is_absolute_canonical_path( $path ) ) {
 			$this->fail( $reason, 'The supplied path is not an absolute safe POSIX file path.' );
@@ -956,14 +941,6 @@ class WpConfigSecretsPathWriter {
 	private function same_identity( array $first, array $second ): bool {
 		return PosixLockedFile::same_inode( $first, $second )
 			&& PosixLockedFile::is_regular_single_link( $second );
-	}
-
-	/**
-	 * @param array<int|string, int> $first
-	 * @param array<int|string, int> $second
-	 */
-	private function same_metadata( array $first, array $second ): bool {
-		return PosixLockedFile::same_metadata( $first, $second );
 	}
 
 	/**

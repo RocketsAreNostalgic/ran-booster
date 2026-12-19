@@ -603,7 +603,19 @@ class SecretsFile {
 		$records = array();
 		foreach ( $stored as $id => $record ) {
 			$record         = $this->documents->revalidate_stored_webhook( $provider_code, $record );
-			$records[ $id ] = $this->webhook_material_entry( $id, $provider_code, $record, 'file', false, $record['revision'], $record['origin'] );
+			$records[ $id ] = array(
+				'id'           => $id,
+				'provider'     => $provider_code,
+				'label'        => $record['label'],
+				'scope'        => $record['scope'],
+				'target'       => $record['target'],
+				'authority_id' => $record['authority_id'] ?? '',
+				'revision'     => $record['revision'],
+				'origin'       => $record['origin'],
+				'secret'       => $record['secret'],
+				'source'       => 'file',
+				'immutable'    => false,
+			);
 		}
 
 		return $records;
@@ -786,34 +798,6 @@ class SecretsFile {
 		$this->remove_empty_provider( $providers, $provider );
 
 		return true;
-	}
-
-	/**
-	 * @param StoredWebhook $record
-	 * @return array<string, mixed>
-	 */
-	private function webhook_material_entry(
-		string $id,
-		string $provider_code,
-		#[\SensitiveParameter] array $record,
-		string $source,
-		bool $immutable,
-		int $revision,
-		string $origin
-	): array {
-		return array(
-			'id'           => $id,
-			'provider'     => $provider_code,
-			'label'        => $record['label'],
-			'scope'        => $record['scope'],
-			'target'       => $record['target'],
-			'authority_id' => $record['authority_id'] ?? '',
-			'revision'     => $revision,
-			'origin'       => $origin,
-			'secret'       => $record['secret'],
-			'source'       => $source,
-			'immutable'    => $immutable,
-		);
 	}
 
 	/**

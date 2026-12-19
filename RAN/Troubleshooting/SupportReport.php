@@ -964,6 +964,7 @@ final class SupportReport {
 				'location'             => 'site-owned encrypted credential sidecar; absolute location withheld',
 				'state'                => self::choice( $storage['state'] ?? null, array( 'actionable', 'configured', 'unknown', 'unavailable', 'healthy', 'not_configured' ) ),
 				'configuration_source' => defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ? 'constant' : 'none',
+				'location_kind'        => $this->facts->storage_location_kind(),
 				'authenticated_health' => 'Not checked',
 				'capacity'             => 'Not included',
 			),

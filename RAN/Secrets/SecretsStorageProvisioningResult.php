@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded setup and diagnostic status value object for encrypted secrets storage.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,8 +12,18 @@ namespace RAN\Secrets;
 /**
  * Bounded setup state for the privileged Booster storage screen.
  *
- * The optional candidate path is intentionally separate from the stable code
- * and message so callers can keep it out of URLs, logs and global notices.
+ * The optional candidate path and diagnostic details are intentionally separate
+ * from the stable code and message so callers keep them out of URLs, logs and notices.
+ *
+ * @phpstan-type DiagnosticDetails array{
+ *     cause_code?: string,
+ *     rule_code?: string|null,
+ *     component?: string|null,
+ *     observed_uid?: int|null,
+ *     expected_uid?: int|null,
+ *     item?: string|null,
+ *     open_basedir?: string|null
+ * }
  */
 final readonly class SecretsStorageProvisioningResult {
 
@@ -24,14 +39,18 @@ final readonly class SecretsStorageProvisioningResult {
 	public const PATH_SOURCE_MANUAL    = 'manual';
 	public const PATH_SOURCE_UNKNOWN   = 'unknown';
 
-	/** @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded_candidates */
+	/**
+	 * @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded_candidates
+	 * @param DiagnosticDetails                                                            $diagnostic_details
+	 */
 	private function __construct(
 		private string $status,
 		private string $code,
 		private string $message,
 		private ?string $candidate_path,
 		private ?string $path_source = null,
-		private array $discarded_candidates = array()
+		private array $discarded_candidates = array(),
+		private array $diagnostic_details = array()
 	) {
 	}
 
@@ -65,11 +84,13 @@ final readonly class SecretsStorageProvisioningResult {
 		);
 	}
 
+	/** @param DiagnosticDetails $diagnostic_details */
 	public static function storage_needs_attention(
 		string $candidate_path,
 		string $path_source,
 		string $code = 'storage_needs_attention',
-		string $message = 'Encrypted secrets storage is incomplete, unreadable or could not be authenticated.'
+		string $message = 'Encrypted secrets storage is incomplete, unreadable or could not be authenticated.',
+		array $diagnostic_details = array()
 	): self {
 		$message = 'Encrypted secrets storage is incomplete, unreadable or could not be authenticated.' === $message
 			? __( 'Encrypted secrets storage is incomplete, unreadable or could not be authenticated.', 'ran-booster' )
@@ -80,7 +101,9 @@ final readonly class SecretsStorageProvisioningResult {
 			$code,
 			$message,
 			$candidate_path,
-			$path_source
+			$path_source,
+			array(),
+			$diagnostic_details
 		);
 	}
 
@@ -141,6 +164,17 @@ final readonly class SecretsStorageProvisioningResult {
 	/** @return list<array{directory:string,code:string,reason:string,component:string|null}> */
 	public function discarded_candidates(): array {
 		return $this->discarded_candidates;
+	}
+
+	/**
+	 * Privileged-only structured cause details (blocking component, rule code, UIDs, open_basedir).
+	 *
+	 * Callers MUST restrict this payload to the privileged Settings -> Secure credential storage screen.
+	 *
+	 * @return DiagnosticDetails
+	 */
+	public function diagnostic_details(): array {
+		return $this->diagnostic_details;
 	}
 
 	public function has_configured_path(): bool {

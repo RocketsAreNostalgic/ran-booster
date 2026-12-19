@@ -60,16 +60,20 @@ final class PosixLockedFile {
 		if ( '' === trim( $path ) || ! stream_is_local( $path ) ) {
 			return null;
 		}
-		$real = realpath( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without path-bearing warnings.
+		$real = @realpath( $path );
 
-		return false !== $real && is_dir( $real ) ? rtrim( $real, '/' ) : null;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted directories fail closed without path-bearing warnings.
+		return false !== $real && @is_dir( $real ) ? rtrim( $real, '/' ) : null;
 	}
 
 	public static function canonical_regular_file( string $path ): ?string {
-		if ( is_link( $path ) || ! is_file( $path ) || ! stream_is_local( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted files fail closed without path-bearing warnings.
+		if ( @is_link( $path ) || ! @is_file( $path ) || ! stream_is_local( $path ) ) {
 			return null;
 		}
-		$real = realpath( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted files fail closed without path-bearing warnings.
+		$real = @realpath( $path );
 		if ( false === $real || self::normalize_path( $path ) !== self::normalize_path( $real ) ) {
 			return null;
 		}
@@ -111,7 +115,8 @@ final class PosixLockedFile {
 		}
 
 		$parent = dirname( $root );
-		if ( ! is_file( $parent . '/wp-settings.php' ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Parent directories above open_basedir stay silent without skipping symlink-aliased roots.
+		if ( ! @is_file( $parent . '/wp-settings.php' ) ) {
 			$above_root = self::canonical_regular_file( $parent . '/wp-config.php' );
 			if ( null !== $above_root ) {
 				$supported[] = $above_root;

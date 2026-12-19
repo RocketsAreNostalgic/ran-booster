@@ -188,35 +188,50 @@ ob_start();
 		<?php if ( null !== $database_status ) { ?>
 			<p><?php echo esc_html( $storage_message ); ?></p>
 		<?php } ?>
-		<?php if ( ! empty( $storage['details'] ) && is_array( $storage['details'] ) ) { ?>
+		<?php
+		$storage_location_kind  = $storage['location_kind'] ?? ( $troubleshooting['storage_location_kind'] ?? null );
+		$storage_location_label = \RAN\Troubleshooting\InstallationFacts::storage_location_kind_label(
+			is_string( $storage_location_kind ) ? $storage_location_kind : null,
+			true
+		);
+		?>
+		<?php if ( null !== $storage_location_label || ( ! empty( $storage['details'] ) && is_array( $storage['details'] ) ) ) { ?>
 		<dl class="ran-booster-onboarding__storage-facts">
+			<?php if ( null !== $storage_location_label ) { ?>
+				<div class="ran-booster-onboarding__storage-fact--inline"><dt><?php esc_html_e( 'Storage location', 'ran-booster' ); ?></dt><dd><code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $storage_location_label ); ?></code></dd></div>
+			<?php } ?>
 			<?php
-			$source_labels = array(
-				'automatic' => __( 'Booster default', 'ran-booster' ),
-				'manual'    => __( 'Configured path', 'ran-booster' ),
-				'unknown'   => __( 'Unknown', 'ran-booster' ),
-			);
-			foreach ( $storage_labels as $key => $label ) {
-				$value = $storage['details'][ $key ] ?? null;
-				if ( 'path_source' === $key ) {
-					$value = $source_labels[ $value ?? '' ] ?? null;
-				}
-				if ( ! is_string( $value ) || '' === $value ) {
-					continue;
-				}
-				?>
-				<div<?php echo in_array( $key, array( 'configured_location', 'storage_file' ), true ) ? '' : ' class="ran-booster-onboarding__storage-fact--inline"'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed markup. ?>><dt><?php echo esc_html( $label ); ?></dt><dd><?php if ( in_array( $key, array( 'configured_location', 'storage_file' ), true ) ) { ?>
-					<?php
-					$copy_value = $value;
-					$copy_label = 'configured_location' === $key ? __( 'Copy storage directory', 'ran-booster' ) : __( 'Copy storage file', 'ran-booster' );
-					include __DIR__ . '/copy-displayed-value.php';
+			if ( ! empty( $storage['details'] ) && is_array( $storage['details'] ) ) {
+				$source_labels = array(
+					'automatic' => __( 'Booster default', 'ran-booster' ),
+					'manual'    => __( 'Configured path', 'ran-booster' ),
+					'unknown'   => __( 'Unknown', 'ran-booster' ),
+				);
+				foreach ( $storage_labels as $key => $label ) {
+					$value = $storage['details'][ $key ] ?? null;
+					if ( 'path_source' === $key ) {
+						$value = $source_labels[ $value ?? '' ] ?? null;
+					}
+					if ( ! is_string( $value ) || '' === $value ) {
+						continue;
+					}
 					?>
+				<div<?php echo in_array( $key, array( 'configured_location', 'storage_file' ), true ) ? '' : ' class="ran-booster-onboarding__storage-fact--inline"'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed markup. ?>><dt><?php echo esc_html( $label ); ?></dt><dd><?php if ( in_array( $key, array( 'configured_location', 'storage_file' ), true ) ) { ?>
+						<?php
+						$copy_value = $value;
+						$copy_label = 'configured_location' === $key ? __( 'Copy storage directory', 'ran-booster' ) : __( 'Copy storage file', 'ran-booster' );
+						include __DIR__ . '/copy-displayed-value.php';
+						?>
 				<?php } else { ?>
 					<code class="ran-booster-onboarding__storage-inline"><?php echo esc_html( $value ); ?></code>
 				<?php } ?></dd></div>
-			<?php } ?>
+					<?php
+				}
+			}
+			?>
 		</dl>
-		<?php } else { ?>
+		<?php } ?>
+		<?php if ( empty( $storage['details'] ) || ! is_array( $storage['details'] ) ) { ?>
 			<p><?php esc_html_e( 'Storage details are unavailable for this request.', 'ran-booster' ); ?></p>
 		<?php } ?>
 		<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_base . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Open secure credential storage settings', 'ran-booster' ); ?></a></p>

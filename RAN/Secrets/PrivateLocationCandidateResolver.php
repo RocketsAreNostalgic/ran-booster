@@ -37,6 +37,55 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
+	 * Report whether an active open_basedir restriction excludes $path for diagnostic reporting.
+	 *
+	 * Diagnostic-only helper; security boundary walks must never skip checks based on path text.
+	 *
+	 * @internal Used strictly by storage_directory_unavailable diagnostics.
+	 */
+	public static function is_excluded_by_open_basedir( string $path, ?string $open_basedir = null ): bool {
+		if ( null === $open_basedir ) {
+			$raw          = ini_get( 'open_basedir' );
+			$open_basedir = is_string( $raw ) ? trim( $raw ) : '';
+		} else {
+			$open_basedir = trim( $open_basedir );
+		}
+		if ( '' === $open_basedir ) {
+			return false;
+		}
+
+		$entries = array_filter(
+			array_map( 'trim', explode( PATH_SEPARATOR, $open_basedir ) ),
+			static fn ( string $entry ): bool => '' !== $entry
+		);
+		if ( array() === $entries ) {
+			return false;
+		}
+
+		$normalized_path = PosixLockedFile::normalize_path( $path );
+		foreach ( $entries as $entry ) {
+			if ( self::path_within_basedir_entry( $normalized_path, PosixLockedFile::normalize_path( $entry ) ) ) {
+				return false;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Allowed open_basedir roots may be symlinks or missing; resolve best-effort without warnings.
+			$real_entry = @realpath( $entry );
+			if ( is_string( $real_entry ) && self::path_within_basedir_entry( $normalized_path, PosixLockedFile::normalize_path( $real_entry ) ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static function path_within_basedir_entry( string $path, string $entry ): bool {
+		if ( '/' === $entry ) {
+			return str_starts_with( $path, '/' );
+		}
+
+		return $path === $entry || str_starts_with( $path, $entry . '/' );
+	}
+
+	/**
 	 * Suggest one randomized automatic secrets path after verifying HTTP DOCUMENT_ROOT context.
 	 *
 	 * @param array<array-key, mixed>|null $discarded        Previous contents are discarded before candidate discovery.
@@ -132,7 +181,9 @@ final class PrivateLocationCandidateResolver {
 	/**
 	 * Validate a configured automatic or operator secrets path without creating or modifying it.
 	 *
-	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
+	 * @param list<string>                                                      $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
+	 * @param array{code:string,message:string,component:string|null}|null      $failure          Optional out-parameter receiving the failing rule and component on rejection.
+	 * @param-out array{code:string,message:string,component:string|null}|null  $failure
 	 */
 	public function validate_configured(
 		string $candidate,
@@ -142,21 +193,36 @@ final class PrivateLocationCandidateResolver {
 		?string $document_root = null,
 		bool $operator_configured = false,
 		bool $verified_automatic = false,
-		array $extra_boundaries = array()
+		array $extra_boundaries = array(),
+		?array &$failure = null
 	): bool {
+		$failure       = null;
 		$document_root = $this->normalize_document_root( $document_root );
 		$boundaries    = $this->boundary_roots(
 			array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries )
 		);
-		if ( null === $boundaries
-			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
-		) {
+		if ( null === $boundaries ) {
+			$failure = $this->failure(
+				'site_boundaries_unresolvable',
+				'One or more WordPress or webroot directories could not be resolved to a real non-symlinked path.'
+			);
+
+			return false;
+		}
+		if ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) ) {
+			$failure = $this->failure(
+				'automatic_context_unavailable',
+				'Automatic storage validation requires a canonical DOCUMENT_ROOT outside named public webroot directories.',
+				$document_root
+			);
+
 			return false;
 		}
 
-		$anchor = $this->configured_private_anchor( $candidate );
+		$anchor  = $this->configured_private_anchor( $candidate );
+		$failure = $this->configured_path_failure( $candidate, $boundaries, $anchor );
 
-		return null === $this->configured_path_failure( $candidate, $boundaries, $anchor );
+		return null === $failure;
 	}
 
 	/**
@@ -176,7 +242,8 @@ final class PrivateLocationCandidateResolver {
 			}
 		}
 		for ( $ancestor = dirname( $candidate ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
-			if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- VCS ancestor probes above open_basedir must stay silent without skipping symlinked alias checks.
+			if ( @TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
@@ -403,7 +470,8 @@ final class PrivateLocationCandidateResolver {
 			$boundaries[] = $canonical;
 
 			for ( $ancestor = $canonical; '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
-				if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- VCS ancestor probes above open_basedir must stay silent without skipping symlinked alias checks.
+				if ( @TargetWorkingCopy::is_working_copy( $ancestor ) ) {
 					$boundaries[] = $ancestor;
 				}
 			}

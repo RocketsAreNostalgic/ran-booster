@@ -20,12 +20,28 @@ use Throwable;
  *
  * status() may authenticate configured material. Explicit protected storage
  * actions perform provisioning/recovery and return bounded diagnostic codes.
+ *
+ * @phpstan-import-type DiagnosticDetails from SecretsStorageProvisioningResult
  */
 class SecretsStorageProvisioner {
 
 	private const RECOVERY_MAX_ENTRIES           = 64;
 	public const RESET_CONFIRMATION              = 'RESET STORAGE';
 	public const RESET_DATABASE_KEY_CONFIRMATION = 'RESET DATABASE KEY';
+
+	public const string LOCATION_KIND_UNCONFIGURED = 'unconfigured';
+	public const string LOCATION_KIND_AUTO_DEFAULT = 'auto_default';
+	public const string LOCATION_KIND_CUSTOM_DIR   = 'custom_dir';
+
+	/** @var list<'unconfigured'|'auto_default'|'custom_dir'> */
+	public const array LOCATION_KINDS = array(
+		self::LOCATION_KIND_UNCONFIGURED,
+		self::LOCATION_KIND_AUTO_DEFAULT,
+		self::LOCATION_KIND_CUSTOM_DIR,
+	);
+
+	/** @var array{code:string,message:string,component:string|null}|null */
+	private ?array $last_unsafe_candidate_failure = null;
 
 	/** @var list<string> */
 	private const array WP_CONFIG_WRITE_CODES = array(
@@ -70,6 +86,36 @@ class SecretsStorageProvisioner {
 		);
 	}
 
+	/**
+	 * Classify the active configured secrets path against Booster's automatic candidate layout.
+	 *
+	 * Emits only a closed zero-path enum token suitable for Troubleshooting and support reports.
+	 *
+	 * @internal
+	 * @return 'unconfigured'|'auto_default'|'custom_dir'
+	 */
+	public function location_kind(): string {
+		try {
+			$configured = $this->configured_path();
+			if ( null === $configured ) {
+				return self::LOCATION_KIND_UNCONFIGURED;
+			}
+			if ( ! is_string( $configured ) ) {
+				return self::LOCATION_KIND_CUSTOM_DIR;
+			}
+			$base          = $this->automatic_storage_base( $configured );
+			$expected_base = $this->expected_automatic_storage_base();
+
+			return null !== $base && null !== $expected_base && hash_equals( $expected_base, $base )
+				? self::LOCATION_KIND_AUTO_DEFAULT
+				: self::LOCATION_KIND_CUSTOM_DIR;
+		} catch ( Throwable ) {
+			return defined( PosixLockedFile::DIRECTORY_CONSTANT_NAME )
+				? self::LOCATION_KIND_CUSTOM_DIR
+				: self::LOCATION_KIND_UNCONFIGURED;
+		}
+	}
+
 	public function status(): SecretsStorageProvisioningResult {
 		$environment = $this->runtime_failure();
 		if ( null !== $environment ) {
@@ -85,19 +131,30 @@ class SecretsStorageProvisioner {
 		}
 		if ( is_string( $configured ) ) {
 			$source             = $this->configured_path_source( $configured );
+			$is_manual          = SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source;
 			$verified_automatic = SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $source
 				&& $this->has_verified_automatic_definition( $configured );
 			$path_is_safe       = $this->validate_configured_candidate(
 				$configured,
-				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source,
+				$is_manual,
 				$verified_automatic
 			);
 			if ( ! $path_is_safe ) {
+				$unsafe  = $this->consume_unsafe_candidate_failure();
+				$details = null === $unsafe
+					? array( 'cause_code' => 'configured_path_unsafe' )
+					: array(
+						'cause_code' => 'configured_path_unsafe',
+						'rule_code'  => $unsafe['code'],
+						'component'  => $unsafe['component'],
+					);
+
 				return SecretsStorageProvisioningResult::storage_needs_attention(
 					$configured,
 					$source,
 					'configured_path_unsafe',
-					__( 'Booster could not verify this configured storage location. Review the manual storage instructions and the path against your server configuration before continuing.', 'ran-booster' )
+					__( 'Booster could not verify this configured storage location. Review the manual storage instructions and the path against your server configuration before continuing.', 'ran-booster' ),
+					$details
 				);
 			}
 
@@ -107,7 +164,8 @@ class SecretsStorageProvisioner {
 					$configured,
 					$source,
 					$path_failure['code'],
-					$path_failure['message']
+					$path_failure['message'],
+					$path_failure['details']
 				);
 			}
 
@@ -122,7 +180,8 @@ class SecretsStorageProvisioner {
 					$configured,
 					$source,
 					$diagnostic['code'],
-					$diagnostic['message']
+					$diagnostic['message'],
+					$diagnostic['details']
 				);
 			} catch ( Throwable ) {
 				return SecretsStorageProvisioningResult::storage_needs_attention( $configured, $source );
@@ -737,7 +796,8 @@ class SecretsStorageProvisioner {
 		bool $operator_configured = false,
 		bool $verified_automatic = false
 	): bool {
-		return $this->resolver->validate_configured(
+		$failure = null;
+		$valid   = $this->resolver->validate_configured(
 			$candidate,
 			$this->wordpress_root(),
 			$this->content_directory(),
@@ -745,8 +805,21 @@ class SecretsStorageProvisioner {
 			$this->document_root(),
 			$operator_configured,
 			$verified_automatic,
-			$this->extra_unsafe_boundaries()
+			$this->extra_unsafe_boundaries(),
+			$failure
 		);
+
+		$this->last_unsafe_candidate_failure = $valid ? null : $failure;
+
+		return $valid;
+	}
+
+	/** @return array{code:string,message:string,component:string|null}|null */
+	private function consume_unsafe_candidate_failure(): ?array {
+		$failure                             = $this->last_unsafe_candidate_failure;
+		$this->last_unsafe_candidate_failure = null;
+
+		return $failure;
 	}
 
 	/**
@@ -847,6 +920,18 @@ class SecretsStorageProvisioner {
 		$root = $_SERVER['DOCUMENT_ROOT'] ?? null;
 
 		return is_string( $root ) && '' !== trim( $root ) ? $root : null;
+	}
+
+	/** Read active PHP open_basedir restriction for storage reachability diagnostics. */
+	protected function open_basedir_setting(): string {
+		$value = ini_get( 'open_basedir' );
+
+		return is_string( $value ) ? trim( $value ) : '';
+	}
+
+	/** Read effective POSIX UID of the current PHP process when POSIX functions are active. */
+	protected function effective_uid(): ?int {
+		return function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
 	}
 
 	/** @return list<string> */
@@ -1175,15 +1260,12 @@ class SecretsStorageProvisioner {
 			: SecretsStorageProvisioningResult::storage_needs_attention( $current, $source, $code, $message );
 	}
 
-	/** @return array{code: string, message: string}|null */
+	/** @return array{code: string, message: string, details: DiagnosticDetails}|null */
 	private function inspect_ready_path( string $candidate ): ?array {
 		$directory = dirname( $candidate );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted storage directories fail closed without path-bearing warnings.
 		if ( ! @file_exists( $directory ) && ! @is_link( $directory ) ) {
-			return $this->path_failure(
-				'storage_directory_unavailable',
-				__( 'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.', 'ran-booster' )
-			);
+			return $this->diagnose_unavailable_directory( $directory );
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or open_basedir-restricted storage directories fail closed without path-bearing warnings.
 		if ( @is_link( $directory ) || ! @is_dir( $directory ) || ! stream_is_local( $directory ) ) {
@@ -1201,11 +1283,13 @@ class SecretsStorageProvisioner {
 				__( 'Booster could not verify the configured secrets directory.', 'ran-booster' )
 			);
 		}
-		$issues = $this->access_issues( $directory, $stat, 0700, 'directory' );
+		$ownership_details = array();
+		$issues            = $this->access_issues( $directory, $stat, 0700, 'directory', $ownership_details );
 		if ( array() !== $issues ) {
 			return $this->path_failure(
 				'storage_directory_unusable',
-				implode( ' ', $issues )
+				implode( ' ', $issues ),
+				$ownership_details
 			);
 		}
 
@@ -1244,7 +1328,79 @@ class SecretsStorageProvisioner {
 		);
 	}
 
-	/** @return array{code: string, message: string}|null */
+	/**
+	 * Distinguish open_basedir exclusion from missing, symlinked, or non-executable parent directories without PHP warnings.
+	 *
+	 * @return array{code: string, message: string, details: DiagnosticDetails}
+	 */
+	private function diagnose_unavailable_directory( string $directory ): array {
+		$open_basedir = $this->open_basedir_setting();
+		if ( '' !== $open_basedir && PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $directory, $open_basedir ) ) {
+			return $this->path_failure(
+				'storage_directory_unavailable',
+				__( 'PHP cannot see the configured storage directory because open_basedir excludes it. Update open_basedir or choose a private directory inside the allowed boundary with mode 0700.', 'ran-booster' ),
+				array(
+					'cause_code'   => 'open_basedir_excluded',
+					'component'    => $directory,
+					'open_basedir' => $open_basedir,
+				)
+			);
+		}
+
+		$normalized = PosixLockedFile::normalize_path( $directory );
+		$parts      = array_values( array_filter( explode( '/', ltrim( $normalized, '/' ) ), static fn ( string $part ): bool => '' !== $part ) );
+		$current    = '';
+		foreach ( $parts as $part ) {
+			$current .= '/' . $part;
+			if ( '' !== $open_basedir && PrivateLocationCandidateResolver::is_excluded_by_open_basedir( $current, $open_basedir ) ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Ancestor probes must never emit open_basedir or missing-path warnings.
+			if ( @is_link( $current ) ) {
+				return $this->path_failure(
+					'storage_directory_unavailable',
+					__( 'PHP cannot see the configured storage directory because a parent directory is a symbolic link. Use a real, non-symlinked directory with mode 0700.', 'ran-booster' ),
+					array(
+						'cause_code' => 'symlink_parent',
+						'component'  => $current,
+					)
+				);
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Ancestor probes must never emit open_basedir or missing-path warnings.
+			if ( ! @file_exists( $current ) ) {
+				return $this->path_failure(
+					'storage_directory_unavailable',
+					__( 'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.', 'ran-booster' ),
+					array(
+						'cause_code' => $current === $normalized ? 'missing_directory' : 'missing_parent',
+						'component'  => $current,
+					)
+				);
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Ancestor probes must never emit open_basedir or permission warnings.
+			if ( ! @is_executable( $current ) ) {
+				return $this->path_failure(
+					'storage_directory_unavailable',
+					__( 'PHP cannot see the configured storage directory because PHP lacks execute/traverse permission on a parent directory. Grant execute/traverse permission on parent directories while keeping the storage directory itself owner-only with mode 0700.', 'ran-booster' ),
+					array(
+						'cause_code' => 'non_executable_parent',
+						'component'  => $current,
+					)
+				);
+			}
+		}
+
+		return $this->path_failure(
+			'storage_directory_unavailable',
+			__( 'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.', 'ran-booster' ),
+			array(
+				'cause_code' => 'missing_directory',
+				'component'  => $directory,
+			)
+		);
+	}
+
+	/** @return array{code: string, message: string, details: DiagnosticDetails}|null */
 	private function inspect_ready_file(
 		string $path,
 		string $code_prefix,
@@ -1262,20 +1418,24 @@ class SecretsStorageProvisioner {
 		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) ) {
 			return $this->path_failure( $code_prefix . '_inspection_failed', $inspection_message );
 		}
-		$issues = $this->access_issues( $path, $stat, 0600, $label );
+		$ownership_details = array();
+		$issues            = $this->access_issues( $path, $stat, 0600, $label, $ownership_details );
 		if ( 1 !== $stat['nlink'] ) {
 			$issues[] = $hard_link_message;
 		}
 
-		return array() !== $issues ? $this->path_failure( $code_prefix . '_unusable', implode( ' ', $issues ) ) : null;
+		return array() !== $issues ? $this->path_failure( $code_prefix . '_unusable', implode( ' ', $issues ), $ownership_details ) : null;
 	}
 
 	/**
 	 * @param array{mode: int, uid: int} $stat
+	 * @param DiagnosticDetails          $ownership_details
+	 * @param-out DiagnosticDetails      $ownership_details
 	 * @return list<string>
 	 */
-	private function access_issues( string $path, array $stat, int $required_mode, string $label ): array {
-		$display_label = match ( $label ) {
+	private function access_issues( string $path, array $stat, int $required_mode, string $label, array &$ownership_details = array() ): array {
+		$ownership_details = array();
+		$display_label     = match ( $label ) {
 			'directory' => _x( 'directory', 'Configured secrets storage item', 'ran-booster' ),
 			'file' => _x( 'file', 'Configured secrets storage item', 'ran-booster' ),
 			'lock file' => _x( 'lock file', 'Configured secrets storage item', 'ran-booster' ),
@@ -1292,11 +1452,20 @@ class SecretsStorageProvisioner {
 				$required_mode
 			);
 		}
-		if ( ! function_exists( 'posix_geteuid' ) || posix_geteuid() !== $stat['uid'] ) {
+		$expected_uid = $this->effective_uid();
+		if ( null === $expected_uid || $expected_uid !== $stat['uid'] ) {
 			$issues[] = sprintf(
 				/* translators: %s: configured secrets storage item. */
 				__( 'The configured secrets %s is not owned by the PHP process user.', 'ran-booster' ),
 				$display_label
+			);
+
+			$ownership_details = array(
+				'cause_code'   => 'ownership_mismatch',
+				'component'    => $path,
+				'observed_uid' => $stat['uid'],
+				'expected_uid' => $expected_uid,
+				'item'         => $label,
 			);
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unreadable or open_basedir-restricted storage items report structured issues without path-bearing warnings.
@@ -1319,14 +1488,42 @@ class SecretsStorageProvisioner {
 		return $issues;
 	}
 
-	/** @return array{code: string, message: string} */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- compact() reads code and message to preserve the bounded storage diagnostic shape.
-	private function path_failure( string $code, string $message ): array {
-		return compact( 'code', 'message' );
+	/**
+	 * @param DiagnosticDetails $details
+	 * @return array{code: string, message: string, details: DiagnosticDetails}
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- compact() reads code, message and details to preserve the bounded storage diagnostic shape.
+	private function path_failure( string $code, string $message, array $details = array() ): array {
+		return compact( 'code', 'message', 'details' );
 	}
 
-	/** @return array{code: string, message: string} */
+	/** @return array{code: string, message: string, details: DiagnosticDetails} */
 	private function managed_storage_diagnostic( SecretsStorageUnavailable $failure ): array {
+		$cause = $failure->cause_code();
+		if ( SecretsStorageUnavailable::REASON_GENERIC === $failure->reason() && null !== $cause ) {
+			return $this->diagnostic_for_posix_cause( $cause );
+		}
+
+		if ( SecretsStorageUnavailable::REASON_LOCK_UNUSABLE === $failure->reason() ) {
+			if ( SecretsStorageUnavailable::CAUSE_FLOCK_FAILED === $cause ) {
+				return $this->diagnostic_for_posix_cause( $cause );
+			}
+
+			return $this->path_failure(
+				'storage_lock_unusable',
+				__( 'The secrets lock file could not be used safely. Verify its ownership and mode 0600.', 'ran-booster' ),
+				null !== $cause ? $this->posix_cause_details( $cause ) : array()
+			);
+		}
+
+		if ( SecretsStorageUnavailable::REASON_FILE_UNUSABLE === $failure->reason() ) {
+			return $this->path_failure(
+				'storage_file_unusable',
+				__( 'The secrets file could not be read safely. Verify its ownership, mode 0600 and that it is a non-empty Booster-managed file.', 'ran-booster' ),
+				null !== $cause ? $this->posix_cause_details( $cause ) : array()
+			);
+		}
+
 		return match ( $failure->reason() ) {
 			SecretsStorageUnavailable::REASON_KEY_MISSING => $this->path_failure(
 				'storage_key_missing',
@@ -1352,14 +1549,6 @@ class SecretsStorageProvisioner {
 				'storage_key_unavailable',
 				__( 'Booster could not read the database-held encryption key. Restore the database and encrypted files from the same backup.', 'ran-booster' )
 			),
-			SecretsStorageUnavailable::REASON_FILE_UNUSABLE => $this->path_failure(
-				'storage_file_unusable',
-				__( 'The secrets file could not be read safely. Verify its ownership, mode 0600 and that it is a non-empty Booster-managed file.', 'ran-booster' )
-			),
-			SecretsStorageUnavailable::REASON_LOCK_UNUSABLE => $this->path_failure(
-				'storage_lock_unusable',
-				__( 'The secrets lock file could not be used safely. Verify its ownership and mode 0600.', 'ran-booster' )
-			),
 			SecretsStorageUnavailable::REASON_GENERIC => $this->path_failure(
 				'storage_unavailable',
 				__( 'Booster could not classify the storage failure. Verify PHP owns the directories, ran-booster-store.json and ran-booster-store.json.lock; directories require mode 0700 and both files require mode 0600.', 'ran-booster' )
@@ -1369,6 +1558,59 @@ class SecretsStorageProvisioner {
 				__( 'Booster could not safely use the encrypted secrets store.', 'ran-booster' )
 			),
 		};
+	}
+
+	/**
+	 * Map a closed POSIX/flock cause captured at the filesystem boundary to an actionable diagnostic.
+	 *
+	 * @return array{code: string, message: string, details: DiagnosticDetails}
+	 */
+	private function diagnostic_for_posix_cause( string $cause ): array {
+		return match ( $cause ) {
+			SecretsStorageUnavailable::CAUSE_FLOCK_FAILED => $this->path_failure(
+				'storage_flock_failed',
+				__( 'PHP could not acquire a POSIX file lock (flock) on ran-booster-store.json.lock. Ensure the storage directory is on a local filesystem that supports advisory file locking and that PHP flock() is enabled.', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+			SecretsStorageUnavailable::CAUSE_POSIX_OPEN_BASEDIR => $this->path_failure(
+				'storage_open_basedir_restricted',
+				__( 'PHP open_basedir prevented accessing the configured storage directory or files. Update open_basedir or move RAN_BOOSTER_ENCRYPTED_SECRETS_DIR inside an allowed private directory.', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+			SecretsStorageUnavailable::CAUSE_POSIX_READ_ONLY => $this->path_failure(
+				'storage_filesystem_read_only',
+				__( 'The filesystem hosting the configured storage directory is mounted read-only (EROFS). Move RAN_BOOSTER_ENCRYPTED_SECRETS_DIR to writable local storage.', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+			SecretsStorageUnavailable::CAUSE_POSIX_DISK_FULL => $this->path_failure(
+				'storage_disk_full',
+				__( 'The filesystem hosting the configured storage directory has no free space or exceeded its disk quota (ENOSPC/EDQUOT). Free disk space before retrying.', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+			SecretsStorageUnavailable::CAUSE_POSIX_PERMISSION_DENIED => $this->path_failure(
+				'storage_permission_denied',
+				__( 'The operating system denied POSIX file access to the configured storage directory or files (EACCES/EPERM). Check directory ownership, mode 0700/0600, ACLs, and SELinux or AppArmor rules for the PHP process user.', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+			default => $this->path_failure(
+				'storage_posix_error',
+				__( 'A local POSIX filesystem operation failed while accessing encrypted credential storage. Verify the storage directory is on healthy local storage owned by the PHP process user with mode 0700 (and 0600 on files).', 'ran-booster' ),
+				$this->posix_cause_details( $cause )
+			),
+		};
+	}
+
+	/** @return DiagnosticDetails */
+	private function posix_cause_details( string $cause ): array {
+		if ( SecretsStorageUnavailable::CAUSE_POSIX_OPEN_BASEDIR !== $cause ) {
+			return array( 'cause_code' => $cause );
+		}
+		$open_basedir = $this->open_basedir_setting();
+
+		return array(
+			'cause_code'   => $cause,
+			'open_basedir' => '' !== $open_basedir ? $open_basedir : null,
+		);
 	}
 
 	private function loaded_wp_config_path( bool $read_only = false ): ?string {

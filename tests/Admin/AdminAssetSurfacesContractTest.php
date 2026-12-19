@@ -51,7 +51,6 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 			'.plugin-card .plugin-action-buttons br',
 			'.plugin-card-bottom',
 			'.plugin-card-bottom :is(.column-rating, .column-compatibility)',
-			'.plugin-card-bottom .column-compatibility',
 		);
 
 		self::assertGreaterThan( 0, preg_match_all( '/([^{}@]+)\{([^{}]*)\}/', $bare, $rules, PREG_SET_ORDER ) );

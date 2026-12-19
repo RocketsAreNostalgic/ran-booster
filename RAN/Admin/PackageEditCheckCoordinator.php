@@ -438,7 +438,7 @@ final readonly class PackageEditCheckCoordinator {
 				? FeedbackFlash::activity_url( (string) ( $package->get_provider_code() ?? '' ), $type, $identifier )
 				: $card_url . '#ran-booster-advanced-source-settings';
 			$action_label = $use_activity
-				? __( 'View Activity', 'ran-booster' )
+				? __( 'View activity', 'ran-booster' )
 				: __( 'Release readiness', 'ran-booster' );
 
 			return array(

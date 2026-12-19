@@ -1291,7 +1291,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 				.click();
 
 			const branchConfirmRegion = page.getByRole('region', {
-				name: 'Switch to Branch?',
+				name: 'Switch to branch?',
 			});
 			await expect(branchConfirmRegion).toBeVisible({ timeout: 15_000 });
 			await expect(branchConfirmRegion).toContainText(

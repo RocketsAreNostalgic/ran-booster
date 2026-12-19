@@ -1071,7 +1071,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringContainsString( '1 of 1 Branch repositories verified', $html );
 		self::assertStringContainsString( '>Set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $html );
-		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
+		self::assertSame( 1, substr_count( $html, 'View activity' ) );
 		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
 	}

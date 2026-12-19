@@ -272,6 +272,11 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		self::assertCount( 2, $rendered );
 		foreach ( $rendered as $page ) {
 			self::assertStringContainsString( 'Deployment activity details', $page );
+			self::assertStringContainsString( '<dt>Activity ID</dt>', $page );
+			self::assertStringContainsString( 'Copy activity ID', $page );
+			self::assertStringContainsString( '<dt>Requested branch or commit</dt>', $page );
+			self::assertStringNotContainsString( '<dt>Reference</dt>', $page );
+			self::assertStringNotContainsString( '<dt>Requested reference</dt>', $page );
 			self::assertStringNotContainsString( 'release-updater-lock', $page );
 		}
 	}
@@ -1002,7 +1007,10 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		self::assertStringContainsString( '<dl class="ran-booster-activity__details">', $html );
 		self::assertStringContainsString( '<dt>Failure reason</dt><dd>The Git provider rate limit was reached.', $html );
 		self::assertStringContainsString( 'Wait for its quota to reset', $html );
-		self::assertStringContainsString( '<dt>Reference</dt>', $html );
+		self::assertStringContainsString( '<dt>Activity ID</dt>', $html );
+		self::assertStringContainsString( '<dt>Requested branch or commit</dt>', $html );
+		self::assertStringNotContainsString( '<dt>Reference</dt>', $html );
+		self::assertStringNotContainsString( '<dt>Requested reference</dt>', $html );
 		self::assertStringNotContainsString( 'Support reference', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=plugin%2Fexample.php', $html );
 		self::assertStringContainsString( 'Open plugin settings', $html );

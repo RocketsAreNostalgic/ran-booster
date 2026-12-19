@@ -1,4 +1,11 @@
-/* Release-bundled Extensions catalogue using WordPress plugin-card markup. */
+/*
+ * Extensions catalogue cards, active extension artwork tiles, and details dialog.
+ *
+ * Loaded after 00-foundations.css and 25-admin-primitives.css on Booster admin
+ * screens. Scopes WordPress plugin-install card overrides to
+ * .ran-booster-extensions__grid using logical properties and container queries.
+ */
+
 .ran-booster-extensions__body {
 	padding-block-start: 0;
 }
@@ -33,6 +40,41 @@
 
 .ran-booster-admin .ran-booster-extensions__grid .plugin-icon {
 	border-radius: var(--ran-booster-radius-card);
+}
+
+/*
+ * Active extension runtime tile: RAN-owned Git-diamond + Booster concentric-ring
+ * artwork tinted via --ran-ext-accent after AdminIcon's >= 3:1 contrast guard.
+ */
+
+.ran-booster-extension-tile {
+	display: block;
+	overflow: hidden;
+	box-sizing: border-box;
+	aspect-ratio: 1;
+	border: 1.5px solid var(--ran-booster-color-neutral-200);
+	border-radius: var(--ran-booster-radius-card);
+	background: linear-gradient(
+		180deg,
+		color-mix(
+			in srgb,
+			var(--ran-ext-accent, var(--ran-booster-shell-gradient-start)) 3%,
+			var(--ran-booster-color-neutral-0)
+		),
+		color-mix(
+			in srgb,
+			var(--ran-ext-accent, var(--ran-booster-shell-gradient-start)) 9%,
+			var(--ran-booster-color-neutral-0)
+		)
+	);
+}
+
+.ran-booster-extension-tile__rings {
+	stroke: var(--ran-ext-accent, var(--ran-booster-shell-gradient-start));
+}
+
+.ran-booster-extension-tile__mark {
+	fill: var(--ran-ext-accent, var(--ran-booster-shell-gradient-start));
 }
 
 .ran-booster-admin .ran-booster-extensions__grid > .plugin-card {
@@ -146,12 +188,13 @@
 }
 
 /*
- * Below 360px there is no room for the text beside the 128px logo, so the
- * text stacks under it. The logo is absolutely placed, so the title clears
- * it with a block margin of the logo height plus a 16px gap. The logo moves
- * to the card's 24px inset so it lines up with the stacked text.
+ * Below 420px there is not enough room for text beside the 128px logo (for
+ * example a 390px phone viewport yields a ~368px card container), so the text
+ * stacks under it. The logo is absolutely placed, so the title clears it with
+ * a block margin of the logo height plus a 16px gap, and aligns with the card's
+ * 24px inset.
  */
-@container ran-booster-extension-card (max-inline-size: 360px) {
+@container ran-booster-extension-card (max-inline-size: 420px) {
 	.ran-booster-admin .ran-booster-extensions__grid .plugin-icon {
 		inset-block-start: var(--ran-booster-card-inset-block-start);
 		inset-inline-start: var(--ran-booster-space-24);
@@ -202,13 +245,6 @@
 		flex-direction: column;
 		align-items: flex-end;
 	}
-
-	.ran-booster-admin
-		.ran-booster-extensions__grid
-		.plugin-card-bottom
-		.column-compatibility {
-		text-align: end;
-	}
 }
 
 /* Keep native plugin-card spacing through the static Card layers. */
@@ -226,6 +262,28 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-6);
+}
+
+.ran-booster-extension-card__compatibility {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-6);
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-extension-card__compatibility > svg {
+	flex: 0 0 auto;
+	inline-size: var(--ran-booster-space-16);
+	block-size: var(--ran-booster-space-16);
+	margin-block-start: var(--ran-booster-space-2);
+}
+
+.ran-booster-extension-card__compatibility > svg.is-success {
+	color: var(--ran-booster-status-ok);
+}
+
+.ran-booster-extension-card__compatibility > svg.is-error {
+	color: var(--ran-booster-status-error);
 }
 
 /*
@@ -355,20 +413,18 @@
 	border-inline-start: 1px solid var(--ran-booster-divider);
 }
 
-.ran-booster-extension-details__sidebar h3,
 .ran-booster-extension-details__sidebar dt {
+	margin-block-start: var(--ran-booster-space-14);
 	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-sm);
 	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-tight);
+	letter-spacing: 0.04em;
 	text-transform: uppercase;
 }
 
 .ran-booster-extension-details__sidebar dl {
 	margin-block: 0 var(--ran-booster-space-20);
-}
-
-.ran-booster-extension-details__sidebar dt {
-	margin-block-start: var(--ran-booster-space-14);
 }
 
 .ran-booster-extension-details__sidebar dd {
@@ -392,6 +448,19 @@
 	color: var(--ran-booster-text-subtle);
 }
 
+@media screen and (max-width: 782px) {
+	.ran-booster-extension-details {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ran-booster-extension-details__sidebar {
+		padding-block-start: var(--ran-booster-space-20);
+		padding-inline-start: 0;
+		border-block-start: 1px solid var(--ran-booster-divider);
+		border-inline-start: 0;
+	}
+}
+
 /* Short phone banners keep the title bar and close button clear. */
 @media screen and (max-width: 600px) {
 	.ran-booster-extension-banner {
@@ -403,15 +472,22 @@
 	}
 }
 
-@media screen and (max-width: 782px) {
-	.ran-booster-extension-details {
-		grid-template-columns: minmax(0, 1fr);
+@media (forced-colors: active) {
+	.ran-booster-extension-tile {
+		border-width: 1px;
+		border-color: CanvasText;
+		background: Canvas;
 	}
 
-	.ran-booster-extension-details__sidebar {
-		padding-block-start: var(--ran-booster-space-20);
-		padding-inline-start: 0;
-		border-block-start: 1px solid var(--ran-booster-divider);
-		border-inline-start: 0;
+	.ran-booster-extension-tile__rings {
+		stroke: CanvasText;
+	}
+
+	.ran-booster-extension-tile__mark {
+		fill: CanvasText;
+	}
+
+	.ran-booster-extension-card__compatibility > svg {
+		color: CanvasText;
 	}
 }

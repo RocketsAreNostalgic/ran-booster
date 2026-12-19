@@ -12,7 +12,7 @@
  *    Validate PRG-redirect on success while Validate renders its result once.
  * 3. #1293: Bulk skip notice shows a short title ("2 plugins skipped.") with Show details
  *    in the Snackbar while the inline notice preserves the full sentence, skip reasons,
- *    and View Activity link.
+ *    and View activity link.
  * 4. #755: Confirmed success Snackbar renders green semantic styling with WCAG 2.2 AA
  *    contrast and SVG icon + text cue, and 0 axe-core violations across all scanned states.
  */
@@ -875,7 +875,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 			.getByRole('button', { name: 'Reinstall', exact: true })
 			.click();
 
-		// Inline notice retains title, full sentence, skip reason, and View Activity link.
+		// Inline notice retains title, full sentence, skip reason, and View activity link.
 		const inlineBulkNotice = page.locator(
 			'[data-feedback-key="bulk_update_queue"]'
 		);
@@ -890,7 +890,7 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 		).toContainText('Skipped: 2.');
 		await expect(inlineBulkNotice).toContainText('deployment disabled');
 		await expect(
-			inlineBulkNotice.getByRole('link', { name: 'View Activity' })
+			inlineBulkNotice.getByRole('link', { name: 'View activity' })
 		).toBeVisible();
 
 		// Snackbar shows ONLY the short title + Show details (NOT the full paragraph!).

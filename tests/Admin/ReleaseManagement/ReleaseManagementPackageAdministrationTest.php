@@ -4991,7 +4991,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__summary', $html );
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__overview', $html );
 		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__header', $html );
-		self::assertStringContainsString( 'Switch to Branch?', $html );
+		self::assertStringContainsString( 'Switch to branch?', $html );
 		self::assertStringContainsString( 'Installed: 1.0.0 → Branch legacy @ abcdef1 (0.8.0).', $html );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-switch-notice' ) );
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-switch-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );

@@ -1084,7 +1084,7 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 					self::assertStringContainsString( $expected_snippet, (string) $notice['message'] );
 					if ( 'refresh_rejected' === $outcome_code ) {
 						self::assertStringContainsString( 'panel=activity&activity_package=', (string) ( $notice['action_url'] ?? '' ) );
-						self::assertSame( 'View Activity', $notice['action_label'] ?? null );
+						self::assertSame( 'View activity', $notice['action_label'] ?? null );
 					} else {
 						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $notice['action_url'] ?? '' ) );
 						self::assertSame( 'Release readiness', $notice['action_label'] ?? null );

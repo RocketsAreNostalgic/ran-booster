@@ -1610,7 +1610,10 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 'Direct filesystem writes unavailable', $readiness['warnings'][0]['label'] );
 		self::assertSame( 'is-warning', $readiness['warnings'][0]['state'] );
 		self::assertStringContainsString( 'FS_METHOD is set to ftpext in wp-config.php', $readiness['warnings'][0]['message'] );
-		self::assertStringContainsString( 'tab=troubleshooting', (string) $readiness['warnings'][0]['fix_url'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics',
+			$readiness['warnings'][0]['fix_url']
+		);
 		self::assertSame( 'Open Diagnostics', $readiness['warnings'][0]['fix_label'] );
 
 		// switch_panel only renders gates, so warnings stay empty there.

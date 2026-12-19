@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable canonical Transporter Blueprint document for managed packages and optional credentials.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -197,12 +202,14 @@ final class PackageBlueprint {
 		}
 		$records = array_map( static fn( BlueprintPackage $package ): array => $package->to_array(), $packages );
 		foreach ( $records as $index => &$record ) {
-			if ( null !== $packages[ $index ]->requirements ) {
+			$requirements = $packages[ $index ]->requirements;
+			if ( null !== $requirements ) {
 				foreach ( array( 'observed_identity', 'declarations' ) as $key ) {
-					if ( array() === $packages[ $index ]->requirements[ $key ] ) {
-						$record['requirements'][ $key ] = (object) array();
+					if ( array() === $requirements[ $key ] ) {
+						$requirements[ $key ] = (object) array();
 					}
 				}
+				$record['requirements'] = $requirements;
 			}
 		}
 		unset( $record );

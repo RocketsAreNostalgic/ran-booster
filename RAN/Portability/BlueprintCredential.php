@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable validated credential record carried inside a sealed Transporter Blueprint.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -54,7 +59,15 @@ final readonly class BlueprintCredential {
 			throw new InvalidArgumentException( 'The portability credential record is invalid.' );
 		}
 
-		return new self( $record['provider'], $record['label'], $record['kind'], $record['configuration'], $record['secret'], $record['packages'], $lookup );
+		$configuration = array();
+		foreach ( $record['configuration'] as $key => $value ) {
+			if ( ! is_string( $key ) ) {
+				throw new InvalidArgumentException( 'The portability credential record is invalid.' );
+			}
+			$configuration[ $key ] = $value;
+		}
+
+		return new self( $record['provider'], $record['label'], $record['kind'], $configuration, $record['secret'], $record['packages'], $lookup );
 	}
 
 	/**

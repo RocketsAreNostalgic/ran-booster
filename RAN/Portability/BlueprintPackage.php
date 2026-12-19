@@ -90,12 +90,10 @@ final readonly class BlueprintPackage {
 		} else {
 			throw new InvalidArgumentException( 'The portability package record is invalid.' );
 		}
-		foreach ( array( 'selection', 'requirements' ) as $key ) {
-			if ( array_key_exists( $key, $record ) && ! is_array( $record[ $key ] ) ) {
-				throw new InvalidArgumentException( 'The portability package record is invalid.' );
-			}
-		}
-		return new self( $record['type'], $record['identifier'], $record['display_name'], $record['provider'], $record['provider_repository_id'], $record['repository'], $branch, $subdirectory, $release, $record['selection'] ?? null, $record['requirements'] ?? null );
+		$selection    = array_key_exists( 'selection', $record ) ? self::string_keyed_map( $record['selection'] ) : null;
+		$requirements = array_key_exists( 'requirements', $record ) ? self::string_keyed_map( $record['requirements'] ) : null;
+
+		return new self( $record['type'], $record['identifier'], $record['display_name'], $record['provider'], $record['provider_repository_id'], $record['repository'], $branch, $subdirectory, $release, $selection, $requirements );
 	}
 
 	public static function from_managed_package( string $type, Package $package, ?ManagedReleaseConfiguration $release_configuration = null ): self {
@@ -147,6 +145,22 @@ final readonly class BlueprintPackage {
 		unset( $left['display_name'], $right['display_name'], $left['selection'], $right['selection'], $left['requirements'], $right['requirements'] );
 
 		return $left === $right;
+	}
+
+	/** @return array<string, mixed> */
+	private static function string_keyed_map( mixed $value ): array {
+		if ( ! is_array( $value ) ) {
+			throw new InvalidArgumentException( 'The portability package record is invalid.' );
+		}
+		$map = array();
+		foreach ( $value as $key => $item ) {
+			if ( ! is_string( $key ) ) {
+				throw new InvalidArgumentException( 'The portability package record is invalid.' );
+			}
+			$map[ $key ] = $item;
+		}
+
+		return $map;
 	}
 
 	/**
@@ -203,12 +217,12 @@ final readonly class BlueprintPackage {
 			return;
 		}
 		self::keys( $this->requirements, array( 'basis', 'observed_identity', 'declarations' ) );
-		$basis        = $this->requirements['basis'];
-		$identity     = $this->requirements['observed_identity'];
-		$declarations = $this->requirements['declarations'];
-		if ( ! in_array( $basis, array( 'installed_headers', 'selected_package' ), true ) || ! is_array( $identity ) || ! is_array( $declarations ) ) {
+		$basis = $this->requirements['basis'];
+		if ( ! in_array( $basis, array( 'installed_headers', 'selected_package' ), true ) ) {
 			throw new InvalidArgumentException( 'The portability package record is invalid.' );
 		}
+		$identity     = self::string_keyed_map( $this->requirements['observed_identity'] );
+		$declarations = self::string_keyed_map( $this->requirements['declarations'] );
 		self::keys( $identity, array(), array( 'version', 'commit', 'artifact_sha256' ) );
 		foreach ( $identity as $key => $value ) {
 			$valid = match ( $key ) {

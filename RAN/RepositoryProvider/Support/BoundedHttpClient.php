@@ -143,22 +143,29 @@ final readonly class BoundedHttpClient {
 		if ( ! is_array( $response ) ) {
 			self::fail_request( new ProviderFailure( 'transport_other' ) );
 		}
+		$normalized_response = array();
+		foreach ( $response as $key => $value ) {
+			if ( ! is_string( $key ) ) {
+				self::fail_request( new ProviderFailure( 'transport_other' ) );
+			}
+			$normalized_response[ $key ] = $value;
+		}
 
 		$response_body = function_exists( 'wp_remote_retrieve_body' )
-			? (string) wp_remote_retrieve_body( $response )
-			: ( is_string( $response['body'] ?? null ) ? $response['body'] : '' );
+			? (string) wp_remote_retrieve_body( $normalized_response )
+			: ( is_string( $normalized_response['body'] ?? null ) ? $normalized_response['body'] : '' );
 		if ( strlen( $response_body ) > $effective_limit ) {
 			self::fail_request( new ProviderFailure( 'response_too_large' ) );
 		}
 
 		$status = function_exists( 'wp_remote_retrieve_response_code' )
-			? (int) wp_remote_retrieve_response_code( $response )
-			: ( is_array( $response['response'] ?? null ) && is_numeric( $response['response']['code'] ?? null ) ? (int) $response['response']['code'] : 0 );
+			? (int) wp_remote_retrieve_response_code( $normalized_response )
+			: ( is_array( $normalized_response['response'] ?? null ) && is_numeric( $normalized_response['response']['code'] ?? null ) ? (int) $normalized_response['response']['code'] : 0 );
 
 		return array(
 			'status'   => $status,
 			'body'     => $response_body,
-			'response' => $response,
+			'response' => $normalized_response,
 		);
 	}
 

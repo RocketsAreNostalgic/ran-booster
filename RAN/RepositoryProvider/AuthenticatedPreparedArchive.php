@@ -152,7 +152,18 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
 		}
 
-		$authenticated_headers = is_array( $authenticated ) ? ( $authenticated['headers'] ?? null ) : null;
+		if ( ! is_array( $authenticated ) ) {
+			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
+		}
+		$authenticated_arguments = array();
+		foreach ( $authenticated as $key => $value ) {
+			if ( ! is_string( $key ) ) {
+				throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
+			}
+			$authenticated_arguments[ $key ] = $value;
+		}
+
+		$authenticated_headers = $authenticated_arguments['headers'] ?? null;
 		if ( ! is_array( $authenticated_headers ) || ! $this->has_valid_authorization( $authenticated_headers ) ) {
 			throw new RuntimeException( 'Provider archive authentication could not be applied safely.' );
 		}
@@ -164,7 +175,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 		}
 
 		$this->assert_operation_allowed();
-		return $authenticated;
+		return $authenticated_arguments;
 	}
 
 	/**
@@ -271,7 +282,7 @@ final class AuthenticatedPreparedArchive implements PreparedArchive {
 	private function __clone(): void {
 	}
 
-	/** @param array<string, mixed> $headers */
+	/** @param array<array-key, mixed> $headers */
 	private function has_authorization( #[\SensitiveParameter] array $headers ): bool {
 		foreach ( array_keys( $headers ) as $name ) {
 			if ( in_array( strtolower( (string) $name ), array( 'authorization', 'private-token' ), true ) ) {

@@ -71,7 +71,11 @@
             "@analyze:production",
             "@analyze:development"
         ],
-        "analyze:production": "phpstan analyse --configuration=phpstan.neon --no-progress --memory-limit=2G -vv",
+        "analyze:production": [
+            "phpstan analyse --configuration=phpstan.neon --no-progress --memory-limit=2G -vv",
+            "@analyze:level9"
+        ],
+        "analyze:level9": "phpstan analyse --configuration=phpstan-level9.neon --no-progress --memory-limit=2G -vv",
         "analyze:development": [
             "Composer\\Config::disableProcessTimeout",
             "@php scripts/analyze-development.php"

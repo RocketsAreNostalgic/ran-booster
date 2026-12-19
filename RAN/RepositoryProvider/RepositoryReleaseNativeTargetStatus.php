@@ -105,11 +105,17 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 
 			return new self( false );
 		}
-		$status = $outer['native'];
-		if ( ! is_array( $status )
-			|| count( self::NATIVE_STATUS_KEYS ) !== count( $status )
-			|| array() !== array_diff_key( $status, array_flip( self::NATIVE_STATUS_KEYS ) )
-			|| ! self::valid_updater_status( $status ) ) {
+		$raw_status = $outer['native'];
+		if ( ! is_array( $raw_status )
+			|| count( self::NATIVE_STATUS_KEYS ) !== count( $raw_status )
+			|| array() !== array_diff_key( $raw_status, array_flip( self::NATIVE_STATUS_KEYS ) ) ) {
+			return new self( false, failure_code: 'github_updater_status_unavailable' );
+		}
+		$status = array();
+		foreach ( self::NATIVE_STATUS_KEYS as $key ) {
+			$status[ $key ] = $raw_status[ $key ];
+		}
+		if ( ! self::valid_updater_status( $status ) ) {
 			return new self( false, failure_code: 'github_updater_status_unavailable' );
 		}
 

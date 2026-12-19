@@ -339,10 +339,12 @@ jobs:
             uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
             continue-on-error: true
             with:
-                path: vendor/.phpstan-cache/production
-                key: phpstan-production-v2-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock', 'phpstan.neon') }}-${{ hashFiles('**/*.php', '!scripts/**', '!tests/**', '!vendor/**', '!node_modules/**', '!ran-booster-workbench/**', '!.phpunit.cache/**', '!.plugin-check/**', '!coverage/**', '!build/**') }}
+                path: |
+                    vendor/.phpstan-cache/production
+                    vendor/.phpstan-cache/level9
+                key: phpstan-production-v2-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock', 'phpstan.neon', 'phpstan-level9.neon') }}-${{ hashFiles('**/*.php', '!scripts/**', '!tests/**', '!vendor/**', '!node_modules/**', '!ran-booster-workbench/**', '!.phpunit.cache/**', '!.plugin-check/**', '!coverage/**', '!build/**') }}
                 restore-keys: |
-                    phpstan-production-v2-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock', 'phpstan.neon') }}-
+                    phpstan-production-v2-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock', 'phpstan.neon', 'phpstan-level9.neon') }}-
 
           - name: Run repository PHP quality checks and production analysis
             run: composer check:repository
@@ -352,7 +354,9 @@ jobs:
             uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
             continue-on-error: true
             with:
-                path: vendor/.phpstan-cache/production
+                path: |
+                    vendor/.phpstan-cache/production
+                    vendor/.phpstan-cache/level9
                 key: ${{ steps.phpstan-cache-restore.outputs.cache-primary-key }}
 
           - name: Run asset quality checks

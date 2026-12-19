@@ -246,9 +246,9 @@ class SecretsFile {
 			$source          = in_array( $record['source'], array( 'constant', 'file', 'temporary' ), true ) ? $record['source'] : 'file';
 			$profiles[ $id ] = array(
 				'id'            => $id,
-				'provider'      => (string) $record['provider'],
-				'label'         => (string) $record['label'],
-				'kind'          => (string) $record['kind'],
+				'provider'      => is_string( $record['provider'] ?? null ) ? $record['provider'] : '',
+				'label'         => is_string( $record['label'] ?? null ) ? $record['label'] : '',
+				'kind'          => is_string( $record['kind'] ?? null ) ? $record['kind'] : '',
 				'configuration' => is_array( $record['configuration'] ) ? $record['configuration'] : array(),
 				'source'        => $source,
 				'immutable'     => (bool) $record['immutable'],
@@ -714,7 +714,7 @@ class SecretsFile {
 			self::WEBHOOKS,
 			$provider,
 			$id,
-			static fn ( #[\SensitiveParameter] array $record ): bool => (int) ( $record['revision'] ?? 0 ) === $expected_revision
+			static fn ( #[\SensitiveParameter] array $record ): bool => is_int( $record['revision'] ?? null ) && $record['revision'] === $expected_revision
 		);
 	}
 

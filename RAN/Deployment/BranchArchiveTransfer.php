@@ -223,7 +223,7 @@ final readonly class BranchArchiveTransfer {
 				self::cleanup_artifact_after_host_failure( $artifact, $displaced, $record_displacement );
 			}
 			for ( $cause = $failure; null !== $cause; $cause = $cause->getPrevious() ) {
-				BoosterLogger::log_exception( 'branch archive preparation failed', $cause, $log_context + array( 'step' => 'prepare_archive' ) );
+				BoosterLogger::log_provider_failure( 'branch archive preparation failed', $cause, $log_context + array( 'step' => 'prepare_archive' ) );
 			}
 			if ( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ) {
 				$record_displacement( $displaced );

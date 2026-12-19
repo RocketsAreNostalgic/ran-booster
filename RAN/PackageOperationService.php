@@ -159,12 +159,33 @@ final readonly class PackageOperationService {
 				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'package connect failed',
+				$failure,
+				$this->adoption_log_context(
+					$operation,
+					$resolved_identifier ?? $operation->identifier ?? (string) ( $operation->package_slug ?? '' ),
+					'package_link',
+					'link_installed',
+					$write_attempted && ! $write_confirmed ? 'adoption_unconfirmed' : 'adoption_failed'
+				)
+			);
 			if ( ! $lock_release_failed ) {
 				$this->record_adoption_failure( $operation, $resolved_identifier ?? $operation->identifier ?? $operation->package_slug, $failure, $write_attempted, $write_confirmed );
 			}
 			throw $failure;
 		}
 
+		BoosterLogger::log(
+			'package connect completed',
+			$this->adoption_log_context(
+				$operation,
+				$resolved_identifier ?? $result['package']->get_identifier(),
+				'package_link',
+				'link_installed',
+				'already-managed' === $result['status'] ? 'package_already_managed' : 'package_adopted'
+			)
+		);
 		$this->record_link_result( $operation, $result );
 
 		return $result;

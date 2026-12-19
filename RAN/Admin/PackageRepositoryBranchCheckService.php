@@ -202,7 +202,7 @@ final readonly class PackageRepositoryBranchCheckService {
 				default => array( 'outcome' => 'current' ),
 			};
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
+			BoosterLogger::log_provider_failure(
 				'repository identity confirmation failed',
 				$failure,
 				array(

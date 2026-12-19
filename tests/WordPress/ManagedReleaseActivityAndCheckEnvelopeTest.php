@@ -842,6 +842,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		unset( $package );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_native_release_updates_and_switches_record_activity_and_secret_free_boundary_logs(): void {
 		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
@@ -886,6 +888,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'result' => null,
 			);
 			$registrar->complete_native_mutation( $failed_upgrader, $hook_extra );
+			foreach ( $this->shutdown_rechecks() as $action ) {
+				( $action['callback'] )();
+			}
 
 			self::assertCount( 3, $connection->inserted );
 			self::assertSame( array( 'package.update', 'package.update', 'package.update' ), array_column( $connection->inserted, 'operation' ) );
@@ -896,6 +901,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			self::assertStringContainsString( '"outcome_code":"update_completed"', $joined );
 			self::assertStringContainsString( '"outcome_code":"outcome_uncertain"', $joined );
 			self::assertStringContainsString( '"outcome_code":"shutdown_restore_deferred"', $joined );
+			self::assertStringContainsString( '"source_code":"copy_failed"', $joined );
+			self::assertStringContainsString( 'native release deferred lock released', $joined );
 			self::assertStringContainsString( '"package_slug":"example"', $joined );
 			self::assertStringContainsString( '"provider":"gh"', $joined );
 			self::assertStringNotContainsString( 'ghp_secret_upgrader_canary', $joined );
@@ -986,7 +993,11 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			self::assertSame( 'package.update', $connection->rows[0]['operation'] );
 			self::assertSame( 'failed', $connection->rows[0]['status'] );
 			self::assertSame( $expected_reason, $connection->rows[0]['reason'] );
-			self::assertStringNotContainsString( 'ghp_secret_skin_error_canary', implode( "\n", $this->captured_log_lines() ) );
+			$captured_logs = implode( "\n", $this->captured_log_lines() );
+			if ( 'bulk_skin_error' === $mode ) {
+				self::assertStringContainsString( '"source_code":"download_failed"', $captured_logs );
+			}
+			self::assertStringNotContainsString( 'ghp_secret_skin_error_canary', $captured_logs );
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_runtime_action'] );
 		}

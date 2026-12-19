@@ -196,8 +196,10 @@ final class ExtensionUpdates {
 								'Extension update ownership check failed.',
 								$failure,
 								array(
-									'operation' => 'check_extension_ownership',
-									'step'      => 'extension_updates',
+									'operation'    => 'check_extension_ownership',
+									'step'         => 'extension_updates',
+									'provider'     => 'github',
+									'package_slug' => PackageDirectory::installed_slug( 'plugin', $plugin ),
 								)
 							);
 							$managed = false;

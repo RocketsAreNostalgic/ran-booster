@@ -445,6 +445,105 @@ final class SupportReportTest extends TestCase {
 		}
 	}
 
+	public function test_support_report_projects_active_queue_depth_and_cron_spawn_failure_logs_without_leaks(): void {
+		$this->environment();
+		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+
+		$attempt_db       = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$row              = static fn ( int $id, string $state ): array => array(
+			'id'                      => $id,
+			'correlation_id'          => str_pad( dechex( $id ), 32, 'a', STR_PAD_LEFT ),
+			'source'                  => 'webhook',
+			'operation'               => 'update',
+			'package_type'            => 'plugin',
+			'package_slug'            => 'private-queued-slug-canary-' . $id,
+			'package_source'          => 'branch',
+			'package_source_revision' => 1,
+			'provider'                => 'gh',
+			'provider_repository_id'  => 'R_private_' . $id,
+			'requested_ref'           => 'main',
+			'resolved_ref'            => null,
+			'delivery_id'             => 'delivery-' . $id,
+			'delivery_digest'         => str_repeat( 'c', 64 ),
+			'state'                   => $state,
+			'mutation_started_at'     => 'running' === $state ? '2026-10-31 00:00:00' : null,
+			'outcome_code'            => null,
+			'request_json'            => '{"repository":"private-org/secret-repo","credential_id":null,"private":true,"configured_branch":"main","package_slug":"private-queued-slug-canary","subdirectory":null,"deployment_policy":"automatic","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+			'created_at'              => '2026-10-31 00:00:00',
+			'finished_at'             => null,
+			'resolved_at'             => null,
+			'resolved_by'             => null,
+		);
+		$attempt_db->rows = array(
+			1 => $row( 1, 'queued' ),
+			2 => $row( 2, 'queued' ),
+			3 => $row( 3, 'queued' ),
+			4 => $row( 4, 'running' ),
+		);
+		$attempts         = new \RAN\Deployment\DeploymentAttemptRepository(
+			$attempt_db,
+			'wp_ran_booster_deployment_attempts',
+			database_lifecycle: $this->createStub( \RAN\Storage\Database::class )
+		);
+
+		$report = new SupportReport(
+			new InstallationFacts( new ProviderRegistry() ),
+			themes: $this->empty_themes(),
+			clock: static fn (): float => 1100.0,
+			deployment_attempts: $attempts
+		);
+		$text   = $report->generate(
+			array(),
+			array(
+				'state' => 'completed',
+				'local' => array(
+					array(
+						'status'      => 'warning',
+						'code'        => 'local.deployment_worker.wakeup_overdue',
+						'message'     => 'private-worker-message-canary',
+						'remediation' => 'private-remediation-canary',
+					),
+				),
+			)
+		)['text'];
+		$data   = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
+		$worker = $data['sections']['diagnostics']['data']['deployment_worker'];
+
+		self::assertSame( 'Included', $worker['queue_state'] );
+		self::assertSame( 3, $worker['queued'] );
+		self::assertSame( 1, $worker['running'] );
+		self::assertSame( 0, $worker['needs_attention'] );
+		self::assertIsBool( $worker['disable_wp_cron'] );
+		self::assertIsBool( $worker['cron_array_available'] );
+		self::assertIsBool( $worker['doing_cron_stuck'] );
+		self::assertIsInt( $worker['overdue_other_count'] );
+		self::assertIsBool( $worker['auto_update_due'] );
+		self::assertSame( 'Unknown', $worker['last_worker_wakeup_at'] );
+
+		$summary = SupportReport::plain_text_summary( $text );
+		self::assertStringContainsString( 'Worker health: warning (local.deployment_worker.wakeup_overdue); queue: 3 queued, 1 running', $summary );
+		foreach ( array( 'private-queued-slug-canary', 'private-org', 'secret-repo', 'private-worker-message-canary' ) as $canary ) {
+			self::assertStringNotContainsString( $canary, $text );
+			self::assertStringNotContainsString( $canary, $summary );
+		}
+
+		// Tampered queue counts in JSON fail closed in plain_text_summary().
+		$tampered = SupportReport::plain_text_summary( '{"sections":{"diagnostics":{"data":{"deployment_worker":{"queue_state":"Included","queued":"ghp_secretCanary","running":-1}}}}}' );
+		self::assertStringNotContainsString( 'ghp_secretCanary', $tampered );
+		self::assertStringNotContainsString( 'queue:', $tampered );
+
+		// Unavailable attempt repository degrades cleanly without polluting diagnostics coverage_reasons.
+		$unavailable_text = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), themes: $this->empty_themes(), clock: static fn (): float => 1100.0 ) )->generate( array(), array( 'state' => 'completed' ) )['text'];
+		$unavailable_data = json_decode( $unavailable_text, true, 512, JSON_THROW_ON_ERROR );
+		self::assertSame( 'Unavailable', $unavailable_data['sections']['diagnostics']['data']['deployment_worker']['queue_state'] );
+		self::assertNull( $unavailable_data['sections']['diagnostics']['data']['deployment_worker']['queued'] );
+		self::assertNull( $unavailable_data['sections']['diagnostics']['data']['deployment_worker']['running'] );
+
+		// Allowlisted cron spawn failure log line projects closed fields and strips raw exception prose/URLs.
+		$safe_spawn_log = SupportReport::safe_log( '[ran-booster] deployment worker cron spawn failed {"step":"deployment_worker","reason":"failed","exception_code":"91","message":"https://user:secret@private.example/wp-cron.php"}' );
+		self::assertSame( 'deployment worker cron spawn failed; attempt=Unknown; correlation=Unknown; outcome=Unknown; cause_code=91; reason=failed; step=deployment_worker', $safe_spawn_log );
+	}
+
 	public function test_failure_log_lines_show_only_a_numeric_cause_code(): void {
 		$line = '[ran-booster] branch archive preparation failed {"attempt_id":17,"correlation_id":"' . str_repeat( 'a', 32 ) . '","exception_class":"private-class-canary","exception_code":"1010"}';
 		self::assertSame( 'branch archive preparation failed; attempt=17; correlation=' . str_repeat( 'a', 32 ) . '; outcome=Unknown; cause_code=1010', SupportReport::safe_log( $line ) );

@@ -105,6 +105,7 @@ final class DeploymentAdminController {
 					'scheduled'         => 'deployment_runner_requested',
 					'already_scheduled' => 'deployment_runner_already_scheduled',
 					'not_required'      => 'deployment_runner_not_required',
+					'spawn_failed'      => 'deployment_runner_spawn_failed',
 					default             => throw new \RuntimeException( 'The deployment runner is unavailable.' ),
 				};
 				FeedbackFlash::enqueue( $flash_code );

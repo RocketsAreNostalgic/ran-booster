@@ -12,6 +12,7 @@ namespace RAN\Troubleshooting;
 use Closure;
 use RAN\Activity\ActivityStore;
 use RAN\Booster;
+use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\BoosterLogger;
@@ -300,6 +301,7 @@ final class SupportReport {
 		'background deployment failure notification unavailable',
 		'deployment worker failed',
 		'deployment worker storage failure',
+		'deployment worker cron spawn failed',
 		'package installed action withheld',
 		'package installed listener failed',
 		'Package source setting unreadable; paused.',
@@ -740,7 +742,8 @@ final class SupportReport {
 		private readonly ?PluginRepository $plugins = null,
 		private readonly ?ThemeRepository $themes = null,
 		private readonly ?TemporaryDebugCapture $capture = null,
-		private readonly ?Closure $clock = null
+		private readonly ?Closure $clock = null,
+		private readonly ?DeploymentAttemptRepository $deployment_attempts = null
 	) {
 	}
 
@@ -1160,18 +1163,19 @@ final class SupportReport {
 	private function diagnostics( array $fresh = array(), bool $include_retained = true ): array {
 		$fresh_state = self::choice( $fresh['state'] ?? null, array( 'unavailable', 'permission_skipped', 'completed', 'local_incomplete' ) );
 		$data        = array(
-			'fresh'            => array(
+			'fresh'             => array(
 				'state'                   => $fresh_state,
 				'local'                   => array(),
 				'local_results_observed'  => null,
 				'providers'               => array(),
 				'omitted_provider_groups' => null,
 			),
-			'retained'         => array(
+			'deployment_worker' => $this->deployment_worker_summary(),
+			'retained'          => array(
 				'state' => 'Unavailable',
 				'runs'  => array(),
 			),
-			'coverage_reasons' => array(),
+			'coverage_reasons'  => array(),
 		);
 		if ( ! in_array( $fresh_state, array( 'completed', 'local_incomplete' ), true ) ) {
 			$data['coverage_reasons'][] = $fresh_state;
@@ -1244,6 +1248,47 @@ final class SupportReport {
 			}
 		}
 		return array( array() === $data['coverage_reasons'] ? 'Included' : 'Partial', $data );
+	}
+
+	/**
+	 * Closed, credential-free deployment worker queue depth and passive WP-Cron summary.
+	 *
+	 * Never schedules events, mutates storage, or performs loopback HTTP requests.
+	 *
+	 * @return array{queue_state:'Included'|'Unavailable',queued:?int,running:?int,needs_attention:?int,disable_wp_cron:bool,cron_array_available:bool,doing_cron_stuck:bool,overdue_other_count:int,auto_update_due:bool,last_worker_wakeup_at:string}
+	 */
+	private function deployment_worker_summary(): array {
+		$queue_state     = 'Unavailable';
+		$queued          = null;
+		$running         = null;
+		$needs_attention = null;
+		if ( null !== $this->deployment_attempts ) {
+			try {
+				$snapshot        = $this->deployment_attempts->operational_snapshot();
+				$queue_state     = 'Included';
+				$queued          = max( 0, $snapshot['queued'] );
+				$running         = max( 0, $snapshot['running'] );
+				$needs_attention = max( 0, $snapshot['needs_attention'] );
+			} catch ( Throwable ) {
+				$queue_state = 'Unavailable';
+			}
+		}
+
+		$cron      = LocalTroubleshootingService::wp_cron_status();
+		$wakeup_at = $cron['last_worker_wakeup_at'];
+
+		return array(
+			'queue_state'           => $queue_state,
+			'queued'                => $queued,
+			'running'               => $running,
+			'needs_attention'       => $needs_attention,
+			'disable_wp_cron'       => $cron['disable_wp_cron'],
+			'cron_array_available'  => $cron['cron_array_available'],
+			'doing_cron_stuck'      => $cron['doing_cron_stuck'],
+			'overdue_other_count'   => $cron['overdue_other_count'],
+			'auto_update_due'       => $cron['auto_update_due'],
+			'last_worker_wakeup_at' => null !== $wakeup_at ? gmdate( 'c', $wakeup_at ) : 'Unknown',
+		);
 	}
 
 	/**
@@ -1645,6 +1690,13 @@ final class SupportReport {
 
 	/** @param array<string, mixed> $diagnostics_data */
 	private static function summary_worker_health( array $diagnostics_data ): string {
+		$worker = is_array( $diagnostics_data['deployment_worker'] ?? null ) ? $diagnostics_data['deployment_worker'] : array();
+		$queue  = 'Included' === ( $worker['queue_state'] ?? null )
+			&& is_int( $worker['queued'] ?? null ) && $worker['queued'] >= 0
+			&& is_int( $worker['running'] ?? null ) && $worker['running'] >= 0
+			? sprintf( '; queue: %d queued, %d running', $worker['queued'], $worker['running'] )
+			: '';
+
 		$groups = array();
 		if ( is_array( $diagnostics_data['fresh']['local'] ?? null ) ) {
 			$groups[] = $diagnostics_data['fresh']['local'];
@@ -1667,12 +1719,12 @@ final class SupportReport {
 				}
 				$status = self::choice( $result['status'] ?? null, array( 'pass', 'warning', 'fail', 'not_configured' ) );
 
-				return $status . ' (' . $result['code'] . ')';
+				return $status . ' (' . $result['code'] . ')' . $queue;
 			}
 		}
 		$fresh_state = self::closed_string( $diagnostics_data['fresh']['state'] ?? null, array( 'unavailable', 'permission_skipped', 'completed', 'local_incomplete' ) );
 
-		return null !== $fresh_state ? 'Not observed (' . $fresh_state . ')' : 'Not observed';
+		return ( null !== $fresh_state ? 'Not observed (' . $fresh_state . ')' : 'Not observed' ) . $queue;
 	}
 
 	private static function summary_subject( mixed $value ): string {

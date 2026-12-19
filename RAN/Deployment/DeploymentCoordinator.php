@@ -53,6 +53,9 @@ class DeploymentCoordinator {
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
 
+	/** Non-autoloaded option recording the last UTC Unix timestamp when the WP-Cron deployment worker woke up. */
+	public const string LAST_WORKER_WAKEUP_OPTION = 'ran_booster_last_worker_wakeup_at';
+
 	private WordPressCorePackageExecutor $branch_executor;
 
 	private RepositorySourceGuard $source_guard;
@@ -379,8 +382,43 @@ class DeploymentCoordinator {
 		if ( ! wp_doing_cron() ) {
 			throw new RuntimeException( 'The deployment worker is unavailable outside WordPress cron.' );
 		}
+		self::record_worker_wakeup();
 		// The worker claims only queued rows: a push, or a manual row from the Reinstall queue.
 		return $this->execute_running( $attempt, unattended: true );
+	}
+
+	/** @internal Read-only last recorded deployment worker wake-up UTC Unix timestamp, or null when unrecorded. */
+	public static function last_worker_wakeup_at(): ?int {
+		if ( ! function_exists( __NAMESPACE__ . '\\get_option' ) && ! function_exists( 'get_option' ) ) {
+			return null;
+		}
+		try {
+			$stored = get_option( self::LAST_WORKER_WAKEUP_OPTION, null );
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( is_int( $stored ) && $stored > 0 && $stored <= 253402300799 ) {
+			return $stored;
+		}
+		if ( is_string( $stored ) && 1 === preg_match( '/\A[1-9][0-9]{0,11}\z/', $stored ) ) {
+			$parsed = (int) $stored;
+
+			return $parsed > 0 && $parsed <= 253402300799 ? $parsed : null;
+		}
+
+		return null;
+	}
+
+	private static function record_worker_wakeup(): void {
+		if ( ! function_exists( __NAMESPACE__ . '\\update_option' ) && ! function_exists( 'update_option' ) ) {
+			return;
+		}
+		try {
+			update_option( self::LAST_WORKER_WAKEUP_OPTION, time(), false );
+		} catch ( Throwable ) {
+			// Wake-up timestamp telemetry must never disrupt deployment execution or locking.
+			return;
+		}
 	}
 
 	/**
@@ -884,9 +922,30 @@ class DeploymentCoordinator {
 
 	private function request_worker( bool $spawn = false ): string {
 		$status = $this->wakeup->request();
-		if ( $spawn && 'unavailable' !== $status && function_exists( 'spawn_cron' ) ) {
-			spawn_cron();
+		if ( ! $spawn
+			|| ! in_array( $status, array( 'scheduled', 'already_scheduled' ), true )
+			|| ( ! function_exists( __NAMESPACE__ . '\\spawn_cron' ) && ! function_exists( 'spawn_cron' ) )
+		) {
+			return $status;
 		}
+		$context = array(
+			'step'   => 'deployment_worker',
+			'reason' => 'failed',
+			'state'  => $status,
+		);
+		try {
+			$spawned = spawn_cron();
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( 'deployment worker cron spawn failed', $failure, $context );
+
+			return 'spawn_failed';
+		}
+		if ( false === $spawned ) {
+			BoosterLogger::log( 'deployment worker cron spawn failed', $context );
+
+			return 'spawn_failed';
+		}
+
 		return $status;
 	}
 

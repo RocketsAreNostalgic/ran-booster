@@ -32,17 +32,10 @@ final class GitHubSupplierNotice {
 		self::$observed_providers = WeakReference::create( $providers );
 	}
 
-	/** @internal Whether the active request's ProviderRegistry recorded a bundled GitHub load failure. */
-	public static function bundled_failure_active(): bool {
-		$providers = self::$observed_providers?->get();
-
-		return $providers instanceof ProviderRegistry && $providers->bundled_github_failed();
-	}
-
 	/**
-	 * @internal Escaped HTML recovery guidance when Booster's bundled GitHub module failed to load.
+	 * Escaped HTML recovery guidance when Booster's bundled GitHub module failed to load.
 	 */
-	public static function bundled_failure_html(
+	private static function bundled_failure_html(
 		?string $troubleshooting_url = null,
 		?string $lead = null,
 		?string $plugins_url = null,

@@ -1276,6 +1276,51 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( array(), $local_fail_connection->inserted );
 		self::assertSame( $prior_gh_run, $runs_by_provider( $deadline_runs )['gh'] );
 
+		// Exhausting the shared 20-call sweep cap skips remaining providers without touching their retained runs or Activity.
+		$cap_connection = new ActivityConnection();
+		$cap_memory     = new DiagnosticRunMemory();
+		$cap_runs       = new DiagnosticRunFixture( $cap_memory );
+		$cap_runs->time = microtime( true ) + 10.0;
+		$pe_fixture     = new TroubleshootingProviderFixture(
+			'pe',
+			fn (): array => array( $this->diagnostic_result( 'pe.connectivity' ) )
+		);
+		$seed_pe        = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results() ),
+			new ProviderRegistry( array( $pe_fixture ) ),
+			retained_runs: $cap_runs
+		);
+		self::assertFalse( $seed_pe->diagnose( 'pe' )['partial'] );
+		$prior_pe_run = $runs_by_provider( $cap_runs )['pe'] ?? null;
+		self::assertNotNull( $prior_pe_run );
+		$pe_fixture->runs = 0;
+		$call_burners     = array();
+		foreach ( array( 'pa', 'pb', 'pc', 'pd' ) as $burner_code ) {
+			$call_burners[] = new TroubleshootingProviderFixture(
+				$burner_code,
+				function ( ProviderDiagnosticRequest $request ) use ( $burner_code ): array {
+					for ( $i = 0; $i < ProviderDiagnosticRequest::MAX_REMOTE_CALLS; ++$i ) {
+						$request->claim_remote_call();
+					}
+					return array( $this->diagnostic_result( $burner_code . '.connectivity' ) );
+				}
+			);
+		}
+		$cap_service = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results() ),
+			new ProviderRegistry( array_merge( $call_burners, array( $pe_fixture ) ) ),
+			activity: new ActivityStore( $cap_connection ),
+			retained_runs: $cap_runs
+		);
+		$cap_payload = $cap_service->diagnose( null );
+		self::assertTrue( $cap_payload['ran'] );
+		self::assertTrue( $cap_payload['partial'] );
+		self::assertSame( 'remote_calls_exhausted', $cap_payload['partial_reason'] );
+		self::assertSame( array( 'GitHub fixture' ), $cap_payload['skipped_providers'] ?? null );
+		self::assertSame( 0, $pe_fixture->runs );
+		self::assertSame( array( 'pa', 'pb', 'pc', 'pd' ), array_column( $cap_connection->inserted, 'provider' ) );
+		self::assertSame( $prior_pe_run, $runs_by_provider( $cap_runs )['pe'] );
+
 		// Single registered provider resolves cleanly when provider is omitted and preserves credential/repo targeting.
 		$single_requests = array();
 		$sole            = new TroubleshootingProviderFixture(

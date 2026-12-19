@@ -615,7 +615,7 @@ final class OnboardingViewTest extends TestCase {
 		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
 		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
 		$notice = new GitHubSupplierNotice( $registry );
-		self::assertTrue( GitHubSupplierNotice::bundled_failure_active() );
+		self::assertNotNull( $notice->sentence() );
 
 		$bundled_empty = $this->render_view(
 			array(),

@@ -239,7 +239,6 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertNotNull( $notice->sentence() );
-		self::assertTrue( GitHubSupplierNotice::bundled_failure_active() );
 		self::assertStringContainsString( 'No Git provider is available because Booster&#039;s GitHub module could not load.', $html );
 		self::assertStringContainsString( 'published release archive', $html );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $html );

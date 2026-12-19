@@ -891,13 +891,23 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details//select[@name="ran_booster[provider]"]/option[@value="" and normalize-space(.)="All registered providers"])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]/optgroup[@data-provider])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]//option[@disabled or @hidden])' ) );
-		self::assertStringContainsString( '3 checks run across Core and all 2 registered Git providers.', $multi_html );
+		self::assertStringContainsString( '3 checks completed before diagnostics stopped early.', $multi_html );
+		self::assertStringNotContainsString( 'all 2 registered Git providers', $multi_html );
 		self::assertStringContainsString( 'The remote-request budget was reached across registered Git providers. Completed checks are shown below. Not checked: Bitbucket.', $multi_html );
 		self::assertStringNotContainsString( 'five-request', $multi_html );
 		self::assertStringContainsString( 'GitHub: Credential access', $multi_html );
 		self::assertStringContainsString( 'Bitbucket: Credential access', $multi_html );
 
-		// 4. Multi-provider validation error keeps optional disclosure open, renders inline ValidityIndicator, and preserves submitted inputs.
+		// Non-partial multi-provider sweep names all registered providers in its summary.
+		$troubleshooting['partial']           = false;
+		$troubleshooting['partial_reason']    = null;
+		$troubleshooting['skipped_providers'] = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$complete_multi_html = (string) ob_get_clean();
+		self::assertStringContainsString( '3 checks run across Core and all 2 registered Git providers.', $complete_multi_html );
+
+		// 4. Multi-provider validation error keeps optional disclosure open, renders inline ValidityIndicator with full-page autofocus (omitted on HTMX), no role=alert duplication, and preserves submitted inputs.
 		$troubleshooting = array(
 			'providers'         => array(
 				'gh' => 'GitHub',
@@ -918,6 +928,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			'results'           => array(),
 			'validation_error'  => 'Choose a Git provider before checking a saved credential or repository.',
 		);
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$validation_html = (string) ob_get_clean();
@@ -926,11 +937,26 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		$validation_xpath = new \DOMXPath( $validation_doc );
 
 		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//details[@open])' ) );
-		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//select[@id="ran-booster-troubleshooting-provider" and @aria-invalid="true"])' ) );
+		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//select[@id="ran-booster-troubleshooting-provider" and @aria-invalid="true" and @autofocus])' ) );
+		self::assertSame( 0.0, $validation_xpath->evaluate( 'count(//p[@id="ran-booster-troubleshooting-provider-error" and @role="alert"])' ) );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-troubleshooting-provider-error ran-booster-troubleshooting-provider-hint"', $validation_html );
 		self::assertStringContainsString( 'id="ran-booster-troubleshooting-provider-error"', $validation_html );
 		self::assertStringContainsString( 'Choose a Git provider before checking a saved credential or repository.', $validation_html );
 		self::assertStringContainsString( 'value="owner/repo"', $validation_html );
 		self::assertSame( 1.0, $validation_xpath->evaluate( 'count(//select[@name="ran_booster[credential_id]"]//option[@value="gh-token" and @selected])' ) );
+
+		// HTMX swaps omit autofocus so JS owns post-swap/post-settle focus movement cleanly.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+			$htmx_validation_html = (string) ob_get_clean();
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$htmx_doc = new \DOMDocument();
+		$htmx_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $htmx_validation_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$htmx_xpath = new \DOMXPath( $htmx_doc );
+		self::assertSame( 1.0, $htmx_xpath->evaluate( 'count(//select[@id="ran-booster-troubleshooting-provider" and @aria-invalid="true" and not(@autofocus)])' ) );
 	}
 }

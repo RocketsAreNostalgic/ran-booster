@@ -253,7 +253,7 @@ $repository_placeholder = array() === $locator_examples
 				<?php if ( $has_multiple_providers ) { ?>
 				<div class="ran-booster-troubleshooting__field">
 					<label for="ran-booster-troubleshooting-provider"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?> <span class="description"><?php esc_html_e( '(optional)', 'ran-booster' ); ?></span></label>
-					<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]"<?php echo '' !== $validation_error ? ' aria-invalid="true"' : ''; ?> aria-describedby="<?php echo esc_attr( '' !== $validation_error ? 'ran-booster-troubleshooting-provider-error ran-booster-troubleshooting-provider-hint' : 'ran-booster-troubleshooting-provider-hint' ); ?>">
+					<select id="ran-booster-troubleshooting-provider" class="ran-booster-troubleshooting__provider" name="ran_booster[provider]"<?php echo '' !== $validation_error ? ' aria-invalid="true"' : ''; ?><?php echo '' !== $validation_error && ! \RAN\Admin\Interaction\AdminHttpTransport::is_htmx_request() ? ' autofocus' : ''; ?> aria-describedby="<?php echo esc_attr( '' !== $validation_error ? 'ran-booster-troubleshooting-provider-error ran-booster-troubleshooting-provider-hint' : 'ran-booster-troubleshooting-provider-hint' ); ?>">
 						<option value=""><?php esc_html_e( 'All registered providers', 'ran-booster' ); ?></option>
 						<?php foreach ( $diagnostics_providers as $code => $label ) { ?>
 							<option value="<?php echo esc_attr( $code ); ?>"<?php selected( $selected_provider, $code ); ?>><?php echo esc_html( $label ); ?></option>
@@ -352,14 +352,24 @@ $repository_placeholder = array() === $locator_examples
 				<?php } elseif ( $has_multiple_providers ) { ?>
 				<p class="ran-booster-section__description">
 					<?php
-					echo esc_html(
-						sprintf(
-							/* translators: 1: number of diagnostic checks, 2: number of registered Git providers. */
-							_n( '%1$d check run across Core and all %2$d registered Git providers.', '%1$d checks run across Core and all %2$d registered Git providers.', $results_count, 'ran-booster' ),
-							$results_count,
-							$provider_count
-						)
-					);
+					if ( array() !== $skipped_providers || 'local_incomplete' === ( $troubleshooting['partial_reason'] ?? null ) ) {
+						echo esc_html(
+							sprintf(
+								/* translators: %d: number of diagnostic checks completed before stopping early. */
+								_n( '%d check completed before diagnostics stopped early.', '%d checks completed before diagnostics stopped early.', $results_count, 'ran-booster' ),
+								$results_count
+							)
+						);
+					} else {
+						echo esc_html(
+							sprintf(
+								/* translators: 1: number of diagnostic checks, 2: number of registered Git providers. */
+								_n( '%1$d check run across Core and all %2$d registered Git providers.', '%1$d checks run across Core and all %2$d registered Git providers.', $results_count, 'ran-booster' ),
+								$results_count,
+								$provider_count
+							)
+						);
+					}
 					?>
 				</p>
 				<?php } ?>

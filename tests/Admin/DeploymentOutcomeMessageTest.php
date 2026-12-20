@@ -19,12 +19,26 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DeploymentOutcomeMessageTest extends TestCase {
 
-	public function test_only_a_failed_run_the_pause_refused_displays_as_skipped(): void {
+	public function test_only_failed_source_paused_and_stale_event_runs_display_as_skipped(): void {
 		self::assertSame( 'skipped', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
+		self::assertSame( 'skipped', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_STALE_EVENT ) );
 		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_POLICY_BLOCKED ) );
 		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', null ) );
 		self::assertSame( 'needs_attention', DeploymentOutcome::display_state( 'needs_attention', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
+		self::assertSame( 'needs_attention', DeploymentOutcome::display_state( 'needs_attention', DeploymentOutcome::CODE_STALE_EVENT ) );
 		self::assertSame( 'queued', DeploymentOutcome::display_state( 'queued', null ) );
+
+		// Persisted schema and stored outcome state stay unchanged (presentation-only).
+		self::assertSame( DeploymentState::FAILED, DeploymentOutcome::from_code( DeploymentOutcome::CODE_STALE_EVENT )->get_state() );
+		self::assertSame(
+			array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ),
+			array_column( DeploymentState::cases(), 'value' )
+		);
+
+		$stale_copy = DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_STALE_EVENT );
+		self::assertStringContainsString( 'a newer commit or an earlier attempt that needs review replaced this queued run', $stale_copy );
+		self::assertStringContainsString( 'latest Activity entry, then run Reinstall if needed', $stale_copy );
+		self::assertStringNotContainsString( 'newer commit was deployed', $stale_copy );
 	}
 
 	public function test_only_a_terminal_pre_fence_working_copy_fact_refines_policy_copy(): void {
@@ -235,7 +249,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'policy_blocked'                    => 'Review the package Updates settings',
 			'repository_source_conflict'        => 'Review the repository package settings',
 			'repository_source_unavailable'     => 'Check package storage',
-			'stale_event'                       => 'Refresh the package source',
+			'stale_event'                       => 'latest Activity entry',
 			'upgrader_failed'                   => 'Check Activity',
 			'activation_failed'                 => 'Check the plugin\'s current activation state',
 			'worker_stopped'                    => 'Check Activity',

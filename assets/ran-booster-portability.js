@@ -191,29 +191,18 @@
 		}
 
 		/**
-		 * Map a structured Export error code/field to the password control selector, or null for page-level fallback.
+		 * Map a structured Export error code to the password control selector, or null for page-level fallback.
 		 *
-		 * @param {{ code?: unknown, field?: unknown } | null | undefined} errorDetail Structured error metadata from the export response.
+		 * @param {{ code?: unknown } | null | undefined} errorDetail Structured error metadata from the export response.
 		 * @return {string | null} Control selector for a field-scoped error, or null for page-level fallback.
 		 */
 		function exportFieldErrorSelector(errorDetail) {
 			const code =
 				typeof errorDetail?.code === 'string' ? errorDetail.code : '';
-			const field =
-				typeof errorDetail?.field === 'string' ? errorDetail.field : '';
 			if (code === 'password_mismatch') {
 				return '[data-portability-password-confirmation]';
 			}
 			if (code === 'password_required' || code === 'password_weak') {
-				return '[data-portability-password]';
-			}
-			if (code) {
-				return null;
-			}
-			if (field === 'password_confirmation') {
-				return '[data-portability-password-confirmation]';
-			}
-			if (field === 'password') {
 				return '[data-portability-password]';
 			}
 			return null;
@@ -283,10 +272,6 @@
 						code:
 							typeof payload?.data?.code === 'string'
 								? payload.data.code
-								: '',
-						field:
-							typeof payload?.data?.field === 'string'
-								? payload.data.field
 								: '',
 					};
 					throw error;
@@ -473,23 +458,15 @@
 		}
 
 		/**
-		 * Map a structured Import error code/field to the target field identifier, or null for page-level fallback.
+		 * Map a structured Import error code to the target field identifier, or null for page-level fallback.
 		 *
-		 * @param {{ code?: unknown, field?: unknown } | null | undefined} errorDetail Structured error metadata from the preview notice.
+		 * @param {{ code?: unknown } | null | undefined} errorDetail Structured error metadata from the preview notice.
 		 * @return {'blueprint' | null} Target field identifier, or null for page-level fallback.
 		 */
 		function importFieldErrorTarget(errorDetail) {
-			const code =
-				typeof errorDetail?.code === 'string' ? errorDetail.code : '';
-			const field =
-				typeof errorDetail?.field === 'string' ? errorDetail.field : '';
-			if (code === 'blueprint_missing') {
-				return 'blueprint';
-			}
-			if (code) {
-				return null;
-			}
-			return field === 'blueprint' ? 'blueprint' : null;
+			return errorDetail?.code === 'blueprint_missing'
+				? 'blueprint'
+				: null;
 		}
 
 		function findFieldErrorIndicator(control) {
@@ -1288,9 +1265,6 @@
 				const errorTarget = importFieldErrorTarget({
 					code: noticeWrap?.getAttribute(
 						'data-portability-error-code'
-					),
-					field: noticeWrap?.getAttribute(
-						'data-portability-error-field'
 					),
 				});
 				if (

@@ -36,8 +36,8 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		);
 
 		$stale_copy = DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_STALE_EVENT );
-		self::assertStringContainsString( 'branch moved to a newer commit', $stale_copy );
-		self::assertStringContainsString( 'webhook deliveries on the Git provider or run Reinstall', $stale_copy );
+		self::assertStringContainsString( 'a newer commit or an earlier attempt that needs review replaced this queued run', $stale_copy );
+		self::assertStringContainsString( 'latest Activity entry, then run Reinstall if needed', $stale_copy );
 		self::assertStringNotContainsString( 'newer commit was deployed', $stale_copy );
 	}
 
@@ -249,7 +249,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'policy_blocked'                    => 'Review the package Updates settings',
 			'repository_source_conflict'        => 'Review the repository package settings',
 			'repository_source_unavailable'     => 'Check package storage',
-			'stale_event'                       => 'moved to a newer commit',
+			'stale_event'                       => 'latest Activity entry',
 			'upgrader_failed'                   => 'Check Activity',
 			'activation_failed'                 => 'Check the plugin\'s current activation state',
 			'worker_stopped'                    => 'Check Activity',

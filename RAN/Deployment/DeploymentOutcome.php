@@ -320,7 +320,7 @@ final readonly class DeploymentOutcome {
 			'target_is_working_copy'            => self::working_copy_message(),
 			'repository_source_conflict'        => __( 'This repository conflicts with another managed package source. Review the repository package settings before retrying.', 'ran-booster' ),
 			'repository_source_unavailable'     => __( 'Booster could not safely read the repository source relationship. Check package storage and retry.', 'ran-booster' ),
-			'stale_event'                       => __( 'Skipped because the branch moved to a newer commit before this attempt ran. If the newer push did not deploy, check webhook deliveries on the Git provider or run Reinstall.', 'ran-booster' ),
+			'stale_event'                       => __( 'Skipped: a newer commit or an earlier attempt that needs review replaced this queued run before it started. Check this package\'s latest Activity entry, then run Reinstall if needed.', 'ran-booster' ),
 			'upgrader_failed'                   => __( 'WordPress could not complete the package update; the earlier package should remain intact. Check Activity and WordPress update health, then retry.', 'ran-booster' ),
 			'activation_failed'                 => __( 'WordPress reported a plugin deployment failure. Check the plugin\'s current activation state and its error log, then retry.', 'ran-booster' ),
 			'worker_stopped'                    => __( 'The deployment stopped before WordPress changed the package. Check Activity for a pending recovery, then retry.', 'ran-booster' ),

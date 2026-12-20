@@ -37,12 +37,17 @@ function extractHelper(name) {
 const exportFieldErrorSelector = extractHelper('exportFieldErrorSelector');
 const importFieldErrorTarget = extractHelper('importFieldErrorTarget');
 
-test('export password errors route by stable code regardless of translated message text', () => {
+/*
+ * Translated-copy independence is enforced jointly by these pure code-only
+ * helpers, the source assertion below verifying zero translated-string
+ * comparisons in showPasswordFieldError, and the end-to-end export download
+ * test in portability-export-download.test.mjs.
+ */
+test('export password errors route strictly by stable code regardless of translated message text', () => {
 	const cases = [
 		[
 			{
 				code: 'password_required',
-				field: 'password',
 				message: 'Choisissez un mot de passe avant d’exporter.',
 			},
 			'[data-portability-password]',
@@ -50,7 +55,6 @@ test('export password errors route by stable code regardless of translated messa
 		[
 			{
 				code: 'password_weak',
-				field: 'password',
 				message: 'Passwort ist zu kurz oder zu einfach.',
 			},
 			'[data-portability-password]',
@@ -58,7 +62,6 @@ test('export password errors route by stable code regardless of translated messa
 		[
 			{
 				code: 'password_mismatch',
-				field: 'password_confirmation',
 				message: 'パスワードが一致しません。',
 			},
 			'[data-portability-password-confirmation]',
@@ -70,17 +73,6 @@ test('export password errors route by stable code regardless of translated messa
 			},
 			'[data-portability-password-confirmation]',
 		],
-		[
-			{ field: 'password', message: 'Localized message without code' },
-			'[data-portability-password]',
-		],
-		[
-			{
-				field: 'password_confirmation',
-				message: 'Localized confirmation message without code',
-			},
-			'[data-portability-password-confirmation]',
-		],
 	];
 
 	for (const [detail, expected] of cases) {
@@ -88,7 +80,7 @@ test('export password errors route by stable code regardless of translated messa
 	}
 });
 
-test('general, unknown, or text-only export errors fall back to the page-level notice', () => {
+test('general, unknown, field-only, or text-only export errors fall back to the page-level notice', () => {
 	const fallbackCases = [
 		null,
 		undefined,
@@ -99,13 +91,10 @@ test('general, unknown, or text-only export errors fall back to the page-level n
 			message:
 				'Choose a Blueprint password before exporting credentials.',
 		},
+		{ field: 'password', message: 'Missing code falls back.' },
+		{ field: 'password_confirmation', message: 'Missing code falls back.' },
 		{ code: 'sealing_unavailable', message: 'Enable Sodium.' },
-		{
-			code: 'storage_unavailable',
-			field: 'password',
-			message: 'Unknown code takes precedence over field.',
-		},
-		{ code: 400, field: 123 },
+		{ code: 400 },
 	];
 
 	for (const detail of fallbackCases) {
@@ -113,27 +102,16 @@ test('general, unknown, or text-only export errors fall back to the page-level n
 	}
 });
 
-test('import field errors route by stable code or field and fall back on general refusals', () => {
+test('import field errors route strictly by stable code and fall back on general refusals', () => {
 	assert.equal(
 		importFieldErrorTarget({
 			code: 'blueprint_missing',
-			field: 'blueprint',
 			message: 'Choisissez un fichier ZIP Blueprint valide.',
 		}),
 		'blueprint'
 	);
-	assert.equal(
-		importFieldErrorTarget({ code: 'blueprint_missing' }),
-		'blueprint'
-	);
-	assert.equal(importFieldErrorTarget({ field: 'blueprint' }), 'blueprint');
-	assert.equal(
-		importFieldErrorTarget({
-			code: 'archive_unreadable',
-			field: 'blueprint',
-		}),
-		null
-	);
+	assert.equal(importFieldErrorTarget({ field: 'blueprint' }), null);
+	assert.equal(importFieldErrorTarget({ code: 'archive_unreadable' }), null);
 	assert.equal(importFieldErrorTarget({ code: 'legacy_format' }), null);
 	assert.equal(
 		importFieldErrorTarget({ message: 'Choose a valid Blueprint ZIP.' }),

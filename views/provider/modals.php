@@ -40,6 +40,21 @@ $provider_profile_interaction_values = static function ( string $action ): strin
 	return is_string( $values ) ? $values : '{}';
 };
 
+$form_action_url = static function ( string $fallback_url ): string {
+	$raw_request = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] )
+		? trim( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) )
+		: '';
+	$candidate   = '' !== $raw_request
+		&& str_starts_with( $raw_request, '/' )
+		&& ! str_starts_with( $raw_request, '//' )
+		&& ! str_starts_with( $raw_request, '/\\' )
+		? $raw_request
+		: trim( $fallback_url );
+	$fragment    = strpos( $candidate, '#' );
+
+	return false === $fragment ? $candidate : substr( $candidate, 0, $fragment );
+};
+
 $render_validity_indicator = static function ( string $id, string $field_key, string $message = '' ): void {
 	$has_error = '' !== $message;
 	?>
@@ -181,7 +196,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<?php \RAN\Admin\Component\AdminIcon::print( 'key', 'ran-booster-icon--muted', 16 ); ?>
 				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( $access_modal_title ); ?></h2>
 			</div>
-			<form id="ran-booster-access-profile-form" method="post" action="" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
+			<form id="ran-booster-access-profile-form" method="post" action="<?php echo esc_url( $form_action_url( $credentials_url ) ); ?>" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
 				<?php
 				$render_modal_error( 'ran-booster-access-profile-error', $has_top_credential_error, $credential_form_error ?? '' );
 				\RAN\Admin\Component\NonceField::print(
@@ -603,13 +618,20 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Secrets\Credentia
 		: ( isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
 			? $secrets_url
 			: $credentials_url );
+	$webhook_action_url        = $form_action_url(
+		$is_webhook_modal_only && isset( $provider_return_url ) && is_string( $provider_return_url ) && '' !== $provider_return_url
+			? $provider_return_url
+			: ( isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
+				? $secrets_url
+				: $credentials_url )
+	);
 	?>
 	<div id="ran-booster-webhook-editor" class="ran-booster-credential-editor ran-booster-credential-dialog-host" data-credential-modal="webhook" data-webhook-draft="<?php echo $webhook_form_draft ? 'true' : 'false'; ?>" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>"<?php echo '' !== $webhook_form_id ? ' data-webhook-profile-id="' . esc_attr( $webhook_form_id ) . '"' : ''; ?><?php echo $webhook_form_open ? '' : ' hidden'; ?>>
 		<div class="ran-booster-dialog__header">
 			<?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 16 ); ?>
 			<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
 		</div>
-		<form id="ran-booster-webhook-profile-form" method="post" action="" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
+		<form id="ran-booster-webhook-profile-form" method="post" action="<?php echo esc_url( $webhook_action_url ); ?>" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
 			<?php
 			$render_modal_error( 'ran-booster-webhook-profile-error', $has_top_webhook_error, $webhook_form_error );
 			\RAN\Admin\Component\NonceField::print(

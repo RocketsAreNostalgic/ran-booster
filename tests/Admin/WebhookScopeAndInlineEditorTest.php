@@ -182,37 +182,6 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 		);
 	}
 
-	public function test_native_post_forms_omit_url_fragments_from_action_attribute(): void {
-		$scopes = array(
-			array(
-				'code'               => 'owner',
-				'label'              => 'Owner',
-				'requires_target'    => true,
-				'target_label'       => 'Owner',
-				'target_placeholder' => 'owner',
-				'description'        => 'Choose a managed owner.',
-			),
-			array(
-				'code'               => 'repository',
-				'label'              => 'Repository',
-				'requires_target'    => true,
-				'target_label'       => 'Repository',
-				'target_placeholder' => 'owner/repo',
-				'description'        => 'Choose a managed repository.',
-			),
-		);
-
-		$xpath = $this->render_modals_xpath( $scopes, array( 'add_webhook_secret' => '1' ), null, true );
-
-		$access_action  = (string) $xpath->evaluate( 'string(//form[@id="ran-booster-access-profile-form"]/@action)' );
-		$webhook_action = (string) $xpath->evaluate( 'string(//form[@id="ran-booster-webhook-profile-form"]/@action)' );
-
-		self::assertSame( '', $access_action );
-		self::assertSame( '', $webhook_action );
-		self::assertStringNotContainsString( '#ran-booster-credential-editor', $access_action );
-		self::assertStringNotContainsString( '#ran-booster-webhook-editor', $webhook_action );
-	}
-
 	/**
 	 * Renders `views/provider/modals.php` with controlled scope, query, and pending-failure inputs.
 	 *
@@ -223,8 +192,7 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 	private function render_modals_xpath(
 		array $scopes,
 		array $query,
-		?array $pending_failure = null,
-		bool $open_credential_form = false
+		?array $pending_failure = null
 	): DOMXPath {
 		$_GET = $query;
 
@@ -233,7 +201,7 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
 		$secrets_url             = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets';
 		$credential_form         = array(
-			'open'          => $open_credential_form,
+			'open'          => false,
 			'id'            => '',
 			'label'         => '',
 			'kind'          => 'token',

@@ -289,7 +289,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"][@hidden])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form[@novalidate])' ) );
 			self::assertSame( 'post', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@method)' ) );
-			self::assertSame( '', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
+			self::assertSame( '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
+			self::assertStringNotContainsString( '#', (string) $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form[@hx-post=""])' ) );
 			self::assertSame( 'save-access-profile', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[action]"]/@value)' ) );
 			self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//select/option)' ) );
@@ -300,6 +301,22 @@ final class CredentialEditorFallbackTest extends TestCase {
 			self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[secret]"]/@value)' ) );
 			self::assertSame( isset( $request['id'] ) ? 0.0 : 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
 			self::assertSame( $request['id'] ?? '', $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//input[@name="ran_booster[id]"]/@value)' ) );
+		}
+		$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials&edit_credential=saved#ran-booster-credential-editor';
+		try {
+			$req_xpath = $this->xpath( $this->render( $this->project( array( 'id' => 'saved' ) ) ) );
+			self::assertSame(
+				'/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials&edit_credential=saved',
+				$req_xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' )
+			);
+			$_SERVER['REQUEST_URI'] = '//evil.test/steal';
+			$bad_xpath              = $this->xpath( $this->render( $this->project( array( 'open' => true ) ) ) );
+			self::assertSame(
+				'/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials',
+				$bad_xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//form/@action)' )
+			);
+		} finally {
+			unset( $_SERVER['REQUEST_URI'] );
 		}
 		self::assertFalse(
 			$this->project(

@@ -2361,12 +2361,17 @@
 			)?.addEventListener('click', () => {
 				clearFieldError(form.elements['ran_booster[secret]']);
 			});
-			cancel?.addEventListener('click', () => {
+			cancel?.addEventListener('click', (event) => {
 				if (state.dialog) {
+					event.preventDefault();
 					state.dialog.close();
 					return;
 				}
 				if (!modal.hidden) {
+					if (!state.inlineTrigger && cancel.href) {
+						return;
+					}
+					event.preventDefault();
 					resetCredentialModal(modal);
 					clearErrors();
 					modal.hidden = true;

@@ -38,7 +38,7 @@ $secret_generate_format = isset( $secret_field_format ) && \RAN\RepositoryProvid
 	</span>
 	<span class="ran-booster-portability__password-actions">
 		<?php if ( $secret_show_generate ) { ?>
-			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-webhook-secret-generate<?php echo '' !== $secret_generate_format ? ' data-ran-booster-secret-format="' . esc_attr( $secret_generate_format ) . '"' : ''; ?>><?php esc_html_e( 'Generate secret', 'ran-booster' ); ?></button>
+			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-webhook-secret-generate<?php echo '' !== $secret_generate_format ? ' data-ran-booster-secret-format="' . esc_attr( $secret_generate_format ) . '"' : ''; ?>><?php esc_html_e( 'Generate secret', 'ran-booster' ); ?></button>
 		<?php } ?>
 		<?php
 		$copy_label    = __( 'Copy secret', 'ran-booster' );

@@ -264,7 +264,7 @@ final class ProviderModalValidationTest extends TestCase {
 
 			self::assertSame( 0.0, $add_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden])' ) );
 			self::assertSame( 'Add webhook secret', trim( (string) $add_xpath->evaluate( 'string(//*[@id="ran-booster-webhook-modal-title"])' ) ) );
-			self::assertSame( '#ran-booster-webhook-editor', $add_xpath->evaluate( 'string(//form[@id="ran-booster-webhook-profile-form"]/@action)' ) );
+			self::assertSame( '', $add_xpath->evaluate( 'string(//form[@id="ran-booster-webhook-profile-form"]/@action)' ) );
 			self::assertSame( 0.0, $add_xpath->evaluate( 'count(//*[contains(@class,"ran-booster-webhook-target-field")][@hidden])' ) );
 			self::assertSame( 1.0, $add_xpath->evaluate( 'count(//select[@id="ran-booster-webhook-target"]//option[@value="acme" and @disabled])' ) );
 			self::assertSame( 1.0, $add_xpath->evaluate( 'count(//select[@id="ran-booster-webhook-target"]//option[@value="other-org" and not(@disabled)])' ) );

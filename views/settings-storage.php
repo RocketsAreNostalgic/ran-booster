@@ -55,6 +55,7 @@ $storage_recovery_state       = null !== $storage_recovery && is_string( $storag
 	? $storage_recovery['state']
 	: '';
 $storage_adopt_unavailable    = $storage_file_mods_disabled && 'available' === $storage_recovery_state && empty( $storage_recovery['can_adopt'] );
+$storage_manual_reconnect     = 'manual_required' === $storage_recovery_state && is_array( $storage_recovery['config_alternatives'] ?? null );
 $storage_reset_unavailable    = $storage_file_mods_disabled && 'reset_available' === $storage_recovery_state && ! $storage_can_reset;
 $storage_is_reset             = $storage_can_reset || $storage_reset_unavailable;
 $storage_is_key_reset         = $storage_is_reset
@@ -212,43 +213,60 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							?>
 						</h4>
 						<p><?php echo esc_html( $storage_recovery['message'] ); ?></p>
-						<?php if ( $storage_recovery['can_adopt'] || $storage_adopt_unavailable ) { ?>
+						<?php if ( $storage_recovery['can_adopt'] || $storage_adopt_unavailable || $storage_manual_reconnect ) { ?>
 							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
 								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
 							<?php } ?>
+							<?php
+							\RAN\Admin\Component\AdminNotice::print(
+								'warning',
+								'<p>' . wp_kses(
+									sprintf(
+										/* translators: %s: encrypted secrets file name. */
+										esc_html__( 'Verify that this storage directory is not shared with a live or sibling WordPress site on this server (for example, after copying a live database to staging) before reconnecting it. Reconnecting a shared directory causes both sites to use the same %s file, so editing, rotating, or deleting credentials on staging will modify the other site’s secrets.', 'ran-booster' ),
+										'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
+									),
+									array( 'code' => array( 'class' => true ) )
+								) . '</p>',
+								array(
+									'id'         => 'ran-booster-storage-shared-path-warning',
+									'title'      => __( 'Check for a shared staging or live storage path before reconnecting', 'ran-booster' ),
+									'attributes' => array(
+										'data-ran-booster-storage-shared-path-warning' => 'reconnect',
+									),
+								)
+							);
+							?>
 							<?php if ( $storage_recovery['can_adopt'] ) { ?>
 								<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" data-ran-booster-submit-busy>
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
 									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconnecting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconnecting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-storage-shared-path-warning" data-ran-booster-busy-label="<?php esc_attr_e( 'Reconnecting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Reconnecting existing secure storage. This can take a few seconds.', 'ran-booster' ); ?>"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
 									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Reconnecting changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
-							<?php } else { ?>
+							<?php } elseif ( $storage_adopt_unavailable ) { ?>
 								<p class="ran-booster-onboarding__storage-actions">
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reconnect existing storage', 'ran-booster' ); ?></button>
 								</p>
-							<?php } ?>
-						<?php } elseif ( 'manual_required' === $storage_recovery_state && is_array( $storage_recovery['config_alternatives'] ?? null ) ) { ?>
-							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
-								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
-							<?php } ?>
-							<p><?php esc_html_e( 'Update the constant in wp-config.php to reconnect this verified storage path:', 'ran-booster' ); ?></p>
-							<?php
-							$snippet_value      = (string) $storage_recovery['config_alternatives']['define'];
-							$snippet_label      = __( 'Reconnect wp-config.php line', 'ran-booster' );
-							$snippet_copy_label = __( 'Copy reconnect wp-config.php line', 'ran-booster' );
-							include __DIR__ . '/copy-setup-snippet.php';
-							?>
-							<?php if ( '' !== (string) ( $storage_recovery['config_alternatives']['wp_cli'] ?? '' ) ) { ?>
-								<p><?php esc_html_e( 'Or run this WP-CLI command:', 'ran-booster' ); ?></p>
+							<?php } else { ?>
+								<p><?php esc_html_e( 'Update the constant in wp-config.php to reconnect this verified storage path:', 'ran-booster' ); ?></p>
 								<?php
-								$snippet_value      = (string) $storage_recovery['config_alternatives']['wp_cli'];
-								$snippet_label      = __( 'Reconnect WP-CLI command', 'ran-booster' );
-								$snippet_copy_label = __( 'Copy reconnect WP-CLI command', 'ran-booster' );
+								$snippet_value      = (string) $storage_recovery['config_alternatives']['define'];
+								$snippet_label      = __( 'Reconnect wp-config.php line', 'ran-booster' );
+								$snippet_copy_label = __( 'Copy reconnect wp-config.php line', 'ran-booster' );
 								include __DIR__ . '/copy-setup-snippet.php';
 								?>
+								<?php if ( '' !== (string) ( $storage_recovery['config_alternatives']['wp_cli'] ?? '' ) ) { ?>
+									<p><?php esc_html_e( 'Or run this WP-CLI command:', 'ran-booster' ); ?></p>
+									<?php
+									$snippet_value      = (string) $storage_recovery['config_alternatives']['wp_cli'];
+									$snippet_label      = __( 'Reconnect WP-CLI command', 'ran-booster' );
+									$snippet_copy_label = __( 'Copy reconnect WP-CLI command', 'ran-booster' );
+									include __DIR__ . '/copy-setup-snippet.php';
+									?>
+								<?php } ?>
 							<?php } ?>
 						<?php } elseif ( $storage_can_reset || $storage_reset_unavailable ) { ?>
 							<?php
@@ -259,6 +277,28 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 							<?php if ( $storage_is_key_reset ) { ?>
 								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This removes only the ran_booster_secrets_key_v1 database option on this site without touching any files on disk. If this site is a staging copy, the source site’s files are untouched and this site can set up fresh isolated storage immediately. Any encrypted file that still relies on this site’s copy of the key will become unreadable here.', 'ran-booster' ); ?></p>
 							<?php } else { ?>
+								<?php
+								\RAN\Admin\Component\AdminNotice::print(
+									'warning',
+									'<p>' . wp_kses(
+										sprintf(
+											/* translators: 1: directory constant name, 2: wp-config.php filename, 3: encrypted secrets file name. */
+											esc_html__( 'Before resetting credential storage or deleting Booster, verify that %1$s is not shared with another WordPress site on this server (such as a live site after copying %2$s to staging). Confirming storage reset can delete %3$s at the configured path on disk, erasing another site’s credentials.', 'ran-booster' ),
+											'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
+											'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
+											'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
+										),
+										array( 'code' => array( 'class' => true ) )
+									) . '</p>',
+									array(
+										'id'         => 'ran-booster-storage-shared-path-warning',
+										'title'      => __( 'Check for a shared staging or live storage path before resetting', 'ran-booster' ),
+										'attributes' => array(
+											'data-ran-booster-storage-shared-path-warning' => 'reset',
+										),
+									)
+								);
+								?>
 								<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
 							<?php } ?>
 							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>
@@ -293,7 +333,7 @@ $storage_automatic_placement_guidance = __( 'Automatic placement supports standa
 									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-ran-booster-reset-confirmation="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-error-target="ran-booster-reset-confirmation-error" data-error-message="<?php echo esc_attr( $storage_reset_error_message ); ?>" aria-describedby="<?php echo esc_attr( $storage_reset_describedby ); ?>"<?php echo $storage_reset_has_error ? ' aria-invalid="true" autofocus' : ''; ?>>
 									<p id="ran-booster-reset-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="reset_confirmation"<?php echo $storage_reset_has_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $storage_reset_has_error ? $storage_reset_error_message : '' ); ?></span></p>
 									<p id="ran-booster-reset-confirmation-help" class="description"><?php esc_html_e( 'Match uppercase letters and spaces exactly.', 'ran-booster' ); ?></p>
-									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $storage_reset_busy_message ); ?>"><?php echo esc_html( $storage_reset_button_label ); ?></button>
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo ! $storage_is_key_reset ? ' aria-describedby="ran-booster-storage-shared-path-warning"' : ''; ?> data-ran-booster-busy-label="<?php esc_attr_e( 'Resetting…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $storage_reset_busy_message ); ?>"><?php echo esc_html( $storage_reset_button_label ); ?></button>
 									<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 								</form>
 							<?php } else { ?>

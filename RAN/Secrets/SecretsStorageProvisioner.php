@@ -491,7 +491,7 @@ class SecretsStorageProvisioner {
 						? $this->recovery_offer(
 							'reset_available',
 							__(
-								'Booster found encrypted credential storage at the configured path without its matching database key. Restore the matching database key if possible, or explicitly reset storage to delete the unauthenticated encrypted file and start over.',
+								'Booster found encrypted credential storage at the configured path without its matching database key. Restore the matching database key if possible, or verify that RAN_BOOSTER_ENCRYPTED_SECRETS_DIR is not shared with another WordPress site (such as a live site after copying wp-config.php to staging) before explicitly resetting storage or deleting Booster, which deletes the unauthenticated encrypted file on disk.',
 								'ran-booster'
 							),
 							confirmation: self::RESET_CONFIRMATION
@@ -499,7 +499,7 @@ class SecretsStorageProvisioner {
 						: $this->recovery_offer(
 							'blocked',
 							__(
-								'Booster found encrypted credential storage at this configured path without its matching database key. Because this path is not a Booster-managed default location, resetting storage is refused here. Restore the matching database key or verify the configured path manually.',
+								'Booster found encrypted credential storage at this configured path without its matching database key. Because this path is not a Booster-managed default location, resetting storage is refused here. Restore the matching database key or verify that RAN_BOOSTER_ENCRYPTED_SECRETS_DIR is not shared with another WordPress site (such as a live site after copying wp-config.php to staging) before modifying or deleting files.',
 								'ran-booster'
 							)
 						);
@@ -562,8 +562,8 @@ class SecretsStorageProvisioner {
 			return $this->recovery_offer(
 				'manual_required',
 				null === $config
-					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' )
-					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to reconnect this verified storage path.', 'ran-booster' ),
+					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Verify that this storage directory is not shared with another WordPress site (such as a live site after copying its database to staging) before updating wp-config.php manually to reconnect this verified storage path.', 'ran-booster' )
+					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Verify that this storage directory is not shared with another WordPress site (such as a live site after copying its database to staging) before updating wp-config.php manually to reconnect this verified storage path.', 'ran-booster' ),
 				$candidate['candidate_path']
 			);
 		}
@@ -588,7 +588,7 @@ class SecretsStorageProvisioner {
 
 		return $this->recovery_offer(
 			'available',
-			__( 'Booster found one prior storage set that authenticates with this site\'s database key and whose credentials pass their current Git provider policies.', 'ran-booster' ),
+			__( 'Booster found one prior storage set that authenticates with this site\'s database key and whose credentials pass their current Git provider policies. Verify that this storage directory is not shared with another WordPress site (such as a live site after copying its database to staging) before reconnecting it.', 'ran-booster' ),
 			$candidate['candidate_path'],
 			$candidate['token']
 		);

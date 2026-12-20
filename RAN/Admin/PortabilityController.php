@@ -88,7 +88,14 @@ final readonly class PortabilityController {
 		$password_error = self::export_password_error( array() !== $credentials, $password, $confirmation );
 
 		if ( null !== $password_error ) {
-			return $this->export_failure( $password_error, 400, 'password' );
+			return $this->export_failure(
+				$password_error['message'],
+				400,
+				'password',
+				null,
+				$password_error['code'],
+				$password_error['field']
+			);
 		}
 
 		try {
@@ -726,12 +733,20 @@ final readonly class PortabilityController {
 		);
 	}
 
-	/** @return array{error:string,http_status:int} */
-	private function error_outcome( string $message, int $http_status ): array {
-		return array(
+	/** @return array{error:string,http_status:int,error_code?:string,error_field?:string} */
+	private function error_outcome( string $message, int $http_status, ?string $error_code = null, ?string $error_field = null ): array {
+		$outcome = array(
 			'error'       => $message,
 			'http_status' => $http_status,
 		);
+		if ( null !== $error_code ) {
+			$outcome['error_code'] = $error_code;
+		}
+		if ( null !== $error_field ) {
+			$outcome['error_field'] = $error_field;
+		}
+
+		return $outcome;
 	}
 
 	public function handle_preview(): mixed {
@@ -740,21 +755,36 @@ final readonly class PortabilityController {
 		$preview = $this->evaluate_preview( false );
 		if ( isset( $preview['error'] ) ) {
 			if ( AdminHttpTransport::is_htmx_request() ) {
-				return $this->preview_htmx_error( $preview['error'], $preview['http_status'] );
+				return $this->preview_htmx_error(
+					$preview['error'],
+					$preview['http_status'],
+					$preview['error_code'] ?? null,
+					$preview['error_field'] ?? null
+				);
 			}
-			return wp_send_json_error( array( 'message' => $preview['error'] ), $preview['http_status'] );
+			$payload = array( 'message' => $preview['error'] );
+			if ( isset( $preview['error_code'] ) ) {
+				$payload['code'] = $preview['error_code'];
+			}
+			if ( isset( $preview['error_field'] ) ) {
+				$payload['field'] = $preview['error_field'];
+			}
+			return wp_send_json_error( $payload, $preview['http_status'] );
 		}
 
 		return $this->preview_success( $preview['built']['html'] );
 	}
 
-	private function preview_htmx_error( string $message, int $status ): never {
-		$missing_file = __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ) === $message;
-		$attributes   = array(
+	/** Emit an HTMX error notice fragment carrying any closed field/code routing attributes. */
+	private function preview_htmx_error( string $message, int $status, ?string $error_code = null, ?string $error_field = null ): never {
+		$attributes = array(
 			'data-portability-preview-notice' => true,
 		);
-		if ( $missing_file ) {
-			$attributes['data-portability-error-field'] = 'blueprint';
+		if ( null !== $error_code ) {
+			$attributes['data-portability-error-code'] = $error_code;
+		}
+		if ( null !== $error_field ) {
+			$attributes['data-portability-error-field'] = $error_field;
 		}
 		AdminHttpTransport::send_htmx_ajax_html(
 			$status,
@@ -776,7 +806,7 @@ final readonly class PortabilityController {
 	/**
 	 * Validate, read, and render a Blueprint preview shared by AJAX, HTMX, and native HTML flows.
 	 *
-	 * @return array{error:string,http_status:int}|array{built:array{html:string,rows:list<array<string, mixed>>,lookups:array<int, string>}}
+	 * @return array{error:string,http_status:int,error_code?:string,error_field?:string}|array{built:array{html:string,rows:list<array<string, mixed>>,lookups:array<int, string>}}
 	 */
 	private function evaluate_preview( bool $native_form, string $nonce_field = 'nonce' ): array {
 		$refusal = $this->request_refusal( self::PREVIEW_NONCE_ACTION, $nonce_field );
@@ -786,7 +816,7 @@ final readonly class PortabilityController {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- request_refusal validates this purpose-specific nonce before reading the native upload.
 		$upload = $this->uploaded_blueprint();
 		if ( null === $upload ) {
-			return $this->error_outcome( __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ), 400 );
+			return $this->error_outcome( __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ), 400, 'blueprint_missing', 'blueprint' );
 		}
 
 		try {
@@ -1381,7 +1411,14 @@ final readonly class PortabilityController {
 	}
 
 	/** A step logs the failure, codes only; the session refusal, which any visitor can cause, passes none. */
-	private function export_failure( string $message, int $status, ?string $step = null, ?Throwable $failure = null ): mixed {
+	private function export_failure(
+		string $message,
+		int $status,
+		?string $step = null,
+		?Throwable $failure = null,
+		?string $error_code = null,
+		?string $error_field = null
+	): mixed {
 		if ( null !== $step ) {
 			$context = array(
 				'operation'   => 'portability_export',
@@ -1395,8 +1432,15 @@ final readonly class PortabilityController {
 			}
 		}
 		if ( $this->is_inline_export_request() ) {
+			$payload = array( 'message' => $message );
+			if ( null !== $error_code ) {
+				$payload['code'] = $error_code;
+			}
+			if ( null !== $error_field ) {
+				$payload['field'] = $error_field;
+			}
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_send_json_error serialises the message and applies the integer HTTP status.
-			return wp_send_json_error( array( 'message' => $message ), $status );
+			return wp_send_json_error( $payload, $status );
 		}
 
 		wp_die( esc_html( $message ), '', array( 'response' => absint( $status ) ) );
@@ -1416,18 +1460,35 @@ final readonly class PortabilityController {
 		return is_string( $value ) && '' !== $value ? wp_unslash( $value ) : null;
 	}
 
-	private static function export_password_error( bool $include_credentials, #[\SensitiveParameter] ?string $password, #[\SensitiveParameter] ?string $confirmation ): ?string {
+	/**
+	 * Validate the export password and confirmation when credentials are included.
+	 *
+	 * @return array{code:'password_required'|'password_mismatch'|'password_weak',field:'password'|'password_confirmation',message:string}|null
+	 */
+	private static function export_password_error( bool $include_credentials, #[\SensitiveParameter] ?string $password, #[\SensitiveParameter] ?string $confirmation ): ?array {
 		if ( ! $include_credentials ) {
 			return null;
 		}
 		if ( null === $password ) {
-			return __( 'Choose a Blueprint password before exporting credentials.', 'ran-booster' );
+			return array(
+				'code'    => 'password_required',
+				'field'   => 'password',
+				'message' => __( 'Choose a Blueprint password before exporting credentials.', 'ran-booster' ),
+			);
 		}
 		if ( $password !== $confirmation ) {
-			return __( 'The passwords do not match. Nothing was exported.', 'ran-booster' );
+			return array(
+				'code'    => 'password_mismatch',
+				'field'   => 'password_confirmation',
+				'message' => __( 'The passwords do not match. Nothing was exported.', 'ran-booster' ),
+			);
 		}
 		if ( ! BlueprintArchive::accepts_password( $password ) ) {
-			return __( 'Password is too short or too simple.', 'ran-booster' );
+			return array(
+				'code'    => 'password_weak',
+				'field'   => 'password',
+				'message' => __( 'Password is too short or too simple.', 'ran-booster' ),
+			);
 		}
 
 		return null;

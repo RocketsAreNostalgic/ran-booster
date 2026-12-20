@@ -190,27 +190,38 @@
 			}
 		}
 
-		function showPasswordFieldError(text) {
-			const mismatchMessage = __(
-				'The passwords do not match. Nothing was exported.',
-				'ran-booster'
-			);
-			const requiredMessage = __(
-				'Choose a Blueprint password before exporting credentials.',
-				'ran-booster'
-			);
-			const weakMessage = __(
-				'Password is too short or too simple.',
-				'ran-booster'
-			);
-			let control = null;
-			if (text === mismatchMessage) {
-				control = form.querySelector?.(
-					'[data-portability-password-confirmation]'
-				);
-			} else if (text === requiredMessage || text === weakMessage) {
-				control = form.querySelector?.('[data-portability-password]');
+		/**
+		 * Map a structured Export error code/field to the password control selector, or null for page-level fallback.
+		 *
+		 * @param {{ code?: unknown, field?: unknown } | null | undefined} errorDetail Structured error metadata from the export response.
+		 * @return {string | null} Control selector for a field-scoped error, or null for page-level fallback.
+		 */
+		function exportFieldErrorSelector(errorDetail) {
+			const code =
+				typeof errorDetail?.code === 'string' ? errorDetail.code : '';
+			const field =
+				typeof errorDetail?.field === 'string' ? errorDetail.field : '';
+			if (code === 'password_mismatch') {
+				return '[data-portability-password-confirmation]';
 			}
+			if (code === 'password_required' || code === 'password_weak') {
+				return '[data-portability-password]';
+			}
+			if (code) {
+				return null;
+			}
+			if (field === 'password_confirmation') {
+				return '[data-portability-password-confirmation]';
+			}
+			if (field === 'password') {
+				return '[data-portability-password]';
+			}
+			return null;
+		}
+
+		function showPasswordFieldError(text, errorDetail) {
+			const selector = exportFieldErrorSelector(errorDetail);
+			const control = selector ? form.querySelector?.(selector) : null;
 			const id = control?.getAttribute?.('data-error-target');
 			const indicator =
 				(id && document.getElementById?.(id)) ||
@@ -237,6 +248,7 @@
 				);
 			}
 			control.focus?.();
+			window.ranBoosterAnnounce?.(text, 'assertive');
 			return true;
 		}
 
@@ -260,13 +272,24 @@
 				const contentType = response.headers.get('content-type') || '';
 				if (!response.ok || !contentType.includes('application/zip')) {
 					const payload = await response.json().catch(() => null);
-					throw new Error(
+					const error = new Error(
 						payload?.data?.message ||
 							__(
 								'Booster could not export this Blueprint. Please try again.',
 								'ran-booster'
 							)
 					);
+					error.portabilityError = {
+						code:
+							typeof payload?.data?.code === 'string'
+								? payload.data.code
+								: '',
+						field:
+							typeof payload?.data?.field === 'string'
+								? payload.data.field
+								: '',
+					};
+					throw error;
 				}
 
 				const url = window.URL.createObjectURL(await response.blob());
@@ -321,7 +344,9 @@
 								'Booster could not export this Blueprint. Please try again.',
 								'ran-booster'
 							);
-				if (!showPasswordFieldError(errorText)) {
+				const errorDetail =
+					error instanceof Error ? error.portabilityError : null;
+				if (!showPasswordFieldError(errorText, errorDetail)) {
 					showMessage(errorText);
 				}
 			} finally {
@@ -445,6 +470,26 @@
 
 		function previewMessageEl() {
 			return root.querySelector('[data-portability-preview-message]');
+		}
+
+		/**
+		 * Map a structured Import error code/field to the target field identifier, or null for page-level fallback.
+		 *
+		 * @param {{ code?: unknown, field?: unknown } | null | undefined} errorDetail Structured error metadata from the preview notice.
+		 * @return {'blueprint' | null} Target field identifier, or null for page-level fallback.
+		 */
+		function importFieldErrorTarget(errorDetail) {
+			const code =
+				typeof errorDetail?.code === 'string' ? errorDetail.code : '';
+			const field =
+				typeof errorDetail?.field === 'string' ? errorDetail.field : '';
+			if (code === 'blueprint_missing') {
+				return 'blueprint';
+			}
+			if (code) {
+				return null;
+			}
+			return field === 'blueprint' ? 'blueprint' : null;
 		}
 
 		function findFieldErrorIndicator(control) {
@@ -1240,9 +1285,16 @@
 					previewMessageEl()?.textContent ||
 					__('Unable to review this blueprint.', 'ran-booster')
 				).trim();
+				const errorTarget = importFieldErrorTarget({
+					code: noticeWrap?.getAttribute(
+						'data-portability-error-code'
+					),
+					field: noticeWrap?.getAttribute(
+						'data-portability-error-field'
+					),
+				});
 				if (
-					noticeWrap?.getAttribute('data-portability-error-field') ===
-						'blueprint' &&
+					errorTarget === 'blueprint' &&
 					setFieldError(file, errorText)
 				) {
 					showMessage('', 'info');

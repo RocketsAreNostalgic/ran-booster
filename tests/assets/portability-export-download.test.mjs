@@ -620,6 +620,8 @@ test('server-returned export password errors route to the password ValidityIndic
 		ok: false,
 		json: async () => ({
 			data: {
+				code: 'password_weak',
+				field: 'password',
 				message: 'Password is too short or too simple.',
 			},
 		}),

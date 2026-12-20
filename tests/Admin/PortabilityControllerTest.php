@@ -5959,12 +5959,15 @@ PHP;
 		}
 	}
 
+	/**
+	 * @param array{code:string,field:string,message:string}|null $expected
+	 */
 	#[DataProvider( 'export_password_error_provider' )]
 	public function test_protected_export_password_validation_matches_the_client_contract(
 		bool $include_credentials,
 		?string $password,
 		?string $confirmation,
-		?string $expected
+		?array $expected
 	): void {
 		$method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'export_password_error' );
 
@@ -5986,12 +5989,39 @@ PHP;
 		);
 	}
 
-	/** @return iterable<string, array{bool, ?string, ?string, ?string}> */
+	/** @return iterable<string, array{bool, ?string, ?string, array{code:string,field:string,message:string}|null}> */
 	public static function export_password_error_provider(): iterable {
 		yield 'unprotected' => array( false, null, null, null );
-		yield 'missing' => array( true, null, null, 'Choose a Blueprint password before exporting credentials.' );
-		yield 'mismatch' => array( true, 'correct-horse-battery-staple', 'different-password-value', 'The passwords do not match. Nothing was exported.' );
-		yield 'nine distinct characters at a valid length' => array( true, '12345678912345678912', '12345678912345678912', 'Password is too short or too simple.' );
+		yield 'missing' => array(
+			true,
+			null,
+			null,
+			array(
+				'code'    => 'password_required',
+				'field'   => 'password',
+				'message' => 'Choose a Blueprint password before exporting credentials.',
+			),
+		);
+		yield 'mismatch' => array(
+			true,
+			'correct-horse-battery-staple',
+			'different-password-value',
+			array(
+				'code'    => 'password_mismatch',
+				'field'   => 'password_confirmation',
+				'message' => 'The passwords do not match. Nothing was exported.',
+			),
+		);
+		yield 'nine distinct characters at a valid length' => array(
+			true,
+			'12345678912345678912',
+			'12345678912345678912',
+			array(
+				'code'    => 'password_weak',
+				'field'   => 'password',
+				'message' => 'Password is too short or too simple.',
+			),
+		);
 		yield 'minimum length and variety' => array( true, '01234567890123456789', '01234567890123456789', null );
 		yield 'matching' => array( true, 'correct-horse-battery-staple', 'correct-horse-battery-staple', null );
 	}

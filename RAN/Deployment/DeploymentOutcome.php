@@ -222,10 +222,11 @@ final readonly class DeploymentOutcome {
 	}
 
 	/**
-	 * The state to show for a stored deployment state. A run the source pause itself refused is stored as failed but is not a failure, so it reads as skipped.
+	 * The state to show for a stored deployment state. Runs stopped before deployment because updates are paused
+	 * or a newer commit replaced the branch push are stored as failed but are not failures, so they read as skipped.
 	 */
 	public static function display_state( string $state, ?string $outcome_code ): string {
-		return 'failed' === $state && self::CODE_SOURCE_PAUSED === $outcome_code ? 'skipped' : $state;
+		return 'failed' === $state && in_array( $outcome_code, array( self::CODE_SOURCE_PAUSED, self::CODE_STALE_EVENT ), true ) ? 'skipped' : $state;
 	}
 
 	/**
@@ -319,7 +320,7 @@ final readonly class DeploymentOutcome {
 			'target_is_working_copy'            => self::working_copy_message(),
 			'repository_source_conflict'        => __( 'This repository conflicts with another managed package source. Review the repository package settings before retrying.', 'ran-booster' ),
 			'repository_source_unavailable'     => __( 'Booster could not safely read the repository source relationship. Check package storage and retry.', 'ran-booster' ),
-			'stale_event'                       => __( 'The requested repository reference is no longer current. Refresh the package source or start a new deployment from the current reference.', 'ran-booster' ),
+			'stale_event'                       => __( 'Skipped because the branch moved to a newer commit before this attempt ran. If the newer push did not deploy, check webhook deliveries on the Git provider or run Reinstall.', 'ran-booster' ),
 			'upgrader_failed'                   => __( 'WordPress could not complete the package update; the earlier package should remain intact. Check Activity and WordPress update health, then retry.', 'ran-booster' ),
 			'activation_failed'                 => __( 'WordPress reported a plugin deployment failure. Check the plugin\'s current activation state and its error log, then retry.', 'ran-booster' ),
 			'worker_stopped'                    => __( 'The deployment stopped before WordPress changed the package. Check Activity for a pending recovery, then retry.', 'ran-booster' ),

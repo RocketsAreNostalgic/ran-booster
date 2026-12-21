@@ -52,7 +52,7 @@ final class PackageMutationGuard {
 					'event' => 'self_update_blocked',
 				)
 			);
-			$message = function_exists( '__' ) ? __( 'Booster cannot manage its own plugin files.', 'ran-booster' ) : 'Booster cannot manage its own plugin files.';
+			$message = self::can_translate() ? __( 'Booster cannot manage its own plugin files.', 'ran-booster' ) : 'Booster cannot manage its own plugin files.';
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 			throw new RuntimeException( $message );
 		}
@@ -65,7 +65,7 @@ final class PackageMutationGuard {
 		self::assert_package_mutation_allowed();
 
 		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) || array() === $identifiers ) {
-			$message = function_exists( '__' ) ? __( 'The bulk package operation is invalid.', 'ran-booster' ) : 'The bulk package operation is invalid.';
+			$message = self::can_translate() ? __( 'The bulk package operation is invalid.', 'ran-booster' ) : 'The bulk package operation is invalid.';
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 			throw new RuntimeException( $message );
 		}
@@ -106,7 +106,7 @@ final class PackageMutationGuard {
 					'event' => 'file_mods_disabled',
 				)
 			);
-			$message = function_exists( '__' ) ? __( 'WordPress file modifications are disabled for this site.', 'ran-booster' ) : 'WordPress file modifications are disabled for this site.';
+			$message = self::can_translate() ? __( 'WordPress file modifications are disabled for this site.', 'ran-booster' ) : 'WordPress file modifications are disabled for this site.';
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
 			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED, $message );
 		}
@@ -121,7 +121,7 @@ final class PackageMutationGuard {
 					'event' => 'target_count_exceeded',
 				)
 			);
-			$message = function_exists( '__' ) ? __( 'A webhook delivery matches too many managed packages.', 'ran-booster' ) : 'A webhook delivery matches too many managed packages.';
+			$message = self::can_translate() ? __( 'A webhook delivery matches too many managed packages.', 'ran-booster' ) : 'A webhook delivery matches too many managed packages.';
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 			throw new RuntimeException( $message );
 		}
@@ -291,5 +291,9 @@ final class PackageMutationGuard {
 		}
 
 		WpPusherCoexistencePolicy::assert_package_mutation_allowed();
+	}
+
+	private static function can_translate(): bool {
+		return function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
 	}
 }

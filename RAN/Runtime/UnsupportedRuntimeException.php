@@ -15,7 +15,8 @@ final class UnsupportedRuntimeException extends \RuntimeException {
 	public const ERROR_CODE = 'runtime_unsupported';
 
 	public static function multisite(): self {
-		$message = function_exists( '__' )
+		$can_translate = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
+		$message       = $can_translate
 			? __( 'Booster managed operations are unavailable on WordPress Multisite.', 'ran-booster' )
 			: 'Booster managed operations are unavailable on WordPress Multisite.';
 

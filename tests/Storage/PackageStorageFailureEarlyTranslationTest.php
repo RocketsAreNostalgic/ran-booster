@@ -8,8 +8,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Deployment\DeploymentStorageFailure;
+use RAN\Runtime\UnsupportedRuntimeException;
+use RAN\Storage\DatabaseCompatibilityFailure;
+use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
+use RAN\Storage\PluginNotFound;
+use RAN\Storage\ThemeNotFound;
 
 /**
  * Package storage is read while the plugin file loads, before the textdomain exists. A failure built
@@ -78,6 +84,65 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 			'The saved state may have changed',
 			PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE )->getMessage()
 		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_database_and_storage_domain_failures_do_not_translate_before_init(): void {
+		$this->define_wordpress_functions( false );
+
+		$compatibility = new DatabaseCompatibilityFailure( 'sqlite' );
+		self::assertSame( DatabaseCompatibilityFailure::REQUIREMENT, $compatibility->getMessage() );
+		self::assertSame( DatabaseCompatibilityFailure::REQUIREMENT, DatabaseCompatibilityFailure::translated_requirement() );
+
+		$lifecycle = new DatabaseLifecycleFailure( 'missing_table' );
+		self::assertSame( DatabaseLifecycleFailure::REQUIREMENT, $lifecycle->getMessage() );
+		self::assertSame( DatabaseLifecycleFailure::SUMMARY, DatabaseLifecycleFailure::translated_summary() );
+		self::assertSame( DatabaseLifecycleFailure::REQUIREMENT, DatabaseLifecycleFailure::translated_requirement() );
+
+		$active_attempt = array(
+			'id'             => 1,
+			'correlation_id' => str_repeat( 'a', 32 ),
+			'state'          => 'running',
+			'package_type'   => 'plugin',
+			'package_slug'   => 'demo/demo.php',
+		);
+		self::assertSame( 'Booster could not safely store deployment state.', DeploymentStorageFailure::unavailable()->getMessage() );
+		self::assertSame( 'Booster could not verify persisted deployment state.', DeploymentStorageFailure::inconsistent()->getMessage() );
+		self::assertSame( 'Booster could not verify persisted deployment state.', DeploymentStorageFailure::folder_managed()->getMessage() );
+		self::assertSame( 'Another Booster deployment is already running.', DeploymentStorageFailure::contention( $active_attempt )->getMessage() );
+		self::assertSame( 'Booster left a deployment attempt running.', DeploymentStorageFailure::left_running( $active_attempt )->getMessage() );
+		self::assertSame( 'Booster found an invalid deployment record.', DeploymentStorageFailure::invalid_record()->getMessage() );
+		self::assertSame( 'The deployment attempt is no longer available.', DeploymentStorageFailure::not_found()->getMessage() );
+		self::assertSame( 'The provider delivery ID was reused with different authenticated content.', DeploymentStorageFailure::delivery_conflict()->getMessage() );
+		self::assertSame( 'Booster could not commit deployment state.', DeploymentStorageFailure::transaction_commit_failed()->getMessage() );
+		self::assertSame( 'Booster deployment storage is unavailable because the database is unsupported.', DeploymentStorageFailure::unsupported_database()->getMessage() );
+		self::assertSame( 'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.', DeploymentStorageFailure::capacity_exhausted()->getMessage() );
+
+		self::assertSame( 'Plugin not found.', PluginNotFound::for_identifier()->getMessage() );
+		self::assertSame( 'Plugin "demo/demo.php" not found.', PluginNotFound::for_identifier( 'demo/demo.php' )->getMessage() );
+		self::assertSame( 'Theme not found.', ThemeNotFound::for_identifier()->getMessage() );
+		self::assertSame( 'Theme "demo-theme" not found.', ThemeNotFound::for_identifier( 'demo-theme' )->getMessage() );
+		self::assertSame( 'Booster managed operations are unavailable on WordPress Multisite.', UnsupportedRuntimeException::multisite()->getMessage() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_database_and_storage_domain_failures_translate_after_init(): void {
+		$this->define_wordpress_functions( true );
+
+		self::assertSame( '[translated] ' . DatabaseCompatibilityFailure::REQUIREMENT, ( new DatabaseCompatibilityFailure( 'sqlite' ) )->getMessage() );
+		self::assertSame( '[translated] ' . DatabaseCompatibilityFailure::REQUIREMENT, DatabaseCompatibilityFailure::translated_requirement() );
+		self::assertSame( '[translated] ' . DatabaseLifecycleFailure::SUMMARY, DatabaseLifecycleFailure::translated_summary() );
+		self::assertSame( '[translated] ' . DatabaseLifecycleFailure::REQUIREMENT, ( new DatabaseLifecycleFailure( 'missing_table' ) )->getMessage() );
+		self::assertSame( '[translated] Booster could not safely store deployment state.', DeploymentStorageFailure::unavailable()->getMessage() );
+		self::assertSame( '[translated] Booster could not verify persisted deployment state.', DeploymentStorageFailure::inconsistent()->getMessage() );
+		self::assertSame( '[translated] Booster deployment storage is unavailable because the database is unsupported.', DeploymentStorageFailure::unsupported_database()->getMessage() );
+		self::assertSame( '[translated] Plugin not found.', PluginNotFound::for_identifier()->getMessage() );
+		self::assertSame( '[translated] Plugin "demo/demo.php" not found.', PluginNotFound::for_identifier( 'demo/demo.php' )->getMessage() );
+		self::assertSame( '[translated] Theme not found.', ThemeNotFound::for_identifier()->getMessage() );
+		self::assertSame( '[translated] Theme "demo-theme" not found.', ThemeNotFound::for_identifier( 'demo-theme' )->getMessage() );
+		self::assertSame( '[translated] Booster managed operations are unavailable on WordPress Multisite.', UnsupportedRuntimeException::multisite()->getMessage() );
 	}
 
 	private function define_wordpress_functions( bool $init_has_run ): void {

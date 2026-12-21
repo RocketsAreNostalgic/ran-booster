@@ -164,7 +164,8 @@ final class CredentialUsageReader {
 			...$arguments
 		);
 		if ( ! is_string( $update_query ) || ! is_string( $count_query ) ) {
-			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+			throw new RuntimeException( self::reassign_failed_message() );
 		}
 
 		try {
@@ -174,19 +175,23 @@ final class CredentialUsageReader {
 					$updated = $database->query( $update_query );
 					$this->assert_query_succeeded( $database );
 					if ( ! is_int( $updated ) || $updated < 0 ) {
-						throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+						throw new RuntimeException( self::reassign_failed_message() );
 					}
 
 					$remaining = $database->get_var( $count_query );
 					$this->assert_query_succeeded( $database );
 					if ( ( ! is_int( $remaining ) && ( ! is_string( $remaining ) || '0' !== $remaining ) ) || 0 !== (int) $remaining ) {
-						throw new RuntimeException( 'Booster could not verify that connected packages were reassigned.' );
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+						throw new RuntimeException( self::reassign_verify_failed_message() );
 					}
 
 					return $updated;
 				},
-				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
-				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+				static fn (): never => throw new RuntimeException( self::reassign_failed_message() ),
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
+				static fn (): never => throw new RuntimeException( self::reassign_failed_message() ),
 				commit: function () use ( $database ): bool {
 					if ( false === $database->query( 'COMMIT' ) ) {
 						return false;
@@ -293,26 +298,36 @@ final class CredentialUsageReader {
 	}
 
 	private static function verify_db_unavailable_message(): string {
-		return function_exists( '__' )
+		return self::can_translate()
 			? __( 'Booster could not verify repository credential usage because database storage is unavailable.', 'ran-booster' )
 			: 'Booster could not verify repository credential usage because database storage is unavailable.';
 	}
 
 	private static function verify_failed_message(): string {
-		return function_exists( '__' )
+		return self::can_translate()
 			? __( 'Booster could not verify repository credential usage.', 'ran-booster' )
 			: 'Booster could not verify repository credential usage.';
 	}
 
 	private static function reassign_db_unavailable_message(): string {
-		return function_exists( '__' )
+		return self::can_translate()
 			? __( 'Booster could not reassign connected packages because database storage is unavailable.', 'ran-booster' )
 			: 'Booster could not reassign connected packages because database storage is unavailable.';
 	}
 
 	private static function reassign_failed_message(): string {
-		return function_exists( '__' )
+		return self::can_translate()
 			? __( 'Booster could not reassign connected packages to the replacement credential.', 'ran-booster' )
 			: 'Booster could not reassign connected packages to the replacement credential.';
+	}
+
+	private static function reassign_verify_failed_message(): string {
+		return self::can_translate()
+			? __( 'Booster could not verify that connected packages were reassigned.', 'ran-booster' )
+			: 'Booster could not verify that connected packages were reassigned.';
+	}
+
+	private static function can_translate(): bool {
+		return function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
 	}
 }

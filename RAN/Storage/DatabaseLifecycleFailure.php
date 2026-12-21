@@ -24,18 +24,26 @@ final class DatabaseLifecycleFailure extends RuntimeException {
 		parent::__construct( self::translated_requirement() );
 	}
 
-	/** Translated operator-facing summary for persistent notices. */
+	/** Translated operator-facing summary for persistent notices (defers translation until `init` has run). */
 	public static function translated_summary(): string {
-		return function_exists( '__' )
-			? __( 'Booster database storage needs attention.', 'ran-booster' )
-			: self::SUMMARY;
+		if ( ! self::can_translate() ) {
+			return self::SUMMARY;
+		}
+
+		return __( 'Booster database storage needs attention.', 'ran-booster' );
 	}
 
-	/** Translated operator-facing requirement message with Troubleshooting pointer. */
+	/** Translated operator-facing requirement message with Troubleshooting pointer (defers translation until `init` has run). */
 	public static function translated_requirement(): string {
-		return function_exists( '__' )
-			? __( 'Booster database storage needs attention. Review Troubleshooting before trying again.', 'ran-booster' )
-			: self::REQUIREMENT;
+		if ( ! self::can_translate() ) {
+			return self::REQUIREMENT;
+		}
+
+		return __( 'Booster database storage needs attention. Review Troubleshooting before trying again.', 'ran-booster' );
+	}
+
+	private static function can_translate(): bool {
+		return function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
 	}
 
 	public function reason(): string {

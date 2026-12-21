@@ -29,14 +29,14 @@ final class DeploymentStorageFailure extends RuntimeException {
 
 	/** Create a safe storage-unavailable failure while optionally retaining the internal cause chain. */
 	public static function unavailable( ?Throwable $previous = null ): self {
-		$message = function_exists( '__' ) ? __( 'Booster could not safely store deployment state.', 'ran-booster' ) : 'Booster could not safely store deployment state.';
+		$message = self::can_translate() ? __( 'Booster could not safely store deployment state.', 'ran-booster' ) : 'Booster could not safely store deployment state.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message, 0, $previous );
 	}
 
 	public static function inconsistent(): self {
-		$message = function_exists( '__' ) ? __( 'Booster could not verify persisted deployment state.', 'ran-booster' ) : 'Booster could not verify persisted deployment state.';
+		$message = self::can_translate() ? __( 'Booster could not verify persisted deployment state.', 'ran-booster' ) : 'Booster could not verify persisted deployment state.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message );
@@ -62,7 +62,7 @@ final class DeploymentStorageFailure extends RuntimeException {
 		) {
 			return self::inconsistent();
 		}
-		$message = function_exists( '__' ) ? __( 'Another Booster deployment is already running.', 'ran-booster' ) : 'Another Booster deployment is already running.';
+		$message = self::can_translate() ? __( 'Another Booster deployment is already running.', 'ran-booster' ) : 'Another Booster deployment is already running.';
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		$failure                 = new self( $message );
 		$failure->active_attempt = array_intersect_key(
@@ -79,7 +79,7 @@ final class DeploymentStorageFailure extends RuntimeException {
 		if ( null === $active ) {
 			return self::inconsistent();
 		}
-		$message = function_exists( '__' ) ? __( 'Booster left a deployment attempt running.', 'ran-booster' ) : 'Booster left a deployment attempt running.';
+		$message = self::can_translate() ? __( 'Booster left a deployment attempt running.', 'ran-booster' ) : 'Booster left a deployment attempt running.';
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		$failure                 = new self( $message, self::LEFT_RUNNING_CODE );
 		$failure->active_attempt = $active;
@@ -88,21 +88,21 @@ final class DeploymentStorageFailure extends RuntimeException {
 	}
 
 	public static function invalid_record(): self {
-		$message = function_exists( '__' ) ? __( 'Booster found an invalid deployment record.', 'ran-booster' ) : 'Booster found an invalid deployment record.';
+		$message = self::can_translate() ? __( 'Booster found an invalid deployment record.', 'ran-booster' ) : 'Booster found an invalid deployment record.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message );
 	}
 
 	public static function not_found(): self {
-		$message = function_exists( '__' ) ? __( 'The deployment attempt is no longer available.', 'ran-booster' ) : 'The deployment attempt is no longer available.';
+		$message = self::can_translate() ? __( 'The deployment attempt is no longer available.', 'ran-booster' ) : 'The deployment attempt is no longer available.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message );
 	}
 
 	public static function delivery_conflict(): self {
-		$message = function_exists( '__' ) ? __( 'The provider delivery ID was reused with different authenticated content.', 'ran-booster' ) : 'The provider delivery ID was reused with different authenticated content.';
+		$message = self::can_translate() ? __( 'The provider delivery ID was reused with different authenticated content.', 'ran-booster' ) : 'The provider delivery ID was reused with different authenticated content.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message, self::DELIVERY_CONFLICT_CODE );
@@ -110,26 +110,30 @@ final class DeploymentStorageFailure extends RuntimeException {
 
 	/** Create a safe commit-failure exception while optionally retaining the internal cause chain. */
 	public static function transaction_commit_failed( ?Throwable $previous = null ): self {
-		$message = function_exists( '__' ) ? __( 'Booster could not commit deployment state.', 'ran-booster' ) : 'Booster could not commit deployment state.';
+		$message = self::can_translate() ? __( 'Booster could not commit deployment state.', 'ran-booster' ) : 'Booster could not commit deployment state.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message, self::COMMIT_FAILURE_CODE, $previous );
 	}
 
 	public static function unsupported_database(): self {
-		$message = function_exists( '__' ) ? __( 'Booster deployment storage is unavailable because the database is unsupported.', 'ran-booster' ) : 'Booster deployment storage is unavailable because the database is unsupported.';
+		$message = self::can_translate() ? __( 'Booster deployment storage is unavailable because the database is unsupported.', 'ran-booster' ) : 'Booster deployment storage is unavailable because the database is unsupported.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message, self::DATABASE_UNSUPPORTED_CODE );
 	}
 
 	public static function capacity_exhausted(): self {
-		$message = function_exists( '__' )
+		$message = self::can_translate()
 			? __( 'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.', 'ran-booster' )
 			: 'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.';
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message, self::CAPACITY_EXHAUSTED_CODE );
+	}
+
+	private static function can_translate(): bool {
+		return function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
 	}
 
 	/** Whether the failure occurred during or after COMMIT so durable admission is uncertain. */

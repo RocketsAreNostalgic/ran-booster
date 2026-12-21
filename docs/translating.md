@@ -110,6 +110,16 @@ word-for-word. Keep these details intact:
   the source text clearly asks for prose around them to be translated.
 - **Markup:** preserve any HTML or other markup contained in a message while
   translating its human-readable text.
+- **Troubleshooting diagnostic messages:** Local troubleshooting diagnostic
+  messages and remediations are screened by `FailureText::display()` (a
+  512-byte plain-text safety screen). Printable UTF-8 with accents and
+  space-delimited slashes (` / `) are accepted, while runs of 25 or more
+  consecutive ASCII letters/digits, long mixed-case compound words (for example
+  `WordPress-Zugangsdatendatei` or `Bereitstellungswarteschlange`), attached
+  slashes (`foo/bar`), and control or markup characters are rejected. When a
+  translated diagnostic message does not pass this screen, Booster falls back
+  to the English source sentence so healthy checks never fail. Keep diagnostic
+  translations concise and avoid 24+ character ASCII compound words.
 
 If a source string is ambiguous or appears difficult to translate safely, open
 an issue or mention it in the pull request rather than guessing around a

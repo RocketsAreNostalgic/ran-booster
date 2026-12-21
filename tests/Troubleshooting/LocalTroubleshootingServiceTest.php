@@ -1281,6 +1281,88 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringNotContainsString( 'secretpass', $refused->message );
 	}
 
+	public function test_rejected_translation_falls_back_to_english_without_failing_healthy_checks(): void {
+		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
+		try {
+			$GLOBALS['ran_booster_admin_test_translations'] = array(
+				'ran-booster' => array(
+					'WordPress temporary storage and the credential-file location support secure local writes.' => 'Der temporäre WordPress-Speicher und die WordPress-Zugangsdatendatei unterstützen sichere lokale Schreibvorgänge.',
+					'The sequential worker state is available (%s)' => 'Die Bereitstellungswarteschlange ist verfügbar (%s)',
+					'No action is required.' => 'Keine Maßnahme erforderlich.',
+				),
+			);
+
+			$payload = $this->service()->diagnose();
+
+			self::assertFalse( $payload['partial'] );
+			self::assertCount( 5, $payload['results'] );
+
+			// Rejected filesystem translation must still pass (never false-fail into local.filesystem.unavailable) and fall back to English.
+			$filesystem = $payload['results'][1];
+			self::assertSame( ProviderDiagnosticResult::PASSED, $filesystem->status );
+			self::assertSame( 'local.filesystem.ready', $filesystem->code );
+			self::assertSame(
+				'WordPress temporary storage and the credential-file location support secure local writes.',
+				$filesystem->message
+			);
+			self::assertSame( 'Keine Maßnahme erforderlich.', $filesystem->remediation );
+
+			// Rejected worker translation must not throw InvalidArgumentException and must fall back to English.
+			$worker = $payload['results'][4];
+			self::assertSame( ProviderDiagnosticResult::PASSED, $worker->status );
+			self::assertSame( 'local.deployment_worker.ready', $worker->code );
+			self::assertSame(
+				'The sequential worker state is available (0 queued, 0 running).',
+				$worker->message
+			);
+			self::assertSame( 'Keine Maßnahme erforderlich.', $worker->remediation );
+		} finally {
+			if ( null === $previous_translations ) {
+				unset( $GLOBALS['ran_booster_admin_test_translations'] );
+			} else {
+				$GLOBALS['ran_booster_admin_test_translations'] = $previous_translations;
+			}
+		}
+	}
+
+	public function test_printable_utf8_translations_with_accents_pass_through_unchanged(): void {
+		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
+		try {
+			$GLOBALS['ran_booster_admin_test_translations'] = array(
+				'ran-booster' => array(
+					'WordPress temporary storage and the credential-file location support secure local writes.' => 'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.',
+					'The sequential worker state is available (%s)' => 'L’état du processus séquentiel est disponible (%s)',
+					'%1$d queued, %2$d running' => '%1$d en attente, %2$d en cours',
+					'No action is required.'    => 'Aucune action n’est requise.',
+				),
+			);
+
+			$payload = $this->service()->diagnose();
+
+			self::assertSame( ProviderDiagnosticResult::PASSED, $payload['results'][1]->status );
+			self::assertSame( 'local.filesystem.ready', $payload['results'][1]->code );
+			self::assertSame(
+				'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.',
+				$payload['results'][1]->message
+			);
+			self::assertSame( 'Aucune action n’est requise.', $payload['results'][1]->remediation );
+
+			self::assertSame( ProviderDiagnosticResult::PASSED, $payload['results'][4]->status );
+			self::assertSame( 'local.deployment_worker.ready', $payload['results'][4]->code );
+			self::assertSame(
+				'L’état du processus séquentiel est disponible (0 en attente, 0 en cours).',
+				$payload['results'][4]->message
+			);
+			self::assertSame( 'Aucune action n’est requise.', $payload['results'][4]->remediation );
+		} finally {
+			if ( null === $previous_translations ) {
+				unset( $GLOBALS['ran_booster_admin_test_translations'] );
+			} else {
+				$GLOBALS['ran_booster_admin_test_translations'] = $previous_translations;
+			}
+		}
+	}
+
 	/** @return list<string> */
 	private function directories(): array {
 		return array(

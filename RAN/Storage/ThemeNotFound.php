@@ -15,11 +15,12 @@ use RuntimeException;
 final class ThemeNotFound extends RuntimeException {
 
 	public static function for_identifier( string $identifier = '' ): self {
-		$trimmed = trim( $identifier );
+		$can_translate = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
+		$trimmed       = trim( $identifier );
 		if ( '' === $trimmed ) {
-			$message = function_exists( '__' ) ? __( 'Theme not found.', 'ran-booster' ) : 'Theme not found.';
+			$message = $can_translate ? __( 'Theme not found.', 'ran-booster' ) : 'Theme not found.';
 		} else {
-			$template = function_exists( '__' )
+			$template = $can_translate
 				/* translators: %s: Theme identifier. */
 				? __( 'Theme "%s" not found.', 'ran-booster' )
 				: 'Theme "%s" not found.';

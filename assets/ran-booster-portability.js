@@ -181,10 +181,76 @@
 			return;
 		}
 
-		function showMessage(text, type = 'error') {
+		const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
+
+		/**
+		 * Validate a structured export warning link URL, allowing only same-origin http(s) or relative admin paths.
+		 *
+		 * @param {unknown} rawUrl Candidate destination URL from the export response.
+		 * @return {string | null} Safe href string, or null when invalid or cross-origin.
+		 */
+		function safeExportLinkUrl(rawUrl) {
+			const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+			if (
+				!trimmed ||
+				/^(\/\/|\/\\|\\)/.test(trimmed) ||
+				[...trimmed].some((ch) => ch < ' ' || ch === '\x7f')
+			) {
+				return null;
+			}
+			try {
+				const baseUrl = new URL(
+					window.location?.href || settings.ajaxUrl
+				);
+				const parsed = new URL(trimmed, baseUrl.href);
+				return HTTP_PROTOCOLS.has(baseUrl.protocol) &&
+					HTTP_PROTOCOLS.has(parsed.protocol) &&
+					parsed.origin === baseUrl.origin
+					? parsed.href
+					: null;
+			} catch {
+				return null;
+			}
+		}
+
+		/**
+		 * Render export notice text into `messageText`, optionally turning one matching phrase into a safe DOM anchor.
+		 *
+		 * @param {string}                                                text Plain-text notice message.
+		 * @param {{ url?: unknown, label?: unknown } | null | undefined} link Optional structured link metadata.
+		 */
+		function renderMessageText(text, link) {
+			messageText.textContent = '';
+			const href = safeExportLinkUrl(link?.url);
+			const label = typeof link?.label === 'string' ? link.label : '';
+			const index = href && label ? text.indexOf(label) : -1;
+			if (
+				index === -1 ||
+				typeof document.createTextNode !== 'function' ||
+				typeof document.createElement !== 'function' ||
+				typeof messageText.appendChild !== 'function'
+			) {
+				messageText.textContent = text;
+				return;
+			}
+			const before = text.slice(0, index);
+			const after = text.slice(index + label.length);
+			if (before) {
+				messageText.appendChild(document.createTextNode(before));
+			}
+			const anchor = document.createElement('a');
+			anchor.href = href;
+			anchor.textContent = label;
+			messageText.appendChild(anchor);
+			if (after) {
+				messageText.appendChild(document.createTextNode(after));
+			}
+		}
+
+		function showMessage(text, type = 'error', link = null) {
 			window.ranBoosterNotice.setIntent(message, type);
 			message.hidden = !text;
-			messageText.textContent = text || '';
+			renderMessageText(text || '', link);
 			if (type === 'error') {
 				window.ranBoosterAnnounce(text, 'assertive');
 			}
@@ -273,6 +339,11 @@
 							typeof payload?.data?.code === 'string'
 								? payload.data.code
 								: '',
+						link:
+							payload?.data?.link &&
+							typeof payload.data.link === 'object'
+								? payload.data.link
+								: null,
 					};
 					throw error;
 				}
@@ -332,7 +403,7 @@
 				const errorDetail =
 					error instanceof Error ? error.portabilityError : null;
 				if (!showPasswordFieldError(errorText, errorDetail)) {
-					showMessage(errorText);
+					showMessage(errorText, 'error', errorDetail?.link ?? null);
 				}
 			} finally {
 				submit.disabled = false;

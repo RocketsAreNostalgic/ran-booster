@@ -96,4 +96,12 @@ final class TargetPackagePlanningTest extends TestCase {
 	private function package(): BlueprintPackage {
 		return new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', '123', 'owner/repository', 'main', null );
 	}
+
+	public function test_target_package_reason_messages_remain_plain_text(): void {
+		foreach ( TargetPackageReason::cases() as $reason ) {
+			$message = $reason->message();
+			self::assertNotSame( '', $message );
+			self::assertSame( $message, wp_strip_all_tags( $message ) );
+		}
+	}
 }

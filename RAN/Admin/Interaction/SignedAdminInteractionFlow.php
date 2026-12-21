@@ -14,9 +14,6 @@ use InvalidArgumentException;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Feedback\FeedbackFlash;
-use RAN\Admin\ProviderProfileAdminController;
-use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -58,16 +55,21 @@ final class SignedAdminInteractionFlow {
 	/** @var Closure(): never */
 	private Closure $terminate;
 
+	/** @var Closure(string): string */
+	private Closure $format_error_html;
+
 	/**
 	 * @param callable(string, string, string, string): ?SignedAdminInteractionRequest $resolve_pending_request
-	 * @param (callable(): never)|null $terminate
+	 * @param (callable(): never)|null                                                 $terminate
+	 * @param (callable(string): string)|null                                          $format_error_html
 	 */
 	public function __construct(
 		callable $resolve_pending_request,
 		?callable $emit_header = null,
 		?callable $emit_status = null,
 		?callable $redirect = null,
-		?callable $terminate = null
+		?callable $terminate = null,
+		?callable $format_error_html = null
 	) {
 		$this->resolve_pending_request = Closure::fromCallable( $resolve_pending_request );
 		$this->emit_header             = null !== $emit_header ? Closure::fromCallable( $emit_header ) : static fn ( string $name, string $value ) => header( $name . ': ' . $value );
@@ -78,6 +80,7 @@ final class SignedAdminInteractionFlow {
 		$this->terminate               = null !== $terminate ? Closure::fromCallable( $terminate ) : static function (): never {
 			exit;
 		};
+		$this->format_error_html       = null !== $format_error_html ? Closure::fromCallable( $format_error_html ) : static fn ( string $message ): string => esc_html( $message );
 	}
 	public function is_enhanced_request( SignedAdminInteractionRequest $request ): bool {
 		// Transport metadata never authorizes an operation.
@@ -124,7 +127,8 @@ final class SignedAdminInteractionFlow {
 				$this->emit_header,
 				$this->terminate,
 				$error_field,
-				'interaction_' . $kind
+				'interaction_' . $kind,
+				( $this->format_error_html )( $message )
 			);
 		}
 
@@ -217,9 +221,10 @@ final class SignedAdminInteractionFlow {
 					AdminInteractionOutcome::VALIDATION_FAILURE,
 					AdminInteractionOutcome::UNEXPECTED_FAILURE => 'error',
 				};
-				$role = 'error' === $intent ? 'alert' : 'status';
+				$role              = 'error' === $intent ? 'alert' : 'status';
+				$format_error_html = $this->format_error_html;
 				\RAN\Admin\BoosterNoticeScope::render(
-					static function () use ( $intent, $role, $outcome ): void {
+					static function () use ( $intent, $role, $outcome, $format_error_html ): void {
 						// Booster screens load static Notice CSS; elsewhere emit a native WordPress admin notice.
 						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
 						if ( $booster && ! $outcome['fallback'] && in_array( $intent, array( 'success', 'info' ), true ) ) {
@@ -232,7 +237,7 @@ final class SignedAdminInteractionFlow {
 							$attributes['data-feedback-key'] = 'interaction_' . $outcome['kind'];
 						}
 						$message_html = 'error' === $intent
-							? self::error_message_html( $outcome['message'] )
+							? $format_error_html( $outcome['message'] )
 							: esc_html( $outcome['message'] );
 						if ( $booster ) {
 							AdminNotice::print(
@@ -259,32 +264,6 @@ final class SignedAdminInteractionFlow {
 		);
 
 		return $verified;
-	}
-
-	/**
-	 * Render a plain-text interaction error message as escaped HTML, linking Core's
-	 * fixed storage-recovery error sentences when the current user can manage options.
-	 */
-	public static function error_message_html( string $message ): string {
-		$storage_url = current_user_can( 'manage_options' )
-			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
-			: null;
-		foreach ( self::storage_error_sentences() as $sentence ) {
-			if ( WebhookDisplayModel::link_sentence( $sentence, null, false ) === $message ) {
-				return WebhookDisplayModel::link_sentence( $sentence, $storage_url, true, false );
-			}
-		}
-
-		return esc_html( $message );
-	}
-
-	/** @return list<string> */
-	private static function storage_error_sentences(): array {
-		return array(
-			ProviderProfileAdminController::storage_unavailable_sentence(),
-			ProviderProfileAdminController::file_mods_storage_sentence(),
-			'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.',
-		);
 	}
 
 	/** Name the Booster owner of the lock that refused the action, with the #1331 Release form, only while that exact token still holds it. */

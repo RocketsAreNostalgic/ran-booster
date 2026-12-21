@@ -13,7 +13,6 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Extension\ExtensionMetadata;
 
 /** Renders the Core-owned selected-repository relationship view. */
@@ -187,18 +186,9 @@ final class RepositoryDetailRenderer {
 	): void {
 		$hard_reason = ! $receiver_ready && '' !== trim( $receiver_message ) && WebhookDisplayModel::receiver_unavailable_message( true ) !== $receiver_message;
 		if ( $management_supported ) {
-			$installation_url = current_user_can( 'manage_options' )
-				? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' )
-				: null;
-			$message          = $hard_reason
+			$message = $hard_reason
 				? $receiver_message
-				: WebhookDisplayModel::link_sentence(
-					/* translators: 1: opening link tag to Installation troubleshooting; 2: closing link tag. */
-					__( 'Repository webhook management is %1$stemporarily unavailable%2$s for this repository; manual updates still work.', 'ran-booster' ),
-					$installation_url,
-					true,
-					false
-				);
+				: esc_html__( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', 'ran-booster' );
 			?>
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">

@@ -14,6 +14,7 @@ use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\PackageMutationGuard;
@@ -39,7 +40,7 @@ use RAN\Deployment\PackageMutationGuard;
  *   webhooks_url:?string,
  *   return_url:string,
  *   interaction_request:AdminInteractionRequest|null,
- *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null,
+ *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null,
  *   management_credential_id:?string,
  *   credential_choices:list<array{id:string,label:string}>,
  *   webhook_profile_choices:list<array{id:string,label:string,scope:string}>,
@@ -84,15 +85,10 @@ final class WebhookDisplayModel {
 		return current_user_can( 'manage_options' ) ? admin_url( 'options-general.php' ) : null;
 	}
 
-	/** Return a validated external HTTPS URL, or null when missing or not an HTTPS URL with a host. */
-	public static function safe_external_https_url( ?string $url ): ?string {
-		$trimmed = is_string( $url ) ? trim( $url ) : '';
-		$parts   = '' !== $trimmed ? wp_parse_url( $trimmed ) : false;
-
-		return is_array( $parts )
-			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			&& '' !== trim( (string) ( $parts['host'] ?? '' ) )
-			? $trimmed
+	/** Network-aware Secure credential storage settings URL, gated on manage_options. */
+	public static function storage_settings_url(): ?string {
+		return current_user_can( 'manage_options' )
+			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
 			: null;
 	}
 
@@ -188,7 +184,7 @@ final class WebhookDisplayModel {
 	/**
 	 * Render a result or validation-line sentence as escaped HTML with its destination link when allowed.
 	 *
-	 * @param array{link_sentence?:string,link_destination?:string,link_url?:string} $entry
+	 * @param array{link_sentence?:string,link_destination?:string} $entry
 	 */
 	public static function render_result_link_sentence(
 		array $entry,
@@ -202,17 +198,14 @@ final class WebhookDisplayModel {
 		}
 		$destination = is_string( $entry['link_destination'] ?? null ) ? $entry['link_destination'] : 'webhooks';
 		if ( 'secrets' === $destination ) {
-			$resolved_secrets_url = is_string( $secrets_url ) && '' !== $secrets_url
+			$url = $has_webhook_settings && CredentialAuthority::held() && is_string( $secrets_url ) && '' !== $secrets_url
 				? $secrets_url
-				: ( is_string( $entry['link_url'] ?? null ) && '' !== $entry['link_url'] ? $entry['link_url'] : null );
-			$url                  = $has_webhook_settings && CredentialAuthority::held() ? $resolved_secrets_url : null;
+				: null;
 
 			return self::link_sentence( $sentence, $url, true, false );
 		}
 
-		$safe_url = self::safe_external_https_url( $webhooks_url );
-
-		return self::link_sentence( $sentence, $safe_url, true, null !== $safe_url ? true : null );
+		return self::link_sentence( $sentence, ProviderRegistry::canonical_https_web_url( $webhooks_url ), true, true );
 	}
 
 	private static function is_off_site_url( string $url ): bool {
@@ -676,7 +669,7 @@ final class WebhookDisplayModel {
 	 * Build a settled result notice for a Releases-only repository that just completed cleanup.
 	 *
 	 * @param array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string} $context
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null
 	 */
 	public function panel_result_from_context(
 		string $provider_code,
@@ -702,7 +695,7 @@ final class WebhookDisplayModel {
 	}
 
 	/**
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>,link_sentence?:string,link_destination?:string,listen?:array{status:string,settle:string,label:string}}|null
 	 */
 	private function panel_result(
 		string $provider_code,
@@ -722,11 +715,10 @@ final class WebhookDisplayModel {
 			return null;
 		}
 
-		$delivered   = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
-		$secrets_url = $this->provider_settings_url( $provider_code, 'signing-secrets' );
-		$result      = 'validate' === $operation && null !== $ping_code
-			? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation, $secrets_url )
-			: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation, $secrets_url );
+		$delivered = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
+		$result    = 'validate' === $operation && null !== $ping_code
+			? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation )
+			: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation );
 
 		$result['key']       = $this->feedback_key( $result_code );
 		$result['operation'] = $operation ?? 'upsert';
@@ -1195,7 +1187,7 @@ final class WebhookDisplayModel {
 			&& ( 'configuration_confirmed' === $code || in_array( $code, self::AWAITING_DELIVERY, true ) );
 	}
 
-	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string,link_url?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string} */
 	private function settled_result(
 		string $code,
 		string $provider_label,
@@ -1205,8 +1197,7 @@ final class WebhookDisplayModel {
 		bool $delivered,
 		?string $ping_code,
 		?string $ping_state,
-		?string $ping_remediation = null,
-		?string $secrets_url = null
+		?string $ping_remediation = null
 	): array {
 		if ( $delivered && in_array( $code, self::AWAITING_DELIVERY, true ) ) {
 			return array(
@@ -1244,17 +1235,16 @@ final class WebhookDisplayModel {
 
 		unset( $ping_state );
 
-		return $this->result_presentation( $code, $provider_label, $remediation, $operation, $state, $secrets_url );
+		return $this->result_presentation( $code, $provider_label, $remediation, $operation, $state );
 	}
 
-	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string,link_url?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string} */
 	private function result_presentation(
 		string $code,
 		string $provider_label,
 		?string $remediation,
 		?string $operation,
-		string $state,
-		?string $secrets_url = null
+		string $state
 	): array {
 		$result = array(
 			'class'   => $this->result_notice_class( $code ),
@@ -1265,10 +1255,10 @@ final class WebhookDisplayModel {
 			$result['summary'] = $result['message'];
 		}
 
-		return $result + $this->link_fields( $code, $secrets_url );
+		return $result + $this->link_fields( $code );
 	}
 
-	/** @return array{class:string,message:string,summary:string,lines:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>} */
+	/** @return array{class:string,message:string,summary:string,lines:list<array{label:string,text:string,link_sentence?:string,link_destination?:string}>} */
 	private function validation_presentation(
 		string $check_code,
 		string $ping_code,
@@ -1277,10 +1267,9 @@ final class WebhookDisplayModel {
 		string $check_state,
 		?string $ping_state,
 		bool $delivered,
-		?string $ping_remediation = null,
-		?string $secrets_url = null
+		?string $ping_remediation = null
 	): array {
-		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered, $secrets_url );
+		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered );
 		$class = 'configuration_confirmed' === $check_code
 			? ( 'ping_unsupported' === $ping_code ? 'notice-info' : 'notice-success' )
 			: $this->result_notice_class( $check_code );
@@ -1308,7 +1297,7 @@ final class WebhookDisplayModel {
 		return substr( 'webhook_management_' . ( '' !== $normalized ? $normalized : 'result' ), 0, 64 );
 	}
 
-	/** @return list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}> */
+	/** @return list<array{label:string,text:string,link_sentence?:string,link_destination?:string}> */
 	private function validation_lines(
 		string $check_code,
 		string $ping_code,
@@ -1317,15 +1306,14 @@ final class WebhookDisplayModel {
 		string $check_state,
 		?string $ping_state,
 		?string $ping_remediation,
-		bool $delivered,
-		?string $secrets_url = null
+		bool $delivered
 	): array {
 		$settings_line = array(
 			'label' => __( 'Settings', 'ran-booster' ),
 			'text'  => 'configuration_confirmed' === $check_code
 				? _x( 'Match', 'webhook settings comparison result', 'ran-booster' )
 				: $this->notice( $check_code, $provider_label, $remediation, 'validate', $check_state ),
-		) + ( 'configuration_confirmed' !== $check_code ? $this->link_fields( $check_code, $secrets_url ) : array() );
+		) + ( 'configuration_confirmed' !== $check_code ? $this->link_fields( $check_code ) : array() );
 
 		$ping_line = array(
 			'label' => __( 'Ping', 'ran-booster' ),
@@ -1336,26 +1324,21 @@ final class WebhookDisplayModel {
 				: ( 'ping_requested' === $ping_code
 					? ( $delivered ? self::manual_status_label() : $this->notice( $ping_code, $provider_label ) )
 					: $this->notice( $ping_code, $provider_label, $ping_remediation, 'validate', $ping_state ?? 'failed' ) ),
-		) + ( 'skipped' !== $ping_code && 'ping_requested' !== $ping_code ? $this->link_fields( $ping_code, $secrets_url ) : array() );
+		) + ( 'skipped' !== $ping_code && 'ping_requested' !== $ping_code ? $this->link_fields( $ping_code ) : array() );
 
 		return array( $settings_line, $ping_line );
 	}
 
-	/** @return array{link_sentence?:string,link_destination?:string,link_url?:string} */
-	private function link_fields( string $code, ?string $secrets_url ): array {
+	/** @return array{link_sentence?:string,link_destination?:string} */
+	private function link_fields( string $code ): array {
 		$template = $this->notice_link_template( $code );
-		if ( null === $template ) {
-			return array();
-		}
-		$fields = array(
-			'link_sentence'    => $template[0],
-			'link_destination' => $template[1],
-		);
-		if ( 'secrets' === $template[1] && is_string( $secrets_url ) && '' !== $secrets_url ) {
-			$fields['link_url'] = $secrets_url;
-		}
 
-		return $fields;
+		return null === $template
+			? array()
+			: array(
+				'link_sentence'    => $template[0],
+				'link_destination' => $template[1],
+			);
 	}
 
 	private function result_notice_class( string $code ): string {

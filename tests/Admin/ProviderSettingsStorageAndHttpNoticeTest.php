@@ -14,8 +14,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\{AdminStatusSummaryRenderer, NonceField, ProviderManagementTableRenderer, RepositoryDetailRenderer, RepositoryTableRenderer};
-use RAN\Admin\Interaction\SignedAdminInteractionFlow;
-use RAN\Admin\{ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
+use RAN\Admin\{ProviderProfileAdminController, ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
 use RAN\RepositoryProvider\{ProviderRegistry, ProviderSecretPolicyCatalog};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Storage\CredentialUsageReader;
@@ -176,7 +175,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 	/** @param array<string, bool> $caps */
 	#[DataProvider( 'http_site_url_link_cases' )]
-	public function test_provider_http_missing_repository_manual_storage_and_signed_error_links( bool $multisite, array $caps, string $expected_http, bool $expects_http_link ): void {
+	public function test_provider_http_endpoint_notice_links_site_url_by_capability( bool $multisite, array $caps, string $expected_http, bool $expects_http_link ): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
 		$GLOBALS['ran_booster_package_view_blog_id']   = 7;
@@ -185,21 +184,35 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			$http_html = $this->render_provider_page( 'signing-secrets', 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, '', false );
 			self::assertStringContainsString( $expected_http, $http_html );
 			self::assertSame( $expects_http_link, str_contains( $http_html, 'HTTPS site URL</a>' ) );
-
-			$missing_html = $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false );
-			$prefix       = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
-			self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster&amp;tab=fixture&amp;panel=repositories">repository list</a>', $missing_html );
-
-			$storage_msg  = 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.';
-			$scoped_error = NonceField::scoped_error_notice_markup( 'ran-booster-access-profile-error', $storage_msg );
-			self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $scoped_error );
-			self::assertSame( '&lt;script&gt;Secure credential storage&lt;/script&gt;', SignedAdminInteractionFlow::error_message_html( '<script>Secure credential storage</script>' ) );
-
-			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-			self::assertStringNotContainsString( '<a ', SignedAdminInteractionFlow::error_message_html( $storage_msg ) );
-			self::assertStringNotContainsString( 'repository list</a>', $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_package_view_blog_id'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
+	public function test_missing_repository_and_storage_error_links_gate_on_manage_options(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$storage_msg = 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.';
+		try {
+			foreach ( array( false, true ) as $multisite ) {
+				$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+				$GLOBALS['ran_booster_test_capabilities']      = array( 'manage_options' => true );
+				$prefix                                        = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
+
+				$missing_html = $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false );
+				self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster&amp;tab=fixture&amp;panel=repositories">repository list</a>', $missing_html );
+
+				$scoped_error = NonceField::scoped_error_notice_markup( 'ran-booster-access-profile-error', $storage_msg, null, null, ProviderProfileAdminController::storage_error_html( $storage_msg ) );
+				self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $scoped_error );
+			}
+
+			self::assertSame( '&lt;script&gt;Secure credential storage&lt;/script&gt;', ProviderProfileAdminController::storage_error_html( '<script>Secure credential storage</script>' ) );
+
+			$GLOBALS['ran_booster_package_view_multisite'] = false;
+			$GLOBALS['ran_booster_test_capabilities']      = array( 'manage_options' => false );
+			self::assertStringNotContainsString( '<a ', ProviderProfileAdminController::storage_error_html( $storage_msg ) );
+			self::assertStringNotContainsString( 'repository list</a>', $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_test_capabilities'] );
 		}
 	}
 

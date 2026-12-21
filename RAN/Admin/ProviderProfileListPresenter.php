@@ -933,9 +933,7 @@ final readonly class ProviderProfileListPresenter {
 	 */
 	public function profile_summaries( bool $storage_unavailable, array $credential_rows, bool $webhook_attention, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
 		$webhook_problem = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
-		$storage_url     = $storage_unavailable && current_user_can( 'manage_options' )
-			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
-			: null;
+		$storage_url     = $storage_unavailable ? WebhookDisplayModel::storage_settings_url() : null;
 		/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
 		$webhook_storage_sentence = __( 'Restore %1$sencrypted credential storage%2$s before Push-to-Deploy can verify signed deliveries.', 'ran-booster' );
 		$webhook_summary          = array(
@@ -1165,7 +1163,7 @@ final readonly class ProviderProfileListPresenter {
 		list( $label, $sentence, $destination ) = self::describe_webhook_rejection( $reason );
 		$destination_url                        = match ( $destination ) {
 			'secrets'      => CredentialAuthority::held() ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=signing-secrets' ) : null,
-			'storage'      => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage' : null,
+			'storage'      => WebhookDisplayModel::storage_settings_url(),
 			'logging'      => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' ) : null,
 			'repositories' => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories' ) : null,
 			default        => null,

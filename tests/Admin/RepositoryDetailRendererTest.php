@@ -169,31 +169,14 @@ final class RepositoryDetailRendererTest extends TestCase {
 				$out = (string) ob_get_contents();
 				self::assertStringNotContainsString( 'discarded partial fragment', $out );
 				self::assertStringNotContainsString( 'private callback failure', $out );
-				self::assertStringContainsString( 'Repository webhook management is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">temporarily unavailable</a> for this repository; manual updates still work.', $out );
+				self::assertStringContainsString( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', $out );
+				self::assertStringNotContainsString( 'panel=installation', $out );
 			} finally {
 				while ( ob_get_level() > $level ) {
 					ob_end_clean();
 				}
 			}
 			self::assertSame( $level, ob_get_level() );
-		}
-
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		try {
-			$plain = $this->render_detail(
-				array(
-					'repository' => 'owner/repo',
-					'source_key' => 'branch',
-				),
-				'Fixture',
-				true,
-				'',
-				static fn (): bool => true
-			);
-			self::assertStringContainsString( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', $plain );
-			self::assertStringNotContainsString( 'panel=installation', $plain );
-		} finally {
-			unset( $GLOBALS['ran_booster_test_capabilities'] );
 		}
 	}
 

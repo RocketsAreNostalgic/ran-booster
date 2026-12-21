@@ -207,9 +207,7 @@ if ( ! $credential_authority_held ) {
 } elseif ( $storage_unavailable ) {
 	/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
 	$storage_unavailable_sentence     = __( '%1$sSaved credentials%2$s are unavailable.', 'ran-booster' );
-	$storage_settings_url             = current_user_can( 'manage_options' )
-		? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
-		: null;
+	$storage_settings_url             = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::storage_settings_url();
 	$manual_save_disabled_reason      = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $storage_unavailable_sentence, null, false );
 	$manual_save_disabled_reason_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $storage_unavailable_sentence, $storage_settings_url, true, false );
 } elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {

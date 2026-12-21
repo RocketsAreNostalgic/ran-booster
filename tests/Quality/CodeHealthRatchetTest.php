@@ -44,7 +44,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
 		'tests/Admin/CredentialEditorFallbackTest.php',
 		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
-		'tests/Admin/DashboardIndexRoutingTest.php',
 		'tests/Admin/EncodedPackageIdentifierTest.php',
 		'tests/Admin/ExtensionInstallerArchiveTest.php',
 		'tests/Admin/InstallSubfolderValidationTest.php',
@@ -53,7 +52,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PackageAdminControllerDispatcherTest.php',
 		'tests/Admin/PackageBranchChangeSaveTest.php',
 		'tests/Admin/PackageEditSnapshotUnslashTest.php',
-		'tests/Admin/PackageStatusProjectionTest.php',
 		'tests/Admin/PortabilityControllerTest.php',
 		'tests/Admin/ProviderTrustNoticeTest.php',
 		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
@@ -104,7 +102,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PortabilityMigrationHooksTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementControlsTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementProspectiveAdministrationTest.php',
-		'tests/Admin/SettingsPageTest.php',
 		'tests/Admin/StatusToneVocabularyTest.php',
 	);
 

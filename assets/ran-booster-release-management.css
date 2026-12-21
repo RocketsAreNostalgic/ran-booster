@@ -176,7 +176,8 @@
 .ran-booster-switch-dialog,
 .ran-booster-switch-confirmation,
 .ran-booster-switch-confirmation__form,
-.ran-booster-release-setup-guide__content {
+.ran-booster-release-setup-guide__content,
+.ran-booster-connect-release-dialog {
 	display: grid;
 	gap: var(--ran-booster-space-12);
 }
@@ -219,7 +220,8 @@
 .ran-booster-switch-dialog p,
 .ran-booster-switch-confirmation p,
 .ran-booster-switch-confirmation__title,
-.ran-booster-release-setup-guide__content > p {
+.ran-booster-release-setup-guide__content > p,
+.ran-booster-connect-release-dialog > p {
 	margin: 0;
 }
 
@@ -502,15 +504,6 @@
 	padding-block-start: var(--ran-booster-space-16);
 }
 
-.ran-booster-connect-release-dialog {
-	display: grid;
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-connect-release-dialog > p {
-	margin: 0;
-}
-
 /* Keep the aria-live="polite" slot mounted in the a11y tree while collapsing its empty grid gap. */
 .ran-booster-switch-confirmation__notice-slot:empty + * {
 	margin-block-start: calc(var(--ran-booster-space-12) * -1);
@@ -766,7 +759,10 @@
 		color: Highlight;
 	}
 
-	.ran-booster-transition-card__choice:has(input:checked) {
+	/* Match toned checked-choice specificity so the Highlight border beats author border-color. */
+	.ran-booster-transition-card__choice:has(input:checked),
+	.ran-booster-transition-card:is(.is-tone-mist, .is-tone-amber)
+		.ran-booster-transition-card__choice:has(input:checked) {
 		background-color: Canvas;
 		border-width: 2px;
 		border-color: Highlight;

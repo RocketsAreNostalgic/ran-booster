@@ -380,7 +380,10 @@
 }
 
 .ran-booster-admin .ran-booster-portability__review,
-.ran-booster-admin .ran-booster-portability__export-packages {
+.ran-booster-admin .ran-booster-portability__export-packages,
+.ran-booster-admin .ran-booster-card-footer.ran-booster-portability__apply,
+.ran-booster-admin
+	.ran-booster-card-footer.ran-booster-portability__export-footer {
 	margin-block-start: var(--ran-booster-card-gap);
 }
 
@@ -393,13 +396,6 @@
 	border: 1px solid var(--wpds-color-stroke-surface-neutral);
 	border-radius: var(--ran-booster-radius-inset);
 	background: var(--ran-booster-surface);
-}
-
-/* The footer band sits a Card gap below the last block above it. */
-.ran-booster-admin .ran-booster-card-footer.ran-booster-portability__apply,
-.ran-booster-admin
-	.ran-booster-card-footer.ran-booster-portability__export-footer {
-	margin-block-start: var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin
@@ -441,10 +437,7 @@
 	> .ran-booster-portability__packages-title,
 .ran-booster-admin
 	.ran-booster-portability__credential-option
-	> .ran-booster-portability__credentials-title {
-	margin-block: 0 var(--ran-booster-card-heading-gap);
-}
-
+	> .ran-booster-portability__credentials-title,
 .ran-booster-admin .ran-booster-portability__flow-header h3 {
 	margin-block: 0 var(--ran-booster-card-heading-gap);
 }
@@ -524,12 +517,15 @@
 	.ran-booster-portability__credential-option
 	.ran-booster-portability__credential-card:has(
 		> .ran-booster-portability__credential-selection > input:checked
-	) {
+	),
+.ran-booster-admin
+	.ran-booster-portability__credential-action:has(input:checked) {
 	border-color: var(--ran-booster-color-blue-300);
 	background: var(--ran-booster-surface-info);
 }
 
-.ran-booster-admin .ran-booster-portability__credential-selection {
+.ran-booster-admin .ran-booster-portability__credential-selection,
+.ran-booster-admin .ran-booster-portability__credential-action > label {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: var(--ran-booster-space-10);
@@ -601,7 +597,7 @@
 }
 
 .ran-booster-admin .ran-booster-portability__import-fields input[type="file"] {
-	min-height: 40px;
+	min-block-size: 40px;
 	padding-block: var(--ran-booster-space-5);
 	padding-inline: var(--ran-booster-space-8);
 	border: 1px solid var(--ran-booster-control-border);
@@ -613,8 +609,9 @@
 .ran-booster-admin
 	.ran-booster-portability__import-fields
 	input[type="file"]::file-selector-button {
-	min-height: 30px;
-	margin: -1px 10px -1px -1px;
+	min-block-size: 30px;
+	margin-block: -1px;
+	margin-inline: -1px 10px;
 	padding-block: 0;
 	padding-inline: var(--ran-booster-space-14);
 	border: 1px solid var(--ran-booster-color-blue-300);
@@ -955,22 +952,8 @@
 }
 
 .ran-booster-admin
-	.ran-booster-portability__credential-action:has(input:checked) {
-	border-color: var(--ran-booster-color-blue-300);
-	background: var(--ran-booster-surface-info);
-}
-
-.ran-booster-admin
 	.ran-booster-portability__credential-action:has(> label > input:disabled) {
 	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-portability__credential-action > label {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	gap: var(--ran-booster-space-10);
-	align-items: start;
-	cursor: pointer;
 }
 
 .ran-booster-admin .ran-booster-portability__credential-action > label > input {
@@ -1596,7 +1579,7 @@
 
 .ran-booster-admin
 	.ran-booster-overview-package-policy
-	[data-ran-booster-badge] {
+	[data-ran-booster-badge]:not([hidden]) {
 	display: inline-block;
 	vertical-align: middle;
 }
@@ -2076,10 +2059,7 @@
 }
 
 @media screen and (max-width: 480px) {
-	.ran-booster-admin .ran-booster-onboarding__storage {
-		padding-inline: var(--ran-booster-space-16);
-	}
-
+	.ran-booster-admin .ran-booster-onboarding__storage,
 	.ran-booster-admin .ran-booster-onboarding__welcome {
 		padding-inline: var(--ran-booster-space-16);
 	}

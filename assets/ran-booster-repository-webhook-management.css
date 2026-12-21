@@ -109,8 +109,12 @@
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__action-help,
-.ran-booster-admin .ran-booster-repository-webhook-management__notices .notice,
-.ran-booster-admin .ran-booster-repository-webhook-management__result .notice,
+.ran-booster-admin
+	:is(
+		.ran-booster-repository-webhook-management__notices,
+		.ran-booster-repository-webhook-management__result
+	)
+	.notice,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-manual-setup__saved-hint {
 	margin: 0;
@@ -136,8 +140,7 @@
 
 .ran-booster-admin .ran-booster-repository-webhook-management__cleanup-actions,
 .ran-booster-admin .ran-booster-repository-webhook-management__actions-start,
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__secret-actions {
+.ran-booster-admin .ran-booster-manual-setup__secret-actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -189,7 +192,6 @@
 .ran-booster-admin
 	.ran-booster-card-footer.ran-booster-repository-webhook-management__actions {
 	justify-content: space-between;
-	align-items: center;
 	margin-block-start: var(--ran-booster-space-20);
 }
 
@@ -266,8 +268,7 @@
 	margin: var(--ran-booster-space-16) 0 0;
 }
 
-:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__secret-actions {
+.ran-booster-admin .ran-booster-manual-setup__secret-actions {
 	margin-block-start: var(--ran-booster-space-12);
 }
 
@@ -280,6 +281,7 @@
 	gap: var(--ran-booster-space-8);
 }
 
+/* Dialog portals move secret actions into Dialog.Footer; explicit [hidden] rules beat flex displays above. */
 .ran-booster-ui-dialog-portal .ran-booster-manual-setup__secret-actions,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(

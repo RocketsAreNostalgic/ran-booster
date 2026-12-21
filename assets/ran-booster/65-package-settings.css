@@ -1055,10 +1055,7 @@
 }
 
 @media screen and (max-width: 960px) {
-	.ran-booster-admin .ran-booster-package-settings {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
+	.ran-booster-admin .ran-booster-package-settings,
 	.ran-booster-admin .ran-booster-settings-fields,
 	.ran-booster-admin .ran-booster-source-choices {
 		grid-template-columns: minmax(0, 1fr);
@@ -1437,7 +1434,7 @@
 	margin-block: var(--ran-booster-space-4);
 }
 
-/* Keep toggle status Badges proportional to the default public Switch. */
+/* Keep toggle status Badges proportional to the default public Switch; [hidden] precedence is owned at (0,4,0) in 25-admin-primitives.css. */
 .ran-booster-admin .ran-booster-settings__switch-row [data-ran-booster-badge] {
 	display: inline-flex;
 	align-items: center;

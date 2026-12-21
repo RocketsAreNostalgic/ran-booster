@@ -402,7 +402,16 @@
  * (ran-booster-wp-ui-static.css). Only layout in narrow containers lives here.
  */
 
-.ran-booster-admin [data-ran-booster-badge][hidden] {
+/*
+ * Keep [hidden] authoritative over later feature badge display rules (e.g.
+ * 65-package-settings.css switch-row inline-flex at (0,3,0)) in both admin and
+ * dialog roots without relying on duplicate [hidden] rules.
+ */
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-wp-ui-badge[data-ran-booster-badge][hidden],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	[data-ran-booster-badge][hidden] {
 	display: none;
 }
 
@@ -1967,10 +1976,7 @@ label + .ran-booster-secret-field {
 	justify-content: space-between;
 }
 
-.ran-booster-admin .ran-booster-identity-header__title-row > form {
-	margin: 0;
-}
-
+.ran-booster-admin .ran-booster-identity-header__title-row > form,
 .ran-booster-admin
 	.ran-booster-identity-header__title-row
 	> .ran-booster-page-heading__title {

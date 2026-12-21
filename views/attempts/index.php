@@ -9,6 +9,7 @@
  */
 
 use RAN\Admin\DeploymentOutcomeMessage;
+use RAN\Admin\Feedback\FeedbackFlash;
 
 if ( ! defined( 'WPINC' ) ) {
 	die;
@@ -242,11 +243,19 @@ $origin_labels = array(
 				$state            = (string) ( $item['state'] ?? '' );
 				$project_label    = (string) ( $item['package_slug'] ?? '' );
 				$package_type     = (string) ( $item['package_type'] ?? '' );
-				$provider_label   = (string) ( $item['provider_label'] ?? $item['provider'] ?? '' );
-				$summary          = $recorded_check
-					? esc_html( DeploymentOutcomeMessage::for_activity( $state, (string) ( $item['reason'] ?? '' ), (string) ( $item['message'] ?? '' ) ) )
-					: DeploymentOutcomeMessage::for_code_html( (string) ( $item['outcome_code'] ?? 'pending' ), $item['outcome_facts'] ?? null, $provider_label );
+				$provider_code    = is_string( $item['provider'] ?? null ) ? $item['provider'] : '';
+				$provider_label   = (string) ( $item['provider_label'] ?? $provider_code );
 				$subject_identity = (string) ( $item['subject_identity'] ?? $project_label );
+				$summary          = $recorded_check
+					? DeploymentOutcomeMessage::for_activity_html(
+						$state,
+						(string) ( $item['reason'] ?? '' ),
+						(string) ( $item['message'] ?? '' ),
+						$provider_code,
+						$package_type,
+						$subject_identity
+					)
+					: DeploymentOutcomeMessage::for_code_html( (string) ( $item['outcome_code'] ?? 'pending' ), $item['outcome_facts'] ?? null, $provider_label );
 				$subject_display  = is_string( $display_names[ $package_type ][ $subject_identity ] ?? null ) && '' !== $display_names[ $package_type ][ $subject_identity ]
 					? $display_names[ $package_type ][ $subject_identity ]
 					: ( is_string( $display_names[ $package_type ][ $project_label ] ?? null ) && '' !== $display_names[ $package_type ][ $project_label ]
@@ -327,7 +336,7 @@ $origin_labels = array(
 						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster Core', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( $activity_icon, 'ran-booster-icon--muted', 14 ); ?><span><?php echo esc_html( $activity_label ); ?></span></span></td>
 						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
-							<span class="ran-booster-attempt-row__message"><?php echo wp_kses_post( $summary ); ?></span>
+							<span class="ran-booster-attempt-row__message"><?php echo wp_kses( $summary, array( 'a' => array( 'href' => true ) ) ); ?></span>
 						<?php } ?></span></td>
 					</tr>
 					<?php
@@ -405,8 +414,28 @@ $origin_labels = array(
 									}
 									?>
 								<?php } else { ?>
+									<?php
+									$deployment_summary_allowed = array(
+										'a'    => array( 'href' => true ),
+										'time' => array(
+											'datetime' => true,
+											'data-ran-booster-rate-limit' => true,
+										),
+									);
+									$deployment_summary_html    = wp_kses( $summary, $deployment_summary_allowed );
+									if ( 'needs_attention' === $state && current_user_can( 'manage_options' ) && 1 !== preg_match( '/<a(?:\s|>)/i', $deployment_summary_html ) ) {
+										$attempt_id     = is_int( $item['id'] ?? null ) ? $item['id'] : ( is_string( $item['id'] ?? null ) && ctype_digit( $item['id'] ) ? (int) $item['id'] : 0 );
+										$correlation_id = is_string( $item['correlation_id'] ?? null ) ? $item['correlation_id'] : '';
+										if ( $attempt_id > 0 && 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation_id ) ) {
+											$detail_url              = FeedbackFlash::activity_url()
+												. '&attempt=' . rawurlencode( (string) $attempt_id )
+												. '&reference=' . rawurlencode( $correlation_id );
+											$deployment_summary_html = '<a href="' . esc_url( $detail_url ) . '">' . $deployment_summary_html . '</a>';
+										}
+									}
+									?>
 								<dl class="ran-booster-activity__details">
-									<div><dt><?php echo esc_html( in_array( $state, array( 'failed', 'needs_attention' ), true ) ? __( 'Failure reason', 'ran-booster' ) : __( 'Outcome', 'ran-booster' ) ); ?></dt><dd><?php echo wp_kses_post( $summary ); ?></dd></div>
+									<div><dt><?php echo esc_html( in_array( $state, array( 'failed', 'needs_attention' ), true ) ? __( 'Failure reason', 'ran-booster' ) : __( 'Outcome', 'ran-booster' ) ); ?></dt><dd><?php echo wp_kses( $deployment_summary_html, $deployment_summary_allowed ); ?></dd></div>
 									<?php if ( is_array( $item['cause'] ?? null ) && is_string( $item['cause']['code'] ?? null ) ) { ?>
 										<div><dt><?php esc_html_e( 'Cause', 'ran-booster' ); ?></dt><dd><?php echo 'outcome' === ( $item['cause']['kind'] ?? null ) ? wp_kses_post( DeploymentOutcomeMessage::for_code_html( $item['cause']['code'] ) ) : '<code>' . esc_html( $item['cause']['code'] ) . '</code>'; ?></dd></div>
 									<?php } ?>

@@ -988,6 +988,24 @@ host; neutral has no icon. It only redraws: announcements stay with
 `ranBoosterAnnounce` and focus with the calling script. Scripts building notices
 dynamically call `window.ranBoosterNotice.create()` rather than mounting React.
 
+#### Actionable warning and notice links
+
+Actionable warnings and notices link directly to their remediation destination
+instead of naming a screen, tab, or panel without a link:
+
+- **Placement and single-link discipline:** prefer an inline link on the
+  actionable phrase inside the warning sentence. One link in a notice's
+  `.ran-wp-ui-notice__actions` row is acceptable when the notice pattern already
+  uses an action row. Fold or remove trailing body links, wrong destinations,
+  and multi-link clutter.
+- **Capability gate and network-aware URLs:** every destination link must be
+  gated on the target screen's capability and fall back to plain text when the
+  current user lacks it. Build all internal administration destinations with the
+  network-aware admin URL helper or base (`is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )`),
+  never bare `admin_url()`.
+- **Passive results stay plain:** post-run and informational status messages
+  that require no immediate navigation remain plain text.
+
 ### Static field validity indicator
 
 Server-rendered field errors use the static form of the public

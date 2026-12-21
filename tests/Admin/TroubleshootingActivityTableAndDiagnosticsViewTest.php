@@ -17,18 +17,26 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 	private const BASE_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
 
 	public function test_addon_screening_unconfirmed_timestamp_and_pagination_url_encoding(): void {
-		$html = self::render_attempts(
+		$pkg_json = '["gh","plugin","example/\\"quoted\\".php"]';
+		$html     = self::render_attempts(
 			'index',
 			array(
-				'items' => array(
+				'filter_options' => array( 'packages' => array( array_combine( array( 'value', 'label' ), array( $pkg_json, 'Quoted <Pkg>' ) ) ) ),
+				'items'          => array(
 					self::json_row( '{"record_source":"activity","activity_record_id":"21","created_at":"2026-11-10 22:51:10","completed_at":"2026-11-10 22:52:00","state":"succeeded","package_type":"site","subject_identity":"site","operation":"addon.report","reason":"addon.source_tables_missing","facts":"{\"addon_slug\":\"wp-pusher-migrator\",\"reason\":\"addon.source_tables_missing\"}"}' ),
 					self::json_row( '{"record_source":"activity","activity_record_id":"24","created_at":"2026-11-10 22:51:55","completed_at":"2026-11-11 09:30:00","state":"incomplete","package_type":"site","subject_identity":"site","operation":"addon.report","reason":"unlisted_raw_reason","facts":"{\"addon_slug\":\"Bad <Slug>\"}"}' ),
+					self::json_row( '{"record_source":"deployment","state":"failed","package_type":"plugin","package_slug":"hostile-<slug>","subject_identity":"hostile/plugin.php","correlation_id":"corr-1","source":"manual","outcome_code":"interrupted"}' ),
 				),
 			)
 		);
+		self::assertStringContainsString( '<option value="[&quot;gh&quot;,&quot;plugin&quot;,&quot;example/\\&quot;quoted\\&quot;.php&quot;]"', $html );
 		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
+		self::assertStringContainsString( 'aria-label="View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., ', $html );
+		self::assertStringContainsString( 'aria-label="View details: This site, Add-on report, ', $html );
 		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
 		self::assertStringNotContainsString( 'Bad <Slug>', $html );
+		self::assertStringContainsString( '<dt>Package</dt><dd>hostile-&lt;slug&gt; (plugin)</dd>', $html );
+		self::assertStringNotContainsString( 'hostile-<slug>', $html );
 		self::assertStringContainsString( '2026-11-10 22:52:00', $html );
 		self::assertStringNotContainsString( '2026-11-11 09:30:00', $html );
 
@@ -99,7 +107,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			false,
 			null,
 			true,
-			array( 'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>', 'Open plugin settings</a>' ),
+			array( 'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>', 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-plugin%2Frelease-plugin.php">Open plugin settings</a>' ),
 			array( 'resolve-needs-attention' ),
 		);
 		yield 'multisite theme' => array(
@@ -264,7 +272,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 						array( array_combine( array( 'id', 'label' ), array( 'bb-cred', 'Bitbucket private' ) ) ),
 					)
 				),
-				'selected_provider' => 'bb',
+				'selected_provider' => $bad_key,
 				'credential_id'     => $canary,
 				'repository'        => $canary,
 				'ran'               => true,
@@ -273,10 +281,10 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			)
 		);
 		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-run-troubleshooting"', $diag_html );
-		self::assertStringContainsString( 'data-provider="gh&quot; onclick=&quot;alert(1)" disabled="disabled" hidden', $diag_html );
+		self::assertStringContainsString( '<option value="&lt;img src=x onerror=alert(1)&gt;" data-provider="gh&quot; onclick=&quot;alert(1)"', $diag_html );
+		self::assertStringContainsString( '1 check run for &lt;img src=x onerror=alert(1)&gt;.', $diag_html );
 		self::assertStringNotContainsString( $canary, $diag_html );
 		self::assertStringNotContainsString( '<img', $diag_html );
-		self::assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $diag_html );
 
 		$report_html = self::render_troubleshooting(
 			'support-report',

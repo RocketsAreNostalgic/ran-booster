@@ -302,11 +302,16 @@ test('Load older rejects malformed, mismatched, duplicate, login, unavailable, a
 		assert.equal(fx.initial.error.hidden, false);
 		assert.equal(fx.initial.error.focused, true);
 	}
-	const offline = setup([() => Promise.reject(new Error('offline'))]);
+	const offline = setup(
+		[() => Promise.reject(new Error('offline')), ok()],
+		[pageRoot()]
+	);
 	offline.initial.loadOlder.trigger('click');
 	await settle();
 	assert.equal(offline.initial.loadOlder.disabled, false);
 	assert.equal(offline.initial.error.hidden, false);
+	offline.initial.loadOlder.trigger('click');
+	assert.equal(offline.initial.error.hidden, true);
 });
 
 test('Load older imports queued runner once and announces exhausted pages', async () => {
@@ -322,17 +327,13 @@ test('Load older imports queued runner once and announces exhausted pages', asyn
 	assert.equal(fx.initial.runner, first.runner);
 	assert.equal(fx.initial.list.children.length, 51);
 
-	const done = setup(
-		[ok()],
-		[
-			pageRoot({
-				cursor: null,
-				exhausted: true,
-				includeList: false,
-				rows: [],
-			}),
-		]
-	);
+	const doneRoot = pageRoot({
+		cursor: null,
+		exhausted: true,
+		includeList: false,
+		rows: [],
+	});
+	const done = setup([ok()], [doneRoot]);
 	done.initial.loadOlder.ownerDocument.activeElement = done.initial.loadOlder;
 	done.initial.loadOlder.trigger('click');
 	await settle();

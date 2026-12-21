@@ -75,6 +75,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			unset( $GLOBALS['ran_booster_package_view_translations'] );
 		}
 
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php"', $html );
 		self::assertStringContainsString( 'Other &lt;Plugin&gt;', $html );
 		self::assertStringContainsString( 'owner/new&lt;name&gt;', $html );
 		self::assertStringContainsString( 'Deploy &lt;PAT&gt;', $html );
@@ -85,11 +86,17 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		$non_cred = self::render_readiness(
 			array(
-				'repository_branch_check_outcome'     => 'rate_limited',
-				'saved_branch_check_credential_label' => 'Deploy <PAT>',
+				'repository_branch_check_outcome'          => 'rate_limited',
+				'saved_branch_check_credential_label'      => 'Deploy <PAT>',
+				'direct_filesystem_warning'                => self::json_row( '{"key":"fs","label":"Direct filesystem","state":"is-warning","message":"FS warning","fix_url":"https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting","fix_label":"Review setup"}' ),
+				'package_branch_check_evidence_projection' => self::json_row( '{"stored_outcome":null,"replay_superseded":false,"result_outcome":null,"verified":false,"known_message":"Known <check> status.","list_message":null,"checked_at":null,"branch_checked_ts":null,"evidence_date_line":null,"notice_outcome":null}' ),
 			)
 		);
 		self::assertStringNotContainsString( 'Deploy', $non_cred );
+		self::assertStringContainsString( 'Known &lt;check&gt; status.', $non_cred );
+		self::assertStringNotContainsString( '<check>', $non_cred );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting"', $non_cred );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42"', $non_cred );
 	}
 
 	public function test_check_now_form_carries_nonce_and_gates_save_and_check_by_capability(): void {
@@ -226,7 +233,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		try {
 			$GLOBALS['ran_booster_test_capabilities'] = array_fill_keys( array( 'manage_options', $update_cap, $install_cap ), true );
 			$ok                                       = self::render_readiness( $different, $type );
-			self::assertStringContainsString( 'readopt=1#ran-booster-danger-zone', $ok );
+			self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-' . $type . 's&amp;package=' . rawurlencode( $identifier ) . '&amp;readopt=1#ran-booster-danger-zone"', $ok );
 			self::assertStringContainsString( 'data-ran-booster-readopt-shortcut', $ok );
 
 			foreach ( array( 'manage_options', $update_cap, $install_cap ) as $missing ) {

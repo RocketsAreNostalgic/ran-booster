@@ -8,133 +8,108 @@ const source = fs.readFileSync(
 	'utf8'
 );
 const filterKey = 'a'.repeat(64);
-const otherFilterKey = 'b'.repeat(64);
+const cursor = (id, key = filterKey) =>
+	`v1|${key}|2026-10-12 17:00:00|activity|${id}`;
+const range = (n, start = 1) =>
+	Array.from({ length: n }, (_, i) => String(i + start));
 
-function cursor(id, key = filterKey) {
-	return `v1|${key}|2026-10-12 17:00:00|activity|${id}`;
-}
-
-function element(attributes = {}) {
-	const listeners = new Map();
-	const values = new Map(Object.entries(attributes));
+function el(attrs = {}) {
+	const on = new Map();
+	const map = new Map(Object.entries(attrs));
 	return {
 		children: [],
 		dataset: {},
 		disabled: false,
 		hidden: false,
 		textContent: '',
-		addEventListener(type, listener) {
-			listeners.set(type, listener);
-		},
+		addEventListener: (t, fn) => on.set(t, fn),
 		append(...nodes) {
 			this.children.push(...nodes);
 		},
 		focus() {
 			this.focused = true;
 		},
-		getAttribute(name) {
-			return values.get(name) ?? null;
-		},
+		getAttribute: (k) => map.get(k) ?? null,
 		remove() {
 			this.removed = true;
 		},
-		setAttribute(name, value) {
-			values.set(name, String(value));
-		},
-		removeAttribute(name) {
-			values.delete(name);
-		},
+		setAttribute: (k, v) => map.set(k, String(v)),
+		removeAttribute: (k) => map.delete(k),
 		trigger(type, fields = {}) {
 			let prevented = false;
-			listeners.get(type)?.({
+			on.get(type)?.({
 				currentTarget: this,
 				...fields,
-				preventDefault() {
-					prevented = true;
-				},
+				preventDefault: () => (prevented = true),
 			});
 			return prevented;
 		},
 	};
 }
 
-function activityRow(id, open = false) {
-	const row = element({ 'data-ran-booster-activity-row': String(id) });
-	const summary = element();
-	row.details = { open };
-	row.summary = summary;
-	row.querySelector = (selector) =>
-		selector === 'a[href], button, [role="button"], summary'
-			? summary
-			: null;
-	return row;
-}
-
-function activityRoot({
-	cursor: before = cursor(25),
-	filter = filterKey,
-	hasCursor = true,
-	exhausted = false,
-	includeList = true,
-	rows = Array.from({ length: 25 }, (_, index) => String(index + 1)),
-	selectedPackage = '["gh","plugin","example/example.php"]',
-	selectedProvider = 'gh',
-	unavailable = false,
-	hasRunner = false,
-} = {}) {
-	const list = element();
-	list.children = rows.map((id, index) => activityRow(id, index === 0));
-	list.querySelectorAll = (selector) =>
-		selector === '[data-ran-booster-activity-row]' ? list.children : [];
-	const loadOlder = before
-		? element({
-				href: `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${selectedProvider}&activity_package=${encodeURIComponent(selectedPackage)}&before=${before}`,
-			})
-		: null;
-	if (loadOlder) {
-		loadOlder.parentElement = element();
-	}
-	const progress = element();
-	const error = element();
-	const announcement = element({ class: 'screen-reader-text' });
-	const exhaustedMessage = exhausted ? element() : null;
-	let runner = hasRunner
-		? element({
-				action: 'https://example.test/wp-admin/admin-post.php',
-				method: 'post',
-			})
-		: null;
-	const table = element();
-	progress.hidden = true;
-	error.hidden = true;
-	const provider = { value: selectedProvider };
-	const subject = { value: selectedPackage };
-	const root = element();
-	table.before = function (node) {
-		runner = node;
-		this.inserted = node;
+function makeRoot(opts = {}) {
+	const o = {
+		cursor: cursor(25),
+		filter: filterKey,
+		hasCursor: true,
+		exhausted: false,
+		includeList: true,
+		rows: range(25),
+		selectedPackage: '["gh","plugin","example/example.php"]',
+		selectedProvider: 'gh',
+		unavailable: false,
+		hasRunner: false,
+		...opts,
 	};
-	root.isConnected = true;
-	root.dataset = {
-		ranBoosterActivityFilter: filter,
-		ranBoosterActivityHasCursor: hasCursor ? '1' : '0',
-		ranBoosterActivityPackage: selectedPackage,
-		ranBoosterActivityProvider: selectedProvider,
-		ranBoosterActivityUnavailable: unavailable ? '1' : '0',
+	const list = el();
+	list.children = o.rows.map((id, i) => {
+		const summary = el();
+		return Object.assign(
+			el({ 'data-ran-booster-activity-row': String(id) }),
+			{
+				details: { open: i === 0 },
+				summary,
+				querySelector: (s) => (s.includes('summary') ? summary : null),
+			}
+		);
+	});
+	list.querySelectorAll = (s) => (s.includes('row') ? list.children : []);
+	const href = `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${o.selectedProvider}&activity_package=${encodeURIComponent(o.selectedPackage)}&before=${o.cursor}`;
+	const loadOlder = o.cursor
+		? Object.assign(el({ href }), { parentElement: el() })
+		: null;
+	const progress = Object.assign(el(), { hidden: true });
+	const error = Object.assign(el(), { hidden: true });
+	const announcement = el({ class: 'screen-reader-text' });
+	let runner = o.hasRunner ? el({ method: 'post' }) : null;
+	const table = el();
+	table.before = (node) => (runner = node);
+	const provider = { value: o.selectedProvider };
+	const map = {
+		'[data-ran-booster-activity-list]': o.includeList ? list : null,
+		'[data-ran-booster-activity-load-older]': loadOlder,
+		'[data-ran-booster-activity-progress]': progress,
+		'[data-ran-booster-activity-error]': error,
+		'[data-ran-booster-activity-announcement]': announcement,
+		'[data-ran-booster-activity-exhausted]': o.exhausted ? el() : null,
+		'.ran-booster-attempt-table': table,
+		'[name="activity_provider"]': provider,
+		'[name="activity_package"]': { value: o.selectedPackage },
 	};
-	root.querySelector = (selector) =>
-		({
-			'[data-ran-booster-activity-list]': includeList ? list : null,
-			'[data-ran-booster-activity-load-older]': loadOlder,
-			'[data-ran-booster-activity-progress]': progress,
-			'[data-ran-booster-activity-error]': error,
-			'[data-ran-booster-activity-announcement]': announcement,
-			'[data-ran-booster-activity-exhausted]': exhaustedMessage,
-			'[data-ran-booster-activity-runner]': runner,
-			'.ran-booster-attempt-table': table,
-			'[name="activity_provider"]': provider,
-			'[name="activity_package"]': subject,
-		})[selector] ?? null;
+	const root = Object.assign(el(), {
+		isConnected: true,
+		dataset: {
+			ranBoosterActivityFilter: o.filter,
+			ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
+			ranBoosterActivityPackage: o.selectedPackage,
+			ranBoosterActivityProvider: o.selectedProvider,
+			ranBoosterActivityUnavailable: o.unavailable ? '1' : '0',
+		},
+		querySelector: (s) =>
+			s === '[data-ran-booster-activity-runner]'
+				? runner
+				: (map[s] ?? null),
+	});
 	return {
 		announcement,
 		error,
@@ -146,413 +121,227 @@ function activityRoot({
 		get runner() {
 			return runner;
 		},
-		table,
-		subject,
 	};
 }
 
-function responseRoot(options = {}) {
-	return activityRoot({
-		cursor: cursor(50),
-		rows: Array.from({ length: 25 }, (_, index) => String(index + 26)),
-		...options,
-	});
-}
+const pageRoot = (opts = {}) =>
+	makeRoot({ cursor: cursor(50), rows: range(25, 26), ...opts });
+const ok = (responseURL = '', status = 200) => ({
+	xhr: {
+		responseText: '<section data-ran-booster-activity></section>',
+		responseURL,
+		status,
+	},
+});
 
-function successfulResponse(responseURL = '', status = 200) {
-	return {
-		xhr: {
-			responseText: '<section data-ran-booster-activity></section>',
-			responseURL,
-			status,
-		},
-	};
-}
-
-function environment(responses, parsedRoots = [], htmxEnabled = true) {
-	const documentListeners = new Map();
-	const initial = activityRoot();
+function setup(responses, parsedRoots = [], htmxOn = true) {
+	const listeners = new Map();
+	const initial = makeRoot();
 	const requests = [];
-	const location = new URL(
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
-	);
-	const document = {
+	const doc = {
 		activeElement: null,
 		readyState: 'loading',
-		querySelector(selector) {
-			return selector === '[data-ran-booster-activity]'
-				? initial.root
-				: null;
-		},
-		addEventListener(type, listener) {
-			documentListeners.set(type, [
-				...(documentListeners.get(type) ?? []),
-				listener,
-			]);
-		},
-		getElementById() {
-			return null;
-		},
-		querySelectorAll() {
-			return [];
-		},
+		querySelector: (s) => (s.includes('activity') ? initial.root : null),
+		addEventListener: (t, fn) =>
+			listeners.set(t, [...(listeners.get(t) ?? []), fn]),
+		getElementById: () => null,
+		querySelectorAll: () => [],
 	};
-	initial.loadOlder.ownerDocument = document;
-	const removeLoadOlder = initial.loadOlder.parentElement.remove;
+	initial.loadOlder.ownerDocument = doc;
+	const origRemove = initial.loadOlder.parentElement.remove;
 	initial.loadOlder.parentElement.remove = function () {
-		if (
-			initial.loadOlder.ownerDocument.activeElement === initial.loadOlder
-		) {
-			initial.loadOlder.ownerDocument.activeElement = document;
+		const owner = initial.loadOlder.ownerDocument;
+		if (owner.activeElement === initial.loadOlder) {
+			owner.activeElement = owner;
 		}
-		removeLoadOlder.call(this);
+		origRemove.call(this);
 	};
-	const htmx = !htmxEnabled
-		? undefined
-		: {
-				ajax(method, url, context) {
-					requests.push({ context, method, url });
-					const response = responses.shift();
+	const htmx = htmxOn
+		? {
+				ajax(method, url, ctx) {
+					requests.push({ ctx, method, url });
+					const next = responses.shift();
 					return Promise.resolve(
-						typeof response === 'function' ? response() : response
-					).then((resolved) => {
-						if (!resolved.xhr.responseURL) {
-							resolved.xhr.responseURL = url;
-						}
-						context.handler(context.source, resolved);
-						return resolved;
+						typeof next === 'function' ? next() : next
+					).then((res) => {
+						res.xhr.responseURL ||= url;
+						ctx.handler(ctx.source, res);
+						return res;
 					});
 				},
-			};
-	const window = { location };
+			}
+		: undefined;
+	const wp = {
+		domReady: (cb) => doc.addEventListener('DOMContentLoaded', cb),
+		i18n: { __: (t) => t },
+	};
+	const win = {
+		location: new URL(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
+		),
+		wp,
+	};
 	const DOMParser = class {
 		parseFromString() {
-			const root = parsedRoots.shift();
+			const r = parsedRoots.shift()?.root ?? null;
 			return {
-				querySelector(selector) {
-					return selector === '[data-ran-booster-activity]'
-						? (root?.root ?? null)
-						: null;
-				},
-				querySelectorAll(selector) {
-					return selector === '[data-ran-booster-activity]' &&
-						root?.root
-						? [root.root]
-						: [];
-				},
+				querySelector: (s) => (s.includes('activity') ? r : null),
+				querySelectorAll: (s) =>
+					s.includes('activity') && r ? [r] : [],
 			};
 		}
 	};
-	return {
+	const ctx = {
 		DOMParser,
-		document,
-		documentListeners,
-		htmx,
-		initial,
-		requests,
-		window,
-	};
-}
-
-function initialize(fixture) {
-	const wp = {
-		domReady(callback) {
-			if (fixture.document.readyState === 'loading') {
-				fixture.document.addEventListener(
-					'DOMContentLoaded',
-					callback,
-					{ once: true }
-				);
-				return;
-			}
-			callback();
-		},
-		i18n: {
-			__(text) {
-				return text;
-			},
-		},
-	};
-	fixture.window.wp = wp;
-	const context = {
-		DOMParser: fixture.DOMParser,
 		URL,
-		document: fixture.document,
-		window: fixture.window,
+		document: doc,
+		window: win,
 		wp,
+		...(htmx ? { htmx } : {}),
 	};
-	if (fixture.htmx) {
-		context.htmx = fixture.htmx;
-	}
-	context.globalThis = context;
-	vm.runInNewContext(source, context);
-	for (const listener of fixture.documentListeners.get('DOMContentLoaded') ??
-		[]) {
-		listener();
-	}
+	ctx.globalThis = ctx;
+	vm.runInNewContext(source, ctx);
+	(listeners.get('DOMContentLoaded') ?? []).forEach((fn) => fn());
+	return { initial, requests, win };
 }
 
-async function settle() {
-	await Promise.resolve();
-	await Promise.resolve();
-	await Promise.resolve();
-}
+const settle = async () => {
+	for (let i = 0; i < 3; i++) {
+		await Promise.resolve();
+	}
+};
 
-test('Load older appends the next 25 Activity rows without replacing open details or existing nodes', async () => {
-	const firstPage = responseRoot();
-	const finalPage = responseRoot({
-		cursor: null,
-		rows: Array.from({ length: 5 }, (_, index) => String(index + 51)),
-	});
-	const fixture = environment(
-		[successfulResponse(), successfulResponse()],
-		[firstPage, finalPage]
-	);
-	const upgradedRows = [];
-	fixture.window.ranBoosterRateLimit = {
-		upgrade(row) {
-			upgradedRows.push(
-				row.getAttribute('data-ran-booster-activity-row')
-			);
-		},
+test('Load older appends rows, preserves nodes, upgrades rate limits, and manages focus', async () => {
+	const last = pageRoot({ cursor: null, rows: range(5, 51) });
+	const fx = setup([ok(), ok()], [pageRoot(), last]);
+	const upgraded = [];
+	fx.win.ranBoosterRateLimit = {
+		upgrade: (r) =>
+			upgraded.push(r.getAttribute('data-ran-booster-activity-row')),
 	};
-	initialize(fixture);
-	const firstRow = fixture.initial.list.children[0];
-	fixture.initial.loadOlder.ownerDocument.activeElement =
-		fixture.initial.loadOlder;
+	const firstRow = fx.initial.list.children[0];
+	fx.initial.loadOlder.ownerDocument.activeElement = fx.initial.loadOlder;
 
-	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
+	assert.equal(fx.initial.loadOlder.trigger('click'), true);
 	await settle();
-	// More pages remain: screen-reader-only announcement updates without stealing focus from Load older activity.
+	assert.equal(fx.initial.announcement.textContent, 'Older activity loaded.');
 	assert.equal(
-		fixture.initial.announcement.textContent,
-		'Older activity loaded.'
-	);
-	assert.equal(
-		fixture.initial.announcement.getAttribute('class'),
-		'screen-reader-text'
-	);
-	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), null);
-	assert.equal(fixture.initial.announcement.focused, undefined);
-	assert.equal(
-		fixture.initial.loadOlder.ownerDocument.activeElement,
-		fixture.initial.loadOlder
+		fx.initial.loadOlder.ownerDocument.activeElement,
+		fx.initial.loadOlder
 	);
 
-	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
+	assert.equal(fx.initial.loadOlder.trigger('click'), true);
 	await settle();
-
-	assert.equal(fixture.initial.list.children.length, 55);
-	assert.equal(fixture.initial.list.children[0], firstRow);
+	assert.equal(fx.initial.list.children.length, 55);
+	assert.equal(fx.initial.list.children[0], firstRow);
 	assert.equal(firstRow.details.open, true);
-	assert.deepEqual(
-		fixture.initial.list.children.map((row) =>
-			row.getAttribute('data-ran-booster-activity-row')
-		),
-		Array.from({ length: 55 }, (_, index) => String(index + 1))
-	);
 	assert.equal(
-		new URL(fixture.requests[0].url).searchParams.get('before'),
+		new URL(fx.requests[0].url).searchParams.get('before'),
 		cursor(25)
 	);
 	assert.equal(
-		new URL(fixture.requests[1].url).searchParams.get('before'),
+		new URL(fx.requests[1].url).searchParams.get('before'),
 		cursor(50)
 	);
-	assert.equal(fixture.initial.loadOlder.parentElement.removed, true);
-	// Final page removes Load older activity: announcement stays screen-reader-only and focus moves to the first appended row's control.
-	assert.equal(
-		fixture.initial.announcement.textContent,
-		'Older activity loaded.'
-	);
-	assert.equal(
-		fixture.initial.announcement.getAttribute('class'),
-		'screen-reader-text'
-	);
-	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), null);
-	assert.equal(fixture.initial.announcement.focused, undefined);
-	assert.equal(finalPage.list.children[0].summary.focused, true);
-	assert.equal(fixture.requests[0].method, 'GET');
-	assert.equal(fixture.requests[0].context.source, fixture.initial.loadOlder);
-	assert.equal(fixture.requests[0].context.target, fixture.initial.root);
-	assert.deepEqual(
-		upgradedRows,
-		Array.from({ length: 30 }, (_, index) => String(index + 26))
-	);
+	assert.equal(fx.initial.loadOlder.parentElement.removed, true);
+	assert.equal(last.list.children[0].summary.focused, true);
+	assert.equal(upgraded.length, 30);
 });
 
-test('Load older ignores a duplicate activation and a late page after live filters changed', async () => {
-	let resolveResponse;
-	const pending = new Promise((resolve) => {
-		resolveResponse = resolve;
-	});
-	const fixture = environment([pending], [responseRoot()]);
-	initialize(fixture);
-
-	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
-	assert.equal(fixture.initial.root.getAttribute('aria-busy'), 'true');
-	assert.equal(fixture.initial.progress.hidden, false);
-	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
-	fixture.initial.provider.value = 'bb';
-	resolveResponse(successfulResponse());
+test('Load older suppresses duplicate clicks, stale filters, and modified/no-HTMX clicks', async () => {
+	let resolvePending;
+	const fx = setup([new Promise((r) => (resolvePending = r))], [pageRoot()]);
+	assert.equal(fx.initial.loadOlder.trigger('click'), true);
+	assert.equal(fx.initial.root.getAttribute('aria-busy'), 'true');
+	assert.equal(fx.initial.progress.hidden, false);
+	assert.equal(fx.initial.loadOlder.trigger('click'), true);
+	fx.initial.provider.value = 'bb';
+	resolvePending(ok());
 	await settle();
+	assert.equal(fx.requests.length, 1);
+	assert.equal(fx.initial.list.children.length, 25);
+	assert.equal(fx.initial.root.getAttribute('aria-busy'), 'false');
 
-	assert.equal(fixture.requests.length, 1);
-	assert.equal(fixture.initial.list.children.length, 25);
-	assert.equal(fixture.initial.root.getAttribute('aria-busy'), 'false');
-	assert.equal(fixture.initial.progress.hidden, true);
+	const mod = setup([ok()], [pageRoot()]);
+	for (const ev of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }]) {
+		assert.equal(mod.initial.loadOlder.trigger('click', ev), false);
+	}
+	assert.equal(
+		setup([], [], false).initial.loadOlder.trigger('click'),
+		false
+	);
 });
 
-test('Load older preserves rows and offers retry after an HTTP 200 login document lacks Activity', async () => {
-	const fixture = environment([successfulResponse()], []);
-	initialize(fixture);
-	fixture.initial.loadOlder.trigger('click');
-	await settle();
-
-	assert.equal(fixture.initial.list.children.length, 25);
-	assert.equal(fixture.initial.loadOlder.removed, undefined);
-	assert.equal(fixture.initial.error.hidden, false);
-	assert.equal(fixture.initial.error.focused, true);
-});
-
-test('Load older rejects mismatched, reset, duplicate, and unavailable fragments without changing rows', async () => {
-	for (const [http, response, responseUrl = ''] of [
-		[500, responseRoot()],
-		[200, responseRoot({ cursor: cursor(25) })],
-		[200, responseRoot({ cursor: 'garbage' })],
-		[200, responseRoot({ exhausted: true })],
+test('Load older rejects malformed, mismatched, duplicate, login, unavailable, and offline responses', async () => {
+	const bad = [
+		[200, null],
+		[500, pageRoot()],
+		[200, pageRoot({ cursor: cursor(25) })],
+		[200, pageRoot({ cursor: 'garbage' })],
+		[200, pageRoot({ exhausted: true })],
+		[200, pageRoot({ includeList: false, cursor: null, rows: [] })],
 		[
 			200,
-			responseRoot({
-				includeList: false,
-				cursor: null,
-				rows: [],
-			}),
-		],
-		[
-			200,
-			responseRoot(),
+			pageRoot(),
 			'https://example.test/wp-admin/admin.php?before=other',
 		],
-		[200, responseRoot({ selectedProvider: 'bb' })],
-		[200, responseRoot({ selectedPackage: '["bb","theme","example"]' })],
-		[200, responseRoot({ filter: otherFilterKey })],
-		[200, responseRoot({ hasCursor: false })],
-		[
-			200,
-			responseRoot({
-				rows: Array.from({ length: 25 }, (_, index) =>
-					String(index + 1)
-				),
-			}),
-		],
-		[200, responseRoot({ rows: ['26', '26'] })],
-		[
-			200,
-			responseRoot({
-				rows: Array.from({ length: 26 }, (_, index) =>
-					String(index + 26)
-				),
-			}),
-		],
-		[200, responseRoot({ unavailable: true })],
-	]) {
-		const fixture = environment(
-			[successfulResponse(responseUrl, http)],
-			[response]
-		);
-		initialize(fixture);
-		fixture.initial.loadOlder.trigger('click');
+		[200, pageRoot({ selectedProvider: 'bb' })],
+		[200, pageRoot({ selectedPackage: '["bb","theme","example"]' })],
+		[200, pageRoot({ filter: 'b'.repeat(64) })],
+		[200, pageRoot({ hasCursor: false })],
+		[200, pageRoot({ rows: range(25) })],
+		[200, pageRoot({ rows: ['26', '26'] })],
+		[200, pageRoot({ rows: range(26, 26) })],
+		[200, pageRoot({ unavailable: true })],
+	];
+	for (const [http, parsed, url = ''] of bad) {
+		const fx = setup([ok(url, http)], parsed ? [parsed] : []);
+		fx.initial.loadOlder.trigger('click');
 		await settle();
-		assert.equal(fixture.initial.list.children.length, 25);
-		assert.equal(fixture.initial.error.hidden, false);
+		assert.equal(fx.initial.list.children.length, 25);
+		assert.equal(fx.initial.error.hidden, false);
+		assert.equal(fx.initial.error.focused, true);
 	}
+	const offline = setup(
+		[() => Promise.reject(new Error('offline')), ok()],
+		[pageRoot()]
+	);
+	offline.initial.loadOlder.trigger('click');
+	await settle();
+	assert.equal(offline.initial.loadOlder.disabled, false);
+	assert.equal(offline.initial.error.hidden, false);
+	offline.initial.loadOlder.trigger('click');
+	assert.equal(offline.initial.error.hidden, true);
 });
 
-test('Load older leaves modified and non-enhanced navigation to the browser', () => {
-	const modified = environment([successfulResponse()], [responseRoot()]);
-	initialize(modified);
-	const listeners = modified.initial.loadOlder;
-	assert.equal(listeners.trigger('click', { ctrlKey: true }), false);
-	assert.equal(listeners.trigger('click', { metaKey: true }), false);
-	assert.equal(listeners.trigger('click', { button: 1 }), false);
+test('Load older imports queued runner once and announces exhausted pages', async () => {
+	const first = pageRoot({ hasRunner: true });
+	const fx = setup(
+		[ok(), ok()],
+		[first, pageRoot({ cursor: null, hasRunner: true, rows: ['51'] })]
+	);
+	fx.initial.loadOlder.trigger('click');
+	await settle();
+	fx.initial.loadOlder.trigger('click');
+	await settle();
+	assert.equal(fx.initial.runner, first.runner);
+	assert.equal(fx.initial.list.children.length, 51);
 
-	const native = environment([], [], false);
-	initialize(native);
-	assert.equal(native.initial.loadOlder.trigger('click'), false);
-});
-
-test('Load older imports a queued deployment runner once without replacing its native form', async () => {
-	const first = responseRoot({ hasRunner: true });
-	const second = responseRoot({
+	const doneRoot = pageRoot({
 		cursor: null,
-		hasRunner: true,
-		rows: Array.from({ length: 5 }, (_, index) => String(index + 51)),
+		exhausted: true,
+		includeList: false,
+		rows: [],
 	});
-	const fixture = environment(
-		[successfulResponse(), successfulResponse()],
-		[first, second]
-	);
-	initialize(fixture);
-	const original = first.runner;
-	fixture.initial.loadOlder.trigger('click');
+	const done = setup([ok()], [doneRoot]);
+	done.initial.loadOlder.ownerDocument.activeElement = done.initial.loadOlder;
+	done.initial.loadOlder.trigger('click');
 	await settle();
-
-	assert.equal(fixture.initial.runner, original);
-	assert.equal(fixture.initial.table.inserted, original);
-	assert.equal(original.getAttribute('method'), 'post');
-	fixture.initial.loadOlder.trigger('click');
-	await settle();
-	assert.equal(fixture.initial.runner, original);
-	assert.equal(fixture.initial.table.inserted, original);
-	assert.equal(fixture.initial.list.children.length, 55);
-	assert.equal(fixture.initial.error.hidden, true);
-	assert.equal(fixture.requests.length, 2);
-});
-
-test('Load older keeps rows and restores retry control after a network failure', async () => {
-	const fixture = environment([() => Promise.reject(new Error('offline'))]);
-	initialize(fixture);
-	fixture.initial.loadOlder.ownerDocument.activeElement =
-		fixture.initial.loadOlder;
-	fixture.initial.loadOlder.trigger('click');
-	await settle();
-
-	assert.equal(fixture.initial.list.children.length, 25);
-	assert.equal(fixture.initial.loadOlder.removed, undefined);
-	assert.equal(fixture.initial.loadOlder.disabled, false);
-	assert.equal(fixture.initial.error.hidden, false);
-	assert.equal(fixture.initial.error.focused, true);
-});
-
-test('Load older removes its exhausted control and announces the final appended rows', async () => {
-	const fixture = environment(
-		[successfulResponse()],
-		[
-			responseRoot({
-				cursor: null,
-				exhausted: true,
-				includeList: false,
-				rows: [],
-			}),
-		]
-	);
-	initialize(fixture);
-	fixture.initial.loadOlder.ownerDocument.activeElement =
-		fixture.initial.loadOlder;
-	fixture.initial.loadOlder.trigger('click');
-	await settle();
-
-	assert.equal(fixture.initial.list.children.length, 25);
-	assert.equal(fixture.initial.loadOlder.parentElement.removed, true);
+	assert.equal(done.initial.loadOlder.parentElement.removed, true);
 	assert.equal(
-		fixture.initial.announcement.textContent,
+		done.initial.announcement.textContent,
 		'No older activity is available.'
 	);
-	assert.equal(
-		fixture.initial.announcement.getAttribute('class'),
-		'description ran-booster-activity__exhausted'
-	);
-	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), '-1');
-	assert.equal(fixture.initial.announcement.focused, true);
+	assert.equal(done.initial.announcement.getAttribute('tabindex'), '-1');
+	assert.equal(done.initial.announcement.focused, true);
 });

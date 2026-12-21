@@ -17,11 +17,9 @@ class MockElement {
 		this.listeners = new Map();
 		this._open = false;
 	}
-
 	get open() {
 		return this._open;
 	}
-
 	set open(value) {
 		this._open = Boolean(value);
 		if (this._open) {
@@ -30,65 +28,50 @@ class MockElement {
 			this.attributes.delete('open');
 		}
 	}
-
 	append(...nodes) {
 		for (const node of nodes) {
 			node.parentNode = this;
 			this.children.push(node);
 		}
 	}
-
 	setAttribute(name, value) {
-		const str = String(value);
-		this.attributes.set(name, str);
+		this.attributes.set(name, String(value));
 		if (name === 'open') {
 			this._open = true;
 		}
 	}
-
 	removeAttribute(name) {
 		this.attributes.delete(name);
 		if (name === 'open') {
 			this._open = false;
 		}
 	}
-
-	getAttribute(name) {
-		return this.attributes.has(name) ? this.attributes.get(name) : null;
+	getAttribute = (name) =>
+		this.attributes.has(name) ? this.attributes.get(name) : null;
+	hasAttribute = (name) => this.attributes.has(name);
+	addEventListener(type, fn) {
+		this.listeners.set(type, [...(this.listeners.get(type) || []), fn]);
 	}
-
-	hasAttribute(name) {
-		return this.attributes.has(name);
-	}
-
-	addEventListener(type, listener) {
-		const list = this.listeners.get(type) || [];
-		list.push(listener);
-		this.listeners.set(type, list);
-	}
-
 	dispatch(type, event = {}) {
-		const payload = { target: this, ...event, type };
-		for (const listener of this.listeners.get(type) || []) {
-			listener(payload);
+		for (const fn of this.listeners.get(type) || []) {
+			fn({ target: this, ...event, type });
 		}
 	}
-
-	matches(selector) {
-		if (selector === '[data-ran-booster-readiness-session-key]') {
+	matches(sel) {
+		if (sel === '[data-ran-booster-readiness-session-key]') {
 			return this.hasAttribute('data-ran-booster-readiness-session-key');
 		}
-		if (selector === 'details') {
+		if (sel === 'details') {
 			return this.tagName === 'DETAILS';
 		}
-		if (selector === '[role="button"][aria-expanded]') {
+		if (sel === '[role="button"][aria-expanded]') {
 			return (
 				this.getAttribute('role') === 'button' &&
 				this.hasAttribute('aria-expanded')
 			);
 		}
 		if (
-			selector ===
+			sel ===
 			'[data-ran-booster-readiness-session-key] [role="button"][aria-expanded]'
 		) {
 			return (
@@ -100,63 +83,50 @@ class MockElement {
 		}
 		return false;
 	}
-
-	closest(selector) {
-		let current = this;
-		while (current) {
-			if (current.matches(selector)) {
-				return current;
+	closest(sel) {
+		for (let cur = this; cur; cur = cur.parentNode) {
+			if (cur.matches(sel)) {
+				return cur;
 			}
-			current = current.parentNode;
 		}
 		return null;
 	}
-
-	querySelector(selector) {
-		return this.querySelectorAll(selector)[0] || null;
-	}
-
-	querySelectorAll(selector) {
+	querySelector = (sel) => this.querySelectorAll(sel)[0] || null;
+	querySelectorAll(sel) {
 		const directDetails =
-			selector === ':scope > details' ||
-			selector ===
-				':scope > details[data-ran-booster-ui-disclosure-fallback]';
-		const results = [];
+			sel === ':scope > details' ||
+			sel === ':scope > details[data-ran-booster-ui-disclosure-fallback]';
+		const out = [];
 		const walk = (node, depth) => {
 			for (const child of node.children) {
 				if (directDetails) {
 					if (
 						depth === 0 &&
 						child.tagName === 'DETAILS' &&
-						(selector === ':scope > details' ||
+						(sel === ':scope > details' ||
 							child.hasAttribute(
 								'data-ran-booster-ui-disclosure-fallback'
 							))
 					) {
-						results.push(child);
+						out.push(child);
 					}
 					continue;
 				}
-				if (child.matches(selector)) {
-					results.push(child);
+				if (child.matches(sel)) {
+					out.push(child);
 				}
 				walk(child, depth + 1);
 			}
 		};
 		walk(this, 0);
-		return results;
+		return out;
 	}
-
 	click() {
-		if (
-			this.getAttribute('role') === 'button' &&
-			this.hasAttribute('aria-expanded')
-		) {
-			const next =
-				this.getAttribute('aria-expanded') === 'true'
-					? 'false'
-					: 'true';
-			this.setAttribute('aria-expanded', next);
+		if (this.matches('[role="button"][aria-expanded]')) {
+			this.setAttribute(
+				'aria-expanded',
+				this.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'
+			);
 		}
 		this.dispatch('click');
 	}
@@ -168,30 +138,23 @@ function createHarness(sessionStorage) {
 	const documentObj = {
 		readyState: 'complete',
 		body: root,
-		addEventListener(type, listener) {
-			const list = docListeners.get(type) || [];
-			list.push(listener);
-			docListeners.set(type, list);
+		addEventListener(type, fn) {
+			docListeners.set(type, [...(docListeners.get(type) || []), fn]);
 		},
 		dispatch(type, event = {}) {
-			for (const listener of docListeners.get(type) || []) {
-				listener({ ...event, type });
+			for (const fn of docListeners.get(type) || []) {
+				fn({ ...event, type });
 			}
 		},
-		querySelector(selector) {
-			return root.querySelector(selector);
-		},
-		querySelectorAll(selector) {
-			return root.querySelectorAll(selector);
-		},
-	};
-	const windowObj = {
-		document: documentObj,
-		sessionStorage,
-		addEventListener() {},
+		querySelector: (sel) => root.querySelector(sel),
+		querySelectorAll: (sel) => root.querySelectorAll(sel),
 	};
 	const context = vm.createContext({
-		window: windowObj,
+		window: {
+			document: documentObj,
+			sessionStorage,
+			addEventListener() {},
+		},
 		document: documentObj,
 		queueMicrotask,
 		Promise,
@@ -201,7 +164,7 @@ function createHarness(sessionStorage) {
 		Error,
 		wp: {
 			i18n: {
-				__: (text) => text,
+				__: (t) => t,
 				_n: (s, p, n) => (n === 1 ? s : p),
 				sprintf: (t) => t,
 			},
@@ -210,9 +173,7 @@ function createHarness(sessionStorage) {
 	return {
 		root,
 		documentObj,
-		run() {
-			vm.runInContext(source, context);
-		},
+		run: () => vm.runInContext(source, context),
 	};
 }
 
@@ -226,29 +187,25 @@ function makeNativeHost(key, defaultOpen) {
 	return { host, details };
 }
 
-test('readiness session hold keeps server default when unset and restores manual toggles per package and surface', () => {
+test('readiness session hold persists manual toggles per key, handles mounted triggers, and fails safely', async () => {
 	const store = new Map();
-	const sessionStorage = {
-		getItem: (key) => (store.has(key) ? store.get(key) : null),
-		setItem: (key, value) => store.set(key, String(value)),
+	const storage = {
+		getItem: (k) => (store.has(k) ? store.get(k) : null),
+		setItem: (k, v) => store.set(k, String(v)),
 	};
 
-	// First load: Release (plugin) starts open, Branch (theme) starts closed.
-	const first = createHarness(sessionStorage);
-	const releasePlugin = makeNativeHost('release:plugin:a/a.php', true);
-	const branchTheme = makeNativeHost('branch:theme:alpha', false);
-	first.root.append(releasePlugin.host, branchTheme.host);
+	const first = createHarness(storage);
+	const rel = makeNativeHost('release:plugin:a/a.php', true);
+	const br = makeNativeHost('branch:theme:alpha', false);
+	first.root.append(rel.host, br.host);
 	first.run();
+	assert.equal(rel.details.open, true);
+	assert.equal(br.details.open, false);
 
-	assert.equal(releasePlugin.details.open, true);
-	assert.equal(branchTheme.details.open, false);
-
-	// User manually closes Release (plugin) and opens Branch (theme).
-	releasePlugin.details.open = false;
-	releasePlugin.details.dispatch('toggle');
-	branchTheme.details.open = true;
-	branchTheme.details.dispatch('toggle');
-
+	rel.details.open = false;
+	rel.details.dispatch('toggle');
+	br.details.open = true;
+	br.details.dispatch('toggle');
 	assert.equal(
 		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
 		'0'
@@ -258,117 +215,90 @@ test('readiness session hold keeps server default when unset and restores manual
 		'1'
 	);
 
-	// Next page load in the same session: held preferences override server defaults for matching keys only.
-	const second = createHarness(sessionStorage);
-	const releasePluginReload = makeNativeHost('release:plugin:a/a.php', true);
-	const branchThemeReload = makeNativeHost('branch:theme:alpha', false);
-	const otherPlugin = makeNativeHost('release:plugin:b/b.php', true);
-	second.root.append(
-		releasePluginReload.host,
-		branchThemeReload.host,
-		otherPlugin.host
-	);
+	const second = createHarness(storage);
+	const rel2 = makeNativeHost('release:plugin:a/a.php', true);
+	const br2 = makeNativeHost('branch:theme:alpha', false);
+	const other = makeNativeHost('release:plugin:b/b.php', true);
+	second.root.append(rel2.host, br2.host, other.host);
 	second.run();
+	assert.equal(rel2.details.open, false);
+	assert.equal(br2.details.open, true);
+	assert.equal(other.details.open, true);
 
-	assert.equal(releasePluginReload.details.open, false);
-	assert.equal(branchThemeReload.details.open, true);
-	assert.equal(otherPlugin.details.open, true);
-});
-
-test('readiness session hold tracks mounted CollapsibleCard triggers and fails safely when sessionStorage throws', async () => {
-	const store = new Map();
-	const sessionStorage = {
-		getItem: (key) => (store.has(key) ? store.get(key) : null),
-		setItem: (key, value) => store.set(key, String(value)),
-	};
-
-	const mounted = createHarness(sessionStorage);
-	const host = new MockElement('div');
-	host.setAttribute(
+	const mounted = createHarness(storage);
+	const mHost = new MockElement('div');
+	mHost.setAttribute(
 		'data-ran-booster-readiness-session-key',
-		'release:theme:twentytwentyfive'
+		'release:theme:t25'
 	);
 	const trigger = new MockElement('div');
 	trigger.setAttribute('role', 'button');
 	trigger.setAttribute('aria-expanded', 'true');
-	host.append(trigger);
-	mounted.root.append(host);
+	mHost.append(trigger);
+	mounted.root.append(mHost);
 	mounted.run();
-
-	// Clicking mounted trigger toggles aria-expanded to false and persists '0'.
 	trigger.click();
 	mounted.documentObj.dispatch('click', { target: trigger });
 	await Promise.resolve();
-
 	assert.equal(
-		store.get('ran-booster:readiness-open:release:theme:twentytwentyfive'),
+		store.get('ran-booster:readiness-open:release:theme:t25'),
 		'0'
 	);
 
-	// Broken sessionStorage never throws and preserves server default.
-	const throwingStorage = {
+	const broken = createHarness({
 		getItem() {
 			throw new Error('SecurityError');
 		},
 		setItem() {
 			throw new Error('QuotaExceededError');
 		},
-	};
-	const broken = createHarness(throwingStorage);
-	const nativeHost = makeNativeHost('branch:plugin:c/c.php', true);
-	broken.root.append(nativeHost.host);
+	});
+	const safe = makeNativeHost('branch:plugin:c/c.php', true);
+	broken.root.append(safe.host);
 	assert.doesNotThrow(() => broken.run());
-	assert.equal(nativeHost.details.open, true);
+	assert.equal(safe.details.open, true);
 	assert.doesNotThrow(() => {
-		nativeHost.details.open = false;
-		nativeHost.details.dispatch('toggle');
+		safe.details.open = false;
+		safe.details.dispatch('toggle');
 	});
 });
 
-test('server-rendered open attribute toggle event does not latch as a manual session hold', () => {
+test('server-rendered open and programmatic restore toggle events do not latch as manual holds', () => {
 	const store = new Map();
-	const sessionStorage = {
-		getItem: (key) => (store.has(key) ? store.get(key) : null),
-		setItem: (key, value) => store.set(key, String(value)),
+	const storage = {
+		getItem: (k) => (store.has(k) ? store.get(k) : null),
+		setItem: (k, v) => store.set(k, String(v)),
 	};
 
-	// First render: server renders <details open> (not ready). Browser fires an async post-parse toggle event.
-	const first = createHarness(sessionStorage);
-	const releasePlugin = makeNativeHost('release:plugin:a/a.php', true);
-	first.root.append(releasePlugin.host);
+	const first = createHarness(storage);
+	const initial = makeNativeHost('release:plugin:a/a.php', true);
+	first.root.append(initial.host);
 	first.run();
-
-	// Simulated browser post-parse / post-swap toggle event with details.open still true.
-	releasePlugin.details.dispatch('toggle');
+	initial.details.dispatch('toggle');
 	assert.equal(
 		store.has('ran-booster:readiness-open:release:plugin:a/a.php'),
 		false
 	);
 
-	// Next render: package becomes Ready, so server renders <details> closed. It must stay closed.
-	const second = createHarness(sessionStorage);
-	const readyPlugin = makeNativeHost('release:plugin:a/a.php', false);
-	second.root.append(readyPlugin.host);
+	const second = createHarness(storage);
+	const ready = makeNativeHost('release:plugin:a/a.php', false);
+	second.root.append(ready.host);
 	second.run();
+	assert.equal(ready.details.open, false);
 
-	assert.equal(readyPlugin.details.open, false);
-
-	// If the user explicitly opens it, that manual toggle IS held, and programmatic restore does not corrupt it.
-	readyPlugin.details.open = true;
-	readyPlugin.details.dispatch('toggle');
+	ready.details.open = true;
+	ready.details.dispatch('toggle');
 	assert.equal(
 		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
 		'1'
 	);
 
-	const third = createHarness(sessionStorage);
-	const restoredPlugin = makeNativeHost('release:plugin:a/a.php', false);
-	third.root.append(restoredPlugin.host);
+	const third = createHarness(storage);
+	const restored = makeNativeHost('release:plugin:a/a.php', false);
+	third.root.append(restored.host);
 	third.run();
-
-	assert.equal(restoredPlugin.details.open, true);
-	// Async toggle fired by the browser after programmatic details.open = true must remain a no-op.
-	restoredPlugin.details.dispatch('toggle');
+	assert.equal(restored.details.open, true);
+	restored.details.dispatch('toggle');
 	assert.equal(
 		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
 		'1'

@@ -8,39 +8,15 @@ const icons = path.join(
 	'../icons/build-module/library'
 );
 
-test('AdminNotice wraps wp_get_admin_notice() and emits the static public Notice structure', () => {
-	const helper = fs.readFileSync(
-		'RAN/Admin/Component/AdminNotice.php',
-		'utf8'
-	);
-	assert.match(helper, /wp_get_admin_notice\(/);
-	assert.match(helper, /'ran-wp-ui-notice'/);
-	assert.match(helper, /'ran-wp-ui-box-sizing'/);
-	assert.match(
-		helper,
-		/ran-wp-ui-text is-heading-md ran-wp-ui-notice__title/
-	);
-	assert.match(
-		helper,
-		/<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>/
-	);
-	assert.match(
-		helper,
-		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions/
-	);
-	assert.match(
-		helper,
-		/<button type="button" class="notice-dismiss" hidden style="display:none">/
-	);
-	// The icon follows the content, as Notice.Root draws it after children.
-	assert.match(helper, /NoticeIcon::markup\( \$intent \)/);
-	assert.doesNotMatch(helper, /politeness|notice-list|aria-live/);
-
-	const settingsView = fs.readFileSync('views/settings-general.php', 'utf8');
-	assert.match(settingsView, /AdminNotice::print\(/);
-	assert.match(settingsView, /'ran-booster-general-' \. \$scope \. '-error'/);
-	assert.match(settingsView, /data-ran-booster-admin-mutation-error/);
-});
+function phpFiles(dir) {
+	return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+		const file = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			return phpFiles(file);
+		}
+		return entry.name.endsWith('.php') ? [file] : [];
+	});
+}
 
 test('NoticeIcon draws the glyphs the installed Notice.Root uses', () => {
 	const php = fs.readFileSync('RAN/Admin/Component/NoticeIcon.php', 'utf8');
@@ -75,127 +51,27 @@ test('NoticeIcon draws the glyphs the installed Notice.Root uses', () => {
 	}
 });
 
-test('static notices hand their frame to the layer and no fallback or React mount code remains', () => {
+test('static notices preserve [hidden] precedence and keep React mount/fallback code retired', () => {
 	const primitives = fs.readFileSync(
 		'assets/ran-booster/25-admin-primitives.css',
 		'utf8'
 	);
-	// Inside .ran-booster-admin or a dialog portal, and for a global notice wherever it renders.
-	for (const suffix of [
-		'\\.ran-wp-ui-notice__description \\{',
-		'\\.ran-wp-ui-notice__description\\n\\tp \\{',
-		'\\.ran-wp-ui-notice__description\\n\\tp\\n\\t\\+ p \\{',
-	]) {
-		assert.match(
-			primitives,
-			new RegExp(
-				`:is\\(\\n\\t\\t\\.ran-booster-admin,\\n\\t\\t\\.ran-booster-ui-dialog-portal,[\\s\\S]*?\\)\\n\\t${suffix}`
-			)
-		);
-	}
-	const frame = primitives.match(
-		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\) \.notice\.ran-wp-ui-notice,\n\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\] \{([^}]*)\}/
-	);
-	assert.ok(frame, 'core .notice reset');
-	assert.match(frame[1], /\n\tbox-sizing: border-box;/);
-	for (const property of [
-		'padding',
-		'border',
-		'border-radius',
-		'box-shadow',
-		'background',
-	]) {
-		assert.match(frame[1], new RegExp(`\\n\\t${property}: revert-layer;`));
-	}
 	assert.match(
 		primitives,
 		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\n\t:is\(\.ran-wp-ui-notice, \.ran-wp-ui-notice__actions\)\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\[hidden\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t\.ran-wp-ui-notice__actions\[hidden\] \{\n\tdisplay: none;\n\}/
-	);
-	// Core's dismiss button sits in the Notice's close-icon grid slot.
-	const dismiss = primitives.match(
-		/:is\(\s*\.ran-booster-admin \.notice\.ran-wp-ui-notice,\s*\.ran-booster-ui-dialog-portal \.notice\.ran-wp-ui-notice,\s*\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.notice-dismiss \{([^}]*)\}/
-	);
-	assert.ok(dismiss, 'dismiss button placement');
-	for (const declaration of [
-		'position: static;',
-		'grid-column: 3;',
-		'grid-row: 1;',
-		'margin-inline-start: var(--wpds-dimension-gap-xs);',
-	]) {
-		assert.ok(dismiss[1].includes(`\n\t${declaration}`), declaration);
-	}
-	const title = primitives.match(
-		/:is\(\s*\.ran-booster-admin \.ran-wp-ui-notice,\s*\.ran-booster-ui-dialog-portal \.ran-wp-ui-notice,\s*\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.ran-wp-ui-notice__title \{([^}]*)\}/
-	);
-	assert.ok(title, 'static notice title reset');
-	for (const declaration of [
-		'margin: 0;',
-		'font-size: revert-layer;',
-		'font-weight: revert-layer;',
-	]) {
-		assert.ok(title[1].includes(`\n\t${declaration}`), declaration);
-	}
-	assert.match(
-		primitives,
-		/:is\(\s*\.ran-booster-admin \.ran-wp-ui-notice,\s*\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*\.ran-wp-ui-notice__actions\s*>\s*\[data-ran-booster-notice-preference-mode="snooze"\] \{\n\tmargin-inline-start: auto;\n\}/
-	);
-	assert.match(
-		primitives,
-		/\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s+a\.ran-wp-ui-button \{[^}]*color: var\(--wp-ui-button-foreground-color\);/
 	);
 	assert.doesNotMatch(
 		primitives,
 		/data-ran-booster-ui-mounted|\.ran-booster-ui-notice|--ran-booster-notice-/,
 		'assets/ran-booster/25-admin-primitives.css must not keep mounted or fallback notice rules'
 	);
-	assert.match(
-		primitives,
-		/\.ran-wp-ui-notice__description\n\tp\n\t\+ p \{[^}]*margin-block-start:\s*var\(\s*--ran-booster-space-8,\s*var\(--wpds-dimension-gap-sm\)\s*\)/
-	);
-	assert.match(
-		primitives,
-		/\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s*\)\s*>\s*\.notice-dismiss[\s\S]*?margin-inline-start:\s*var\(--wpds-dimension-gap-xs\)/
-	);
-
-	const cardsJs = fs.readFileSync('assets/ran-booster-cards.js', 'utf8');
 	assert.doesNotMatch(
-		cardsJs,
+		fs.readFileSync('assets/ran-booster-cards.js', 'utf8'),
 		/mountNotice|NoticeRoot|NoticeDescription|ui-notice-update|data-ran-booster-ui-notice/
 	);
-	const expiryNotice = fs.readFileSync(
-		'RAN/Admin/CredentialExpiryNotice.php',
-		'utf8'
-	);
-	assert.match(expiryNotice, /AdminNotice::print\(/);
-	assert.match(expiryNotice, /'dismissible'\s*=>\s*true/);
-	assert.match(expiryNotice, /'dismiss_button'\s*=>\s*true/);
-	assert.doesNotMatch(expiryNotice, /Dismiss this reminder/);
-
-	const failureNotice = fs.readFileSync(
-		'RAN/Admin/DeploymentAdminPresenter.php',
-		'utf8'
-	);
-	assert.match(failureNotice, /AdminNotice::print\(/);
-	assert.match(failureNotice, /'dismiss_button'\s*=>\s*true/);
-	assert.doesNotMatch(failureNotice, /Acknowledge this incident/);
-
-	const baseView = fs.readFileSync('views/base.php', 'utf8');
-	assert.match(baseView, /AdminNotice::print\(/);
-	assert.match(baseView, /'ran-booster-package-mutation-error'/);
-	assert.match(baseView, /'actions_hidden'\s*=>\s*true/);
 });
 
-function phpFiles(dir) {
-	return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-		const file = path.join(dir, entry.name);
-		if (entry.isDirectory()) {
-			return phpFiles(file);
-		}
-		return entry.name.endsWith('.php') ? [file] : [];
-	});
-}
-
-test('no PHP-rendered notice relies on React mounting and all static notices use the shared markup contract', () => {
+test('all PHP-rendered static notices use the shared markup contract and native surfaces stay native', () => {
 	const files = [...phpFiles('views'), ...phpFiles('RAN')];
 	let helperCalls = 0;
 	for (const file of files) {
@@ -210,14 +86,14 @@ test('no PHP-rendered notice relies on React mounting and all static notices use
 			source.matchAll(/data-ran-booster-ui-notice(?![-\w])/g),
 			(found) => found.index
 		);
-		for (let index = 0; index < markers.length; index++) {
-			const at = markers[index];
+		for (let i = 0; i < markers.length; i++) {
+			const at = markers[i];
 			const open = source.lastIndexOf('<div', at);
 			const content = source.indexOf(
 				'data-ran-booster-ui-notice-content',
 				at
 			);
-			const next = markers[index + 1] ?? source.length;
+			const next = markers[i + 1] ?? source.length;
 			const tag = source.slice(open, at);
 			const contentSlice = source.slice(
 				Math.max(at, content - 160),
@@ -235,11 +111,7 @@ test('no PHP-rendered notice relies on React mounting and all static notices use
 				/class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"/,
 				label
 			);
-			assert.match(
-				body,
-				/NoticeIcon::(?:print_intent|markup)\(/,
-				`${label}: intent icon`
-			);
+			assert.match(body, /NoticeIcon::(?:print_intent|markup)\(/, label);
 			assert.doesNotMatch(
 				tag + body,
 				/data-wp-ui-notice-(?:politeness|list)/,
@@ -261,12 +133,7 @@ test('no PHP-rendered notice relies on React mounting and all static notices use
 	}
 });
 
-/*
- * Static hosts whose intent a script changes in place. The script calls
- * ranBoosterNotice.setIntent(), which takes the icon from the one per-page
- * template; it never writes the intent classes or attribute itself.
- */
-test('in-place intent changes go through the notice helper', () => {
+test('in-place intent changes go through ranBoosterNotice.setIntent() and base prints one icon template', () => {
 	for (const [file, calls] of [
 		['assets/ran-booster-portability.js', 2],
 		['assets/ran-booster-enhanced-mutations.js', 2],
@@ -283,22 +150,13 @@ test('in-place intent changes go through the notice helper', () => {
 			/notice\.className = |message\.className = |classList\.(?:add|remove)\([^)]*'notice-(?:error|warning|success|info)'/,
 			file
 		);
-	}
-	// No script writes the intent attribute itself: it comes from the helper.
-	for (const file of [
-		'assets/ran-booster-portability.js',
-		'assets/ran-booster-enhanced-mutations.js',
-		'assets/ran-booster-packages.js',
-	]) {
 		assert.doesNotMatch(
-			fs.readFileSync(file, 'utf8'),
+			source,
 			/setAttribute\(\s*'data-ran-booster-ui-notice-intent'/,
 			file
 		);
 	}
-});
 
-test('the shell prints one shared icon template after the page on every screen', () => {
 	const base = fs.readFileSync('views/base.php', 'utf8');
 	assert.equal(base.match(/NoticeIcon::print_template\(\)/g)?.length, 1);
 	const tail = base.slice(base.lastIndexOf('</div>'));

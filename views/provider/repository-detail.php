@@ -42,7 +42,27 @@ if ( ! is_array( $selected_repository_row ) ) {
 		<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Managed repository details and Push-to-Deploy status.', 'ran-booster' ); ?></p>
 	</header>
 	<?php
-	\RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'That managed repository is no longer available. Return to the repository list and choose a current repository.', 'ran-booster' ) );
+	$missing_repository_list_url = null;
+	if ( current_user_can( 'manage_options' ) ) {
+		if ( is_string( $repository_list_url ?? null ) && '' !== trim( $repository_list_url ) ) {
+			$missing_repository_list_url = $repository_list_url;
+		} elseif ( is_string( $provider['code'] ?? null ) && '' !== trim( $provider['code'] ) ) {
+			$missing_repository_list_url = \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider['code'] ) . '&panel=repositories' );
+		}
+	}
+	\RAN\Admin\Component\AdminNotice::print(
+		'error',
+		'<p>' . wp_kses(
+			\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+				/* translators: 1: opening link tag to the provider repository list; 2: closing link tag. */
+				__( 'That managed repository is no longer available. Return to the %1$srepository list%2$s and choose a current repository.', 'ran-booster' ),
+				$missing_repository_list_url,
+				true,
+				false
+			),
+			array( 'a' => array( 'href' => true ) )
+		) . '</p>'
+	);
 	return;
 }
 
@@ -172,8 +192,9 @@ if ( null === $manual_webhooks_url ) {
 		$manual_webhooks_url = $provider_webhook_action['url'];
 	}
 }
-$manual_has_repo_profile     = array() !== array_filter( $manual_profiles, static fn ( array $item ): bool => ! empty( $item['is_repository'] ) );
-$manual_save_disabled_reason = '';
+$manual_has_repo_profile          = array() !== array_filter( $manual_profiles, static fn ( array $item ): bool => ! empty( $item['is_repository'] ) );
+$manual_save_disabled_reason      = '';
+$manual_save_disabled_reason_html = '';
 if ( ! $credential_authority_held ) {
 	$manual_save_disabled_reason = __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
 } elseif ( $credentials_read_only ) {
@@ -184,7 +205,13 @@ if ( ! $credential_authority_held ) {
 		$manual_save_disabled_reason .= ' ' . $repository_file_mods_cause;
 	}
 } elseif ( $storage_unavailable ) {
-	$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
+	/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
+	$storage_unavailable_sentence     = __( '%1$sSaved credentials%2$s are unavailable.', 'ran-booster' );
+	$storage_settings_url             = current_user_can( 'manage_options' )
+		? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
+		: null;
+	$manual_save_disabled_reason      = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $storage_unavailable_sentence, null, false );
+	$manual_save_disabled_reason_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $storage_unavailable_sentence, $storage_settings_url, true, false );
 } elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 	$manual_save_disabled_reason = $webhook_capacity_note;
 }
@@ -258,6 +285,7 @@ if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 		'repository_profile'          => $editable_repository_profile,
 		'can_save_secret'             => $can_save_manual_secret,
 		'save_disabled_reason'        => $manual_save_disabled_reason,
+		'save_disabled_reason_html'   => $manual_save_disabled_reason_html,
 		'storage_setup_on_save'       => isset( $storage_setup_on_save ) && true === $storage_setup_on_save,
 		'interaction_values'          => is_string( $manual_interaction_values ) ? $manual_interaction_values : '{}',
 		'field_prefix'                => 'ran-booster-manual-webhook',

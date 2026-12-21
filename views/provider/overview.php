@@ -105,7 +105,8 @@ if ( ! empty( $provider['credential_kinds'] ) ) {
 						<?php
 					}
 				},
-				$credential_summary['status']
+				$credential_summary['status'],
+				is_string( $credential_summary['description_html'] ?? null ) ? $credential_summary['description_html'] : null
 			);
 			$credential_affected_packages = is_array( $credential_summary['affected_packages'] ?? null ) ? $credential_summary['affected_packages'] : array();
 			$credential_affected_omitted  = max( 0, (int) ( $credential_summary['affected_packages_omitted'] ?? 0 ) );
@@ -241,7 +242,10 @@ if ( ! $repository_integration_available ) {
 						&& is_string( $webhook_last_rejected['rejected_at'] ?? null )
 						&& '' !== $webhook_last_rejected['rejected_at']
 					) {
-						$rejected_body = '<p>' . esc_html( (string) ( $webhook_last_rejected['description'] ?? '' ) ) . '</p><p>'
+						$rejected_description_html = is_string( $webhook_last_rejected['description_html'] ?? null ) && '' !== $webhook_last_rejected['description_html']
+							? wp_kses( $webhook_last_rejected['description_html'], array( 'a' => array( 'href' => true ) ) )
+							: esc_html( (string) ( $webhook_last_rejected['description'] ?? '' ) );
+						$rejected_body             = '<p>' . $rejected_description_html . '</p><p>'
 							. sprintf(
 								/* translators: 1: closed webhook rejection reason code HTML element, 2: UTC timestamp HTML element. */
 								esc_html__( 'Reason code: %1$s · Recorded %2$s', 'ran-booster' ),
@@ -471,7 +475,8 @@ if ( ! $repository_integration_available ) {
 											<?php
 										}
 									},
-									$webhook_summary['status']
+									$webhook_summary['status'],
+									is_string( $webhook_summary['description_html'] ?? null ) ? $webhook_summary['description_html'] : null
 								);
 						?>
 							</div>
@@ -499,10 +504,13 @@ if ( ! $repository_integration_available ) {
 						)
 					);
 				}
+				$installation_troubleshooting_url = current_user_can( 'manage_options' )
+					? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' )
+					: null;
 				if ( array() !== $repository_table_rows ) {
 					if ( ! $repository_inventory_available ) {
 						?>
-						<p class="description"><?php esc_html_e( 'Repository inventory is unavailable; shown records may be incomplete.', 'ran-booster' ); ?></p>
+						<p class="description"><?php echo wp_kses( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( /* translators: 1: opening link tag to Installation troubleshooting; 2: closing link tag. */ __( '%1$sRepository inventory%2$s is unavailable; shown records may be incomplete.', 'ran-booster' ), $installation_troubleshooting_url, true, false ), array( 'a' => array( 'href' => true ) ) ); ?></p>
 					<?php } ?>
 				<div class="ran-booster-collection">
 				<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">
@@ -524,7 +532,7 @@ if ( ! $repository_integration_available ) {
 					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_theme_url ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'site-frame', 'ran-booster-icon--muted', 15 ); ?><span><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></span></a>
 				</div>
 			<?php } else { ?>
-				<p class="description"><?php esc_html_e( 'Managed repository status is temporarily unavailable.', 'ran-booster' ); ?></p>
+				<p class="description"><?php echo wp_kses( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( /* translators: 1: opening link tag to Installation troubleshooting; 2: closing link tag. */ __( '%1$sManaged repository status%2$s is temporarily unavailable.', 'ran-booster' ), $installation_troubleshooting_url, true, false ), array( 'a' => array( 'href' => true ) ) ); ?></p>
 			<?php } ?>
 			</section>
 			<?php } ?>

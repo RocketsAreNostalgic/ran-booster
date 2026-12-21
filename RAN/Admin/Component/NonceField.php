@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin\Component;
 
 use RAN\Admin\Interaction\AdminHttpTransport;
+use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 
 /**
  * Prints WordPress's nonce field without its duplicate-prone element id.
@@ -213,7 +214,7 @@ final class NonceField {
 
 		return AdminNotice::markup(
 			'error',
-			'<p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p>',
+			'<p data-ran-booster-ui-notice-primary>' . wp_kses( SignedAdminInteractionFlow::error_message_html( $message ), array( 'a' => array( 'href' => true ) ) ) . '</p>',
 			array(
 				'id'         => $error_region_id,
 				'global'     => true,

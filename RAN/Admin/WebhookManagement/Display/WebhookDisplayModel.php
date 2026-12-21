@@ -14,6 +14,7 @@ use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Secrets\CredentialAuthority;
 use RAN\Webhook\WebhookStateStore;
 use RAN\Deployment\PackageMutationGuard;
 
@@ -38,7 +39,7 @@ use RAN\Deployment\PackageMutationGuard;
  *   webhooks_url:?string,
  *   return_url:string,
  *   interaction_request:AdminInteractionRequest|null,
- *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null,
+ *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null,
  *   management_credential_id:?string,
  *   credential_choices:list<array{id:string,label:string}>,
  *   webhook_profile_choices:list<array{id:string,label:string,scope:string}>,
@@ -49,6 +50,19 @@ use RAN\Deployment\PackageMutationGuard;
 final class WebhookDisplayModel {
 	/** Upsert results awaiting an inbound signed delivery. */
 	private const AWAITING_DELIVERY = array( 'configured_pending_delivery', 'repaired_pending_delivery' );
+
+	/** Allowed HTML tags and attributes for inline links built with `link_sentence()`. */
+	public const array LINK_ALLOWED_HTML = array(
+		'a'    => array(
+			'href'   => true,
+			'target' => true,
+			'rel'    => true,
+		),
+		'span' => array(
+			'aria-hidden' => true,
+			'class'       => true,
+		),
+	);
 
 	public function __construct(
 		private readonly WebhookReadiness $readiness,
@@ -61,14 +75,30 @@ final class WebhookDisplayModel {
 		return __( 'Webhook receiver: this site has a public HTTPS address.', 'ran-booster' );
 	}
 
+	/** Network-aware WordPress site address settings URL, gated on the destination screen capability. */
+	public static function site_address_settings_url(): ?string {
+		if ( is_multisite() ) {
+			return current_user_can( 'manage_sites' ) ? network_admin_url( 'site-info.php?id=' . get_current_blog_id() ) : null;
+		}
+
+		return current_user_can( 'manage_options' ) ? admin_url( 'options-general.php' ) : null;
+	}
+
+	/** Return a validated external HTTPS URL, or null when missing or not an HTTPS URL with a host. */
+	public static function safe_external_https_url( ?string $url ): ?string {
+		$trimmed = is_string( $url ) ? trim( $url ) : '';
+		$parts   = '' !== $trimmed ? wp_parse_url( $trimmed ) : false;
+
+		return is_array( $parts )
+			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			&& '' !== trim( (string) ( $parts['host'] ?? '' ) )
+			? $trimmed
+			: null;
+	}
+
 	/** With $linked, escaped HTML whose link leads to the site address setting for a user who can change it. */
 	public static function receiver_unavailable_message( bool $linked = false ): string {
-		$url = null;
-		if ( $linked && is_multisite() ) {
-			$url = current_user_can( 'manage_sites' ) ? network_admin_url( 'site-info.php?id=' . get_current_blog_id() ) : null;
-		} elseif ( $linked ) {
-			$url = current_user_can( 'manage_options' ) ? admin_url( 'options-general.php' ) : null;
-		}
+		$url = $linked ? self::site_address_settings_url() : null;
 
 		/* translators: 1: opening link tag to the site address setting; 2: closing link tag. */
 		return self::link_sentence( __( 'This site needs a %1$spublic HTTPS URL%2$s to receive webhooks; manual updates still work.', 'ran-booster' ), $url, $linked );
@@ -153,6 +183,36 @@ final class WebhookDisplayModel {
 		}
 
 		return sprintf( esc_html( $sentence ), '<a href="' . esc_url( $url ) . '">', '</a>' );
+	}
+
+	/**
+	 * Render a result or validation-line sentence as escaped HTML with its destination link when allowed.
+	 *
+	 * @param array{link_sentence?:string,link_destination?:string,link_url?:string} $entry
+	 */
+	public static function render_result_link_sentence(
+		array $entry,
+		?string $secrets_url,
+		?string $webhooks_url,
+		bool $has_webhook_settings = true
+	): ?string {
+		$sentence = is_string( $entry['link_sentence'] ?? null ) ? $entry['link_sentence'] : null;
+		if ( null === $sentence ) {
+			return null;
+		}
+		$destination = is_string( $entry['link_destination'] ?? null ) ? $entry['link_destination'] : 'webhooks';
+		if ( 'secrets' === $destination ) {
+			$resolved_secrets_url = is_string( $secrets_url ) && '' !== $secrets_url
+				? $secrets_url
+				: ( is_string( $entry['link_url'] ?? null ) && '' !== $entry['link_url'] ? $entry['link_url'] : null );
+			$url                  = $has_webhook_settings && CredentialAuthority::held() ? $resolved_secrets_url : null;
+
+			return self::link_sentence( $sentence, $url, true, false );
+		}
+
+		$safe_url = self::safe_external_https_url( $webhooks_url );
+
+		return self::link_sentence( $sentence, $safe_url, true, null !== $safe_url ? true : null );
 	}
 
 	private static function is_off_site_url( string $url ): bool {
@@ -616,7 +676,7 @@ final class WebhookDisplayModel {
 	 * Build a settled result notice for a Releases-only repository that just completed cleanup.
 	 *
 	 * @param array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string} $context
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null
 	 */
 	public function panel_result_from_context(
 		string $provider_code,
@@ -642,7 +702,7 @@ final class WebhookDisplayModel {
 	}
 
 	/**
-	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>,link_sentence?:string,link_destination?:string,link_url?:string,listen?:array{status:string,settle:string,label:string}}|null
 	 */
 	private function panel_result(
 		string $provider_code,
@@ -662,10 +722,11 @@ final class WebhookDisplayModel {
 			return null;
 		}
 
-		$delivered = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
-		$result    = 'validate' === $operation && null !== $ping_code
-			? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation )
-			: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation );
+		$delivered   = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
+		$secrets_url = $this->provider_settings_url( $provider_code, 'signing-secrets' );
+		$result      = 'validate' === $operation && null !== $ping_code
+			? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation, $secrets_url )
+			: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation, $secrets_url );
 
 		$result['key']       = $this->feedback_key( $result_code );
 		$result['operation'] = $operation ?? 'upsert';
@@ -1004,6 +1065,11 @@ final class WebhookDisplayModel {
 			};
 		}
 
+		$template = $this->notice_link_template( $code );
+		if ( null !== $template ) {
+			return self::link_sentence( $template[0], null, false );
+		}
+
 		return match ( $code ) {
 			'ping_requested' => __( 'Ping sent. Reload to check that it arrived.', 'ran-booster' ),
 			/* translators: %s: repository provider name. */
@@ -1022,7 +1088,6 @@ final class WebhookDisplayModel {
 			'missing_webhook_secret' => __( 'Select a webhook secret, then try again.', 'ran-booster' ),
 			'operation_unauthorized' => __( 'Core could not authorize this repository webhook operation. Nothing was changed.', 'ran-booster' ),
 			'operation_busy' => __( 'Another webhook operation is already in progress for this repository. Wait for it to finish, then try again.', 'ran-booster' ),
-			'operation_failed' => __( 'Webhook management could not confirm the operation outcome. Inspect the Git provider before retrying.', 'ran-booster' ),
 			'permission_denied' => __( 'The selected credential cannot manage webhooks on this repository. Nothing was changed.', 'ran-booster' ),
 			/* translators: %s: repository provider name. */
 			'credential_rejected' => sprintf( __( '%s rejected the selected credential. Choose a valid credential and try again.', 'ran-booster' ), $provider_label ),
@@ -1036,9 +1101,6 @@ final class WebhookDisplayModel {
 			/* translators: %s: repository provider name. */
 			'http_4xx_other' => sprintf( __( '%s rejected the fixed webhook inputs. Nothing was changed.', 'ran-booster' ), $provider_label ),
 			'setup_compensated' => __( 'Webhook management could not verify the new remote hook, so it removed it. No webhook was established; setup may be tried again.', 'ran-booster' ),
-			'setup_compensation_incomplete' => __( 'Webhook management could not verify or safely remove the new remote hook. Check the webhook on the Git provider, then Validate.', 'ran-booster' ),
-			'setup_failed_ambiguous', 'setup_outcome_unknown', 'setup_response_invalid' => __( 'Webhook management could not confirm whether setup changed the remote hook. Inspect the Git provider before retrying.', 'ran-booster' ),
-			'reconfigure_failed_ambiguous', 'reconfigure_readback_unavailable' => __( 'Webhook management could not confirm the remote hook state after the update request. Validate or inspect the hook at the Git provider before retrying.', 'ran-booster' ),
 			'remove_readback_unavailable', 'remove_outcome_unknown' => sprintf(
 				/* translators: 1: repository provider name, 2: repository provider name (repeated). */
 				__( 'Webhook management could not confirm whether the remote hook was removed. Validate or inspect the hook on %1$s before retrying, or remove the webhook by hand on %2$s.', 'ran-booster' ),
@@ -1049,17 +1111,42 @@ final class WebhookDisplayModel {
 			'hook_inventory_unavailable', 'hook_inventory_invalid', 'hook_inventory_incomplete' => __( 'Couldn\'t list this repository\'s webhooks on the Git provider. Nothing was changed. Try again.', 'ran-booster' ),
 			'hook_readback_invalid', 'configuration_readback_invalid', 'configuration_readback_mismatch' => __( 'The remote webhook readback did not match expected settings. Inspect the webhook or run Set up before relying on it.', 'ran-booster' ),
 			'hook_ownership_mismatch' => __( 'The remote webhook does not match this site. Run Set up before sending a ping.', 'ran-booster' ),
-			'local_profile_release_failed' => __( 'The remote webhook was removed, but Booster could not delete the webhook secret it created. Remove it in Webhook secrets if unused.', 'ran-booster' ),
-			'profile_cleanup_failed' => __( 'Webhook setup failed and Booster could not delete the webhook secret it created. Inspect Webhook secrets before retrying.', 'ran-booster' ),
-			'secret_rollback_failed' => __( 'Webhook setup failed and Booster could not restore the previous webhook secret. Inspect Webhook secrets before retrying.', 'ran-booster' ),
-			'webhook_secret_exists' => __( 'A repository webhook secret already exists for this repository. Select it above, or delete it in Webhook secrets before creating a new one. Nothing was changed.', 'ran-booster' ),
-			'webhook_secret_limit_reached' => __( 'This Git provider has reached its webhook secret limit. Select an existing secret, or remove an unused secret in Webhook secrets before creating a new one. Nothing was changed.', 'ran-booster' ),
-			'secret_preparation_failed' => __( 'Booster could not prepare the local webhook secret. Nothing was changed; review Webhook secrets or Secure credential storage and try again.', 'ran-booster' ),
 			'record_update_failed' => __( 'The remote webhook operation completed, but Booster could not save its local state. Validate to confirm current state.', 'ran-booster' ),
 			'operation_lock_release_failed' => __( 'The webhook operation completed, but Core could not release its coordination lock. Wait for the current request to end, then Validate before retrying.', 'ran-booster' ),
 			default => null !== $remediation && strlen( $remediation ) <= 255
 				? $remediation
 				: __( 'Webhook management could not confirm that the remote webhook operation succeeded. Validate before retrying.', 'ran-booster' ),
+		};
+	}
+
+	/**
+	 * Single source of truth for notice codes carrying an inline recovery link.
+	 *
+	 * @return array{0:string,1:'secrets'|'webhooks'}|null
+	 */
+	private function notice_link_template( string $code ): ?array {
+		return match ( $code ) {
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'local_profile_release_failed' => array( __( 'The remote webhook was removed, but Booster could not delete the webhook secret it created. Remove it in %1$sWebhook secrets%2$s if unused.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'profile_cleanup_failed' => array( __( 'Webhook setup failed and Booster could not delete the webhook secret it created. Inspect %1$sWebhook secrets%2$s before retrying.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'secret_rollback_failed' => array( __( 'Webhook setup failed and Booster could not restore the previous webhook secret. Inspect %1$sWebhook secrets%2$s before retrying.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'webhook_secret_exists' => array( __( 'A repository webhook secret already exists for this repository. Select it above, or delete it in %1$sWebhook secrets%2$s before creating a new one. Nothing was changed.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'webhook_secret_limit_reached' => array( __( 'This Git provider has reached its webhook secret limit. Select an existing secret, or remove an unused secret in %1$sWebhook secrets%2$s before creating a new one. Nothing was changed.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'secret_preparation_failed' => array( __( 'Booster could not prepare the local webhook secret. Nothing was changed; review %1$sWebhook secrets%2$s and try again.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to the repository webhooks page on the Git provider; 2: closing link tag. */
+			'operation_failed' => array( __( 'Webhook management could not confirm the operation outcome. Check the webhook on the %1$sGit provider%2$s, then Validate.', 'ran-booster' ), 'webhooks' ),
+			/* translators: 1: opening link tag to the repository webhooks page on the Git provider; 2: closing link tag. */
+			'setup_compensation_incomplete' => array( __( 'Webhook management could not verify or safely remove the new remote hook. Check the webhook on the %1$sGit provider%2$s, then Validate.', 'ran-booster' ), 'webhooks' ),
+			/* translators: 1: opening link tag to the repository webhooks page on the Git provider; 2: closing link tag. */
+			'setup_failed_ambiguous', 'setup_outcome_unknown', 'setup_response_invalid' => array( __( 'Webhook management could not confirm whether setup changed the remote hook. Check the webhook on the %1$sGit provider%2$s, then Validate.', 'ran-booster' ), 'webhooks' ),
+			/* translators: 1: opening link tag to the repository webhooks page on the Git provider; 2: closing link tag. */
+			'reconfigure_failed_ambiguous', 'reconfigure_readback_unavailable' => array( __( 'Webhook management could not confirm the remote hook state after the update request. Validate or inspect the hook at the %1$sGit provider%2$s before retrying.', 'ran-booster' ), 'webhooks' ),
+			default => null,
 		};
 	}
 
@@ -1108,7 +1195,7 @@ final class WebhookDisplayModel {
 			&& ( 'configuration_confirmed' === $code || in_array( $code, self::AWAITING_DELIVERY, true ) );
 	}
 
-	/** @return array{class:string,message:string,summary?:string,heading?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string,link_url?:string} */
 	private function settled_result(
 		string $code,
 		string $provider_label,
@@ -1118,7 +1205,8 @@ final class WebhookDisplayModel {
 		bool $delivered,
 		?string $ping_code,
 		?string $ping_state,
-		?string $ping_remediation = null
+		?string $ping_remediation = null,
+		?string $secrets_url = null
 	): array {
 		if ( $delivered && in_array( $code, self::AWAITING_DELIVERY, true ) ) {
 			return array(
@@ -1156,16 +1244,17 @@ final class WebhookDisplayModel {
 
 		unset( $ping_state );
 
-		return $this->result_presentation( $code, $provider_label, $remediation, $operation, $state );
+		return $this->result_presentation( $code, $provider_label, $remediation, $operation, $state, $secrets_url );
 	}
 
-	/** @return array{class:string,message:string,summary?:string,heading?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string,link_sentence?:string,link_destination?:string,link_url?:string} */
 	private function result_presentation(
 		string $code,
 		string $provider_label,
 		?string $remediation,
 		?string $operation,
-		string $state
+		string $state,
+		?string $secrets_url = null
 	): array {
 		$result = array(
 			'class'   => $this->result_notice_class( $code ),
@@ -1176,10 +1265,10 @@ final class WebhookDisplayModel {
 			$result['summary'] = $result['message'];
 		}
 
-		return $result;
+		return $result + $this->link_fields( $code, $secrets_url );
 	}
 
-	/** @return array{class:string,message:string,summary:string,lines:list<array{label:string,text:string}>} */
+	/** @return array{class:string,message:string,summary:string,lines:list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}>} */
 	private function validation_presentation(
 		string $check_code,
 		string $ping_code,
@@ -1188,9 +1277,10 @@ final class WebhookDisplayModel {
 		string $check_state,
 		?string $ping_state,
 		bool $delivered,
-		?string $ping_remediation = null
+		?string $ping_remediation = null,
+		?string $secrets_url = null
 	): array {
-		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered );
+		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered, $secrets_url );
 		$class = 'configuration_confirmed' === $check_code
 			? ( 'ping_unsupported' === $ping_code ? 'notice-info' : 'notice-success' )
 			: $this->result_notice_class( $check_code );
@@ -1218,7 +1308,7 @@ final class WebhookDisplayModel {
 		return substr( 'webhook_management_' . ( '' !== $normalized ? $normalized : 'result' ), 0, 64 );
 	}
 
-	/** @return list<array{label:string,text:string}> */
+	/** @return list<array{label:string,text:string,link_sentence?:string,link_destination?:string,link_url?:string}> */
 	private function validation_lines(
 		string $check_code,
 		string $ping_code,
@@ -1227,32 +1317,45 @@ final class WebhookDisplayModel {
 		string $check_state,
 		?string $ping_state,
 		?string $ping_remediation,
-		bool $delivered
+		bool $delivered,
+		?string $secrets_url = null
 	): array {
-		$settings_text = 'configuration_confirmed' === $check_code
-			? _x( 'Match', 'webhook settings comparison result', 'ran-booster' )
-			: $this->notice( $check_code, $provider_label, $remediation, 'validate', $check_state );
+		$settings_line = array(
+			'label' => __( 'Settings', 'ran-booster' ),
+			'text'  => 'configuration_confirmed' === $check_code
+				? _x( 'Match', 'webhook settings comparison result', 'ran-booster' )
+				: $this->notice( $check_code, $provider_label, $remediation, 'validate', $check_state ),
+		) + ( 'configuration_confirmed' !== $check_code ? $this->link_fields( $check_code, $secrets_url ) : array() );
 
-		if ( 'skipped' === $ping_code ) {
-			$ping_text = 'configuration_drift' === $check_code
-				? __( 'Skipped because the settings did not match.', 'ran-booster' )
-				: __( 'Skipped because the settings were not confirmed.', 'ran-booster' );
-		} elseif ( 'ping_requested' === $ping_code ) {
-			$ping_text = $delivered ? self::manual_status_label() : $this->notice( $ping_code, $provider_label );
-		} else {
-			$ping_text = $this->notice( $ping_code, $provider_label, $ping_remediation, 'validate', $ping_state ?? 'failed' );
+		$ping_line = array(
+			'label' => __( 'Ping', 'ran-booster' ),
+			'text'  => 'skipped' === $ping_code
+				? ( 'configuration_drift' === $check_code
+					? __( 'Skipped because the settings did not match.', 'ran-booster' )
+					: __( 'Skipped because the settings were not confirmed.', 'ran-booster' ) )
+				: ( 'ping_requested' === $ping_code
+					? ( $delivered ? self::manual_status_label() : $this->notice( $ping_code, $provider_label ) )
+					: $this->notice( $ping_code, $provider_label, $ping_remediation, 'validate', $ping_state ?? 'failed' ) ),
+		) + ( 'skipped' !== $ping_code && 'ping_requested' !== $ping_code ? $this->link_fields( $ping_code, $secrets_url ) : array() );
+
+		return array( $settings_line, $ping_line );
+	}
+
+	/** @return array{link_sentence?:string,link_destination?:string,link_url?:string} */
+	private function link_fields( string $code, ?string $secrets_url ): array {
+		$template = $this->notice_link_template( $code );
+		if ( null === $template ) {
+			return array();
+		}
+		$fields = array(
+			'link_sentence'    => $template[0],
+			'link_destination' => $template[1],
+		);
+		if ( 'secrets' === $template[1] && is_string( $secrets_url ) && '' !== $secrets_url ) {
+			$fields['link_url'] = $secrets_url;
 		}
 
-		return array(
-			array(
-				'label' => __( 'Settings', 'ran-booster' ),
-				'text'  => $settings_text,
-			),
-			array(
-				'label' => __( 'Ping', 'ran-booster' ),
-				'text'  => $ping_text,
-			),
-		);
+		return $fields;
 	}
 
 	private function result_notice_class( string $code ): string {

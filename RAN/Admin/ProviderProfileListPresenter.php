@@ -12,6 +12,8 @@ namespace RAN\Admin;
 use RAN\PackageConnectionEligibility;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
+use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsFile;
@@ -922,23 +924,33 @@ final readonly class ProviderProfileListPresenter {
 	 *     status: string,
 	 *     heading: string,
 	 *     description: string,
+	 *     description_html?: string,
 	 *     affected_packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *     affected_packages_omitted: int
 	 *   },
-	 *   webhook: array{tone: string, status: string, heading: string, description: string}
+	 *   webhook: array{tone: string, status: string, heading: string, description: string, description_html?: string}
 	 * }
 	 */
 	public function profile_summaries( bool $storage_unavailable, array $credential_rows, bool $webhook_attention, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
 		$webhook_problem = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
+		$storage_url     = $storage_unavailable && current_user_can( 'manage_options' )
+			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
+			: null;
+		/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
+		$webhook_storage_sentence = __( 'Restore %1$sencrypted credential storage%2$s before Push-to-Deploy can verify signed deliveries.', 'ran-booster' );
+		$webhook_summary          = array(
+			'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
+			'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
+			'heading'     => __( 'Webhook secrets', 'ran-booster' ),
+			'description' => $storage_unavailable ? WebhookDisplayModel::link_sentence( $webhook_storage_sentence, null, false ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved webhook secrets whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require a webhook secret before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add a webhook secret before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
+		);
+		if ( $storage_unavailable ) {
+			$webhook_summary['description_html'] = WebhookDisplayModel::link_sentence( $webhook_storage_sentence, $storage_url, true, false );
+		}
 
 		return array(
-			'credential' => $this->credential_expiry_summary( $storage_unavailable, $credential_rows ),
-			'webhook'    => array(
-				'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
-				'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
-				'heading'     => __( 'Webhook secrets', 'ran-booster' ),
-				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved webhook secrets whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require a webhook secret before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add a webhook secret before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
-			),
+			'credential' => $this->credential_expiry_summary( $storage_unavailable, $credential_rows, $storage_url ),
+			'webhook'    => $webhook_summary,
 		);
 	}
 
@@ -952,13 +964,19 @@ final readonly class ProviderProfileListPresenter {
 	 *   status: string,
 	 *   heading: string,
 	 *   description: string,
+	 *   description_html?: string,
 	 *   affected_packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *   affected_packages_omitted: int
 	 * }
 	 */
-	private function credential_expiry_summary( bool $storage_unavailable, array $credential_rows ): array {
+	private function credential_expiry_summary( bool $storage_unavailable, array $credential_rows, ?string $storage_url = null ): array {
 		if ( $storage_unavailable ) {
-			return $this->expiry_summary_card( 'attention', __( 'Needs attention', 'ran-booster' ), __( 'Repository access needs attention', 'ran-booster' ), __( 'Restore encrypted credential storage before reviewing or changing saved repository access.', 'ran-booster' ) );
+			/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
+			$sentence                 = __( 'Restore %1$sencrypted credential storage%2$s before reviewing or changing saved repository access.', 'ran-booster' );
+			$card                     = $this->expiry_summary_card( 'attention', __( 'Needs attention', 'ran-booster' ), __( 'Repository access needs attention', 'ran-booster' ), WebhookDisplayModel::link_sentence( $sentence, null, false ) );
+			$card['description_html'] = WebhookDisplayModel::link_sentence( $sentence, $storage_url, true, false );
+
+			return $card;
 		}
 
 		$credential_count = count( $credential_rows );
@@ -1127,7 +1145,7 @@ final readonly class ProviderProfileListPresenter {
 	/**
 	 * Project the latest bounded webhook intake rejection for this provider, if recorded.
 	 *
-	 * @return array{reason:string,label:string,description:string,rejected_at:string,time_label:string}|null
+	 * @return array{reason:string,label:string,description:string,description_html:string,rejected_at:string,time_label:string}|null
 	 */
 	private function webhook_last_rejected( string $provider_code ): ?array {
 		$store = $this->webhook_state ?? ( function_exists( 'get_option' ) ? new WebhookStateStore() : null );
@@ -1143,42 +1161,61 @@ final readonly class ProviderProfileListPresenter {
 			return null;
 		}
 
-		$reason                      = $record['reason'];
-		list( $label, $description ) = self::describe_webhook_rejection( $reason );
-		$iso_utc                     = WebhookStateStore::utc_seconds( $record['rejected_at'] );
+		$reason                                 = $record['reason'];
+		list( $label, $sentence, $destination ) = self::describe_webhook_rejection( $reason );
+		$destination_url                        = match ( $destination ) {
+			'secrets'      => CredentialAuthority::held() ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=signing-secrets' ) : null,
+			'storage'      => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage' : null,
+			'logging'      => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' ) : null,
+			'repositories' => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories' ) : null,
+			default        => null,
+		};
+		$description      = null !== $destination ? WebhookDisplayModel::link_sentence( $sentence, null, false ) : $sentence;
+		$description_html = null !== $destination ? WebhookDisplayModel::link_sentence( $sentence, $destination_url, true, false ) : esc_html( $sentence );
+		$iso_utc          = WebhookStateStore::utc_seconds( $record['rejected_at'] );
 
 		return array(
-			'reason'      => $reason,
-			'label'       => $label,
-			'description' => $description,
-			'rejected_at' => $iso_utc,
-			'time_label'  => str_replace( array( 'T', 'Z' ), array( ' ', ' UTC' ), $iso_utc ),
+			'reason'           => $reason,
+			'label'            => $label,
+			'description'      => $description,
+			'description_html' => $description_html,
+			'rejected_at'      => $iso_utc,
+			'time_label'       => str_replace( array( 'T', 'Z' ), array( ' ', ' UTC' ), $iso_utc ),
 		);
 	}
 
 	/**
-	 * Map a closed WebhookRejected reason code to localized Push-to-Deploy `[label, description]` copy.
+	 * Map a closed WebhookRejected reason code to localized `[label, sentence, destination]` copy.
 	 *
-	 * @return array{0:string,1:string}
+	 * @return array{0:string,1:string,2:'secrets'|'storage'|'logging'|'repositories'|null}
 	 */
 	private static function describe_webhook_rejection( string $reason ): array {
 		return match ( $reason ) {
-			'signature_missing'               => array( __( 'Signature header missing', 'ran-booster' ), __( 'An incoming webhook arrived without a signature header. Confirm a webhook secret is configured at the Git provider, or check whether a proxy, CDN, or firewall is stripping the header.', 'ran-booster' ) ),
-			'signature_malformed'             => array( __( 'Signature header malformed', 'ran-booster' ), __( 'An incoming webhook carried a malformed or duplicated signature header. Confirm the Git provider uses the expected webhook signature format and that no proxy modifies the header.', 'ran-booster' ) ),
-			'signature_mismatch'              => array( __( 'Signing secret mismatch', 'ran-booster' ), __( 'An incoming webhook signature did not match any saved signing secret for this provider. Confirm the secret configured at the Git provider matches a saved Booster signing secret.', 'ran-booster' ) ),
-			'scope_mismatch'                  => array( __( 'Signing secret scope mismatch', 'ran-booster' ), __( 'An incoming webhook matched a saved secret whose repository or owner scope does not authorize the target repository.', 'ran-booster' ) ),
-			'profiles_missing'                => array( __( 'No webhook signing secrets saved', 'ran-booster' ), __( 'An incoming webhook arrived, but no webhook signing secrets are saved for this provider. Add a signing secret and configure the matching secret at the Git provider.', 'ran-booster' ) ),
-			'profile_invalid'                 => array( __( 'Saved signing secret profile invalid', 'ran-booster' ), __( 'A saved webhook signing secret profile for this provider is invalid or incomplete. Review and re-save the secret.', 'ran-booster' ) ),
-			'profiles_over_limit'             => array( __( 'Signing secrets over limit', 'ran-booster' ), __( 'Saved webhook signing secrets exceed the provider limit, so incoming deliveries are refused until unused secrets are removed.', 'ran-booster' ) ),
-			'secret_invalid'                  => array( __( 'Saved signing secret invalid', 'ran-booster' ), __( 'A saved webhook signing secret does not meet the provider verification requirements. Replace it with a valid generated secret.', 'ran-booster' ) ),
-			'secret_store_unavailable'        => array( __( 'Credential storage unavailable', 'ran-booster' ), __( 'Booster could not read its credentials sidecar while verifying an incoming webhook. Review Secure credential storage in Settings.', 'ran-booster' ) ),
-			'timestamp_expired'               => array( __( 'Webhook timestamp expired', 'ran-booster' ), __( 'An incoming webhook delivery timestamp fell outside the allowed verification window. Check server clock synchronization and retry delivery.', 'ran-booster' ) ),
-			'delivery_replayed'               => array( __( 'Duplicate delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery ID was already processed and was rejected by replay protection. Trigger a fresh delivery instead of replaying an old one.', 'ran-booster' ) ),
-			'verification_scheme_unsupported' => array( __( 'Verification scheme unsupported', 'ran-booster' ), __( 'This provider declared a webhook verification scheme that Booster does not support. Update the provider integration plugin.', 'ran-booster' ) ),
-			'request_too_large'               => array( __( 'Webhook payload too large', 'ran-booster' ), __( 'An incoming webhook delivery exceeded Booster’s 512 KiB payload limit, which can happen on very large pushes. Use Reinstall on the affected package to pull the latest commit.', 'ran-booster' ) ),
-			'payload_invalid'                 => array( __( 'Webhook payload invalid', 'ran-booster' ), __( 'An incoming webhook payload could not be parsed. Confirm the Git provider webhook content type is set to application/json.', 'ran-booster' ) ),
-			'event_fanout_exceeded'           => array( __( 'Too many events in one delivery', 'ran-booster' ), __( 'An incoming webhook delivery contained more events than Booster allows in a single request.', 'ran-booster' ) ),
-			default                           => array( __( 'Webhook delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery was rejected by Booster. Enable temporary capture in Troubleshooting → Logging if you need to trace a fresh delivery.', 'ran-booster' ) ),
+			'signature_missing'               => array( __( 'Signature header missing', 'ran-booster' ), __( 'An incoming webhook arrived without a signature header. Confirm a webhook secret is configured at the Git provider, or check whether a proxy, CDN, or firewall is stripping the header.', 'ran-booster' ), null ),
+			'signature_malformed'             => array( __( 'Signature header malformed', 'ran-booster' ), __( 'An incoming webhook carried a malformed or duplicated signature header. Confirm the Git provider uses the expected webhook signature format and that no proxy modifies the header.', 'ran-booster' ), null ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'signature_mismatch'              => array( __( 'Signing secret mismatch', 'ran-booster' ), __( 'An incoming webhook signature did not match any saved signing secret for this provider. Confirm the secret configured at the Git provider matches a saved Booster %1$ssigning secret%2$s.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'scope_mismatch'                  => array( __( 'Signing secret scope mismatch', 'ran-booster' ), __( 'An incoming webhook matched a %1$ssaved secret%2$s whose repository or owner scope does not authorize the target repository.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'profiles_missing'                => array( __( 'No webhook signing secrets saved', 'ran-booster' ), __( 'An incoming webhook arrived, but no webhook signing secrets are saved for this provider. Add a %1$ssigning secret%2$s and configure the matching secret at the Git provider.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'profile_invalid'                 => array( __( 'Saved signing secret profile invalid', 'ran-booster' ), __( 'A saved webhook signing secret profile for this provider is invalid or incomplete. Review and re-save the %1$ssecret%2$s.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'profiles_over_limit'             => array( __( 'Signing secrets over limit', 'ran-booster' ), __( 'Saved webhook signing secrets exceed the provider limit, so incoming deliveries are refused until %1$sunused secrets%2$s are removed.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Webhook secrets; 2: closing link tag. */
+			'secret_invalid'                  => array( __( 'Saved signing secret invalid', 'ran-booster' ), __( 'A saved webhook signing secret does not meet the provider verification requirements. Replace it with a valid %1$sgenerated secret%2$s.', 'ran-booster' ), 'secrets' ),
+			/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. */
+			'secret_store_unavailable'        => array( __( 'Credential storage unavailable', 'ran-booster' ), __( 'Booster could not read its credentials sidecar while verifying an incoming webhook. Review %1$sSecure credential storage%2$s.', 'ran-booster' ), 'storage' ),
+			'timestamp_expired'               => array( __( 'Webhook timestamp expired', 'ran-booster' ), __( 'An incoming webhook delivery timestamp fell outside the allowed verification window. Check server clock synchronization and retry delivery.', 'ran-booster' ), null ),
+			'delivery_replayed'               => array( __( 'Duplicate delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery ID was already processed and was rejected by replay protection. Trigger a fresh delivery instead of replaying an old one.', 'ran-booster' ), null ),
+			'verification_scheme_unsupported' => array( __( 'Verification scheme unsupported', 'ran-booster' ), __( 'This provider declared a webhook verification scheme that Booster does not support. Update the provider integration plugin.', 'ran-booster' ), null ),
+			/* translators: 1: opening link tag to Managed repositories; 2: closing link tag. */
+			'request_too_large'               => array( __( 'Webhook payload too large', 'ran-booster' ), __( 'An incoming webhook delivery exceeded Booster’s 512 KiB payload limit, which can happen on very large pushes. Use Reinstall on the %1$saffected package%2$s to pull the latest commit.', 'ran-booster' ), 'repositories' ),
+			'payload_invalid'                 => array( __( 'Webhook payload invalid', 'ran-booster' ), __( 'An incoming webhook payload could not be parsed. Confirm the Git provider webhook content type is set to application/json.', 'ran-booster' ), null ),
+			'event_fanout_exceeded'           => array( __( 'Too many events in one delivery', 'ran-booster' ), __( 'An incoming webhook delivery contained more events than Booster allows in a single request.', 'ran-booster' ), null ),
+			/* translators: 1: opening link tag to Logging; 2: closing link tag. */
+			default                           => array( __( 'Webhook delivery rejected', 'ran-booster' ), __( 'An incoming webhook delivery was rejected by Booster. Enable temporary capture in %1$sLogging%2$s if you need to trace a fresh delivery.', 'ran-booster' ), 'logging' ),
 		};
 	}
 }

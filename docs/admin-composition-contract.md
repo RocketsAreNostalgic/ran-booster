@@ -1006,6 +1006,13 @@ instead of naming a screen, tab, or panel without a link:
   current user lacks it. Build all internal administration destinations with the
   network-aware admin URL helper or base (`is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )`),
   never bare `admin_url()`.
+- **Landing-surface clarity:** linking to a control surface is only sufficient
+  when that destination makes the broken condition and required action obvious
+  on arrival (via clear inline status/guidance or a contextual documentation
+  link on that control surface). If a destination control surface does not make
+  the recovery step self-evident on its own, either improve the destination
+  surface's on-screen guidance/docs link or allow a secondary `Learn more`
+  documentation link alongside the control-surface link.
 - **Passive results stay plain:** post-run and informational status messages
   that require no immediate navigation remain plain text.
 

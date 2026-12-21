@@ -14,6 +14,9 @@ use InvalidArgumentException;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\AdminNotice;
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Admin\ProviderProfileAdminController;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
+use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -228,10 +231,13 @@ final class SignedAdminInteractionFlow {
 						if ( in_array( $intent, array( 'error', 'warning' ), true ) ) {
 							$attributes['data-feedback-key'] = 'interaction_' . $outcome['kind'];
 						}
+						$message_html = 'error' === $intent
+							? self::error_message_html( $outcome['message'] )
+							: esc_html( $outcome['message'] );
 						if ( $booster ) {
-							AdminNotice::print_text(
+							AdminNotice::print(
 								$intent,
-								$outcome['message'],
+								'<p>' . wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 								array(
 									'global'     => true,
 									'attributes' => $attributes,
@@ -239,7 +245,7 @@ final class SignedAdminInteractionFlow {
 							);
 						} else {
 							wp_admin_notice(
-								esc_html( $outcome['message'] ),
+								wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ),
 								array(
 									'type'       => $intent,
 									'attributes' => $attributes,
@@ -253,6 +259,32 @@ final class SignedAdminInteractionFlow {
 		);
 
 		return $verified;
+	}
+
+	/**
+	 * Render a plain-text interaction error message as escaped HTML, linking Core's
+	 * fixed storage-recovery error sentences when the current user can manage options.
+	 */
+	public static function error_message_html( string $message ): string {
+		$storage_url = current_user_can( 'manage_options' )
+			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
+			: null;
+		foreach ( self::storage_error_sentences() as $sentence ) {
+			if ( WebhookDisplayModel::link_sentence( $sentence, null, false ) === $message ) {
+				return WebhookDisplayModel::link_sentence( $sentence, $storage_url, true, false );
+			}
+		}
+
+		return esc_html( $message );
+	}
+
+	/** @return list<string> */
+	private static function storage_error_sentences(): array {
+		return array(
+			ProviderProfileAdminController::storage_unavailable_sentence(),
+			ProviderProfileAdminController::file_mods_storage_sentence(),
+			'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.',
+		);
 	}
 
 	/** Name the Booster owner of the lock that refused the action, with the #1331 Release form, only while that exact token still holds it. */

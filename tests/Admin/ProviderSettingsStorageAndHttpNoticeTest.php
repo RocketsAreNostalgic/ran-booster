@@ -9,10 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\{AdminStatusSummaryRenderer, ProviderManagementTableRenderer, RepositoryDetailRenderer, RepositoryTableRenderer};
+use RAN\Admin\Component\{AdminStatusSummaryRenderer, NonceField, ProviderManagementTableRenderer, RepositoryDetailRenderer, RepositoryTableRenderer};
+use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\{ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
 use RAN\RepositoryProvider\{ProviderRegistry, ProviderSecretPolicyCatalog};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
@@ -139,6 +141,119 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-webhook-http-endpoint-notice', $this->render_provider_page( 'signing-secrets', $http_webhook ) );
 	}
 
+	/** @return iterable<string, array{bool, array<string, bool>, string, bool}> */
+	public static function http_site_url_link_cases(): iterable {
+		yield 'single site authorized' => array(
+			false,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			),
+			'<a href="https://example.test/wp-admin/options-general.php">HTTPS site URL</a>',
+			true,
+		);
+		yield 'multisite with manage_sites' => array(
+			true,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+				'manage_sites'     => true,
+			),
+			'<a href="https://example.test/wp-admin/network/site-info.php?id=7">HTTPS site URL</a>',
+			true,
+		);
+		yield 'multisite without manage_sites' => array(
+			true,
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+				'manage_sites'     => false,
+			),
+			'Use an HTTPS site URL so Git providers can deliver webhooks securely',
+			false,
+		);
+	}
+
+	/** @param array<string, bool> $caps */
+	#[DataProvider( 'http_site_url_link_cases' )]
+	public function test_provider_http_missing_repository_manual_storage_and_signed_error_links( bool $multisite, array $caps, string $expected_http, bool $expects_http_link ): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+		$GLOBALS['ran_booster_package_view_blog_id']   = 7;
+		$GLOBALS['ran_booster_test_capabilities']      = $caps;
+		try {
+			$http_html = $this->render_provider_page( 'signing-secrets', 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, '', false );
+			self::assertStringContainsString( $expected_http, $http_html );
+			self::assertSame( $expects_http_link, str_contains( $http_html, 'HTTPS site URL</a>' ) );
+
+			$missing_html = $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false );
+			$prefix       = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
+			self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster&amp;tab=fixture&amp;panel=repositories">repository list</a>', $missing_html );
+
+			$storage_msg  = 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.';
+			$scoped_error = NonceField::scoped_error_notice_markup( 'ran-booster-access-profile-error', $storage_msg );
+			self::assertStringContainsString( '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $scoped_error );
+			self::assertSame( '&lt;script&gt;Secure credential storage&lt;/script&gt;', SignedAdminInteractionFlow::error_message_html( '<script>Secure credential storage</script>' ) );
+
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+			self::assertStringNotContainsString( '<a ', SignedAdminInteractionFlow::error_message_html( $storage_msg ) );
+			self::assertStringNotContainsString( 'repository list</a>', $this->render_provider_page( 'overview', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, 'missing-repo-id', false ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_package_view_blog_id'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
+	public function test_repository_detail_manual_setup_links_saved_credentials_to_storage_when_unavailable(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		try {
+			$provider                      = array(
+				'code'           => 'fixture',
+				'label'          => 'Fixture',
+				'capabilities'   => array( 'webhooks' => true ),
+				'webhook_scopes' => array(
+					array(
+						'code'  => 'repository',
+						'label' => 'Repository',
+					),
+				),
+				'webhook_setup'  => array( 'event' => 'Push events' ),
+			);
+			$selected_repository_row       = array(
+				'repository'          => 'owner/repo',
+				'repository_id'       => 'repo-1',
+				'has_branch_consumer' => true,
+				'source_key'          => 'branch',
+				'packages'            => array(),
+			);
+			$activity_url                  = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity';
+			$credentials_read_only         = false;
+			$credential_authority_held     = true;
+			$has_webhook_settings          = false;
+			$provider_return_url           = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories';
+			$requested_repository_id       = 'repo-1';
+			$storage_unavailable           = true;
+			$webhook_assistance_site_ready = true;
+			$webhook_at_capacity           = false;
+			$webhook_capacity_note         = '';
+			$webhook_endpoint              = 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture';
+			$webhook_profiles              = array();
+			$webhook_site_reasons          = array();
+			$webhook_setup                 = array( 'event' => 'Push events' );
+			$webhook_management            = null;
+			$repository_detail_renderer    = new RepositoryDetailRenderer();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/repository-detail.php';
+			$html = (string) ob_get_clean();
+			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Saved credentials</a> are unavailable.', $html );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
 	private function presenter( ?string $secrets_path, ?SecretsStorageProvisioner $provisioner = null ): ProviderSettingsPresenter {
 		$policies = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ), $policies );
@@ -147,7 +262,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 	}
 
 	/** @param array{message: string, settings_url: string}|null $storage_manual_setup */
-	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '' ): string {
+	private function render_provider_page( string $provider_view, string $webhook_endpoint, bool $storage_setup_on_save = false, ?array $storage_manual_setup = null, string $requested_repository_id = '', ?bool $storage_unavailable_override = null ): string {
 		$presenter = $this->presenter( '/configured/ran-booster-store.json' );
 		$data      = $presenter->build( 'fixture' ) + array(
 			'provider_view'           => $provider_view,
@@ -159,8 +274,11 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			),
 		);
 
-		$data['storage_setup_on_save']                = $storage_setup_on_save;
-		$data['storage_manual_setup']                 = $storage_manual_setup;
+		$data['storage_setup_on_save'] = $storage_setup_on_save;
+		$data['storage_manual_setup']  = $storage_manual_setup;
+		if ( null !== $storage_unavailable_override ) {
+			$data['secrets_storage_unavailable'] = $storage_unavailable_override;
+		}
 		$data['provider']['capabilities']['webhooks'] = true;
 		$data['provider']['webhook_scopes']           = array( array_combine( array( 'code', 'label', 'requires_target', 'target_label', 'target_placeholder', 'description' ), array( 'repository', 'Repository', true, 'Repository', 'owner/repo', '' ) ) );
 

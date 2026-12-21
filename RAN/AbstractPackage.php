@@ -1,29 +1,30 @@
 <?php
+/**
+ * Shared base implementation for installed WordPress plugins and themes.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
-use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 
 /**
  * Shared base implementation for installed WordPress plugins and themes, with optional managed repository state.
  *
  * @phpstan-consistent-constructor
- * @property-read ManagedRepository $repository Getter-backed repository read.
- * @property-read mixed $name Optional plugin/theme metadata, returned unchanged.
  */
 abstract class AbstractPackage implements Package {
 
-	/** @var ManagedRepository|null Unset until repository hydration. */
-	protected $repository;
+	protected ?ManagedRepository $repository      = null;
 	protected DeploymentPolicy $deployment_policy = DeploymentPolicy::MANUAL;
 	protected PackageSource $source               = PackageSource::BRANCH;
 	protected int $source_revision                = 1;
 	private ?string $adoption_token               = null;
-	/** @var string|null Normalized relative path, or no subdirectory. */
-	protected $subdirectory;
+	protected ?string $subdirectory               = null;
 
 	public function get_adoption_token(): ?string {
 		return $this->adoption_token;
@@ -38,11 +39,16 @@ abstract class AbstractPackage implements Package {
 	}
 
 	public function get_version(): string {
-		return (string) ( $this->version ?? '' );
+		$properties = get_object_vars( $this );
+		$version    = $properties['version'] ?? null;
+
+		return is_scalar( $version ) ? (string) $version : '';
 	}
 
 	public function get_display_name(): string {
-		$name = trim( (string) ( $this->name ?? '' ) );
+		$properties = get_object_vars( $this );
+		$raw_name   = $properties['name'] ?? null;
+		$name       = is_scalar( $raw_name ) ? trim( (string) $raw_name ) : '';
 
 		return '' === $name ? $this->get_identifier() : $name;
 	}
@@ -92,7 +98,6 @@ abstract class AbstractPackage implements Package {
 		$this->source_revision = $revision;
 	}
 
-
 	public function set_repository( ManagedRepository $repository ): void {
 		$this->repository = $repository;
 	}
@@ -132,40 +137,6 @@ abstract class AbstractPackage implements Package {
 
 	public function get_private(): ?bool {
 		return $this->is_private();
-	}
-
-	public function __get( string $name ): mixed {
-		$getters = array(
-			'branch'               => 'get_branch',
-			'credentialid'         => 'get_credential_id',
-			'deploymentpolicy'     => 'get_deployment_policy',
-			'displayname'          => 'get_display_name',
-			'identifier'           => 'get_identifier',
-			'private'              => 'get_private',
-			'providercode'         => 'get_provider_code',
-			'providerrepositoryid' => 'get_provider_repository_id',
-			'repository'           => 'get_repository',
-			'slug'                 => 'get_slug',
-			'source'               => 'get_source',
-			'sourcerevision'       => 'get_source_revision',
-			'subdirectory'         => 'get_subdirectory',
-			'version'              => 'get_version',
-		);
-		$method  = $getters[ strtolower( $name ) ] ?? 'get' . ucfirst( $name );
-
-		if ( method_exists( $this, $method ) && ( isset( $getters[ strtolower( $name ) ] ) || ! in_array( strtolower( $method ), $getters, true ) ) ) {
-			return $this->$method();
-		}
-
-		if ( isset( $this->$name ) ) {
-			return $this->$name;
-		}
-
-		return null;
-	}
-
-	public function __toString(): string {
-		return $this->get_identifier();
 	}
 
 	protected function runtime_slug(): string {

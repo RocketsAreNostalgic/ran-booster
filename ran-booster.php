@@ -99,12 +99,9 @@ use RAN\WordPress\ReleaseUpdaterBootstrap;
 use RAN\WordPress\WordPressOrgUpdateRequestFilter;
 
 if ( ! function_exists( 'ran_booster_table_name' ) ) {
-	/** @return string */
-	function ran_booster_table_name() {
-		global $wpdb;
-		$db_prefix = is_multisite() ? $wpdb->base_prefix : $wpdb->prefix;
-
-		return $db_prefix . 'ran_booster_packages';
+	/** Return the managed packages table name via Core storage. */
+	function ran_booster_table_name(): string {
+		return Database::packages_table_name();
 	}
 }
 

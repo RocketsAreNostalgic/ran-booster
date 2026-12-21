@@ -2393,7 +2393,7 @@ final class EditBoundaryPluginRepository extends PluginRepository {
 
 	/** @return Package */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_plugin_from_file retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Package {
 		++$this->lookups;
 
 		return $this->package;
@@ -2410,7 +2410,7 @@ final class EditBoundaryThemeRepository extends ThemeRepository {
 
 	/** @return Package */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): Package {
 		++$this->lookups;
 
 		return $this->package;

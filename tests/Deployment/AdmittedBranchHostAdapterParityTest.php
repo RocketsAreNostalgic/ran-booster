@@ -3490,20 +3490,20 @@ final class ParityPluginRepository extends PluginRepository {
 		return $this->managed;
 	}
 
-	public function from_slug( $slug ) {
+	public function from_slug( string $slug ): Plugin {
 		++$this->folder_lookups;
 		if ( null !== $this->installed ) {
 			return $this->installed;
 		}
 		foreach ( $this->managed as $plugin ) {
-			if ( (string) $plugin->get_slug() === (string) $slug ) {
+			if ( (string) $plugin->get_slug() === $slug ) {
 				return $plugin;
 			}
 		}
 		throw new RuntimeException( 'Missing installed plugin.' );
 	}
 
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		if ( null !== $this->by_identifier ) {
 			return $this->by_identifier;
 		}
@@ -3541,7 +3541,7 @@ final class ParityThemeRepository extends ThemeRepository {
 	/** The stylesheet case a case-insensitive filesystem would answer with, when it differs. */
 	public ?string $installed_case = null;
 	public function __construct() {}
-	public function from_slug( $slug ) {
+	public function from_slug( string $slug ): \RAN\Theme {
 		++$this->folder_lookups;
 		return $this->managed ?? throw new RuntimeException( 'Missing installed theme: ' . $slug );
 	}
@@ -3549,7 +3549,7 @@ final class ParityThemeRepository extends ThemeRepository {
 	public function all_deployment_themes( ?PackageSource $source = null ): array {
 		return null === $this->managed ? array() : array( 'fixture' => $this->managed );
 	}
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): \RAN\Theme {
 		return $this->managed ?? throw new RuntimeException( 'Missing managed theme: ' . $stylesheet );
 	}
 	public function installed_theme_from_stylesheet( string $stylesheet ): \RAN\Theme {

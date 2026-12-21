@@ -1546,7 +1546,7 @@ final class BulkActionPluginRepository extends PluginRepository {
 	}
 
 	/** @return Package */
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Package {
 		if ( ! isset( $this->packages[ $file ] ) ) {
 			throw new PluginNotFound( 'Missing fixture plugin.' );
 		}
@@ -1569,9 +1569,8 @@ final class BulkActionPluginRepository extends PluginRepository {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused service fixtures stay beside the contract tests.
 final class BulkActionThemeRepository extends ThemeRepository {
 
-	/** @return Package */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): Package {
 		throw new ThemeNotFound( 'Missing fixture theme.' );
 	}
 }

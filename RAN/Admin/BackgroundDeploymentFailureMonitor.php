@@ -118,30 +118,28 @@ final class BackgroundDeploymentFailureMonitor {
 			'plugin' => array( $this->plugins->all_booster_plugins(), $this->plugins ),
 			'theme'  => array( $this->themes->all_booster_themes(), $this->themes ),
 		) as $type => list( $packages, $repository ) ) {
-			if ( is_array( $packages ) ) {
-				foreach ( $packages as $package ) {
-					if ( ! $package instanceof Package ) {
-						continue;
-					}
-					$token      = AdoptionIdentity::of( $package );
-					$identifier = $package->get_identifier();
-					if ( null === $token ) {
-						continue;
-					}
-					$credential                         = trim( $package->get_credential_id() );
-					$seen[ $type . "\0" . $identifier ] = true;
-					$managed[]                          = array(
-						'type'          => $type,
-						'slug'          => (string) $package->get_slug(),
-						'provider'      => (string) $package->get_provider_code(),
-						'credential_id' => '' !== $credential ? $package->get_credential_id() : null,
-					);
-					$read[]                             = array(
-						'subject_type'     => $type,
-						'subject_identity' => $identifier,
-						'adoption_token'   => $token,
-					);
+			foreach ( $packages as $package ) {
+				if ( ! $package instanceof Package ) {
+					continue;
 				}
+				$token      = AdoptionIdentity::of( $package );
+				$identifier = $package->get_identifier();
+				if ( null === $token ) {
+					continue;
+				}
+				$credential                         = trim( $package->get_credential_id() );
+				$seen[ $type . "\0" . $identifier ] = true;
+				$managed[]                          = array(
+					'type'          => $type,
+					'slug'          => (string) $package->get_slug(),
+					'provider'      => (string) $package->get_provider_code(),
+					'credential_id' => '' !== $credential ? $package->get_credential_id() : null,
+				);
+				$read[]                             = array(
+					'subject_type'     => $type,
+					'subject_identity' => $identifier,
+					'adoption_token'   => $token,
+				);
 			}
 
 			foreach ( $repository->unavailable_managed_adoption_records() as $record ) {

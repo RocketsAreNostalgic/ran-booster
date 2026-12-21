@@ -30,10 +30,10 @@ final class OperationThemeRepository extends ThemeRepository {
 
 	public function __construct( public Theme $package ) {}
 
-	public function from_slug( $slug ) {
-		$this->requested_slug = (string) $slug;
+	public function from_slug( string $slug ): Theme {
+		$this->requested_slug = $slug;
 		if ( $this->exact_slug && $this->package->get_slug() !== $slug ) {
-			throw new ThemeNotFound( 'Couldn\'t find theme.' );
+			throw new ThemeNotFound( 'Theme not found.' );
 		}
 		return $this->package;
 	}
@@ -51,7 +51,7 @@ final class OperationThemeRepository extends ThemeRepository {
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): Theme {
 		return null !== $this->fresh_after_mutation && ( null !== $this->stored || array() !== $this->edited )
 			? $this->fresh_after_mutation
 			: $this->package;

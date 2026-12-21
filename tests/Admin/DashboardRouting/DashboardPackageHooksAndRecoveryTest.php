@@ -336,9 +336,13 @@ final class DashboardPackageHooksAndRecoveryTest extends DashboardIndexRoutingTe
 			public function __construct( private Package $package ) {
 			}
 
-			/** @return Package|null */
-			public function booster_plugin_from_file( $file ) {
-				return 'release/release.php' === $file ? $this->package : null;
+			/** @return Package */
+			public function booster_plugin_from_file( mixed $file ): Package {
+				if ( 'release/release.php' === $file ) {
+					return $this->package;
+				}
+
+				throw \RAN\Storage\PluginNotFound::for_identifier();
 			}
 
 			/** @return list<Package> */

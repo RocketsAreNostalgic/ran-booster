@@ -907,7 +907,7 @@ final class ShutdownLockPluginRepository extends PluginRepository {
 		$this->plugins[ $identifier ] = $updated;
 	}
 
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		if ( ! is_string( $file ) || true === ( $this->unreadable[ $file ] ?? false ) || ! isset( $this->plugins[ $file ] ) ) {
 			throw new PluginNotFound( 'Plugin not found.' );
 		}

@@ -361,11 +361,11 @@ final class BoundaryPluginRepository extends PluginRepository {
 		return null === $this->package ? array() : array( (string) $this->package->get_identifier() => $this->package );
 	}
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of from_slug retains the production method contract; these inputs do not affect this controlled result.
-	public function from_slug( $slug ) {
+	public function from_slug( string $slug ): Plugin {
 		return $this->package ?? throw new RuntimeException( 'Missing test plugin.' );
 	}
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_plugin_from_file retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		return $this->package ?? throw new RuntimeException( 'Missing test plugin.' );
 	}
 }

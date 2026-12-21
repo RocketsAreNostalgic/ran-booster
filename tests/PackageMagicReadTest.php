@@ -12,7 +12,6 @@ use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\Theme;
 use ReflectionClass;
-use RuntimeException;
 
 final class PackageMagicReadTest extends TestCase {
 
@@ -90,174 +89,54 @@ final class PackageMagicReadTest extends TestCase {
 		$named   = Plugin::from_wp_array( file: 'example/example.php', plugin_data: $headers );
 		self::assertEquals( Plugin::from_wp_array( 'example/example.php', $headers ), $named );
 		self::assertSame( 'example/example.php', $named->get_identifier() );
+		self::assertSame( 'Example plugin', $named->get_display_name() );
 		self::assertSame( '2.3.4', $named->get_version() );
 	}
 
-	public function test_existing_getter_property_reads_retain_their_values_and_case_insensitivity(): void {
-		foreach ( array(
-			Plugin::class => 'example/example.php',
-			Theme::class  => 'example-theme',
-		) as $class => $identifier ) {
-			$reflection = new ReflectionClass( $class );
-			$package    = $reflection->newInstanceWithoutConstructor();
-			$reflection->getProperty( Plugin::class === $class ? 'file' : 'stylesheet' )->setValue( $package, $identifier );
-			$reflection->getProperty( 'name' )->setValue( $package, ' Example package ' );
-			$reflection->getProperty( 'version' )->setValue( $package, '2.0.0' );
-			$repository = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'release', true, 'credential-one' );
+	public function test_packages_expose_explicit_typed_getters_without_magic_dispatch(): void {
+		$reflection = new ReflectionClass( AbstractPackage::class );
+		self::assertFalse( $reflection->hasMethod( '__get' ) );
+		self::assertFalse( $reflection->hasMethod( '__toString' ) );
+
+		$repository = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'release', true, 'credential-one' );
+		$packages   = array(
+			'example/example.php' => Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'    => ' Example package ',
+					'Version' => '2.0.0',
+				)
+			),
+			'example-theme'       => new class() extends Theme {
+				public function __construct() {
+					$this->stylesheet = 'example-theme';
+					$this->name       = ' Example package ';
+					$this->version    = '2.0.0';
+				}
+			},
+		);
+
+		foreach ( $packages as $identifier => $package ) {
 			$package->set_repository( $repository );
 			$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 			$package->set_source( PackageSource::RELEASE_ASSET, 7 );
 			$package->set_subdirectory( 'packages/installation' );
-			$expected = array(
-				'identifier'           => $identifier,
-				'displayName'          => 'Example package',
-				'version'              => '2.0.0',
-				'slug'                 => Plugin::class === $class ? 'example' : 'example-theme',
-				'subdirectory'         => 'packages/installation',
-				'deploymentPolicy'     => DeploymentPolicy::AUTOMATIC,
-				'source'               => PackageSource::RELEASE_ASSET,
-				'sourceRevision'       => 7,
-				'repository'           => $repository,
-				'branch'               => 'release',
-				'credentialId'         => 'credential-one',
-				'providerCode'         => 'gh',
-				'providerRepositoryId' => 'repository-id',
-				'private'              => true,
-			);
-			foreach ( $expected as $property => $value ) {
-				foreach ( array( $property, ucfirst( $property ), strtoupper( $property ), strtolower( $property ) ) as $case ) {
-					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-					self::assertSame( $value, $package->$case, $class . '::$' . $case );
-				}
-				$snake = strtolower( (string) preg_replace( '/(?<!^)[A-Z]/', '_$0', $property ) );
-				self::assertNull( $package->{'_' . $snake} );
-				if ( $snake !== $property ) {
-					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-					self::assertNull( $package->{'_' . $property} );
-					if ( in_array( $snake, array( 'deployment_policy', 'source_revision' ), true ) ) {
-						// @phpstan-ignore property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-						self::assertSame( $value, $package->$snake );
-					} else {
-						self::assertNull( $package->$snake );
-					}
-				}
-			}
-			// @phpstan-ignore property.notFound (The removed transient installation field must behave like an unmapped magic property.)
-			self::assertNull( $package->installation_slug );
-			// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertNull( $package->_installation_slug );
-			self::assertSame( $identifier, (string) $package );
-			// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertNull( $package->unknown );
-			// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertNull( $package->{''} );
+
+			self::assertSame( $identifier, $package->get_identifier() );
+			self::assertSame( 'Example package', $package->get_display_name() );
+			self::assertSame( '2.0.0', $package->get_version() );
+			self::assertSame( $package instanceof Plugin ? 'example' : 'example-theme', $package->get_slug() );
+			self::assertSame( 'packages/installation', $package->get_subdirectory() );
+			self::assertSame( DeploymentPolicy::AUTOMATIC, $package->get_deployment_policy() );
+			self::assertSame( PackageSource::RELEASE_ASSET, $package->get_source() );
+			self::assertSame( 7, $package->get_source_revision() );
+			self::assertSame( $repository, $package->get_repository() );
+			self::assertSame( 'release', $package->get_branch() );
+			self::assertSame( 'credential-one', $package->get_credential_id() );
+			self::assertSame( 'gh', $package->get_provider_code() );
+			self::assertSame( 'repository-id', $package->get_provider_repository_id() );
+			self::assertTrue( $package->is_private() );
+			self::assertTrue( $package->get_private() );
 		}
-	}
-
-	public function test_renamed_plugin_header_backing_fields_use_exact_snake_case_fallbacks(): void {
-		$reflection = new ReflectionClass( Plugin::class );
-		$package    = $reflection->newInstanceWithoutConstructor();
-		foreach ( array( 'plugin_uri', 'author_uri', 'text_domain', 'domain_path', 'author_name' ) as $field ) {
-			$value = 'header-' . $field;
-			$reflection->getProperty( $field )->setValue( $package, $value );
-			// @phpstan-ignore property.protected, property.protected, property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertSame( $value, $package->$field );
-			$old_field = lcfirst( str_replace( ' ', '', ucwords( str_replace( '_', ' ', $field ) ) ) );
-			self::assertNull( $package->$old_field );
-			// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertNull( $package->{strtoupper( $field )} );
-		}
-	}
-
-	public function test_renamed_theme_header_backing_fields_use_exact_snake_case_fallbacks(): void {
-		$reflection = new ReflectionClass( Theme::class );
-		$package    = $reflection->newInstanceWithoutConstructor();
-		foreach ( array( 'theme_uri', 'author_uri', 'text_domain', 'domain_path' ) as $field ) {
-			$value = 'header-' . $field;
-			$reflection->getProperty( $field )->setValue( $package, $value );
-			// @phpstan-ignore property.protected, property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertSame( $value, $package->$field );
-			$old_field = lcfirst( str_replace( ' ', '', ucwords( str_replace( '_', ' ', $field ) ) ) );
-			self::assertNull( $package->$old_field );
-			// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-			self::assertNull( $package->{strtoupper( $field )} );
-		}
-	}
-
-	public function test_overrides_and_unmapped_property_fallback_keep_their_precedence(): void {
-		$package = new class() extends AbstractPackage {
-			/** @var string */
-			protected $version = 'raw-version';
-			/** @var string */
-			protected $raw = 'raw-value';
-			/** @var null */
-			protected $absent = null;
-			/** @var string */
-			protected $custom = 'raw-custom';
-			/** @var string */
-			protected $_identifier = 'raw-underscore-identifier'; // phpcs:ignore PSR2.Classes.PropertyDeclaration.Underscore -- Fixture proves existing underscore field fallback after getter migration.
-
-			public function get_identifier(): string {
-				return 'override-id';
-			}
-
-			public function get_version(): string {
-				return 'getter-version';
-			}
-
-			// Intentional legacy spelling: this fixture proves existing magic getter fallback precedence.
-			// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Intentional legacy getter fixture proves existing magic fallback precedence.
-			public function getCustom(): string {
-				return 'legacy-custom';
-			}
-
-			public function get_custom(): string {
-				return 'underscore-custom';
-			}
-		};
-
-		// @phpstan-ignore property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertSame( 'getter-version', $package->version );
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Intentional case-variant probe of the magic getter contract.
-		self::assertSame( 'getter-version', $package->VERSION ); // @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		// @phpstan-ignore property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertSame( 'raw-value', $package->raw );
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Intentional case-variant probe of the magic getter contract.
-		self::assertNull( $package->RAW ); // @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		// @phpstan-ignore property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertNull( $package->absent );
-		// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertNull( $package->unknown );
-		// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertNull( $package->{''} );
-		// @phpstan-ignore property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertSame( 'legacy-custom', $package->custom );
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Intentional case-variant probe of the magic getter contract.
-		self::assertSame( 'legacy-custom', $package->CUSTOM ); // @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		// @phpstan-ignore property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertSame( 'underscore-custom', $package->_custom );
-		// @phpstan-ignore property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		self::assertSame( 'raw-underscore-identifier', $package->_identifier );
-		self::assertSame( 'override-id', (string) $package );
-	}
-
-	public function test_getter_failure_propagates_without_exposing_the_backing_field(): void {
-		$package = new class() extends AbstractPackage {
-			/** @var string */
-			protected $version = 'private-backing-value';
-
-			public function get_identifier(): string {
-				return 'throwing-id';
-			}
-
-			public function get_version(): string {
-				throw new RuntimeException( 'getter failure' );
-			}
-		};
-
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'getter failure' );
-		// @phpstan-ignore property.protected, expr.resultUnused (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
-		$package->version;
 	}
 }

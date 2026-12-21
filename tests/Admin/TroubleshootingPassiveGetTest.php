@@ -520,7 +520,7 @@ final class TrackingPluginRepository extends PluginRepository {
 	}
 
 	/** @return array{} */
-	public function all_booster_plugins() {
+	public function all_booster_plugins(): array {
 		++$this->reads;
 		if ( null !== $this->read_failure ) {
 			throw $this->read_failure;

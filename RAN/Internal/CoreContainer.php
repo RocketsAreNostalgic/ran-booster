@@ -1,11 +1,18 @@
 <?php
+/**
+ * Request-local internal service container for RAN Booster Core wiring.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Internal;
 
 use ReflectionClass;
+use ReflectionException;
 use ReflectionNamedType;
+use ReflectionParameter;
 
 /**
  * Core's request-local composition mechanism.
@@ -13,102 +20,96 @@ use ReflectionNamedType;
  * @internal This is not an extension API or a confidentiality boundary.
  */
 final class CoreContainer {
-	/** @var array<string, callable|object> */
-	private array $services = array();
 
-	/** @var array<string, true> */
-	private array $shared = array();
+	/** @var array<string, array{entry: callable|object, shared: bool}> */
+	private array $bindings = array();
 
 	/** @var array<string, mixed> */
-	private array $resolved = array();
+	private array $memoized = array();
 
 	/**
-	 * Register a service instance or factory; when $shared is true, a factory's result is memoized for this container's lifetime.
+	 * Register a service instance or factory; when $shared is true, a factory result is cached for this container's lifetime.
 	 *
 	 * @internal Core composition only; this is not an extension API.
 	 *
-	 * @param string          $alias    Service lookup key.
-	 * @param callable|object $concrete Factory or instance.
+	 * @param callable|object $binding Factory callable receiving this container, or a concrete service instance.
 	 */
-	public function bind( $alias, $concrete, bool $shared = false ): void {
-		$this->services[ $alias ] = $concrete;
+	public function bind( string $id, callable|object $binding, bool $shared = false ): void {
+		$this->bindings[ $id ] = array(
+			'entry'  => $binding,
+			'shared' => $shared,
+		);
+		unset( $this->memoized[ $id ] );
+	}
+
+	/**
+	 * Resolve a bound service or autowire a concrete class through its constructor.
+	 *
+	 * @internal Core composition only; this is not an extension API.
+	 *
+	 * @return mixed Bound factories may return any value; autowired services are objects.
+	 * @throws ReflectionException When an unbound class name does not exist.
+	 */
+	public function make( string $id ): mixed {
+		if ( array_key_exists( $id, $this->memoized ) ) {
+			return $this->memoized[ $id ];
+		}
+
+		if ( isset( $this->bindings[ $id ] ) ) {
+			return $this->resolve_binding( $id, $this->bindings[ $id ]['entry'], $this->bindings[ $id ]['shared'] );
+		}
+
+		return $this->autowire( $id );
+	}
+
+	/** @param callable|object $entry Registered factory or object instance. */
+	private function resolve_binding( string $id, callable|object $entry, bool $shared ): mixed {
+		if ( ! is_callable( $entry ) ) {
+			return $entry;
+		}
+
+		$result = $entry( $this );
 		if ( $shared ) {
-			$this->shared[ $alias ] = true;
-		} else {
-			unset( $this->shared[ $alias ] );
+			$this->memoized[ $id ] = $result;
 		}
-		unset( $this->resolved[ $alias ] );
+
+		return $result;
 	}
 
-	/**
-	 * @internal Core composition only; this is not an extension API.
-	 *
-	 * @param string $alias Service alias or class name.
-	 * @return mixed Factories may return any value; reflected services are objects.
-	 */
-	public function make( $alias ) {
-		if ( array_key_exists( $alias, $this->resolved ) ) {
-			return $this->resolved[ $alias ];
-		}
-
-		$concrete = $this->services[ $alias ] ?? null;
-		if ( is_callable( $concrete ) ) {
-			$instance = call_user_func_array( $concrete, array( $this ) );
-			if ( isset( $this->shared[ $alias ] ) ) {
-				$this->resolved[ $alias ] = $instance;
-			}
-
-			return $instance;
-		}
-
-		if ( is_object( $concrete ) ) {
-			return $concrete;
-		}
-
-		return $this->resolve( $alias );
-	}
-
-	/**
-	 * @param string $class_name Class name to resolve through reflection.
-	 * @return object
-	 */
-	private function resolve( $class_name ) {
+	/** @throws ReflectionException When the requested class name does not exist. */
+	private function autowire( string $class_name ): object {
 		if ( ! class_exists( $class_name ) && ! interface_exists( $class_name, false ) && ! trait_exists( $class_name, false ) ) {
-			throw new \ReflectionException( 'The requested Core service class does not exist.' );
+			throw new ReflectionException( 'The requested Core service class does not exist.' );
 		}
+
 		$reflection  = new ReflectionClass( $class_name );
 		$constructor = $reflection->getConstructor();
+		$parameters  = null === $constructor ? array() : $constructor->getParameters();
 
-		if ( ! $constructor ) {
+		if ( array() === $parameters ) {
 			return new $class_name();
 		}
 
-		$params = $constructor->getParameters();
-		if ( count( $params ) === 0 ) {
-			return new $class_name();
+		return $reflection->newInstanceArgs(
+			array_map( $this->resolve_parameter( ... ), $parameters )
+		);
+	}
+
+	private function resolve_parameter( ReflectionParameter $parameter ): mixed {
+		$type = $parameter->getType();
+		if ( null === $type ) {
+			return null;
 		}
 
-		$new_instance_params = array();
-		foreach ( $params as $param ) {
-			$type = $param->getType();
-			if ( null === $type ) {
-				$new_instance_params[] = null;
-				continue;
-			}
-
-			if ( ! $type instanceof ReflectionNamedType ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal diagnostic; escaping belongs at the output boundary.
-				throw new \Error( 'Core container cannot resolve union or intersection constructor parameter types.' );
-			}
-
-			if ( $type->isBuiltin() && $param->isDefaultValueAvailable() ) {
-				$new_instance_params[] = $param->getDefaultValue();
-				continue;
-			}
-
-			$new_instance_params[] = $this->make( $type->getName() );
+		if ( ! $type instanceof ReflectionNamedType ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal diagnostic; escaping belongs at the output boundary.
+			throw new \Error( 'Core container cannot resolve union or intersection constructor parameter types.' );
 		}
 
-		return $reflection->newInstanceArgs( $new_instance_params );
+		if ( $type->isBuiltin() && $parameter->isDefaultValueAvailable() ) {
+			return $parameter->getDefaultValue();
+		}
+
+		return $this->make( $type->getName() );
 	}
 }

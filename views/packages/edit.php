@@ -190,7 +190,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 <header class="ran-booster-package-settings__heading ran-booster-identity-header">
 	<?php \RAN\Admin\Component\AdminIcon::print_identity_mark( $package_type_icon ); ?>
 	<div class="ran-booster-identity-header__title-row">
-		<h2 class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->name ) ); ?></h2>
+		<h2 class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->get_display_name() ) ); ?></h2>
 		<?php if ( $provider_unavailable && '' !== $package_provider_label ) { ?>
 			<?php \RAN\Admin\Component\StatusBadge::print_tone( $package_provider_label, 'warning' ); ?>
 		<?php } ?>
@@ -208,7 +208,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 			<?php if ( '' !== $package_provider_label ) { ?>
 				<span class="screen-reader-text"><?php echo esc_html( $package_provider_label ); ?></span>
 			<?php } ?>
-			<code><?php echo esc_html( (string) $package->repository ); ?></code>
+			<code><?php echo esc_html( (string) $package->get_repository() ); ?></code>
 		</span>
 		<?php if ( '' !== $source_summary ) { ?>
 			<span class="ran-booster-identity-header__sep" aria-hidden="true">&middot;</span>
@@ -232,7 +232,7 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 		: '';
 	$provider_unavailable_body = '<p>' . $provider_unavailable_lead . '</p>'
 		. '<p>' . esc_html__( 'Git provider:', 'ran-booster' ) . ' <code>' . esc_html( $stored_provider_code ) . '</code><br>'
-		. esc_html__( 'Repository:', 'ran-booster' ) . ' <code>' . esc_html( (string) $package->repository ) . '</code><br>'
+		. esc_html__( 'Repository:', 'ran-booster' ) . ' <code>' . esc_html( (string) $package->get_repository() ) . '</code><br>'
 		. esc_html__( 'Git provider repository ID:', 'ran-booster' ) . ' <code>' . esc_html( (string) ( $package->get_provider_repository_id() ?? '' ) ) . '</code></p>';
 	\RAN\Admin\Component\AdminNotice::print( 'error', $provider_unavailable_body, array( 'title' => __( 'Git provider unavailable.', 'ran-booster' ) ) );
 	?>
@@ -366,9 +366,9 @@ $package_updates_icon        = ! $release_managed && 'automatic' === $stored_dep
 				<div class="ran-booster-package-summary__links">
 					<p class="ran-booster-package-summary__meta">
 						<?php if ( $provider_unavailable || '' === trim( $repository_url ) ) { ?>
-							<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, ! $provider_unavailable ); ?><code><?php echo esc_html( (string) $package->repository ); ?></code></span>
+							<span class="ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, ! $provider_unavailable ); ?><code><?php echo esc_html( (string) $package->get_repository() ); ?></code></span>
 						<?php } else { ?>
-							<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->repository ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></span></a>
+							<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php \RAN\Admin\Component\AdminIcon::print_provider( $package_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->get_repository() ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></span></a>
 						<?php } ?>
 					</p>
 					<?php if ( null !== $package_repository_detail_url ) { ?>

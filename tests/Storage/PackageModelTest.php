@@ -56,31 +56,25 @@ final class PackageModelTest extends RANBoosterTestCase {
 		new PackageModel( array( 'branch' => $branch ) );
 	}
 
-	public function test_magic_get_resolves_snake_case_getters_and_ignores_legacy_camel_case(): void {
-		$model = new class(
+	public function test_validated_attributes_are_public_readonly_without_magic_getters(): void {
+		$model      = new PackageModel(
 			array(
 				'branch'            => 'feature/100%20ok',
 				'deployment_policy' => 'automatic',
 			)
-		) extends PackageModel {
-			public bool $camel_called = false;
+		);
+		$reflection = new \ReflectionClass( PackageModel::class );
 
-			// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Negative regression fixture proving camelCase getters are not invoked.
-			public function getBranch(): string {
-				$this->camel_called = true;
-
-				return 'legacy-camel-branch';
-			}
-
-			protected function get_deployment_policy(): string {
-				return 'snake:' . $this->deployment_policy;
-			}
-		};
-
+		self::assertTrue( $reflection->isFinal() );
+		self::assertTrue( $reflection->isReadOnly() );
+		self::assertFalse( $reflection->hasMethod( '__get' ) );
 		self::assertSame( 'feature/100%20ok', $model->branch );
-		self::assertFalse( $model->camel_called );
-		self::assertSame( 'snake:automatic', $model->deployment_policy );
+		self::assertSame( 'automatic', $model->deployment_policy );
 		self::assertNull( $model->credential_id );
+		self::assertNull( $model->private );
+
+		$this->expectException( \Error::class );
+		$reflection->getProperty( 'branch' )->setValue( $model, 'mutated' );
 	}
 
 	public function test_credential_id_rejects_embedded_newline_and_out_of_bounds_ids(): void {

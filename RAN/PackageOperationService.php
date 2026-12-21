@@ -484,7 +484,7 @@ final readonly class PackageOperationService {
 			? $this->plugins->from_slug( $slug )
 			: $this->themes->from_slug( $slug );
 		$identifier = $installed->get_identifier();
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
 
@@ -495,7 +495,7 @@ final readonly class PackageOperationService {
 		try {
 			$installed  = 'plugin' === $type ? $this->plugins->from_slug( $slug ) : $this->themes->from_slug( $slug );
 			$identifier = $installed->get_identifier();
-			if ( is_string( $identifier ) && '' !== $identifier ) {
+			if ( '' !== $identifier ) {
 				return $this->find( $type, $identifier );
 			}
 		} catch ( \Throwable ) {

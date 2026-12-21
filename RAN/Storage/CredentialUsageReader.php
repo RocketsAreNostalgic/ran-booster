@@ -199,6 +199,7 @@ final class CredentialUsageReader {
 			if ( $failure instanceof RuntimeException ) {
 				throw $failure;
 			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; retain the original cause chain and escape at the admin boundary.
 			throw self::failure( 'ran_booster_credential_reassign_failed', $failure );
 		}
 	}
@@ -227,6 +228,7 @@ final class CredentialUsageReader {
 		try {
 			$this->database_lifecycle->require_ready();
 		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
 			throw self::failure( $error_code );
 		}
 	}
@@ -241,6 +243,7 @@ final class CredentialUsageReader {
 			$database = $wpdb;
 		}
 		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
 			throw self::failure( $error_code );
 		}
 

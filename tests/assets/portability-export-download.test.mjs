@@ -206,3 +206,265 @@ test('Blueprint requirement warning header reports warning only for bounded posi
 		assert.equal(result.toasts[0].intent, 'success');
 	}
 });
+
+async function runExportErrorSequence(responses, locationHref = null) {
+	const listeners = new Map();
+	const intents = [];
+	const announcements = [];
+	const messageText = {
+		childNodes: [],
+		appendChild(node) {
+			this.childNodes.push(node);
+		},
+		get textContent() {
+			return this.childNodes.map((node) => node.textContent).join('');
+		},
+		set textContent(value) {
+			this.childNodes = value
+				? [{ type: 'text', textContent: value }]
+				: [];
+		},
+	};
+	const message = {
+		hidden: true,
+		querySelector: (sel) =>
+			sel === '[data-portability-export-message-text]'
+				? messageText
+				: null,
+	};
+	const submit = {
+		disabled: false,
+		setAttribute() {},
+		removeAttribute() {},
+	};
+	const form = {
+		addEventListener: (type, fn) => listeners.set(type, fn),
+		querySelector: (sel) =>
+			sel === '[data-portability-export-submit]' ? submit : null,
+	};
+	const root = {
+		querySelector: (sel) =>
+			({
+				'[data-portability-export-form]': form,
+				'[data-portability-export-message]': message,
+			})[sel] || null,
+	};
+
+	let callIndex = 0;
+	globalThis.document = {
+		body: { appendChild() {} },
+		createTextNode: (text) => ({ type: 'text', textContent: text }),
+		createElement: (tag) => ({
+			type: 'element',
+			tagName: tag.toUpperCase(),
+			href: '',
+			textContent: '',
+			click() {},
+			remove() {},
+		}),
+		querySelector: (sel) =>
+			sel === '.ran-booster-portability' ? root : null,
+	};
+	globalThis.FormData = class {
+		append() {}
+	};
+	globalThis.window = {
+		...(locationHref ? { location: { href: locationHref } } : {}),
+		fetch: async () => {
+			const current = responses[callIndex++];
+			return current;
+		},
+		ranBoosterPortability: {
+			ajaxUrl: 'https://example.test/wp-admin/admin-ajax.php',
+		},
+		ranBoosterNotice: {
+			setIntent(_host, intent) {
+				intents.push(intent);
+			},
+		},
+		ranBoosterAnnounce(text, politeness) {
+			announcements.push({ text, politeness });
+		},
+		ranBoosterFeedback: {
+			show() {
+				return true;
+			},
+		},
+		URL: {
+			createObjectURL: () => 'blob:blueprint',
+			revokeObjectURL() {},
+		},
+	};
+
+	try {
+		loadInitPortabilityExportDownload()();
+		const snapshots = [];
+		for (let i = 0; i < responses.length; i++) {
+			await listeners.get('submit')({
+				defaultPrevented: false,
+				preventDefault() {
+					this.defaultPrevented = true;
+				},
+			});
+			snapshots.push({
+				messageHidden: message.hidden,
+				text: messageText.textContent,
+				childNodes: messageText.childNodes.map((node) =>
+					node.type === 'element'
+						? {
+								type: node.type,
+								tagName: node.tagName,
+								href: node.href,
+								textContent: node.textContent,
+							}
+						: {
+								type: node.type,
+								textContent: node.textContent,
+							}
+				),
+				lastIntent: intents.at(-1),
+			});
+		}
+		return { snapshots, announcements };
+	} finally {
+		delete globalThis.FormData;
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+}
+
+test('Blueprint export error renders structured same-origin and relative admin links safely via DOM APIs while announcing plain text', async () => {
+	const errorMessage =
+		'Encrypted credential storage is unavailable, so Booster did not export credentials.';
+	const storageUrl =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+
+	const { snapshots, announcements } = await runExportErrorSequence(
+		[
+			{
+				ok: false,
+				headers: { get: () => 'application/json' },
+				json: async () => ({
+					success: false,
+					data: {
+						message: errorMessage,
+						link: {
+							url: storageUrl,
+							label: 'Encrypted credential storage',
+						},
+					},
+				}),
+			},
+			{
+				ok: true,
+				blob: async () => new Blob(['zip']),
+				headers: {
+					get: (name) =>
+						name.toLowerCase() === 'content-type'
+							? 'application/zip'
+							: null,
+				},
+			},
+		],
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=transporter'
+	);
+
+	assert.equal(snapshots[0].messageHidden, false);
+	assert.equal(snapshots[0].lastIntent, 'error');
+	assert.equal(snapshots[0].text, errorMessage);
+	assert.deepEqual(snapshots[0].childNodes, [
+		{
+			type: 'element',
+			tagName: 'A',
+			href: storageUrl,
+			textContent: 'Encrypted credential storage',
+		},
+		{
+			type: 'text',
+			textContent:
+				' is unavailable, so Booster did not export credentials.',
+		},
+	]);
+	assert.deepEqual(announcements, [
+		{ text: '', politeness: 'assertive' },
+		{ text: errorMessage, politeness: 'assertive' },
+		{ text: '', politeness: 'assertive' },
+		{ text: '', politeness: 'assertive' },
+	]);
+	assert.equal(snapshots[1].messageHidden, true);
+	assert.deepEqual(snapshots[1].childNodes, []);
+
+	// Relative admin path resolves against the current origin.
+	const relative = await runExportErrorSequence(
+		[
+			{
+				ok: false,
+				headers: { get: () => 'application/json' },
+				json: async () => ({
+					success: false,
+					data: {
+						message: errorMessage,
+						link: {
+							url: 'admin.php?page=ran-booster-settings#ran-booster-storage',
+							label: 'Encrypted credential storage',
+						},
+					},
+				}),
+			},
+		],
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=transporter'
+	);
+	assert.equal(relative.snapshots[0].childNodes[0].tagName, 'A');
+	assert.equal(relative.snapshots[0].childNodes[0].href, storageUrl);
+});
+
+test('Blueprint export error falls back to plain text when link metadata is missing or URL is unsafe or cross-origin', async () => {
+	const errorMessage =
+		'Encrypted credential storage is unavailable, so Booster did not export credentials.';
+	const rejectedLinks = [
+		null,
+		{ url: 'javascript:alert(1)', label: 'Encrypted credential storage' },
+		{
+			url: 'data:text/html,<script>alert(1)</script>',
+			label: 'Encrypted credential storage',
+		},
+		{
+			url: '//evil.test/wp-admin/admin.php',
+			label: 'Encrypted credential storage',
+		},
+		{
+			url: '/\\evil.test/wp-admin/admin.php',
+			label: 'Encrypted credential storage',
+		},
+		{
+			url: 'https://evil.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+			label: 'Encrypted credential storage',
+		},
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+			label: 'Phrase not in message',
+		},
+	];
+
+	for (const link of rejectedLinks) {
+		const { snapshots } = await runExportErrorSequence([
+			{
+				ok: false,
+				headers: { get: () => 'application/json' },
+				json: async () => ({
+					success: false,
+					data: link
+						? { message: errorMessage, link }
+						: { message: errorMessage },
+				}),
+			},
+		]);
+		assert.equal(snapshots[0].messageHidden, false);
+		assert.equal(snapshots[0].text, errorMessage);
+		assert.equal(
+			snapshots[0].childNodes.some((node) => node.tagName === 'A'),
+			false,
+			`Expected no anchor for ${JSON.stringify(link)}`
+		);
+	}
+});

@@ -7139,7 +7139,7 @@ PHP;
 		);
 	}
 
-	public function test_review_rows_render_inline_links_for_tp1_through_tp4_and_sanitize_reason_html(): void {
+	public function test_review_rows_render_inline_destination_links_with_capability_and_sanitization_guards(): void {
 		$previous_multisite    = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
 		$previous_capabilities = $GLOBALS['ran_booster_repository_admin_capabilities'] ?? null;
 
@@ -7168,38 +7168,74 @@ PHP;
 				$base = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
 
 				$rows = array();
-				foreach ( $cases as $case ) {
-					$row = $row_method->invoke( $controller, new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, $case[0] ) );
+				foreach ( $cases as $reason_case ) {
+					$row = $row_method->invoke( $controller, new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, $reason_case[0] ) );
 					self::assertIsArray( $row );
 					self::assertStringNotContainsString( '<a', (string) ( $row['reason'] ?? '' ) );
+					self::assertSame(
+						(string) ( $row['reason'] ?? '' ),
+						html_entity_decode( wp_strip_all_tags( (string) ( $row['reason_html'] ?? '' ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' )
+					);
 					self::assertArrayNotHasKey( 'storage_settings_url', $row );
 					$rows[] = $row;
 				}
+				// Unlinked reason stays plain text even when all capabilities are granted.
+				$unlinked_row = $row_method->invoke( $controller, new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_ACCESS_FAILED ) );
+				self::assertIsArray( $unlinked_row );
+				self::assertStringNotContainsString( '<a', (string) ( $unlinked_row['reason_html'] ?? '' ) );
 
 				$html  = (string) $render->invoke( $controller, $rows );
 				$xpath = $this->xpath_for_html( $html );
 				self::assertStringNotContainsString( 'Review Secure credential storage in Settings', $html );
 
-				foreach ( $cases as $index => $case ) {
+				foreach ( $cases as $index => $reason_case ) {
 					$cell = '//tr[@data-portability-row="' . $index . '"]//td[contains(@class,"ran-booster-portability__review-state")]/span[@class="ran-booster-portability__status-detail"]';
 					self::assertSame( 1.0, $xpath->evaluate( 'count(' . $cell . '/a)' ) );
-					self::assertSame( $base . $case[1], $xpath->evaluate( 'string(' . $cell . '/a[1]/@href)' ) );
-					self::assertSame( $case[2], $xpath->evaluate( 'string(' . $cell . '/a[1])' ) );
+					self::assertSame( $base . $reason_case[1], $xpath->evaluate( 'string(' . $cell . '/a[1]/@href)' ) );
+					self::assertSame( $reason_case[2], $xpath->evaluate( 'string(' . $cell . '/a[1])' ) );
 				}
 			}
 
-			// Unauthorized users receive plain text with zero links.
+			// Single-site without activate_plugins and multisite without manage_network_plugins omit the Plugins link.
+			foreach (
+				array(
+					array(
+						false,
+						array(
+							'manage_options'   => true,
+							'activate_plugins' => false,
+						),
+					),
+					array(
+						true,
+						array(
+							'manage_options'         => true,
+							'activate_plugins'       => true,
+							'manage_network_plugins' => false,
+						),
+					),
+				) as $plugin_cap_case
+			) {
+				$GLOBALS['ran_booster_package_view_multisite']        = $plugin_cap_case[0];
+				$GLOBALS['ran_booster_repository_admin_capabilities'] = $plugin_cap_case[1];
+
+				$conflict_row = $row_method->invoke( $controller, new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE ) );
+				self::assertIsArray( $conflict_row );
+				self::assertStringNotContainsString( '<a', (string) ( $conflict_row['reason_html'] ?? '' ) );
+			}
+
+			// Single-site with activate_plugins only links Plugins and keeps manage_options rows and lookup card plain text.
 			$GLOBALS['ran_booster_package_view_multisite']        = false;
 			$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
 				'manage_options'   => false,
-				'activate_plugins' => false,
+				'activate_plugins' => true,
 			);
 
-			$unauthorized_rows   = array_map(
+			$partial_rows   = array_map(
 				static fn ( array $reason_case ): array => $row_method->invoke( $controller, new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, $reason_case[0] ) ),
 				$cases
 			);
-			$unauthorized_lookup = array(
+			$partial_lookup = array(
 				array(
 					'ordinal'              => 0,
 					'role'                 => 'lookup',
@@ -7214,11 +7250,14 @@ PHP;
 					'target_choices'       => array(),
 				),
 			);
-			$unauthorized_html   = (string) $render->invoke( $controller, $unauthorized_rows, $unauthorized_lookup );
-			$unauthorized_xpath  = $this->xpath_for_html( $unauthorized_html );
-			self::assertSame( 0.0, $unauthorized_xpath->evaluate( 'count(//span[@class="ran-booster-portability__status-detail"]//a)' ) );
-			self::assertSame( 0.0, $unauthorized_xpath->evaluate( 'count(//p[@id="ran-booster-portability-credential-lookup-storage-0"]//a)' ) );
-			self::assertStringContainsString( 'Configure or recover secure storage, then review the Blueprint again.', $unauthorized_html );
+			$partial_html   = (string) $render->invoke( $controller, $partial_rows, $partial_lookup );
+			$partial_xpath  = $this->xpath_for_html( $partial_html );
+			self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
+			self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="1"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
+			self::assertSame( 1.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="2"]//span[@class="ran-booster-portability__status-detail"]/a[@href="https://example.test/wp-admin/plugins.php"])' ) );
+			self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="3"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
+			self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//p[@id="ran-booster-portability-credential-lookup-storage-0"]//a)' ) );
+			self::assertStringContainsString( 'Configure or recover secure storage, then review the Blueprint again.', $partial_html );
 
 			// View strips disallowed tags from reason_html while keeping safe <a href>.
 			$untrusted_html = (string) $render->invoke(
@@ -7270,14 +7309,20 @@ PHP;
 
 				$expected_url = ( $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/' ) . 'admin.php?page=ran-booster-settings#ran-booster-storage';
 
-				// 1. Inline JSON export keeps plain-text message and supplies sanitized message_html.
+				// 1. Inline JSON export keeps plain-text message and supplies structured link metadata (no message_html).
 				$_POST['response_format'] = 'json';
 				$json_result              = $this->export_controller( new PortabilityReadinessSpySecretsFile( false ) )->handle_export();
 				self::assertIsArray( $json_result );
 				self::assertSame( 409, $json_result['status'] );
 				self::assertSame( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', $json_result['data']['message'] );
-				$json_xpath = $this->xpath_for_html( (string) ( $json_result['data']['message_html'] ?? '' ) );
-				self::assertSame( 1.0, $json_xpath->evaluate( 'count(//a[@href="' . $expected_url . '" and .="Encrypted credential storage"])' ) );
+				self::assertArrayNotHasKey( 'message_html', $json_result['data'] );
+				self::assertSame(
+					array(
+						'url'   => $expected_url,
+						'label' => 'Encrypted credential storage',
+					),
+					$json_result['data']['link'] ?? null
+				);
 
 				// 2. Non-JS wp_die export renders the linked HTML message directly.
 				unset( $_POST['response_format'] );
@@ -7293,14 +7338,27 @@ PHP;
 				self::assertSame( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', trim( html_entity_decode( wp_strip_all_tags( $die_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 			}
 
-			// 3. Unauthorized helper fallback stays plain text without a link.
-			$GLOBALS['ran_booster_package_view_multisite']        = false;
-			$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'manage_options' => false );
+			// 3. Omitting link_url (e.g. unauthorized user) keeps both JSON and wp_die plain text without a link.
+			$failure_method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'export_failure' );
+			$controller     = $this->export_controller( new PortabilityReadinessSpySecretsFile( false ) );
+			$template       = '%1$sEncrypted credential storage%2$s is unavailable, so Booster did not export credentials.';
+			$plain          = 'Encrypted credential storage is unavailable, so Booster did not export credentials.';
 
-			$helper     = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'export_storage_unavailable_html' );
-			$plain_html = (string) $helper->invoke( $this->export_controller( new PortabilityReadinessSpySecretsFile( false ) ) );
-			self::assertSame( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', $plain_html );
-			self::assertStringNotContainsString( '<a', $plain_html );
+			$_POST['response_format'] = 'json';
+			$unlinked_json            = $failure_method->invoke( $controller, $plain, 409, null, null, null, null, $template, null );
+			self::assertIsArray( $unlinked_json );
+			self::assertSame( $plain, $unlinked_json['data']['message'] );
+			self::assertArrayNotHasKey( 'link', $unlinked_json['data'] );
+			self::assertArrayNotHasKey( 'message_html', $unlinked_json['data'] );
+
+			unset( $_POST['response_format'] );
+			try {
+				$failure_method->invoke( $controller, $plain, 409, null, null, null, null, $template, null );
+				self::fail( 'Expected unlinked non-JS export failure to invoke wp_die().' );
+			} catch ( RuntimeException $die ) {
+				self::assertSame( $plain, $die->getMessage() );
+				self::assertStringNotContainsString( '<a', $die->getMessage() );
+			}
 		} finally {
 			if ( null === $previous_multisite ) {
 				unset( $GLOBALS['ran_booster_package_view_multisite'] );

@@ -1110,11 +1110,11 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   (`views/documentation.php`, `book`) — alongside the 1-icon-per-layer entity
   progression: Layer 1 Git Provider (`provider.php`, `40x40` unaltered provider
   brand mark or `git-host`), Layer 2 Repository (`RepositoryDetailRenderer`,
-  `40x40` monochrome Git `repo` diamond with the unaltered `14px` provider mark
-  in Row 2), Layer 3 Package (`packages/edit.php`, `packages/index.php`,
-  `packages/create.php`, `40x40` `blocks` or `site-frame` with the unaltered
-  `14px` provider mark in Row 2), and Transporter (`portability.php`, `40x40`
-  `transporter`).
+  `40x40` MIT Primer Octicons `git-merge` `repo` glyph with the unaltered `14px`
+  provider mark in Row 2), Layer 3 Package (`packages/edit.php`,
+  `packages/index.php`, `packages/create.php`, `40x40` `blocks` or `site-frame`
+  with the unaltered `14px` provider mark in Row 2), and Transporter
+  (`portability.php`, `40x40` `transporter`).
 - **Canonical 5-step icon scale & single muted tone:** Admin UI icons render
   exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline `<svg>` in
   `views/`) using one muted tone (`.ran-booster-icon--muted`, `#50575e`;

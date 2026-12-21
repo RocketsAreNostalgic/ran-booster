@@ -315,8 +315,8 @@ final class AdminIcon {
 	}
 
 	/**
-	 * Returns the RAN-owned 128x128 Git-diamond + concentric-ring tile for an active
-	 * extension, tinted from ExtensionMetadata::$primary_color after WCAG >= 3:1
+	 * Returns the RAN-owned 128x128 git-merge repo mark + concentric-ring tile for an
+	 * active extension, tinted from ExtensionMetadata::$primary_color after WCAG >= 3:1
 	 * non-text contrast verification (falling back to Booster Navy #10364e).
 	 *
 	 * Never renders third-party ExtensionMetadata::$icon_paths at 128x128.
@@ -333,7 +333,7 @@ final class AdminIcon {
 		$classes       = '' === $trimmed
 			? 'ran-booster-extension-tile'
 			: ( str_contains( ' ' . $trimmed . ' ', ' ran-booster-extension-tile ' ) ? $trimmed : $trimmed . ' ran-booster-extension-tile' );
-		$diamond_path  = self::FILLED_16_PATHS['repo'][0];
+		$repo_path     = self::FILLED_16_PATHS['repo'][0];
 
 		return '<svg class="' . esc_attr( $classes ) . '" style="--ran-ext-accent: ' . esc_attr( $accent ) . ';" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" aria-hidden="true" focusable="false">'
 			. '<g class="ran-booster-extension-tile__rings" fill="none" stroke-opacity="0.12">'
@@ -342,8 +342,8 @@ final class AdminIcon {
 			. '<circle cx="69.2" cy="58.8" r="31.3" stroke-width="1.1"/>'
 			. '<circle cx="71.8" cy="56.2" r="20.5" stroke-width="0.9"/>'
 			. '</g>'
-			. '<g class="ran-booster-extension-tile__mark" transform="translate(36 36) scale(3.5)">'
-			. '<path d="' . esc_attr( $diamond_path ) . '"/>'
+			. '<g class="ran-booster-extension-tile__mark" transform="translate(32.5 34) scale(3.75)">'
+			. '<path d="' . esc_attr( $repo_path ) . '"/>'
 			. '</g>'
 			. '</svg>';
 	}

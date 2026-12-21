@@ -119,46 +119,23 @@ final class PackageInstallGuardViewTest extends TestCase {
 	}
 
 	public function test_install_disables_wrong_actions_for_managed_match_blocking_error_and_missing_repository(): void {
-		$managed_choices = array(
-			'choices' => array(),
-			'managed' => array(
-				array_combine(
-					array( 'provider', 'repository_id', 'subdirectory', 'name', 'url' ),
-					array( 'gh', 'repo-42', 'sub', 'Managed Plugin', 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=managed%2Fmanaged.php' )
-				),
-			),
-		);
-		$found_lookup    = array(
-			'mode'    => 'lookup',
-			'success' => true,
-			'data'    => array(
-				'repository' => array_combine(
-					array( 'provider', 'provider_repository_id', 'locator', 'default_branch' ),
-					array( 'gh', 'repo-42', 'owner/managed', 'main' )
-				),
-			),
-		);
+		$managed_choices = self::json_row( '{"choices":[{"identifier":"installed/installed.php","name":"Installed Plugin","eligible":true,"reason":"","provider":"gh","repository":"owner/installed","suggest_provider":"","suggest_repository":"","working_copy":""}],"managed":[{"provider":"gh","repository_id":"repo-7","subdirectory":"sub","name":"Wrong ID","url":"https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=wrong-id"},{"provider":"bb","repository_id":"repo-42","subdirectory":"sub","name":"Wrong Provider","url":"https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=wrong-provider"},{"provider":"gh","repository_id":"repo-42","subdirectory":"sub","name":"Managed Plugin","url":"https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=managed%2Fmanaged.php"}]}' );
+		$found_lookup    = self::json_row( '{"mode":"lookup","success":true,"data":{"repository":{"provider":"gh","provider_repository_id":"repo-42","locator":"owner/managed","default_branch":"main"}}}' );
 
-		$matched = $this->render_create(
-			array(
-				'connect_choices'       => $managed_choices,
-				'install_lookup_result' => $found_lookup,
-				'subdirectory_value'    => '/sub/',
-			)
-		);
+		$matched = $this->render_create( array_combine( array( 'connect_choices', 'install_lookup_result', 'subdirectory_value' ), array( $managed_choices, $found_lookup, '/sub/' ) ) );
 		self::assertStringContainsString( 'data-ran-booster-managed-match-link', $matched );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=managed%2Fmanaged.php"', $matched );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]* hidden [^>]*disabled/', $matched );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="another"[^>]* hidden [^>]*disabled/', $matched );
 
+		// Unmanaged lookup matching a single eligible installed plugin pivots to Connect.
+		$installed_lookup = self::json_row( '{"mode":"lookup","success":true,"data":{"repository":{"provider":"gh","provider_repository_id":"repo-99","locator":"owner/installed","default_branch":"main"}}}' );
+		$pivoted          = $this->render_create( array_combine( array( 'connect_choices', 'install_lookup_result' ), array( $managed_choices, $installed_lookup ) ) );
+		self::assertStringContainsString( 'data-ran-booster-auto-selected-connect', $pivoted );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-match-link', $pivoted );
+
 		// Different subdirectory does not match and enables install buttons.
-		$ready = $this->render_create(
-			array(
-				'connect_choices'       => $managed_choices,
-				'install_lookup_result' => $found_lookup,
-				'subdirectory_value'    => 'other',
-			)
-		);
+		$ready = $this->render_create( array_combine( array( 'connect_choices', 'install_lookup_result', 'subdirectory_value' ), array( $managed_choices, $found_lookup, 'other' ) ) );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-match-link', $ready );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"(?![^>]*disabled)[^>]*>/', $ready );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="another"(?![^>]*disabled)[^>]*>/', $ready );
@@ -169,43 +146,19 @@ final class PackageInstallGuardViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="another"[^>]*disabled/', $missing );
 
 		// Blocking lookup error disables primary, "Install and add another", and post-install "Install another" even when subdirectory error keeps repository_found true.
-		$blocking_error = array(
-			'success' => false,
-			'data'    => array_combine( array( 'field', 'message' ), array( 'repository', 'Repository lookup failed.' ) ),
-		);
-		$blocked        = $this->render_create(
-			array(
-				'install_lookup_result'      => $blocking_error,
-				'install_subdirectory_error' => 'Subdirectory error.',
-			)
-		);
+		$blocking_error = self::json_row( '{"success":false,"data":{"field":"repository","message":"Repository lookup failed."}}' );
+		$blocked        = $this->render_create( array_combine( array( 'install_lookup_result', 'install_subdirectory_error' ), array( $blocking_error, 'Subdirectory error.' ) ) );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]*disabled/', $blocked );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="another"[^>]*disabled/', $blocked );
 
-		$post_blocked = $this->render_create(
-			array(
-				'managed_package_identifier' => 'example/example.php',
-				'package_return_args'        => array( 'view' => 'all' ),
-				'install_lookup_result'      => $blocking_error,
-				'install_subdirectory_error' => 'Subdirectory error.',
-			)
-		);
+		$post_blocked = $this->render_create( array_combine( array( 'managed_package_identifier', 'package_return_args', 'install_lookup_result', 'install_subdirectory_error' ), array( 'example/example.php', array( 'view' => 'all' ), $blocking_error, 'Subdirectory error.' ) ) );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=example/example.php&amp;view=all"', $post_blocked );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[install_another\]" value="1"\s+disabled/', $post_blocked );
 
-		$post_missing = $this->render_create(
-			array(
-				'managed_package_identifier' => 'example/example.php',
-			)
-		);
+		$post_missing = $this->render_create( array( 'managed_package_identifier' => 'example/example.php' ) );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[install_another\]" value="1"\s+disabled/', $post_missing );
 
-		$post_ready = $this->render_create(
-			array(
-				'managed_package_identifier' => 'example/example.php',
-				'install_lookup_result'      => $found_lookup,
-			)
-		);
+		$post_ready = $this->render_create( array_combine( array( 'managed_package_identifier', 'install_lookup_result' ), array( 'example/example.php', $found_lookup ) ) );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[install_another\]" value="1" >Install another plugin<\/button>/', $post_ready );
 	}
 

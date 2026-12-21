@@ -9,8 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\RepositoryProvider\InvalidProviderCode;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\Secrets\CredentialAuthority;
 
 /** Administrator-facing copy for the closed deployment outcome set. */
 final class DeploymentOutcomeMessage {
@@ -19,32 +23,137 @@ final class DeploymentOutcomeMessage {
 	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
 	 */
 	public static function for_activity( string $status, string $reason, string $message = '' ): string {
+		return self::resolve_activity_copy( $status, $reason, $message, false );
+	}
+
+	/**
+	 * Escaped HTML copy for an Activity status and reason pair, linking actionable recovery destinations
+	 * when the current user holds the target destination capability and context is available.
+	 *
+	 * Plain-text callers keep for_activity(); unauthorized users or rows without context fall back to plain text.
+	 */
+	public static function for_activity_html(
+		string $status,
+		string $reason,
+		string $message = '',
+		string $provider_code = '',
+		string $package_type = '',
+		string $package_identifier = ''
+	): string {
+		return self::resolve_activity_copy( $status, $reason, $message, true, $provider_code, $package_type, $package_identifier );
+	}
+
+	/**
+	 * Shared resolver for plain-text and HTML Activity outcome copy so both surfaces stay aligned.
+	 */
+	private static function resolve_activity_copy(
+		string $status,
+		string $reason,
+		string $message,
+		bool $as_html,
+		string $provider_code = '',
+		string $package_type = '',
+		string $package_identifier = ''
+	): string {
 		if ( 'incomplete' === $status ) {
-			return __( 'Completion not recorded', 'ran-booster' );
+			$incomplete = __( 'Completion not recorded', 'ran-booster' );
+			return $as_html ? esc_html( $incomplete ) : $incomplete;
 		}
 		if ( '' !== $message ) {
-			return $message;
+			return $as_html ? esc_html( $message ) : $message;
 		}
-		$unmatched = match ( $reason ) {
-			'webhook.unmatched.no_candidate' => __( 'Push received; no managed package uses this repository.', 'ran-booster' ),
-			'webhook.unmatched.release_source' => __( 'Push received; the package updates from releases, not a branch.', 'ran-booster' ),
-			'webhook.unmatched.policy_not_automatic' => __( 'Push received; the package\'s updates are not set to Automatic.', 'ran-booster' ),
-			'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
-			'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
-			'webhook.unmatched.repository_renamed' => __( 'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package without deleting it and connect it again under the new repository name.', 'ran-booster' ),
-			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
-			'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
-			'webhook.unmatched.file_mods_disabled' => __( 'Push received; WordPress file modifications are disabled for this site.', 'ran-booster' ),
-			'webhook.skipped.needs_attention' => __( 'Push received; an earlier deployment needs review first.', 'ran-booster' ),
-			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its webhook secrets.', 'ran-booster' ),
-			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved webhook secret is not valid. Save it again.', 'ran-booster' ),
-			'webhook.rejected.profiles_over_limit' => __( 'Delivery refused; this Git provider has more webhook secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
-			default => null,
-		};
+
+		$can_link               = $as_html && current_user_can( 'manage_options' );
+		$can_manage_credentials = $can_link && CredentialAuthority::held();
+		$admin_url              = $can_link ? self::admin_base_url() : '';
+		$unmatched              = null;
+		$has_link               = false;
+
+		switch ( $reason ) {
+			case 'webhook.skipped.needs_attention':
+				$url       = $can_link ? self::package_activity_url( $provider_code, $package_type, $package_identifier ) : null;
+				$has_link  = null !== $url;
+				$unmatched = self::format_linked_sentence(
+					/* translators: 1: opening link tag to package Activity, or empty string; 2: closing link tag, or empty string. */
+					__( 'Push received; an %1$searlier deployment%2$s needs review first.', 'ran-booster' ),
+					$as_html,
+					$url
+				);
+				break;
+			case 'webhook.rejected.secret_store_unavailable':
+				$url       = $can_link ? $admin_url . '?page=ran-booster-settings#ran-booster-storage' : null;
+				$has_link  = null !== $url;
+				$unmatched = self::format_linked_sentence(
+					/* translators: 1: opening link tag to Secure credential storage in Settings, or empty string; 2: closing link tag, or empty string. */
+					__( 'Delivery refused; Booster could not read its %1$swebhook secrets%2$s.', 'ran-booster' ),
+					$as_html,
+					$url
+				);
+				break;
+			case 'webhook.rejected.profile_invalid':
+			case 'webhook.rejected.secret_invalid':
+				$url       = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
+				$has_link  = null !== $url;
+				$unmatched = self::format_linked_sentence(
+					/* translators: 1: opening link tag to provider Webhook secrets, or empty string; 2: closing link tag, or empty string. */
+					__( 'Delivery refused; a saved webhook secret is not valid. %1$sSave it again%2$s.', 'ran-booster' ),
+					$as_html,
+					$url
+				);
+				break;
+			case 'webhook.rejected.profiles_over_limit':
+				$url       = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
+				$has_link  = null !== $url;
+				$unmatched = self::format_linked_sentence(
+					/* translators: 1: opening link tag to provider Webhook secrets, or empty string; 2: closing link tag, or empty string. */
+					__( 'Delivery refused; this Git provider has more webhook secrets than its limit. %1$sRemove secrets%2$s or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
+					$as_html,
+					$url
+				);
+				break;
+			default:
+				$plain_unmatched = match ( $reason ) {
+					'webhook.unmatched.no_candidate' => __( 'Push received; no managed package uses this repository.', 'ran-booster' ),
+					'webhook.unmatched.release_source' => __( 'Push received; the package updates from releases, not a branch.', 'ran-booster' ),
+					'webhook.unmatched.policy_not_automatic' => __( 'Push received; the package\'s updates are not set to Automatic.', 'ran-booster' ),
+					'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
+					'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
+					'webhook.unmatched.repository_renamed' => __( 'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package without deleting it and connect it again under the new repository name.', 'ran-booster' ),
+					'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
+					'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
+					'webhook.unmatched.file_mods_disabled' => __( 'Push received; WordPress file modifications are disabled for this site.', 'ran-booster' ),
+					default => null,
+				};
+				if ( null !== $plain_unmatched ) {
+					$unmatched = $as_html ? esc_html( $plain_unmatched ) : $plain_unmatched;
+				}
+				break;
+		}
+
 		if ( null !== $unmatched ) {
-			return $unmatched . ' ' . __( 'Repeats within an hour are not listed; turn on debug logging to see them.', 'ran-booster' );
+			$logging_url = ( $can_link && ! $has_link ) ? $admin_url . '?page=ran-booster&tab=troubleshooting&panel=logging' : null;
+			$note        = self::format_linked_sentence(
+				/* translators: 1: opening link tag to Troubleshooting logging, or empty string; 2: closing link tag, or empty string. */
+				__( 'Repeats within an hour are not listed; turn on %1$sdebug logging%2$s to see them.', 'ran-booster' ),
+				$as_html,
+				$logging_url
+			);
+
+			return $unmatched . ' ' . $note;
 		}
-		return match ( $reason ) {
+
+		if ( 'credential_expired' === $reason ) {
+			$credentials_url = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'credentials' ) : null;
+
+			return self::format_linked_sentence(
+				/* translators: 1: opening link tag to provider Credentials, or empty string; 2: closing link tag, or empty string. */
+				__( 'The selected credential has expired. %1$sReplace or update it%2$s.', 'ran-booster' ),
+				$as_html,
+				$credentials_url
+			);
+		}
+
+		$plain = match ( $reason ) {
 			'addon.source_tables_missing' => __( 'The add-on could not find the expected source plugin database tables.', 'ran-booster' ),
 			'addon.source_schema_unsupported' => __( 'The installed source plugin schema or API version is not supported by this add-on.', 'ran-booster' ),
 			'addon.source_read_failed' => __( 'The add-on encountered a database error while reading source plugin records.', 'ran-booster' ),
@@ -64,7 +173,6 @@ final class DeploymentOutcomeMessage {
 			'ref_not_found' => __( 'The saved branch could not be found. Check the branch name on the provider.', 'ran-booster' ),
 			'redirect_blocked' => DeploymentOutcome::message_for_code( 'provider_redirected' ),
 			'credential_rejected' => DeploymentOutcome::message_for_code( 'provider_credential_rejected' ),
-			'credential_expired' => __( 'The selected credential has expired. Replace or update it.', 'ran-booster' ),
 			'credential_store_unavailable', 'credential_unavailable' => DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ),
 			'permission_denied', 'access_denied' => DeploymentOutcome::message_for_code( 'provider_access_denied' ),
 			'repository_not_found_or_no_access', 'not_found_or_no_access' => DeploymentOutcome::message_for_code( 'provider_repository_missing' ),
@@ -129,6 +237,43 @@ final class DeploymentOutcomeMessage {
 				default => __( 'Check could not complete.', 'ran-booster' ),
 			},
 		};
+
+		return $as_html ? esc_html( $plain ) : $plain;
+	}
+
+	private static function format_linked_sentence( string $template, bool $as_html, ?string $url = null ): string {
+		if ( ! $as_html ) {
+			return sprintf( $template, '', '' );
+		}
+		$escaped = esc_html( $template );
+		if ( null === $url || '' === $url ) {
+			return sprintf( $escaped, '', '' );
+		}
+
+		return sprintf( $escaped, '<a href="' . esc_url( $url ) . '">', '</a>' );
+	}
+
+	private static function admin_base_url(): string {
+		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+	}
+
+	private static function package_activity_url( string $provider_code, string $package_type, string $package_identifier ): ?string {
+		$url = FeedbackFlash::activity_url( $provider_code, $package_type, $package_identifier );
+
+		return str_contains( $url, '&activity_package=' ) ? $url : null;
+	}
+
+	private static function provider_view_url( string $admin_url, string $provider_code, string $view ): ?string {
+		if ( '' === $provider_code ) {
+			return null;
+		}
+		try {
+			$normalized = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidProviderCode ) {
+			return null;
+		}
+
+		return ProviderTabLinks::link( null, $admin_url, $normalized, '&view=' . rawurlencode( $view ) );
 	}
 
 	/** @return array<string, string> Closed, display-safe observation details. */
@@ -309,7 +454,7 @@ final class DeploymentOutcomeMessage {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}
-		$admin_url    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$admin_url    = self::admin_base_url();
 		$replacements = array(
 			DeploymentOutcome::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
 			DeploymentOutcome::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',

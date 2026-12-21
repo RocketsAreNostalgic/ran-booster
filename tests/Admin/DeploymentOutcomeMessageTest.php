@@ -595,4 +595,206 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"ghp-0123456789abcdef","error_code":-1}' )
 		);
 	}
+
+	public function test_activity_html_links_tr2_through_tr6_with_single_link_discipline_and_plain_fallbacks(): void {
+		$package_param = rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'demo/demo.php' ) ) );
+
+		// TR2: links earlier deployment to package-filtered Activity and suppresses TR5 debug logging link.
+		$tr2 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' );
+		self::assertSame( 1, substr_count( $tr2, '<a ' ) );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . $package_param . '">earlier deployment</a>',
+			$tr2
+		);
+		self::assertStringContainsString( 'turn on debug logging to see them.', $tr2 );
+		self::assertStringNotContainsString( 'panel=logging', $tr2 );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.skipped.needs_attention' ) );
+
+		// TR2 without package context falls back to plain sentence 1 so TR5 links debug logging.
+		$tr2_no_pkg = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'repository', 'owner/repo' );
+		self::assertSame( 1, substr_count( $tr2_no_pkg, '<a ' ) );
+		self::assertStringContainsString( 'an earlier deployment needs review first.', $tr2_no_pkg );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">debug logging</a>',
+			$tr2_no_pkg
+		);
+
+		// TR3: links webhook secrets to Storage and suppresses TR5 debug logging link.
+		$tr3 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' );
+		self::assertSame( 1, substr_count( $tr3, '<a ' ) );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">webhook secrets</a>',
+			$tr3
+		);
+		self::assertStringNotContainsString( 'panel=logging', $tr3 );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_activity( 'rejected', 'webhook.rejected.secret_store_unavailable' ) );
+
+		// TR4: links Save it again / Remove secrets to provider Webhook secrets and suppresses TR5.
+		foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' ) as $reason ) {
+			$tr4 = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' );
+			self::assertSame( 1, substr_count( $tr4, '<a ' ), $reason );
+			self::assertStringContainsString(
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Save it again</a>',
+				$tr4,
+				$reason
+			);
+			self::assertStringNotContainsString( 'panel=logging', $tr4, $reason );
+
+			// Missing or invalid provider falls back to plain sentence 1 so TR5 links debug logging.
+			$tr4_no_provider = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'overview' );
+			self::assertSame( 1, substr_count( $tr4_no_provider, '<a ' ), $reason );
+			self::assertStringContainsString( 'Save it again.', $tr4_no_provider, $reason );
+			self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4_no_provider, $reason );
+		}
+
+		$tr4_limit = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.profiles_over_limit', '', 'bb' );
+		self::assertSame( 1, substr_count( $tr4_limit, '<a ' ) );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=bb&amp;view=signing-secrets">Remove secrets</a>',
+			$tr4_limit
+		);
+		self::assertStringNotContainsString( 'panel=logging', $tr4_limit );
+
+		$tr4_limit_no_provider = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.profiles_over_limit' );
+		self::assertSame( 1, substr_count( $tr4_limit_no_provider, '<a ' ) );
+		self::assertStringContainsString( 'Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', $tr4_limit_no_provider );
+		self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4_limit_no_provider );
+
+		// TR5: unmatched webhook rows have no other link, so debug logging links to Logging.
+		foreach ( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
+			$tr5 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.' . $reason, '', 'gh' );
+			self::assertSame( 1, substr_count( $tr5, '<a ' ), $reason );
+			self::assertStringContainsString(
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">debug logging</a>',
+				$tr5,
+				$reason
+			);
+			self::assertStringNotContainsString( '&amp;amp;', $tr5, $reason );
+		}
+
+		// TR6: credential_expired links Replace or update it to provider Credentials when provider is valid.
+		$tr6 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' );
+		self::assertSame( 1, substr_count( $tr6, '<a ' ) );
+		self::assertSame(
+			'The selected credential has expired. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">Replace or update it</a>.',
+			$tr6
+		);
+		self::assertSame(
+			'The selected credential has expired. Replace or update it.',
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired' )
+		);
+		self::assertSame(
+			'The selected credential has expired. Replace or update it.',
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', '../evil' )
+		);
+		self::assertSame(
+			'The selected credential has expired. Replace or update it.',
+			DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' )
+		);
+
+		// Custom stored messages and incomplete status remain escaped plain text without links.
+		self::assertSame(
+			'Custom &lt;a href=&quot;https://evil.test&quot;&gt;link&lt;/a&gt;',
+			DeploymentOutcomeMessage::for_activity_html( 'failed', 'credential_expired', 'Custom <a href="https://evil.test">link</a>', 'gh' )
+		);
+		self::assertSame(
+			'Completion not recorded',
+			DeploymentOutcomeMessage::for_activity_html( 'incomplete', 'credential_expired', '', 'gh' )
+		);
+	}
+
+	public function test_activity_html_falls_back_to_plain_text_without_manage_options(): void {
+		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			foreach ( array(
+				array( 'skipped', 'webhook.skipped.needs_attention', 'gh', 'plugin', 'demo/demo.php' ),
+				array( 'rejected', 'webhook.rejected.secret_store_unavailable', 'gh', 'provider', 'gh' ),
+				array( 'rejected', 'webhook.rejected.profile_invalid', 'gh', 'provider', 'gh' ),
+				array( 'rejected', 'webhook.rejected.profiles_over_limit', 'gh', 'provider', 'gh' ),
+				array( 'skipped', 'webhook.unmatched.no_candidate', 'gh', 'repository', 'owner/repo' ),
+				array( 'rejected', 'credential_expired', 'gh', 'plugin', 'demo/demo.php' ),
+			) as [$status, $reason, $provider, $type, $identifier] ) {
+				$html = DeploymentOutcomeMessage::for_activity_html( $status, $reason, '', $provider, $type, $identifier );
+				self::assertStringNotContainsString( '<a ', $html, $reason );
+				self::assertSame( esc_html( DeploymentOutcomeMessage::for_activity( $status, $reason ) ), $html, $reason );
+			}
+		} finally {
+			if ( null === $capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			}
+		}
+	}
+
+	public function test_activity_html_gates_tr4_and_tr6_on_credential_authority_while_keeping_tr2_tr3_and_tr5(): void {
+		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			// TR4 falls back to plain sentence 1 without CredentialAuthority::held(), allowing TR5 debug logging link.
+			foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid', 'webhook.rejected.profiles_over_limit' ) as $reason ) {
+				$tr4 = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' );
+				self::assertStringNotContainsString( 'view=signing-secrets', $tr4, $reason );
+				self::assertSame( 1, substr_count( $tr4, '<a ' ), $reason );
+				self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4, $reason );
+			}
+
+			// TR6 falls back to plain text without CredentialAuthority::held().
+			$tr6 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' );
+			self::assertSame( 'The selected credential has expired. Replace or update it.', $tr6 );
+			self::assertStringNotContainsString( '<a ', $tr6 );
+
+			// TR2, TR3, and TR5 only require manage_options and remain linked.
+			$tr2 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' );
+			self::assertSame( 1, substr_count( $tr2, '<a ' ) );
+			self::assertStringContainsString( '>earlier deployment</a>', $tr2 );
+
+			$tr3 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' );
+			self::assertSame( 1, substr_count( $tr3, '<a ' ) );
+			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">webhook secrets</a>', $tr3 );
+
+			$tr5 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' );
+			self::assertSame( 1, substr_count( $tr5, '<a ' ) );
+			self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr5 );
+		} finally {
+			if ( null === $capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			}
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_activity_html_links_follow_network_admin_on_multisite(): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+
+		self::assertStringContainsString(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=',
+			DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' )
+		);
+		self::assertStringContainsString(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' )
+		);
+		self::assertStringContainsString(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets',
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_invalid', '', 'gh' )
+		);
+		self::assertStringContainsString(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging',
+			DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' )
+		);
+		self::assertStringContainsString(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials',
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' )
+		);
+	}
 }

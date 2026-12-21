@@ -419,9 +419,9 @@ final class ReleasePlatformContractTest extends TestCase {
 			)
 		);
 		self::assertContains( 'repo', $filled_16_keys );
-		$octicons_keys  = array_values( array_diff( $filled_16_keys, array( 'repo' ) ) );
+		$octicons_keys  = $filled_16_keys;
 		$octicons_count = count( $octicons_keys );
-		self::assertSame( 29, $octicons_count );
+		self::assertSame( 30, $octicons_count );
 
 		$notice = $this->normalize_prose_whitespace( $this->read_text( $root . '/NOTICE.md' ) );
 		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );
@@ -431,14 +431,6 @@ final class ReleasePlatformContractTest extends TestCase {
 			'RAN Booster™',
 			'WordPress, GitHub, Bitbucket, Atlassian, GitLab, Codeberg, and WP Pusher are trademarks of their respective owners. Rockets Are Nostalgic is independent and is not affiliated with or endorsed by any of them.',
 			'Third-party trademarks and brand icons remain the property of their respective owners and are excluded from the GPL license; they are used solely to identify compatible services.',
-			'Git Logo',
-			'Jason Long',
-			'https://git-scm.com/downloads/logos',
-			'https://creativecommons.org/licenses/by/3.0/',
-			'CC BY 3.0',
-			'@gitlab/svgs',
-			'Copyright (c) 2011-present GitLab Inc.',
-			'monochrome',
 			'@primer/octicons',
 			$octicons_count . ' UI and domain glyphs',
 			'mark-github',

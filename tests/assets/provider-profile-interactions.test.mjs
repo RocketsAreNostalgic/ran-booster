@@ -1210,7 +1210,25 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	};
 	const webhookTarget = { value: '' };
 	const webhookSecret = { required: true, dataset: {}, placeholder: '' };
-	const webhookCancel = { addEventListener() {} };
+	let webhookCancelHandler = null;
+	const webhookCancel = {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
+		addEventListener(type, handler) {
+			if (type === 'click') {
+				webhookCancelHandler = handler;
+			}
+		},
+		click() {
+			const event = {
+				defaultPrevented: false,
+				preventDefault() {
+					this.defaultPrevented = true;
+				},
+			};
+			webhookCancelHandler?.(event);
+			return event;
+		},
+	};
 	const webhookFooter = {
 		querySelector(selector) {
 			return selector === '[data-webhook-cancel]' ? webhookCancel : null;
@@ -1335,4 +1353,93 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	webhookTriggerAdd.click();
 	assert.equal(webhookId.value, '');
 	assert.equal(webhookNonce.value, 'nonce-create-webhook');
+
+	// Clicking a server-rendered Cancel anchor inside the JS webhook dialog prevents navigation and closes.
+	const dialogCancelEvent = webhookCancel.click();
+	assert.equal(dialogCancelEvent.defaultPrevented, true);
+	assert.equal(webhookNonce.value, 'nonce-create-webhook-default');
+
+	// Inline webhook Cancel anchor: prevents navigation and restores focus when JS opened the inline fallback,
+	// and preserves native link navigation when opened directly by the server without a JS dialog or trigger.
+	let inlineFocusCalls = 0;
+	const inlineTrigger = {
+		...makeButton({ 'data-nonce': 'nonce-inline-webhook' }),
+		focus() {
+			inlineFocusCalls += 1;
+		},
+	};
+	let inlineCancelHandler = null;
+	const inlineCancel = {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
+		addEventListener(type, handler) {
+			if (type === 'click') {
+				inlineCancelHandler = handler;
+			}
+		},
+		click() {
+			const event = {
+				defaultPrevented: false,
+				preventDefault() {
+					this.defaultPrevented = true;
+				},
+			};
+			inlineCancelHandler?.(event);
+			return event;
+		},
+	};
+	const inlineForm = {
+		...webhookForm,
+		querySelector(selector) {
+			return selector === '[data-dialog-footer]'
+				? {
+						querySelector: (s) =>
+							s === '[data-webhook-cancel]' ? inlineCancel : null,
+					}
+				: webhookForm.querySelector(selector);
+		},
+	};
+	const inlineModal = {
+		...webhookModal,
+		hidden: false,
+		dataset: {},
+		querySelector(selector) {
+			return selector === 'form'
+				? inlineForm
+				: webhookModal.querySelector(selector);
+		},
+	};
+	loadFunction('initWebhookSecretDialog', {
+		document: {
+			querySelector: (s) =>
+				s === '[data-credential-modal="webhook"]' ? inlineModal : null,
+			querySelectorAll: (s) =>
+				s === '.ran-booster-open-credential-modal[data-modal="webhook"]'
+					? [inlineTrigger]
+					: [],
+		},
+		window: {},
+		__: (text) => text,
+		webhookSecretModalStates: new WeakMap(),
+		captureModalHiddenDefaults,
+		resetCredentialModal,
+		populateCredentialModal,
+		clearAllFieldErrors() {},
+		clearFieldError() {},
+		clearFormSummaryError() {},
+		bindFieldErrorValidation() {},
+		validateWebhookForm: () => true,
+		updateWebhookFields() {},
+	})();
+
+	const serverInlineCancelEvent = inlineCancel.click();
+	assert.equal(serverInlineCancelEvent.defaultPrevented, false);
+	assert.equal(inlineModal.hidden, false);
+
+	inlineModal.hidden = true;
+	inlineTrigger.click();
+	assert.equal(inlineModal.hidden, false);
+	const jsInlineCancelEvent = inlineCancel.click();
+	assert.equal(jsInlineCancelEvent.defaultPrevented, true);
+	assert.equal(inlineModal.hidden, true);
+	assert.equal(inlineFocusCalls, 1);
 });

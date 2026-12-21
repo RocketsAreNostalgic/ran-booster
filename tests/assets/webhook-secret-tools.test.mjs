@@ -9,7 +9,10 @@ const source = fs.readFileSync(
 );
 
 function loadFunction(name, dependencies = {}) {
-	const signature = `\tfunction ${name}(`;
+	const signature =
+		name === 'copyToClipboard'
+			? `\tasync function ${name}(`
+			: `\tfunction ${name}(`;
 	const start = source.indexOf(signature);
 	assert.notEqual(start, -1, `The ${name} function must exist.`);
 
@@ -36,6 +39,39 @@ function loadFunction(name, dependencies = {}) {
 		...Object.keys(dependencies),
 		`"use strict"; return (${source.slice(start, end)});`
 	)(...Object.values(dependencies));
+}
+
+function tinyClassList() {
+	const set = new Set();
+	return {
+		add: (...names) => names.forEach((n) => set.add(n)),
+		remove: (...names) => names.forEach((n) => set.delete(n)),
+		toggle(name, force) {
+			if (force) {
+				set.add(name);
+			} else {
+				set.delete(name);
+			}
+		},
+		contains: (name) => set.has(name),
+	};
+}
+
+function tinyControl(attrs = {}) {
+	const map = new Map(Object.entries(attrs));
+	const listeners = new Map();
+	return {
+		isConnected: true,
+		disabled: false,
+		hidden: false,
+		dataset: {},
+		classList: tinyClassList(),
+		listeners,
+		addEventListener: (type, fn) => listeners.set(type, fn),
+		getAttribute: (name) => map.get(name) ?? null,
+		setAttribute: (name, value) => map.set(name, String(value)),
+		removeAttribute: (name) => map.delete(name),
+	};
 }
 
 test('generateSecureBase64Url emits a 64-character base64url secret and fails closed without CSPRNG', () => {
@@ -119,4 +155,118 @@ test('readCopyValue trims secrets only when requested and secure-inputs never fa
 		'  keep-spaces  '
 	);
 	assert.doesNotMatch(source, /Math\.random/);
+});
+
+test('copyToClipboard failure keeps masked secret masked and emits secret-free status text', async () => {
+	const readCopyValue = loadFunction('readCopyValue');
+	const clipboardStates = new WeakMap();
+	const resetClipboard = loadFunction('resetClipboard', {
+		clipboardStates,
+		window: { clearTimeout() {} },
+	});
+	const copyToClipboard = loadFunction('copyToClipboard', {
+		__: (msg) => msg,
+		clipboardStates,
+		readCopyValue,
+		resetClipboard,
+		window: {
+			navigator: {
+				clipboard: {
+					writeText: async () => {
+						throw new Error('denied');
+					},
+				},
+			},
+		},
+	});
+
+	const input = {
+		...tinyControl(),
+		type: 'password',
+		value: 'super-secret-synthetic-token-123456',
+		dataset: { copyValue: 'trim' },
+		focus() {
+			this.focused = true;
+		},
+		select() {
+			this.selected = true;
+		},
+	};
+	const status = {
+		...tinyControl(),
+		textContent: '',
+		dataset: {
+			copiedMessage: 'Secret copied.',
+			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show secret, then copy manually.',
+		},
+	};
+	const root = {
+		querySelector: (sel) => (sel === '[data-copy-value]' ? input : status),
+	};
+	const button = {
+		...tinyControl({ 'aria-label': 'Copy secret' }),
+		closest: () => root,
+	};
+
+	await copyToClipboard(button);
+	assert.equal(input.type, 'password');
+	assert.equal(
+		status.textContent,
+		'Clipboard failed; choose Show secret, then copy manually.'
+	);
+	assert.equal(status.textContent.includes(input.value), false);
+});
+
+test('initGeneratedSecretTools preserves existing secret on generation failure and emits secret-free status', () => {
+	const readCopyValue = loadFunction('readCopyValue');
+	const initSecretVisibility = loadFunction('initSecretVisibility');
+	const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
+		readCopyValue,
+		resetClipboard() {},
+		initSecretVisibility,
+		generateSecureBase64Url() {
+			throw new Error('csprng unavailable');
+		},
+	});
+
+	const input = {
+		...tinyControl(),
+		type: 'password',
+		value: 'existing-secret-must-survive-failure',
+		dataset: { copyValue: 'trim' },
+	};
+	const visibility = tinyControl({ 'aria-label': 'Show secret' });
+	visibility.dataset = {
+		showLabel: 'Show secret',
+		hideLabel: 'Hide secret',
+	};
+	const visibilityIcon = tinyControl();
+	const generate = tinyControl();
+	const copy = tinyControl();
+	const status = {
+		...tinyControl(),
+		textContent: '',
+		dataset: {
+			generatedMessage: 'Secret generated.',
+			generationFailedMessage: 'Secure generation unavailable.',
+		},
+	};
+
+	const tools = initGeneratedSecretTools({
+		input,
+		visibility,
+		visibilityIcon,
+		generate,
+		copy,
+		status,
+		byteLength: 48,
+	});
+
+	assert.equal(tools.generate(), false);
+	assert.equal(input.value, 'existing-secret-must-survive-failure');
+	assert.equal(input.type, 'password');
+	assert.equal(status.textContent, 'Secure generation unavailable.');
+	assert.equal(status.textContent.includes(input.value), false);
 });

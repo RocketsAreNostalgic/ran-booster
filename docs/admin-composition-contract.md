@@ -998,6 +998,9 @@ instead of naming a screen, tab, or panel without a link:
   `.ran-wp-ui-notice__actions` row is acceptable when the notice pattern already
   uses an action row. Fold or remove trailing body links, wrong destinations,
   and multi-link clutter.
+- **Destination priority:** prefer the **control** that resolves the problem,
+  then the **evidence** screen when no direct control exists, and link to
+  **documentation** only when neither applies.
 - **Capability gate and network-aware URLs:** every destination link must be
   gated on the target screen's capability and fall back to plain text when the
   current user lacks it. Build all internal administration destinations with the

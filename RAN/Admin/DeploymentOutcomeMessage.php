@@ -14,6 +14,7 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\Secrets\CredentialAuthority;
 
 /** Administrator-facing copy for the closed deployment outcome set. */
 final class DeploymentOutcomeMessage {
@@ -27,7 +28,7 @@ final class DeploymentOutcomeMessage {
 
 	/**
 	 * Escaped HTML copy for an Activity status and reason pair, linking actionable recovery destinations
-	 * when the current user can manage Booster options and destination context is available.
+	 * when the current user holds the target destination capability and context is available.
 	 *
 	 * Plain-text callers keep for_activity(); unauthorized users or rows without context fall back to plain text.
 	 */
@@ -62,10 +63,11 @@ final class DeploymentOutcomeMessage {
 			return $as_html ? esc_html( $message ) : $message;
 		}
 
-		$can_link  = $as_html && current_user_can( 'manage_options' );
-		$admin_url = $can_link ? self::admin_base_url() : '';
-		$unmatched = null;
-		$has_link  = false;
+		$can_link               = $as_html && current_user_can( 'manage_options' );
+		$can_manage_credentials = $can_link && CredentialAuthority::held();
+		$admin_url              = $can_link ? self::admin_base_url() : '';
+		$unmatched              = null;
+		$has_link               = false;
 
 		switch ( $reason ) {
 			case 'webhook.skipped.needs_attention':
@@ -90,7 +92,7 @@ final class DeploymentOutcomeMessage {
 				break;
 			case 'webhook.rejected.profile_invalid':
 			case 'webhook.rejected.secret_invalid':
-				$url       = $can_link ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
+				$url       = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
 				$has_link  = null !== $url;
 				$unmatched = self::format_linked_sentence(
 					/* translators: 1: opening link tag to provider Webhook secrets, or empty string; 2: closing link tag, or empty string. */
@@ -100,7 +102,7 @@ final class DeploymentOutcomeMessage {
 				);
 				break;
 			case 'webhook.rejected.profiles_over_limit':
-				$url       = $can_link ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
+				$url       = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'signing-secrets' ) : null;
 				$has_link  = null !== $url;
 				$unmatched = self::format_linked_sentence(
 					/* translators: 1: opening link tag to provider Webhook secrets, or empty string; 2: closing link tag, or empty string. */
@@ -141,7 +143,7 @@ final class DeploymentOutcomeMessage {
 		}
 
 		if ( 'credential_expired' === $reason ) {
-			$credentials_url = $can_link ? self::provider_view_url( $admin_url, $provider_code, 'credentials' ) : null;
+			$credentials_url = $can_manage_credentials ? self::provider_view_url( $admin_url, $provider_code, 'credentials' ) : null;
 
 			return self::format_linked_sentence(
 				/* translators: 1: opening link tag to provider Credentials, or empty string; 2: closing link tag, or empty string. */

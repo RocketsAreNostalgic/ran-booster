@@ -729,6 +729,48 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		}
 	}
 
+	public function test_activity_html_gates_tr4_and_tr6_on_credential_authority_while_keeping_tr2_tr3_and_tr5(): void {
+		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			// TR4 falls back to plain sentence 1 without CredentialAuthority::held(), allowing TR5 debug logging link.
+			foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid', 'webhook.rejected.profiles_over_limit' ) as $reason ) {
+				$tr4 = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' );
+				self::assertStringNotContainsString( 'view=signing-secrets', $tr4, $reason );
+				self::assertSame( 1, substr_count( $tr4, '<a ' ), $reason );
+				self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4, $reason );
+			}
+
+			// TR6 falls back to plain text without CredentialAuthority::held().
+			$tr6 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' );
+			self::assertSame( 'The selected credential has expired. Replace or update it.', $tr6 );
+			self::assertStringNotContainsString( '<a ', $tr6 );
+
+			// TR2, TR3, and TR5 only require manage_options and remain linked.
+			$tr2 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' );
+			self::assertSame( 1, substr_count( $tr2, '<a ' ) );
+			self::assertStringContainsString( '>earlier deployment</a>', $tr2 );
+
+			$tr3 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' );
+			self::assertSame( 1, substr_count( $tr3, '<a ' ) );
+			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">webhook secrets</a>', $tr3 );
+
+			$tr5 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' );
+			self::assertSame( 1, substr_count( $tr5, '<a ' ) );
+			self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr5 );
+		} finally {
+			if ( null === $capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			}
+		}
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_activity_html_links_follow_network_admin_on_multisite(): void {

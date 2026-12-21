@@ -24,4 +24,6 @@ The previous sibling Git checkout of the neutral updater is intentionally unnece
 
 A production dependency change normally changes `composer.json` and `composer.lock`. A packaging-surface change changes `runtime-packaging-policy.json`. Those are evidence/product inputs. A policy change therefore forces fresh exact-main Quality evidence; it is not, merely by being a packaging input, classified as privileged Release Please authority. Changes to the executable builder/verifier scripts remain changes to Booster's current release-control implementation and retain their existing trust-path treatment until the separate release-authority work changes that boundary.
 
+Publish a new version of a bundled package before updating Booster's lock to it. The verifier rejects a branch such as `dev-main`; do not weaken that check to try an unreleased package. Booster bundles the GitHub provider, so the provider must not require Booster through Composer, which would make each depend on the other. The provider tests against a Booster checkout instead.
+
 Do not broaden the policy to copy all of `vendor/`, add package files speculatively, permit nested package surfaces without a new security review, or move this Booster-specific product contract into a generic organisation release workflow.

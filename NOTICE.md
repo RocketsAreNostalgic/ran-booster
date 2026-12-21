@@ -66,20 +66,13 @@ and use-sync-external-store. Their license texts are retained in
 The admin icon set in `RAN/Admin/Component/AdminIcon.php` includes the
 following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
 
-- **Git Logo** (`repo` glyph): Monochrome adaptation of the "Git Logo" by Jason
-  Long (`https://git-scm.com/downloads/logos`), licensed under Creative Commons
-  Attribution 3.0 Unported (CC BY 3.0)
-  (`https://creativecommons.org/licenses/by/3.0/`), via GitLab SVGs
-  (`@gitlab/svgs`, MIT License, Copyright (c) 2011-present GitLab Inc.). The
-  original color mark was adapted to a single-color (`currentColor`) monochrome
-  SVG glyph for admin UI use.
-- **GitHub Primer Octicons** (`@primer/octicons`): 29 UI and domain glyphs
-  (`broadcast`, `git-branch`, `tag`, `beaker`, `key`, `lock`, `history`,
-  `pulse`, `checklist`, `download`, `sync`, `sliders`, `paintbrush`, `server`,
-  `terminal`, `file-code`, `book`, `bookmark`, `home`, `gear`, `tools`,
-  `rocket`, `eye`, `eye-off`, `close`, `copy`, `check`, `chevron-left`, and
-  `chevron-right`) adapted and bundled under the MIT License (Copyright (c)
-  2026 GitHub Inc.).
+- **GitHub Primer Octicons** (`@primer/octicons`): 30 UI and domain glyphs
+  (`repo` via `git-merge`, `broadcast`, `git-branch`, `tag`, `beaker`, `key`,
+  `lock`, `history`, `pulse`, `checklist`, `download`, `sync`, `sliders`,
+  `paintbrush`, `server`, `terminal`, `file-code`, `book`, `bookmark`, `home`,
+  `gear`, `tools`, `rocket`, `eye`, `eye-off`, `close`, `copy`, `check`,
+  `chevron-left`, and `chevron-right`) adapted and bundled under the MIT License
+  (Copyright (c) 2026 GitHub Inc.).
 
 The bundled `ran/booster-github-provider` package
 (`vendor/ran/booster-github-provider/src/GitHubProvider.php`) also includes the
@@ -87,13 +80,12 @@ The bundled `ran/booster-github-provider` package
 mark remains a trademark of GitHub, Inc. and is excluded from the GPL license.
 
 MIT License text applicable to the bundled GitHub Primer Octicons
-(`@primer/octicons`) and GitLab SVGs (`@gitlab/svgs`) icon paths above:
+(`@primer/octicons`) icon paths above:
 
 ```text
 MIT License
 
 Copyright (c) 2026 GitHub Inc. (GitHub Primer Octicons / @primer/octicons)
-Copyright (c) 2011-present GitLab Inc. (GitLab SVGs / @gitlab/svgs)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

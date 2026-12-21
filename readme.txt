@@ -6,7 +6,7 @@ Requires PHP: 8.3
 <!-- x-release-please-start-version -->
 Stable tag: 1.0.0-beta.58
 <!-- x-release-please-end -->
-License: GPL-2.0-only
+License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Deploy WordPress themes and plugins directly from supported Git providers.
@@ -294,15 +294,16 @@ updates for managed packages.
 
 == Development status ==
 
-RAN Booster is in Beta. It began as a GPL fork of WP Pusher. Its PHP namespace is
-`RAN`, so its runtime classes are isolated from the upstream plugin. Source
-attribution and licensing are recorded in `NOTICE.md` and `license.txt`.
+RAN Booster is in Beta. It originated as a GPL fork of WP Pusher 3.0.13; all
+inherited upstream source code has since been replaced, and its runtime classes
+live under the isolated `RAN` PHP namespace. Source provenance and licensing are
+recorded in `NOTICE.md` and `license.txt`.
 
 == Notices and attributions ==
 
 Rockets Are Nostalgic™ and RAN Booster™ are trademarks of Rockets Are
-Nostalgic. The GPL-2.0-only license covers this plugin's code and documentation,
-not those names or RAN logos.
+Nostalgic. The GPL-2.0-or-later license covers this plugin's code and
+documentation, not those names or RAN logos.
 
 WordPress, GitHub, Bitbucket, Atlassian, GitLab, Codeberg, and WP Pusher are
 trademarks of their respective owners. Rockets Are Nostalgic is independent and
@@ -318,12 +319,13 @@ Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
   package also includes `@primer/octicons` `mark-github` (MIT; the GitHub mark
   remains a GitHub trademark excluded from the GPL license).
 
-Bundled runtime notices: RAN Booster is a GPLv2 derivative of WP Pusher 3.0.13
-and ships four bundled RAN libraries plus synced `ran/admin-shell` runtime
-files (GPL-2.0-or-later), HTMX 2.0.10 (0BSD), `@wordpress/ui` / Gutenberg
-runtime and static CSS (GPL-2.0-or-later), and MIT-licensed UI runtime
-dependencies (`@base-ui/*`, `clsx`, `@floating-ui/*`, `colorjs.io`, `memize`,
-`tabbable`, and `use-sync-external-store`).
+Bundled runtime notices: RAN Booster originated as a fork of WP Pusher 3.0.13
+(all inherited upstream source code has since been replaced) and is distributed
+under GPL-2.0-or-later alongside four bundled RAN libraries plus synced
+`ran/admin-shell` runtime files (GPL-2.0-or-later), HTMX 2.0.10 (0BSD),
+`@wordpress/ui` / Gutenberg runtime and static CSS (GPL-2.0-or-later), and
+MIT-licensed UI runtime dependencies (`@base-ui/*`, `clsx`, `@floating-ui/*`,
+`colorjs.io`, `memize`, `tabbable`, and `use-sync-external-store`).
 
 Notices & trademarks: [NOTICE.md](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md)
 (also bundled as `NOTICE.md` alongside `license.txt` in every release archive).

@@ -332,16 +332,9 @@ aliases. Persisted and wire keys, WordPress hooks, request/response schemas,
 headers, nonce payloads, permissions, state transitions and failure ordering keep
 their existing behavior. Foreign receivers retain their actual owner’s names.
 
-Magic package reads preserve getter-first lookup for the existing 15 getter
-keys, including their case variants. Renamed protected backing fields have new
-exact fallback spellings: `deployment_policy`, `source_revision`,
-`deployment_ref`, `plugin_uri`, `theme_uri`, `author_uri`,
-`text_domain`, `domain_path` and `author_name`. Old fallback-only spellings are
-removed. Unknown keys and unrelated subclass getters retain their behavior;
-underscore-prefixed getter aliases are not introduced. WordPress header keys
-such as `PluginURI`, `ThemeURI`, `AuthorURI`, `TextDomain` and `DomainPath` stay
-unchanged. Paired magic-read tests must distinguish getter keys from backing-field
-fallbacks.
+Installed packages expose explicit typed getters without magic property
+dispatch. WordPress header keys such as `PluginURI`, `ThemeURI`, `AuthorURI`,
+`TextDomain` and `DomainPath` stay unchanged.
 
 ## Current standards coverage and exceptions
 

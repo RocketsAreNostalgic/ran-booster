@@ -1,17 +1,17 @@
 # RAN Booster notices
 
-RAN Booster is a modified derivative of WP Pusher 3.0.13. The upstream plugin
-identified WP Pusher as its author and distributed its source with the GNU
-General Public License version 2. The inherited GPLv2 license text is preserved
-in `license.txt`.
+RAN Booster is copyright Rockets Are Nostalgic and is distributed under the GNU
+General Public License, either version 2 of the License, or (at your option)
+any later version (`GPL-2.0-or-later`). The GNU General Public License version
+2 text is included in `license.txt`.
 
-Original work copyright: WP Pusher. Original author attribution: WP Pusher.
-Modifications copyright: Rockets Are Nostalgic.
-
-RAN Booster contains extensive modifications by Rockets Are Nostalgic. The
-RAN Booster name, provider architecture, credential storage, repository picker,
-webhook handling, modern development baseline, and related documentation are
-not affiliated with or endorsed by the upstream author.
+RAN Booster originated as a fork of WP Pusher 3.0.13, created by Peter Suhm and
+distributed under GPLv2. All inherited WP Pusher source code has since been
+replaced; no upstream WP Pusher source expression remains in this distribution.
+Rockets Are Nostalgic acknowledges Peter Suhm's original work and core idea of
+deploying WordPress plugins and themes from version-controlled repositories
+through WordPress's native updater. RAN Booster is independent and is not
+affiliated with or endorsed by Peter Suhm, WP Pusher, or its owners.
 
 Rockets Are Nostalgic™ and RAN Booster™ are trademarks of Rockets Are
 Nostalgic. The GPL lets you use, change, and share this plugin, including its

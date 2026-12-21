@@ -2,7 +2,7 @@
     "name": "ran/booster",
     "description": "Repository deployment management for WordPress themes and plugins.",
     "type": "wordpress-plugin",
-    "license": "GPL-2.0-only",
+    "license": "GPL-2.0-or-later",
     "support": {
         "issues": "https://github.com/RocketsAreNostalgic/ran-booster/issues",
         "source": "https://github.com/RocketsAreNostalgic/ran-booster"

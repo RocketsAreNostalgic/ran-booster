@@ -37,7 +37,7 @@ final class LocalisationCatalogContractTest extends TestCase {
 		self::assertStringContainsString( "grep -qx 'WP-CLI 2.12.0' <<< \"\$wp_cli_version\"", $script );
 		self::assertStringContainsString( '"${php_runner[@]}" -d memory_limit=512M', $script );
 		self::assertSame( 2, substr_count( $script, "--package-name='RAN Booster'" ) );
-		self::assertSame( 2, substr_count( $script, "--file-comment=\$'Copyright (C) 2026 Rockets Are Nostalgic\\nThis file is distributed under the GPL-2.0-only.'" ) );
+		self::assertSame( 2, substr_count( $script, "--file-comment=\$'Copyright (C) 2026 Rockets Are Nostalgic\\nThis file is distributed under the GPL-2.0-or-later.'" ) );
 		self::assertSame( 2, substr_count( $script, '"Project-Id-Version":"RAN Booster"' ) );
 		self::assertSame( 2, substr_count( $script, '"Report-Msgid-Bugs-To":"https://github.com/RocketsAreNostalgic/ran-booster/issues"' ) );
 		self::assertStringNotContainsString( 'wordpress.org/support/plugin/ran-booster', $script );

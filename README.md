@@ -349,19 +349,19 @@ code intact because add-ons and saved data rely on them.
 ## Project history and license
 
 RAN Booster began as a GPL fork of WP Pusher 3.0.13, created by the legendary
-[Peter Suhm](https://petersuhm.com/). It retains the original idea of using
-WordPress's updater to deploy plugins and themes from version-controlled
-repositories while replacing the inherited vendor-hosted licensing, OAuth, and
-repository-picker dependencies with site-controlled connections. RAN Booster
-is independent and is not affiliated with or endorsed by Peter Suhm, WP Pusher,
-or its current owners.
+[Peter Suhm](https://petersuhm.com/). All inherited WP Pusher source code has
+since been replaced while honoring the original idea of using WordPress's
+updater to deploy plugins and themes from version-controlled repositories—with
+site-controlled connections in place of vendor-hosted licensing, OAuth, and
+repository-picker services. RAN Booster is independent and is not affiliated
+with or endorsed by Peter Suhm, WP Pusher, or its current owners.
 
-The project is distributed under [GPL-2.0-only](license.txt), the conservative
-interpretation of the upstream package's `GPLv2` declaration. That license does
-not cover the Rockets Are Nostalgic™ and RAN Booster™ names and logos, which are
-trademarks of Rockets Are Nostalgic. Trademark notices, third-party icon and
-runtime attributions, and source provenance are recorded in
-[NOTICE.md](NOTICE.md) and [license.txt](license.txt); released changes are in
-[CHANGELOG.md](CHANGELOG.md).
+The project is distributed under [GPL-2.0-or-later](license.txt) (either
+version 2 of the GNU General Public License, or at your option any later
+version). That license does not cover the Rockets Are Nostalgic™ and
+RAN Booster™ names and logos, which are trademarks of Rockets Are Nostalgic.
+Trademark notices, third-party icon and runtime attributions, and historical
+provenance are recorded in [NOTICE.md](NOTICE.md) and [license.txt](license.txt);
+released changes are in [CHANGELOG.md](CHANGELOG.md).
 
 [^direct-connection]: This direct-connection claim covers Booster Core and RAN-maintained provider integrations. Your or your provider's hosting, proxy, CDN, and network services may still be in the path. Third-party extensions may have their own dependencies and policies.

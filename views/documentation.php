@@ -887,7 +887,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			<summary><?php esc_html_e( 'About Booster', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Where this came from', 'ran-booster' ); ?></h4>
-				<p><?php esc_html_e( 'Booster is a developer-focused repository deployment plugin for WordPress. It began as a modified derivative of WP Pusher 3.0.13. WP Pusher was created by Peter Suhm, and the inherited source was distributed under GPLv2. We are grateful for Peter’s original work and its central idea: use WordPress’s updater to deploy plugins and themes from version-controlled repositories.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Booster is a developer-focused repository deployment plugin for WordPress. It originated as a fork of WP Pusher 3.0.13, created by Peter Suhm under GPLv2, and all inherited upstream source code has since been replaced. We remain grateful for Peter’s original work and its central idea: use WordPress’s updater to deploy plugins and themes from version-controlled repositories.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'WP Pusher changed ownership in 2021 and is a separate product. Booster is an independent fork maintained by Rockets Are Nostalgic. It is not affiliated with or endorsed by Peter Suhm, WP Pusher or its owners. The distributed NOTICE.md and license.txt record the full source provenance and license.', 'ran-booster' ); ?></p>
 
 				<h4><?php esc_html_e( 'Why we built this', 'ran-booster' ); ?></h4>

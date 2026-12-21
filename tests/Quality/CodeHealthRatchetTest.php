@@ -57,7 +57,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PortabilityControllerTest.php',
 		'tests/Admin/ProviderTrustNoticeTest.php',
 		'tests/Admin/RepositoryDetailRendererTest.php',
-		'tests/Admin/ThemeScreensParityTest.php',
 		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',
 		'tests/Deployment/AdmittedBranchPathsTest.php',
@@ -107,7 +106,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PortabilityMigrationHooksTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementControlsTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementProspectiveAdministrationTest.php',
-		'tests/Admin/RepeatPackageViewTest.php',
 		'tests/Admin/SettingsPageTest.php',
 		'tests/Admin/StatusToneVocabularyTest.php',
 	);

@@ -485,6 +485,17 @@ final class ReleasePlatformContractTest extends TestCase {
 		}
 	}
 
+	public function test_core_manifests_declare_consistent_gpl_2_or_later_license(): void {
+		$root     = dirname( __DIR__ );
+		$plugin   = $this->read_text( $root . '/ran-booster.php' );
+		$composer = $this->read_json( $root . '/composer.json' );
+		$readme   = $this->read_text( $root . '/readme.txt' );
+
+		self::assertMatchesRegularExpression( '/^[ \t]*\*[ \t]*License:[ \t]*GPL-2\.0-or-later[ \t]*$/m', $plugin );
+		self::assertSame( 'GPL-2.0-or-later', $composer['license'] ?? null );
+		self::assertMatchesRegularExpression( '/^License:[ \t]*GPL-2\.0-or-later[ \t]*$/m', $readme );
+	}
+
 	/**
 	 * @return array<string, mixed>
 	 */

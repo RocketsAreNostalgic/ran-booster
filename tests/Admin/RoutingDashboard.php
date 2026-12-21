@@ -11,7 +11,11 @@ final class RoutingDashboard extends Dashboard {
 	/** @var list<array{view: string, data: array<string, mixed>}> */
 	private array $rendered = array();
 
-	protected function render( $view, $data = array() ) {
+	/**
+	 * @param array<string, mixed> $data
+	 * @return array{view: string, data: array<string, mixed>}
+	 */
+	protected function render( string $view, array $data = array() ): array {
 		$this->rendered[] = array(
 			'view' => $view,
 			'data' => $data,

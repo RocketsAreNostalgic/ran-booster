@@ -687,12 +687,12 @@ final class PackageEditProviderLinksTest extends TestCase {
 			public ?array $captured_data = null;
 
 			/**
-			 * @param string               $view
 			 * @param array<string, mixed> $data
+			 * @return array<string, mixed>
 			 */
-			protected function render( $view, $data = array() ) {
+			protected function render( string $view, array $data = array() ): array {
 				unset( $view );
-				$this->captured_data = is_array( $data ) ? $data : array();
+				$this->captured_data = $data;
 
 				return $this->captured_data;
 			}

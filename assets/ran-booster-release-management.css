@@ -738,26 +738,13 @@
 	}
 }
 
-/* Match toned header/card/choice base specificity so forced-colors system borders and highlights always apply. */
 @media (forced-colors: active) {
-	.ran-booster-ui-dialog-portal .ran-booster-transition-dialog__header,
-	.ran-booster-ui-dialog-portal
-		.ran-booster-transition-dialog__header:is(
-			.is-tone-mist,
-			.is-tone-sage,
-			.is-tone-amber
-		) {
+	.ran-booster-ui-dialog-portal .ran-booster-transition-dialog__header {
 		background-color: Canvas;
 		border-block-end-color: CanvasText;
 	}
 
 	.ran-booster-transition-card__side,
-	.ran-booster-transition-card:is(
-			.is-tone-mist,
-			.is-tone-sage,
-			.is-tone-amber
-		)
-		.ran-booster-transition-card__side--after,
 	.ran-booster-transition-card__icon,
 	.ran-booster-transition-card__connector--lock {
 		background-color: Canvas;
@@ -765,19 +752,14 @@
 		color: CanvasText;
 	}
 
-	.ran-booster-transition-card__icon--target,
-	.ran-booster-transition-card:is(
-			.is-tone-mist,
-			.is-tone-sage,
-			.is-tone-amber
-		)
-		.ran-booster-transition-card__icon--target {
+	.ran-booster-transition-card__icon--target {
 		background-color: Canvas;
 		border-width: 2px;
 		border-color: Highlight;
 		color: Highlight;
 	}
 
+	/* Match toned checked-choice specificity so the Highlight border beats author border-color. */
 	.ran-booster-transition-card__choice:has(input:checked),
 	.ran-booster-transition-card:is(.is-tone-mist, .is-tone-amber)
 		.ran-booster-transition-card__choice:has(input:checked) {

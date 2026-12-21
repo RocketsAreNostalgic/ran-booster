@@ -301,10 +301,8 @@
 	margin-block: var(--ran-booster-space-16) 0;
 }
 
-/* Match .ran-booster-card-footer compound specificity (0,3,0) so mobile stacking beats the shared footer align-items: center. */
 @media screen and (max-width: 782px) {
-	.ran-booster-admin
-		.ran-booster-card-footer.ran-booster-repository-webhook-management__actions,
+	.ran-booster-admin .ran-booster-repository-webhook-management__actions,
 	.ran-booster-admin
 		.ran-booster-repository-webhook-management__actions-start,
 	.ran-booster-admin

@@ -46,6 +46,13 @@ final readonly class PortabilityController {
 	public const PREVIEW_NONCE_ACTION = 'ran-booster-preview-blueprint';
 	public const APPLY_NONCE_ACTION   = 'ran-booster-apply-blueprint';
 
+	/** Allowed inline HTML for linked Transporter warnings. */
+	private const ALLOWED_INLINE_LINK_HTML = array(
+		'a' => array(
+			'href' => true,
+		),
+	);
+
 	public function __construct(
 		private ManagedPackageBlueprintExporter $exporter,
 		private BlueprintArchive $archive,
@@ -102,7 +109,13 @@ final readonly class PortabilityController {
 			$report    = array();
 			$blueprint = $this->exporter->export( $credentials, $this->selected_packages(), $report );
 		} catch ( LocalSecretStoreUnavailable $failure ) {
-			return $this->export_failure( __( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', 'ran-booster' ), 409, 'export', $failure );
+			return $this->export_failure(
+				sprintf( self::export_storage_unavailable_template(), '', '' ),
+				409,
+				'export',
+				$failure,
+				message_html: $this->export_storage_unavailable_html()
+			);
 		} catch ( PackageStorageFailure $failure ) {
 			return $this->export_failure( $failure->getMessage(), $failure->is_database_unsupported() ? 503 : 500, 'export', $failure );
 
@@ -1417,7 +1430,8 @@ final readonly class PortabilityController {
 		?string $step = null,
 		?Throwable $failure = null,
 		?string $error_code = null,
-		?string $error_field = null
+		?string $error_field = null,
+		?string $message_html = null
 	): mixed {
 		if ( null !== $step ) {
 			$context = array(
@@ -1433,6 +1447,9 @@ final readonly class PortabilityController {
 		}
 		if ( $this->is_inline_export_request() ) {
 			$payload = array( 'message' => $message );
+			if ( null !== $message_html ) {
+				$payload['message_html'] = wp_kses( $message_html, self::ALLOWED_INLINE_LINK_HTML );
+			}
 			if ( null !== $error_code ) {
 				$payload['code'] = $error_code;
 			}
@@ -1443,7 +1460,32 @@ final readonly class PortabilityController {
 			return wp_send_json_error( $payload, $status );
 		}
 
-		wp_die( esc_html( $message ), '', array( 'response' => absint( $status ) ) );
+		if ( null !== $message_html ) {
+			wp_die( wp_kses( $message_html, self::ALLOWED_INLINE_LINK_HTML ), '', array( 'response' => (int) abs( $status ) ) );
+		} else {
+			wp_die( esc_html( $message ), '', array( 'response' => (int) abs( $status ) ) );
+		}
+	}
+
+	private static function export_storage_unavailable_template(): string {
+		/* translators: 1: opening link tag to Secure credential storage in Settings, or nothing; 2: closing link tag, or nothing. */
+		return __( '%1$sEncrypted credential storage%2$s is unavailable, so Booster did not export credentials.', 'ran-booster' );
+	}
+
+	private function export_storage_unavailable_html(): string {
+		$template = self::export_storage_unavailable_template();
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return esc_html( sprintf( $template, '', '' ) );
+		}
+
+		return wp_kses(
+			sprintf(
+				esc_html( $template ),
+				'<a href="' . esc_url( $this->storage_settings_url() ) . '">',
+				'</a>'
+			),
+			self::ALLOWED_INLINE_LINK_HTML
+		);
 	}
 
 	private function is_inline_export_request(): bool {
@@ -1709,6 +1751,7 @@ final readonly class PortabilityController {
 	private function row( BlueprintPlanItem $item, ?int $credential_ordinal = null, ?string $selected_credential_id = null, bool $credential_recovery = false, ?array &$provider_list = null ): array {
 		$can_adopt_row = TargetPackageAction::ADOPT !== $item->action || $this->can_adopt_package_type( $item->package->type );
 		$reason        = $item->reason->message();
+		$reason_html   = $item->reason->message_html();
 		if ( TargetPackageAction::ADOPT === $item->action && TargetPackageReason::NONE === $item->reason ) {
 			$verified_repository = $item->verified_repository ?? $item->package->repository;
 			if ( ! $can_adopt_row ) {
@@ -1721,6 +1764,7 @@ final readonly class PortabilityController {
 				/* translators: %s: verified repository reference. */
 				$reason = sprintf( __( 'Repository %s verified; ready to connect. Existing files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			}
+			$reason_html = esc_html( $reason );
 		}
 		$row = array(
 			'name'         => $item->package->display_name,
@@ -1729,6 +1773,7 @@ final readonly class PortabilityController {
 			'package_type' => $item->package->type,
 			'action'       => $item->action->value,
 			'reason'       => $reason,
+			'reason_html'  => $reason_html,
 			'provider'     => $item->package->provider,
 			'source'       => array(
 				'provider_label' => $this->provider_label( $item->package->provider ),
@@ -1776,9 +1821,6 @@ final readonly class PortabilityController {
 		}
 		if ( $credential_recovery ) {
 			$row['credential_recovery'] = true;
-		}
-		if ( TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE === $item->reason ) {
-			$row['storage_settings_url'] = $this->storage_settings_url();
 		}
 
 		if ( null === $credential_ordinal
@@ -2076,7 +2118,7 @@ final readonly class PortabilityController {
 					'role'                 => 'lookup',
 					'decision_required'    => $decision_required,
 					'import_unavailable'   => $import_unavailable,
-					'storage_settings_url' => $import_unavailable ? $this->storage_settings_url() : null,
+					'storage_settings_url' => $import_unavailable && current_user_can( 'manage_options' ) ? $this->storage_settings_url() : null,
 					'current_id'           => $current,
 					'current_label'        => (string) ( $lookup['configured_label'] ?? '' ),
 					'action'               => $submitted_action?->value,

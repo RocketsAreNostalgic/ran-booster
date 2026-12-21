@@ -90,6 +90,11 @@ $portability_review_rows          = is_array( $portability_review_rows ?? null )
 		)
 	)
 	: array();
+$portability_inline_link_html     = array(
+	'a' => array(
+		'href' => true,
+	),
+);
 $portability_credential_rows      = is_array( $portability_credential_rows ?? null )
 	? array_values( array_filter( $portability_credential_rows, 'is_array' ) )
 	: array();
@@ -387,11 +392,23 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							<span><strong><?php echo esc_html( $lookup_label ); ?></strong></span>
 						</label>
 						<?php if ( $import_action_unavailable ) : ?>
-							<p id="<?php echo esc_attr( $import_unavailable_id ); ?>" class="description ran-booster-portability__credential-unavailable"><?php esc_html_e( 'Target credential storage is unavailable and cannot be set up automatically on this site. Configure or recover secure storage, then review the Blueprint again.', 'ran-booster' ); ?>
 							<?php
-							if ( '' !== $storage_settings_url ) :
-								?>
-								<a href="<?php echo esc_url( $storage_settings_url ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a><?php endif; ?></p>
+							$storage_link_open  = '' !== $storage_settings_url ? '<a href="' . esc_url( $storage_settings_url ) . '">' : '';
+							$storage_link_close = '' !== $storage_settings_url ? '</a>' : '';
+							?>
+							<p id="<?php echo esc_attr( $import_unavailable_id ); ?>" class="description ran-booster-portability__credential-unavailable">
+							<?php
+							echo wp_kses(
+								sprintf(
+									/* translators: 1: opening link tag to Secure credential storage in Settings, or nothing; 2: closing link tag, or nothing. */
+									esc_html__( 'Target credential storage is unavailable and cannot be set up automatically on this site. Configure or recover %1$ssecure storage%2$s, then review the Blueprint again.', 'ran-booster' ),
+									$storage_link_open,
+									$storage_link_close
+								),
+								$portability_inline_link_html
+							);
+							?>
+							</p>
 						<?php elseif ( 'target' === $lookup_action && array() !== $target_choices ) : ?>
 							<div class="ran-booster-portability__credential-target">
 								<label for="<?php echo esc_attr( $target_id ); ?>"><?php esc_html_e( 'Saved credential', 'ran-booster' ); ?></label>
@@ -569,10 +586,15 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						? 'warning'
 						: $portability_action_pills[ $review_action ];
 					?>
-					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $row_state_label, $row_state_tone ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
-					<?php if ( is_string( $row['storage_settings_url'] ?? null ) && '' !== $row['storage_settings_url'] ) : ?>
-						<p class="description"><a href="<?php echo esc_url( $row['storage_settings_url'] ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>
-					<?php endif; ?>
+					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $row_state_label, $row_state_tone ); ?><span class="ran-booster-portability__status-detail">
+					<?php
+					if ( is_string( $row['reason_html'] ?? null ) && '' !== $row['reason_html'] ) {
+						echo wp_kses( $row['reason_html'], $portability_inline_link_html );
+					} else {
+						echo esc_html( (string) ( $row['reason'] ?? '' ) );
+					}
+					?>
+					</span>
 					<?php if ( null !== $release_review ) : ?>
 						<?php /* translators: 1: reviewed release version, 2: reviewed release tag. */ ?>
 						<p class="description"><?php echo esc_html( sprintf( __( 'Reviewed release %1$s (%2$s). Booster installs the Git provider’s first candidate, which may not be the newest. The package stays inactive with deployment Disabled.', 'ran-booster' ), (string) ( $release_review['version'] ?? '' ), (string) ( $release_review['tag'] ?? '' ) ) ); ?></p>

@@ -89,6 +89,9 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   offset production growth). Before adding Core production code, state the Core-owned invariant,
   rejected smaller alternatives, and projected production-LoC, concrete-type, public-seam, and
   persistent-state delta. Never add a service, DTO, registry, or facade for a hypothetical consumer.
+  Default to subtracting, reusing, and deduplicating (80/20 — net growth requires a concrete
+  security, bug-fix, perf, or user-visible reason); never shift complexity sideways via
+  pass-through trampolines or closure-bag splits just to shrink a single file.
 - **Secrets & disposable-site safety:** Never commit or print PATs, Bitbucket tokens, webhook
   secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`. Any change touching an
   auth header, token prefix, or secret-bearing field must satisfy the 4-layer Credential &

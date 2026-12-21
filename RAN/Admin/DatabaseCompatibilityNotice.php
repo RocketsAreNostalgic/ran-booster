@@ -38,13 +38,14 @@ final class DatabaseCompatibilityNotice {
 			return;
 		}
 		$this->rendered = true;
-		$description    = '<p>' . esc_html( $this->message() ?? '' ) . ' ' . wp_kses_post(
+		$description    = '<p>' . esc_html( $this->message() ?? '' ) . ' ' . wp_kses(
 			sprintf(
-				/* translators: 1: opening link tag to Troubleshooting; 2: closing link tag. */
-				esc_html__( 'Existing Booster data was left unchanged. Review %1$sTroubleshooting%2$s before re-enabling deployments.', 'ran-booster' ),
-				'<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting' ) . '">',
+				/* translators: 1: opening link tag to Installation; 2: closing link tag. */
+				esc_html__( 'Existing Booster data was left unchanged. Review %1$sInstallation%2$s before re-enabling deployments.', 'ran-booster' ),
+				'<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=installation' ) . '">',
 				'</a>'
-			)
+			),
+			array( 'a' => array( 'href' => true ) )
 		) . '</p>';
 		AdminNotice::print(
 			'error',
@@ -63,7 +64,7 @@ final class DatabaseCompatibilityNotice {
 			return DatabaseCompatibilityFailure::translated_requirement();
 		}
 
-		// The notice names Troubleshooting once, in its own linked sentence, so it omits the exception text's pointer.
+		// The notice names Installation once, in its own linked sentence, so it omits the exception text's pointer.
 		return $this->database->is_ready() ? null : DatabaseLifecycleFailure::translated_summary();
 	}
 }

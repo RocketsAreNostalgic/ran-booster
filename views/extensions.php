@@ -36,6 +36,10 @@ $extension_state_labels        = array(
 	'Active'              => __( 'Active', 'ran-booster' ),
 	'Installed, inactive' => __( 'Installed, inactive', 'ran-booster' ),
 );
+$can_manage_plugins            = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
+$plugins_open                  = $can_manage_plugins ? '<a href="' . esc_url( $plugins_url ) . '">' : '';
+$plugins_close                 = $can_manage_plugins ? '</a>' : '';
+$allowed_link_tags             = array( 'a' => array( 'href' => true ) );
 // The query carries only a fixed result code and catalogue ID, never error text.
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only notice state; the install POST is independently authorized.
 $result = isset( $_GET['ran_booster_extension_result'] ) && is_string( $_GET['ran_booster_extension_result'] ) ? wp_unslash( $_GET['ran_booster_extension_result'] ) : '';
@@ -44,15 +48,50 @@ $result_id        = isset( $_GET['ran_booster_extension_id'] ) && is_string( $_G
 $result_messages  = array(
 	'installed'                   => __( 'Extension installed.', 'ran-booster' ),
 	'activated'                   => __( 'Extension activated.', 'ran-booster' ),
-	'plugin_php_incompatible'     => __( 'Requires a different PHP version. Review in Plugins.', 'ran-booster' ),
-	'plugin_wp_incompatible'      => __( 'Requires a different WordPress version. Review in Plugins.', 'ran-booster' ),
-	'plugin_wp_php_incompatible'  => __( 'Requires different WordPress and PHP versions. Review in Plugins.', 'ran-booster' ),
-	'plugin_missing_dependencies' => __( 'Requires other plugins to be installed and active. Review in Plugins.', 'ran-booster' ),
-	'activation_failed'           => __( 'Activation could not be confirmed. Check its status in Plugins and try again.', 'ran-booster' ),
-	'already_installed'           => __( 'The extension or its destination already exists. Review Plugins and the plugin folder before trying again.', 'ran-booster' ),
-	'incompatible'                => __( 'This extension is not compatible with this version of Booster.', 'ran-booster' ),
-	'failed'                      => __( 'The extension could not be installed. Try again or use its release page.', 'ran-booster' ),
-	'uncertain'                   => __( 'The installation result could not be confirmed. Check Plugins before trying again.', 'ran-booster' ),
+	'plugin_php_incompatible'     => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Requires a different PHP version. Review in %1$sPlugins%2$s.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'plugin_wp_incompatible'      => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Requires a different WordPress version. Review in %1$sPlugins%2$s.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'plugin_wp_php_incompatible'  => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Requires different WordPress and PHP versions. Review in %1$sPlugins%2$s.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'plugin_missing_dependencies' => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Requires other plugins to be installed and active. Review in %1$sPlugins%2$s.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'activation_failed'           => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Activation could not be confirmed. Check its status in %1$sPlugins%2$s and try again.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'already_installed'           => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'The extension or its destination already exists. Review %1$sPlugins%2$s and the plugin folder before trying again.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
+	'incompatible'                => esc_html__( 'This extension is not compatible with this version of Booster.', 'ran-booster' ),
+	'failed'                      => esc_html__( 'The extension could not be installed. Try again or use its release page.', 'ran-booster' ),
+	'uncertain'                   => sprintf(
+		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'The installation result could not be confirmed. Check %1$sPlugins%2$s before trying again.', 'ran-booster' ),
+		$plugins_open,
+		$plugins_close
+	),
 );
 $result_extension = null;
 foreach ( $extensions as $candidate ) {
@@ -79,12 +118,19 @@ foreach ( $extensions as $candidate ) {
 				// A confirmed success goes to the snackbar host; without JavaScript it is this static notice.
 				echo \RAN\Admin\Feedback\FeedbackFlash::container( \RAN\Admin\Feedback\FeedbackFlash::item( 'extension_' . $result, 'success', $result_messages[ $result ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by item(); the key is a closed code.
 			} else {
-				$unconfirmed = in_array( $result, array( 'installed', 'activated' ), true );
-				$intent      = $unconfirmed ? 'info' : 'warning';
-				$message     = $unconfirmed ? __( 'Check the current extension status in Plugins.', 'ran-booster' ) : $result_messages[ $result ];
-				\RAN\Admin\Component\AdminNotice::print_text(
+				$unconfirmed  = in_array( $result, array( 'installed', 'activated' ), true );
+				$intent       = $unconfirmed ? 'info' : 'warning';
+				$message_html = $unconfirmed
+					? sprintf(
+						/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+						esc_html__( 'Check the current extension status in %1$sPlugins%2$s.', 'ran-booster' ),
+						$plugins_open,
+						$plugins_close
+					)
+					: $result_messages[ $result ];
+				\RAN\Admin\Component\AdminNotice::print(
 					$intent,
-					$message,
+					'<p>' . wp_kses( $message_html, $allowed_link_tags ) . '</p>',
 					array(
 						'attributes' => array(
 							'data-feedback-key' => 'extension_result',
@@ -98,18 +144,22 @@ foreach ( $extensions as $candidate ) {
 		<div id="the-list" class="plugin-group ran-booster-extensions__grid">
 		<?php foreach ( $extensions as $extension ) : ?>
 			<?php
-			$details_id           = 'ran-booster-extension-details-' . $extension['id'];
-			$details_url          = '#' . $details_id;
-			$compatibility_id     = 'ran-booster-extension-compatibility-' . $extension['id'];
-			$availability_label   = $extension['availability'];
-			$state_label          = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
-			$manual_install_url   = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
-			$release_version      = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
-			$release_is_installed = (bool) ( $extension['selected_release_is_installed'] ?? true );
-			$extension_title      = $extension_display_title( $extension );
-			$extension_metadata   = $extension_metadata_for( $extension );
-			$compatibility_label  = $extension['compatibility_label'];
-			$more_details_label   = sprintf(
+			$details_id                = 'ran-booster-extension-details-' . $extension['id'];
+			$details_url               = '#' . $details_id;
+			$compatibility_id          = 'ran-booster-extension-compatibility-' . $extension['id'];
+			$availability_label        = $extension['availability'];
+			$state_label               = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
+			$manual_install_url        = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
+			$release_version           = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
+			$release_is_installed      = (bool) ( $extension['selected_release_is_installed'] ?? true );
+			$extension_title           = $extension_display_title( $extension );
+			$extension_metadata        = $extension_metadata_for( $extension );
+			$compatibility_label       = $extension['compatibility_label'];
+			$compatibility_label_html  = is_string( $extension['compatibility_label_html'] ?? null ) && '' !== $extension['compatibility_label_html']
+				? $extension['compatibility_label_html']
+				: esc_html( $compatibility_label );
+			$compatibility_has_plugins = $extension['compatible'] && in_array( $extension['installed_release_status'] ?? '', array( 'older', 'newer', 'unknown' ), true );
+			$more_details_label        = sprintf(
 				/* translators: %s: Extension name. */
 				__( 'More details about %s', 'ran-booster' ),
 				$extension_title
@@ -159,8 +209,8 @@ foreach ( $extensions as $candidate ) {
 								</div></li>
 								<li>
 									<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension_title ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>"><?php esc_html_e( 'More details', 'ran-booster' ); ?></a>
-								<?php if ( $extension['installed'] ) : ?>
-									<br><a href="<?php echo esc_url( add_query_arg( 's', $extension['installed_name'], $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension_title ); ?></span></a>
+								<?php if ( $extension['installed'] && $can_manage_plugins && ! $compatibility_has_plugins ) : ?>
+									<br><a href="<?php echo esc_url( add_query_arg( 's', rawurlencode( $extension['installed_name'] ), $plugins_url ) ); ?>"><?php esc_html_e( 'Manage plugin', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $extension_title ); ?></span></a>
 								<?php endif; ?>
 								</li>
 						</ul>
@@ -204,7 +254,7 @@ foreach ( $extensions as $candidate ) {
 							<?php if ( $release_is_installed ) : ?>
 								<strong><?php esc_html_e( 'Compatible', 'ran-booster' ); ?></strong> <?php esc_html_e( 'with your version of Booster', 'ran-booster' ); ?>
 							<?php else : ?>
-								<?php echo esc_html( $compatibility_label ); ?>
+								<?php echo wp_kses( $compatibility_label_html, $allowed_link_tags ); ?>
 							<?php endif; ?>
 							</span>
 						</span>
@@ -231,18 +281,21 @@ foreach ( $extensions as $candidate ) {
 		?>
 		<?php foreach ( $extensions as $extension ) : ?>
 			<?php
-			$details_id          = 'ran-booster-extension-details-' . $extension['id'];
-			$details_title_id    = $details_id . '-title';
-			$extension_title     = $extension_display_title( $extension );
-			$extension_metadata  = $extension_metadata_for( $extension );
-			$state_label         = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
-			$compatibility_label = $extension['compatibility_label'];
-			$banner_url          = is_string( $extension['banner_url'] ?? null ) ? $extension['banner_url'] : '';
-			$banner_2x_url       = is_string( $extension['banner_2x_url'] ?? null ) ? $extension['banner_2x_url'] : '';
-			$release_version     = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
-			$installed_version   = $extension['installed'] && is_string( $extension['installed_version'] ?? null ) ? $extension['installed_version'] : '';
-			$repository          = is_string( $extension['repository'] ?? null ) ? $extension['repository'] : '';
-			$repository_url      = is_string( $extension['canonical_update_uri'] ?? null ) ? $extension['canonical_update_uri'] : '';
+			$details_id               = 'ran-booster-extension-details-' . $extension['id'];
+			$details_title_id         = $details_id . '-title';
+			$extension_title          = $extension_display_title( $extension );
+			$extension_metadata       = $extension_metadata_for( $extension );
+			$state_label              = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
+			$compatibility_label      = $extension['compatibility_label'];
+			$compatibility_label_html = is_string( $extension['compatibility_label_html'] ?? null ) && '' !== $extension['compatibility_label_html']
+				? $extension['compatibility_label_html']
+				: esc_html( $compatibility_label );
+			$banner_url               = is_string( $extension['banner_url'] ?? null ) ? $extension['banner_url'] : '';
+			$banner_2x_url            = is_string( $extension['banner_2x_url'] ?? null ) ? $extension['banner_2x_url'] : '';
+			$release_version          = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
+			$installed_version        = $extension['installed'] && is_string( $extension['installed_version'] ?? null ) ? $extension['installed_version'] : '';
+			$repository               = is_string( $extension['repository'] ?? null ) ? $extension['repository'] : '';
+			$repository_url           = is_string( $extension['canonical_update_uri'] ?? null ) ? $extension['canonical_update_uri'] : '';
 			?>
 			<section id="<?php echo esc_attr( $details_id ); ?>" class="ran-booster-extension-details-host" aria-labelledby="<?php echo esc_attr( $details_title_id ); ?>" data-ran-booster-dialog-sections="<?php echo esc_attr( implode( ' ', array_column( $details_sections, 'id' ) ) ); ?>" hidden>
 				<div id="<?php echo esc_attr( $details_id . '-banner' ); ?>" class="ran-booster-extension-banner<?php echo '' === $banner_url ? ' ran-booster-extension-banner--fallback' : ''; ?>">
@@ -297,7 +350,7 @@ foreach ( $extensions as $candidate ) {
 							<dt><?php esc_html_e( 'Compatibility', 'ran-booster' ); ?></dt>
 							<dd class="ran-booster-extension-details__compatibility<?php echo $extension['compatible'] ? '' : ' ran-booster-extension-details__compatibility--incompatible'; ?>">
 								<?php \RAN\Admin\Component\NoticeIcon::print_status( $extension['compatible'] ? 'success' : 'error' ); ?>
-								<span><?php echo esc_html( $compatibility_label ); ?></span>
+								<span><?php echo wp_kses( $compatibility_label_html, $allowed_link_tags ); ?></span>
 							</dd>
 						<?php if ( '' !== $repository && '' !== $repository_url ) : ?>
 							<dt><?php esc_html_e( 'Source', 'ran-booster' ); ?></dt>

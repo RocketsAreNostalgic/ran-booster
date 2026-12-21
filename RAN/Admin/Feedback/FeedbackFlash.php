@@ -76,10 +76,15 @@ final class FeedbackFlash {
 		$items = '';
 		foreach ( $flash['codes'] as $code ) {
 			$definition = is_string( $code ) ? self::definition( $code ) : null;
-			if ( null !== $definition ) {
-				$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
-				$items       .= self::item( $code, $definition[0], $definition[1], $activity_url, null, 'warning' === $definition[0] );
+			if ( null === $definition ) {
+				continue;
 			}
+			if ( 'deployment_runner_spawn_failed' === $code ) {
+				$items .= self::deployment_runner_spawn_failed_item();
+				continue;
+			}
+			$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
+			$items       .= self::item( $code, $definition[0], $definition[1], $activity_url, null, 'warning' === $definition[0] );
 		}
 		echo self::container( $items ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- container() escapes every dynamic value; the code is a closed vocabulary member.
 	}
@@ -213,6 +218,20 @@ final class FeedbackFlash {
 		};
 	}
 
+	/** Render the runner spawn failure flash with a single inline Diagnostics link compatible with the snackbar host. */
+	private static function deployment_runner_spawn_failed_item(): string {
+		$diagnostics_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+			. '?page=ran-booster&tab=troubleshooting&panel=diagnostics';
+		$link            = '<a class="ran-booster-feedback__activity" href="' . esc_url( $diagnostics_url ) . '">' . esc_html__( 'Diagnostics', 'ran-booster' ) . '</a>';
+		$body            = sprintf(
+			/* translators: %s: link to Booster Diagnostics. */
+			esc_html__( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run %s if deployments stay queued.', 'ran-booster' ),
+			$link
+		);
+
+		return '<div class="ran-booster-feedback__item" data-feedback-key="deployment_runner_spawn_failed" data-intent="warning" data-feedback-standalone="1" role="status"><span>' . $body . '</span></div>';
+	}
+
 	/** @return array{0: 'success'|'info'|'warning', 1: string, 2?: bool}|null Intent, fixed Core copy, and optional View activity link flag for a closed code. */
 	private static function definition( string $code ): ?array {
 		$operation = self::release_operation_success( $code );
@@ -229,7 +248,7 @@ final class FeedbackFlash {
 			'deployment_runner_requested'         => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
 			'deployment_runner_already_scheduled' => array( 'info', __( 'The deployment runner is already scheduled.', 'ran-booster' ), true ),
 			'deployment_runner_not_required'      => array( 'info', __( 'No queued deployments need the runner right now.', 'ran-booster' ) ),
-			'deployment_runner_spawn_failed'      => array( 'warning', __( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run Diagnostics or check Site Health if deployments stay queued.', 'ran-booster' ), true ),
+			'deployment_runner_spawn_failed'      => array( 'warning', __( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run Diagnostics if deployments stay queued.', 'ran-booster' ) ),
 			'deployment_worker_reconciled'        => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
 			'deployment_retry_allowed'            => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
 			'debug_capture_started'               => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),

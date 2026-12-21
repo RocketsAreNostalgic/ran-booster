@@ -35,6 +35,11 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			'activity_url'       => '/a',
 			'provider_summaries' => array(),
 		);
+		self::assertStringContainsString(
+			'No provider settings are currently <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">available</a>.',
+			$this->render_overview( array(), $base )
+		);
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		self::assertStringContainsString( 'No provider settings are currently available.', $this->render_overview( array(), $base ) );
 
 		$registry = new ProviderRegistry();
@@ -48,10 +53,9 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			'activate_plugins' => true,
 		);
 		$full                                     = $this->render_overview( array(), $base );
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $full );
-		self::assertStringContainsString( 'panel=installation', $full );
-		self::assertStringContainsString( 'panel=support-report', $full );
-		self::assertStringNotContainsString( 'No provider settings are currently available.', $full );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $full );
+		self::assertStringNotContainsString( 'panel=support-report', $full );
+		self::assertStringNotContainsString( 'No provider settings are currently', $full );
 
 		// Grant manage_options while denying activate_plugins.
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -60,7 +64,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 		);
 		$no_activate                              = $this->render_overview( array(), $base );
 		self::assertStringNotContainsString( 'plugins.php?s=RAN%20Booster', $no_activate );
-		self::assertStringContainsString( 'panel=installation', $no_activate );
+		self::assertStringContainsString( 'in Plugins, or run', $no_activate );
 
 		// Grant activate_plugins while denying manage_options.
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -68,7 +72,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			'activate_plugins' => true,
 		);
 		$no_manage                                = $this->render_overview( array(), $base );
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster', $no_manage );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $no_manage );
 		self::assertStringNotContainsString( 'panel=installation', $no_manage );
 
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -100,7 +104,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 		libxml_clear_errors();
 		$xpath = new \DOMXPath( $dom );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]/a[@href="/gh" and normalize-space(.)="GitHub"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]//a[contains(@href,"panel=installation")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]//a[contains(@href,"plugins.php?s=RAN%20Booster")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[contains(@class,"ran-booster-overview-provider-origin") and contains(normalize-space(.),"Unavailable")])' ) );
 		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted );
 	}

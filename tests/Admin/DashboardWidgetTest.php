@@ -197,9 +197,10 @@ final class DashboardWidgetTest extends TestCase {
 
 		self::assertSame( 'error', $payload['alert_tone'] );
 		self::assertSame( array( 'storage_unavailable', 'credential_expired', 'credential_expiring', 'webhook_rejected' ), array_column( $payload['alerts'], 'id' ) );
-		foreach ( array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'Troubleshoot' ) as $expected ) {
+		foreach ( array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) as $expected ) {
 			self::assertStringContainsString( $expected, $html );
 		}
+		self::assertStringNotContainsString( 'Troubleshoot', $html );
 
 		$superseded = $rejection + array(
 			'gh:1319710' => array(

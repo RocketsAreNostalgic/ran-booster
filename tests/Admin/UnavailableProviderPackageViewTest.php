@@ -246,9 +246,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$full_html = (string) ob_get_clean();
 		self::assertNotNull( $notice->sentence() );
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">WordPress → Plugins</a>', $full_html );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=installation">Troubleshooting → Installation</a>', $full_html );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=support-report">Diagnostic report</a>', $full_html );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $full_html );
+		self::assertStringNotContainsString( 'panel=installation', $full_html );
+		self::assertStringNotContainsString( 'panel=support-report', $full_html );
 		self::assertStringNotContainsString( 'ran-booster-extensions', $full_html );
 		self::assertStringNotContainsString( '<form', $full_html );
 
@@ -261,7 +261,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$no_activate = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'plugins.php', $no_activate );
-		self::assertStringContainsString( 'panel=installation', $no_activate );
+		self::assertStringContainsString( 'in Plugins, or run', $no_activate );
 
 		// Grant activate_plugins while denying manage_options.
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -271,7 +271,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$no_manage = (string) ob_get_clean();
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster', $no_manage );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $no_manage );
 		self::assertStringNotContainsString( 'panel=installation', $no_manage );
 
 		// Conflict surfaces claimant names and direct Plugins link instead of tab=gh Restore-one loop.

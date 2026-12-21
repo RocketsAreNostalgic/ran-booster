@@ -137,9 +137,19 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		self::assertCount( 1, $dashboard->messages );
 		self::assertSame( 'error', $dashboard->messages[0]['type'] );
 		self::assertStringContainsString( 'Git provider could not prepare', $dashboard->messages[0]['message'] );
-		self::assertStringContainsString( str_repeat( 'c', 32 ), $dashboard->messages[0]['message'] );
-		self::assertStringContainsString( 'View deployment activity', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'panel=logging">Troubleshooting logging</a>', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Activity ID: <code>' . str_repeat( 'c', 32 ) . '</code>.', $dashboard->messages[0]['message'] );
+		self::assertStringNotContainsString( 'View deployment activity', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'secret-canary-token', $dashboard->messages[0]['message'] );
+
+		// When the outcome carries no inline link, Activity ID links to Activity.
+		$presenter = new \RAN\Admin\DeploymentAdminPresenter();
+		$unlinked  = $presenter->deployment_failure( 'upgrader_failed', str_repeat( 'c', 32 ), 'install-theme', 'Plain failure explanation.' );
+		self::assertIsArray( $unlinked );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity ID</a>: <code>' . str_repeat( 'c', 32 ) . '</code>.',
+			$unlinked['message']['message']
+		);
 	}
 
 	public function test_malformed_deployment_correlation_cannot_fall_through_to_removal_copy(): void {

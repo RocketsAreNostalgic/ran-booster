@@ -215,8 +215,102 @@ final class OnboardingViewTest extends TestCase {
 				'activity_url'    => '/a',
 			)
 		);
-		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $missing_storage );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a> status is unavailable.',
+			$missing_storage
+		);
+		self::assertStringNotContainsString( 'Review storage</a>', $missing_storage );
 		self::assertSame( 2, substr_count( $this->render_view( array() ), '<span>Browse extensions</span></a>' ) );
+
+		$degraded = $this->render_view(
+			null,
+			array(
+				'view'               => 'dashboard',
+				'inventory'          => array(
+					'plugins'  => null,
+					'themes'   => null,
+					'complete' => false,
+				),
+				'attention'          => array(
+					'updates_available' => false,
+					'items'             => array(),
+					'total'             => 0,
+				),
+				'credential_expiry'  => array(
+					'status' => 'unavailable',
+					'total'  => null,
+					'items'  => array(),
+				),
+				'provider_summaries' => array(
+					array(
+						'code'     => 'gh',
+						'label'    => 'GitHub',
+						'url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+						'admitted' => false,
+						'message'  => null,
+					),
+				),
+				'storage_summary'    => array(
+					'status'  => 'storage_needs_attention',
+					'message' => 'Encrypted credential storage is unreadable <script>x</script>.',
+				),
+				'plugins_url'        => '/p',
+				'themes_url'         => '/t',
+				'activity_url'       => '/a',
+			)
+		);
+		self::assertStringContainsString( 'Activity is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">unavailable</a>.', $degraded );
+		self::assertStringContainsString( 'Review credentials in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">provider settings</a>.', $degraded );
+		self::assertStringContainsString( 'Provider is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">not admitted</a>.', $degraded );
+		self::assertStringContainsString( 'Encrypted <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">credential storage</a> is unreadable &lt;script&gt;x&lt;/script&gt;.', $degraded );
+		self::assertStringContainsString( 'Package status breakdown is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">unavailable</a>.', $degraded );
+		self::assertStringNotContainsString( '<script>', $degraded );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
+		$unauthorized                             = $this->render_view(
+			null,
+			array(
+				'view'               => 'dashboard',
+				'inventory'          => array(
+					'plugins'  => null,
+					'themes'   => null,
+					'complete' => false,
+				),
+				'attention'          => array(
+					'updates_available' => false,
+					'items'             => array(),
+					'total'             => 0,
+				),
+				'credential_expiry'  => array(
+					'status' => 'unavailable',
+					'total'  => null,
+					'items'  => array(),
+				),
+				'provider_summaries' => array(
+					array(
+						'code'     => 'gh',
+						'label'    => 'GitHub',
+						'url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+						'admitted' => false,
+						'message'  => null,
+					),
+				),
+				'storage_summary'    => null,
+				'plugins_url'        => '/p',
+				'themes_url'         => '/t',
+				'activity_url'       => '/a',
+			)
+		);
+		self::assertStringContainsString( 'Activity is unavailable.', $unauthorized );
+		self::assertStringContainsString( 'Review credentials in provider settings.', $unauthorized );
+		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $unauthorized );
+		self::assertStringContainsString( 'Provider is not admitted.', $unauthorized );
+		self::assertStringContainsString( 'Package status breakdown is unavailable.', $unauthorized );
+		self::assertStringNotContainsString( 'panel=installation', $unauthorized );
+		self::assertStringNotContainsString( 'view=credentials', $unauthorized );
 	}
 
 	public function test_throwing_migration_prompt_discards_partial_output_and_dev_notice_toggles(): void {

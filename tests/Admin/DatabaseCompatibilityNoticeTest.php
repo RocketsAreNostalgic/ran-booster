@@ -37,8 +37,8 @@ final class DatabaseCompatibilityNoticeTest extends TestCase {
 		self::assertStringNotContainsString( '<strong>Booster database operations are paused:</strong>', $html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster database operations are paused</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>~', $html );
 		self::assertStringContainsString( DatabaseCompatibilityFailure::REQUIREMENT, $html );
-		self::assertStringContainsString( 'Existing Booster data was left unchanged. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a> before re-enabling deployments.', $html );
-		self::assertSame( 1, substr_count( wp_strip_all_tags( $html ), 'Troubleshooting' ) );
+		self::assertStringContainsString( 'Existing Booster data was left unchanged. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Installation</a> before re-enabling deployments.', $html );
+		self::assertSame( 1, substr_count( wp_strip_all_tags( $html ), 'Installation' ) );
 		self::assertStringNotContainsString( 'is-dismissible', $html );
 	}
 
@@ -51,8 +51,8 @@ final class DatabaseCompatibilityNoticeTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/' . preg_quote( DatabaseLifecycleFailure::SUMMARY, '/' ) . '\s+Existing Booster data was left unchanged\./', $html );
 		self::assertStringNotContainsString( 'before trying again', $html );
-		self::assertSame( 1, substr_count( wp_strip_all_tags( $html ), 'Troubleshooting' ) );
-		self::assertSame( 1, substr_count( $html, '>Troubleshooting</a>' ) );
+		self::assertSame( 1, substr_count( wp_strip_all_tags( $html ), 'Installation' ) );
+		self::assertSame( 1, substr_count( $html, '>Installation</a>' ) );
 		self::assertStringNotContainsString( 'schema_operation_failed', $html );
 	}
 

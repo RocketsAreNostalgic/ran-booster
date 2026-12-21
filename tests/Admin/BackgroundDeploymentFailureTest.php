@@ -265,9 +265,17 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$row_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'RAN Booster update failed', $row_html );
-		self::assertStringContainsString( 'Still running. Review it in Activity.', $row_html );
-		self::assertStringContainsString( 'Review deployment</a>', $row_html );
+		self::assertStringContainsString( 'Still running. Review it in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;attempt=4&amp;reference=', $row_html );
+		self::assertStringContainsString( '>Activity</a>.', $row_html );
+		self::assertStringNotContainsString( 'Review deployment</a>', $row_html );
 		self::assertStringNotContainsString( 'Replace credential</a>', $row_html );
+
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
+		ob_start();
+		$registrations[0]['callback']( 'example/example.php' );
+		$unauthorized_row_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Still running. Review it in Activity.', $unauthorized_row_html );
+		self::assertStringNotContainsString( '<a ', $unauthorized_row_html );
 	}
 
 	public function test_file_mods_disabled_keeps_the_failure_notice_deployment_link(): void {

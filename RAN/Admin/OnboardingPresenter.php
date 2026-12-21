@@ -20,6 +20,8 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\InvalidProviderCode;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
@@ -146,10 +148,10 @@ final readonly class OnboardingPresenter {
 		);
 		$overview['activity']          = $this->load_recent_activity( $activity, $managed, 5 );
 		$overview['storage_summary']   = $storage_summary;
-		$overview['overview_url']      = admin_url( 'admin.php?page=ran-booster&tab=overview' );
-		$overview['plugins_url']       = admin_url( 'admin.php?page=ran-booster-plugins' );
-		$overview['themes_url']        = admin_url( 'admin.php?page=ran-booster-themes' );
-		$overview['activity_url']      = admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' );
+		$overview['overview_url']      = self::admin_url_for( 'page=ran-booster&tab=overview' );
+		$overview['plugins_url']       = self::admin_url_for( 'page=ran-booster-plugins' );
+		$overview['themes_url']        = self::admin_url_for( 'page=ran-booster-themes' );
+		$overview['activity_url']      = self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' );
 		$overview['credential_expiry'] = $credential_expiry ?? array(
 			'status' => 'unknown',
 			'total'  => null,
@@ -441,21 +443,28 @@ final readonly class OnboardingPresenter {
 				return 0 !== $time_order ? $time_order : strcmp( $left, $right );
 			}
 		);
-		$latest_reason = $active[ $providers[0] ]['reason'];
-		$count         = count( $providers );
-		$message       = 1 === $count
+		$latest_provider = $providers[0];
+		$latest_reason   = $active[ $latest_provider ]['reason'];
+		$count           = count( $providers );
+		$message         = 1 === $count
 			/* translators: %s: closed webhook rejection reason code. */
 			? sprintf( __( 'Webhook rejected (%s).', 'ran-booster' ), $latest_reason )
 			/* translators: 1: number of providers with rejected webhooks, 2: latest closed webhook rejection reason code. */
 			: sprintf( __( '%1$d providers rejected webhooks (%2$s).', 'ran-booster' ), $count, $latest_reason );
+		try {
+			$normalized_provider = ProviderCode::parse( $latest_provider )->value;
+			$review_url          = self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' );
+		} catch ( InvalidProviderCode ) {
+			$review_url = self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' );
+		}
 
 		return array(
 			'id'             => 'webhook_rejected',
 			'severity'       => 'warning',
 			'message'        => $message,
-			'action_label'   => __( 'Troubleshoot', 'ran-booster' ),
+			'action_label'   => __( 'Review', 'ran-booster' ),
 			'action_context' => __( 'rejected webhooks', 'ran-booster' ),
-			'url'            => self::admin_url_for( 'page=ran-booster&tab=troubleshooting' ),
+			'url'            => $review_url,
 		);
 	}
 
@@ -478,7 +487,7 @@ final readonly class OnboardingPresenter {
 					$parts[] = array(
 						/* translators: %d: number of paused plugins or themes. */
 						'label' => sprintf( 'plugin' === $type ? _n( '%d plugin', '%d plugins', $count, 'ran-booster' ) : _n( '%d theme', '%d themes', $count, 'ran-booster' ), $count ),
-						'url'   => admin_url( 'admin.php?page=ran-booster-' . $type . 's&attention=paused' ),
+						'url'   => self::admin_url_for( 'page=ran-booster-' . $type . 's&attention=paused' ),
 					);
 				}
 			}
@@ -493,7 +502,7 @@ final readonly class OnboardingPresenter {
 			$lines[] = array(
 				'setting' => $setting,
 				'title'   => $title,
-				'url'     => admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . $setting ),
+				'url'     => self::admin_url_for( 'page=ran-booster-settings#ran-booster-general-' . $setting ),
 				'parts'   => $parts,
 				'lapsed'  => $lapsed,
 			);

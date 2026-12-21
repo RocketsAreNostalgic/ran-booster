@@ -63,9 +63,19 @@ final readonly class ExtensionsController {
 			<div class="wrap ran-booster-admin">
 				<h1><?php esc_html_e( 'Booster Extensions', 'ran-booster' ); ?></h1>
 				<?php
-				AdminNotice::print_text(
+				$installation_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+					. '?page=ran-booster&tab=troubleshooting&panel=installation';
+				AdminNotice::print(
 					'error',
-					__( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ),
+					'<p>' . wp_kses(
+						sprintf(
+							/* translators: 1: opening link tag to Installation; 2: closing link tag. */
+							esc_html__( 'Extensions are temporarily unavailable. Reload the page or check the %1$sBooster installation%2$s.', 'ran-booster' ),
+							'<a href="' . esc_url( $installation_url ) . '">',
+							'</a>'
+						),
+						array( 'a' => array( 'href' => true ) )
+					) . '</p>',
 					array(
 						'inline' => false,
 						'global' => true,
@@ -218,6 +228,9 @@ final readonly class ExtensionsController {
 			$extension['compatibility_label']           = $translated
 				? $this->compatibility_label( $compatible, $installed_release_status, $release_version, $installed_version )
 				: '';
+			$extension['compatibility_label_html']      = $translated
+				? $this->compatibility_label_html( $compatible, $installed_release_status, $release_version, $installed_version, $extension['installed_name'] )
+				: '';
 			$extension['state']                         = ! $installed
 				? 'Not installed'
 				: ( ! $compatible ? 'Incompatible' : ( $active ? 'Active' : 'Installed, inactive' ) );
@@ -256,6 +269,49 @@ final readonly class ExtensionsController {
 				$release_version
 			),
 			default   => __( 'Compatible with your version of Booster', 'ran-booster' ),
+		};
+	}
+
+	/** Escaped HTML compatibility message linking filtered WordPress Plugins when the user can manage plugins. */
+	private function compatibility_label_html( bool $compatible, string $installed_release_status, string $release_version, string $installed_version, string $installed_name ): string {
+		if ( ! $compatible
+			|| ! in_array( $installed_release_status, array( 'older', 'newer', 'unknown' ), true )
+			|| ! function_exists( 'esc_html' ) ) {
+			return '';
+		}
+
+		$is_multisite       = is_multisite();
+		$can_manage_plugins = $is_multisite ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
+		$plugins_url        = $can_manage_plugins
+			? add_query_arg( 's', rawurlencode( $installed_name ), $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) )
+			: '';
+		$link_open          = '' !== $plugins_url ? '<a href="' . esc_url( $plugins_url ) . '">' : '';
+		$link_close         = '' !== $plugins_url ? '</a>' : '';
+
+		return match ( $installed_release_status ) {
+			'older'   => sprintf(
+				/* translators: 1: Selected extension release version; 2: Installed extension version; 3: opening link tag to Plugins, or nothing; 4: closing link tag, or nothing. */
+				esc_html__( 'The selected version %1$s release is compatible with your version of Booster. Your installed version %2$s is older; update it in %3$sPlugins%4$s.', 'ran-booster' ),
+				esc_html( $release_version ),
+				esc_html( $installed_version ),
+				$link_open,
+				$link_close
+			),
+			'newer'   => sprintf(
+				/* translators: 1: Selected extension release version; 2: Installed extension version; 3: opening link tag to Plugins, or nothing; 4: closing link tag, or nothing. */
+				esc_html__( 'The selected version %1$s release is compatible with your version of Booster. Your installed version %2$s is newer and has not been qualified for this catalogue. Review it in %3$sPlugins%4$s.', 'ran-booster' ),
+				esc_html( $release_version ),
+				esc_html( $installed_version ),
+				$link_open,
+				$link_close
+			),
+			'unknown' => sprintf(
+				/* translators: 1: Selected extension release version; 2: opening link tag to Plugins, or nothing; 3: closing link tag, or nothing. */
+				esc_html__( 'The selected version %1$s release is compatible with your version of Booster. The installed extension version could not be verified; review it in %2$sPlugins%3$s before updating.', 'ran-booster' ),
+				esc_html( $release_version ),
+				$link_open,
+				$link_close
+			),
 		};
 	}
 

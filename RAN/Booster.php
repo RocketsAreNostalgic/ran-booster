@@ -255,7 +255,7 @@ class Booster {
 		if ( ! $this->sodium_available() ) {
 			return wp_die(
 				esc_html__(
-					'Booster requires the PHP Sodium extension for encrypted credential storage. Ask your hosting provider to enable Sodium, then activate the plugin again.',
+					'Booster requires the PHP Sodium extension for encrypted credential storage. Enable the PHP sodium extension in your PHP configuration, then activate the plugin again.',
 					'ran-booster'
 				)
 			);
@@ -283,7 +283,7 @@ class Booster {
 			BoosterLogger::log_exception( 'plugin activation failed', $exception, array( 'step' => 'plugin_activation' ) );
 			return wp_die(
 				esc_html__(
-					'Booster could not complete its database setup, so WordPress left the plugin inactive. Confirm that WordPress can create and update plugin tables, then try again or contact your hosting provider.',
+					'Booster could not complete its database setup, so WordPress left the plugin inactive. Confirm that the WordPress database user can create and update InnoDB plugin tables and review the PHP error log, then activate the plugin again.',
 					'ran-booster'
 				)
 			);
@@ -436,17 +436,43 @@ class Booster {
 		}
 		$this->coexistence_notice_rendered = true;
 		$active                            = WpPusherCoexistencePolicy::active_conflicts();
-		$message                           = match ( count( $active ) ) {
-			0 => __( 'Booster could not verify the list of active WordPress plugins, so package changes and deployments are paused. Repair the site active plugins option or deactivate Booster to continue.', 'ran-booster' ),
-			/* translators: %1$s: conflicting plugin name. */
-			1 => sprintf( __( '%1$s and Booster are both active. Booster has paused package changes and deployments while %1$s is active. Deactivate either %1$s or Booster to continue.', 'ran-booster' ), array_values( $active )[0] ),
-			/* translators: %s: comma-separated list of active conflicting plugin names. */
-			default => sprintf( __( 'Conflicting deployment plugins (%s) are active alongside Booster. Booster has paused package changes and deployments while they remain active. Deactivate the conflicting plugins or deactivate Booster to continue.', 'ran-booster' ), implode( ', ', array_values( $active ) ) ),
+		$is_multisite                      = function_exists( 'is_multisite' ) && is_multisite();
+		$can_manage_plugins                = $is_multisite
+			? current_user_can( 'manage_network_plugins' )
+			: current_user_can( 'activate_plugins' );
+		$plugins_url                       = $can_manage_plugins
+			? ( $is_multisite
+				? ( function_exists( 'network_admin_url' ) ? network_admin_url( 'plugins.php' ) : '' )
+				: ( function_exists( 'admin_url' ) ? admin_url( 'plugins.php' ) : '' ) )
+			: '';
+		$plugins_open                      = '' !== $plugins_url ? '<a href="' . esc_url( $plugins_url ) . '">' : '';
+		$plugins_close                     = '' !== $plugins_url ? '</a>' : '';
+		$message_html                      = match ( count( $active ) ) {
+			0 => sprintf(
+				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+				esc_html__( 'Booster could not verify the list of active WordPress plugins, so package changes and deployments are paused. Repair the site active plugins option or %1$sdeactivate%2$s Booster to continue.', 'ran-booster' ),
+				$plugins_open,
+				$plugins_close
+			),
+			1 => sprintf(
+				/* translators: 1: conflicting plugin name; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
+				esc_html__( '%1$s and Booster are both active. Booster has paused package changes and deployments while %1$s is active. %2$sDeactivate%3$s either %1$s or Booster to continue.', 'ran-booster' ),
+				esc_html( array_values( $active )[0] ),
+				$plugins_open,
+				$plugins_close
+			),
+			default => sprintf(
+				/* translators: 1: comma-separated list of active conflicting plugin names; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
+				esc_html__( 'Conflicting deployment plugins (%1$s) are active alongside Booster. Booster has paused package changes and deployments while they remain active. %2$sDeactivate%3$s the conflicting plugins or deactivate Booster to continue.', 'ran-booster' ),
+				esc_html( implode( ', ', array_values( $active ) ) ),
+				$plugins_open,
+				$plugins_close
+			),
 		};
 
-		\RAN\Admin\Component\AdminNotice::print_text(
+		\RAN\Admin\Component\AdminNotice::print(
 			'warning',
-			$message,
+			'<p>' . wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 			array(
 				'title'      => __( 'Booster package changes and deployments are paused', 'ran-booster' ),
 				'attributes' => array( 'data-ran-booster-coexistence-notice' => true ),

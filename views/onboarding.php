@@ -12,9 +12,14 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$admin_base    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-$overview_view = ( $onboarding['view'] ?? 'onboarding' ) === 'dashboard' ? 'dashboard' : 'onboarding';
-$overview_url  = $onboarding['overview_url'] ?? $admin_base . '?page=ran-booster&tab=overview';
+$admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+$can_manage_options  = current_user_can( 'manage_options' );
+$installation_url    = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=installation';
+$installation_open   = $can_manage_options ? '<a href="' . esc_url( $installation_url ) . '">' : '';
+$installation_close  = $can_manage_options ? '</a>' : '';
+$allowed_inline_link = array( 'a' => array( 'href' => true ) );
+$overview_view       = ( $onboarding['view'] ?? 'onboarding' ) === 'dashboard' ? 'dashboard' : 'onboarding';
+$overview_url        = $onboarding['overview_url'] ?? $admin_base . '?page=ran-booster&tab=overview';
 
 $provider_summaries = $onboarding['provider_summaries'] ?? array_map(
 	static fn( array $link ): array => array(
@@ -27,8 +32,16 @@ $provider_summaries = $onboarding['provider_summaries'] ?? array_map(
 	$onboarding['provider_links']
 );
 // A provider that is not admitted names its own reason when Core knows it.
-$provider_attention_message   = static function ( array $provider ): string {
-	return is_string( $provider['message'] ?? null ) && '' !== $provider['message'] ? $provider['message'] : __( 'Provider is not admitted.', 'ran-booster' );
+$provider_attention_html      = static function ( array $provider ) use ( $installation_open, $installation_close ): string {
+	if ( is_string( $provider['message'] ?? null ) && '' !== $provider['message'] ) {
+		return esc_html( $provider['message'] );
+	}
+	return sprintf(
+		/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+		esc_html__( 'Provider is %1$snot admitted%2$s.', 'ran-booster' ),
+		$installation_open,
+		$installation_close
+	);
 };
 $provider_attention           = array_values(
 	array_filter(
@@ -36,7 +49,7 @@ $provider_attention           = array_values(
 		static fn( array $provider ): bool => false === $provider['admitted']
 	)
 );
-$overview_troubleshooting_url = current_user_can( 'manage_options' )
+$overview_troubleshooting_url = $can_manage_options
 	? ( is_string( $onboarding['troubleshooting_url'] ?? null ) && '' !== trim( $onboarding['troubleshooting_url'] )
 		? $onboarding['troubleshooting_url']
 		: $admin_base . '?page=ran-booster&tab=troubleshooting' )
@@ -231,7 +244,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Booster ships with GitHub support. More Git providers are available as extensions.', 'ran-booster' ); ?></p>
 								<?php foreach ( $provider_attention as $provider ) { ?>
 									<?php $provider_recovery_html = 'gh' === ( $provider['code'] ?? '' ) ? $active_github_recovery_html : null; ?>
-									<p class="ran-booster-onboarding__step-attention"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : esc_html( $provider_attention_message( $provider ) ); ?></p>
+									<p class="ran-booster-onboarding__step-attention"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : wp_kses( $provider_attention_html( $provider ), $allowed_inline_link ); ?></p>
 								<?php } ?>
 							</div>
 							<p class="ran-booster-onboarding__actions">
@@ -404,18 +417,54 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 					</ul>
 				<?php } ?>
 				<?php if ( ! $overview_attention['updates_available'] ) { ?>
-					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Activity is unavailable.', 'ran-booster' ); ?></p>
+					<p class="ran-booster-overview-attention__system">
+						<?php
+						echo wp_kses(
+							sprintf(
+								/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+								esc_html__( 'Activity is %1$sunavailable%2$s.', 'ran-booster' ),
+								$installation_open,
+								$installation_close
+							),
+							$allowed_inline_link
+						);
+						?>
+					</p>
 				<?php } ?>
 				<?php if ( 'unavailable' === $credential_expiry['status'] ) { ?>
-					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Credential expiry reminders are unavailable. Review credentials in provider settings.', 'ran-booster' ); ?>
-					<?php foreach ( $onboarding['provider_links'] as $provider_link ) { ?>
-						<a href="<?php echo esc_url( $provider_link['url'] ); ?>"><?php echo esc_html( $provider_link['label'] ); ?></a>
-					<?php } ?>
+					<?php
+					$credential_expiry_provider = '';
+					foreach ( array_merge( $credential_expiry['items'] ?? array(), $provider_summaries ) as $expiry_candidate ) {
+						$candidate_code = is_array( $expiry_candidate ) ? ( $expiry_candidate['provider'] ?? $expiry_candidate['code'] ?? '' ) : '';
+						if ( is_string( $candidate_code ) && '' !== trim( $candidate_code ) ) {
+							$credential_expiry_provider = trim( $candidate_code );
+							break;
+						}
+					}
+					if ( '' === $credential_expiry_provider && is_string( $onboarding['provider_links'][0]['url'] ?? null ) ) {
+						$parsed_provider_url = function_exists( 'wp_parse_url' ) ? wp_parse_url( $onboarding['provider_links'][0]['url'] ) : parse_url( $onboarding['provider_links'][0]['url'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Fallback when wp_parse_url is absent in isolated tests.
+						parse_str( is_array( $parsed_provider_url ) ? (string) ( $parsed_provider_url['query'] ?? '' ) : '', $provider_query );
+						$credential_expiry_provider = is_string( $provider_query['tab'] ?? null ) ? trim( $provider_query['tab'] ) : '';
+					}
+					$credential_expiry_link = \RAN\Admin\ProviderTabLinks::credential_link( null, $credential_expiry_provider );
+					?>
+					<p class="ran-booster-overview-attention__system">
+						<?php
+						echo wp_kses(
+							sprintf(
+								/* translators: 1: opening link tag to provider Credentials, or nothing; 2: closing link tag, or nothing. */
+								esc_html__( 'Credential expiry reminders are unavailable. Review credentials in %1$sprovider settings%2$s.', 'ran-booster' ),
+								null !== $credential_expiry_link ? '<a href="' . esc_url( $credential_expiry_link['url'] ) . '">' : '',
+								null !== $credential_expiry_link ? '</a>' : ''
+							),
+							$allowed_inline_link
+						);
+						?>
 					</p>
 				<?php } ?>
 				<?php foreach ( $provider_attention as $provider ) { ?>
 					<?php $provider_recovery_html = 'gh' === ( $provider['code'] ?? '' ) ? $active_github_recovery_html : null; ?>
-					<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : esc_html( $provider_attention_message( $provider ) ); ?></p>
+					<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo null !== $provider_recovery_html ? wp_kses_post( $provider_recovery_html ) : wp_kses( $provider_attention_html( $provider ), $allowed_inline_link ); ?></p>
 				<?php } ?>
 				<?php if ( $overview_inventory_incomplete ) { ?>
 					<p class="ran-booster-overview-attention__system">
@@ -424,17 +473,56 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 							sprintf(
 								/* translators: 1: opening link tag to Troubleshooting, or nothing; 2: closing link tag, or nothing. */
 								esc_html__( 'The managed package inventory is %1$sincomplete or unavailable%2$s.', 'ran-booster' ),
-								current_user_can( 'manage_options' ) ? '<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting' ) . '">' : '',
-								current_user_can( 'manage_options' ) ? '</a>' : ''
+								$can_manage_options ? '<a href="' . esc_url( $admin_base . '?page=ran-booster&tab=troubleshooting' ) . '">' : '',
+								$can_manage_options ? '</a>' : ''
 							)
 						);
 						?>
 					</p>
 				<?php } ?>
+				<?php
+				$storage_open  = $can_manage_options ? '<a href="' . esc_url( $overview_storage_url ) . '">' : '';
+				$storage_close = $can_manage_options ? '</a>' : '';
+				?>
 				<?php if ( $overview_storage_unknown ) { ?>
-					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Secure credential storage status is unavailable.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
+					<p class="ran-booster-overview-attention__system">
+						<?php
+						echo wp_kses(
+							sprintf(
+								/* translators: 1: opening link tag to Storage settings, or nothing; 2: closing link tag, or nothing. */
+								esc_html__( '%1$sSecure credential storage%2$s status is unavailable.', 'ran-booster' ),
+								$storage_open,
+								$storage_close
+							),
+							$allowed_inline_link
+						);
+						?>
+					</p>
 				<?php } elseif ( $overview_storage_problem ) { ?>
-					<p class="ran-booster-overview-attention__system"><?php echo esc_html( $overview_storage_summary['message'] ?? '' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
+					<?php
+					$overview_storage_message      = (string) ( $overview_storage_summary['message'] ?? '' );
+					$overview_storage_problem_html = esc_html( $overview_storage_message );
+					if ( $can_manage_options ) {
+						$storage_phrase_matched = 0;
+						$linked_storage_message = preg_replace_callback(
+							'/\b(credential storage|secrets storage|secure storage|storage)\b/i',
+							static fn ( array $matched ): string => $storage_open . $matched[1] . $storage_close,
+							$overview_storage_problem_html,
+							1,
+							$storage_phrase_matched
+						);
+						if ( is_string( $linked_storage_message ) && $storage_phrase_matched > 0 ) {
+							$overview_storage_problem_html = $linked_storage_message;
+						} elseif ( '' === trim( $overview_storage_message ) ) {
+							/* translators: 1: opening link tag to Storage settings; 2: closing link tag. */
+							$overview_storage_problem_html = sprintf( esc_html__( '%1$sSecure credential storage%2$s needs attention.', 'ran-booster' ), $storage_open, $storage_close );
+						} else {
+							/* translators: 1: opening link tag to Storage settings; 2: closing link tag; 3: storage status message. */
+							$overview_storage_problem_html = sprintf( esc_html__( '%1$sCredential storage%2$s: %3$s', 'ran-booster' ), $storage_open, $storage_close, $overview_storage_problem_html );
+						}
+					}
+					?>
+					<p class="ran-booster-overview-attention__system"><?php echo wp_kses( $overview_storage_problem_html, $allowed_inline_link ); ?></p>
 				<?php } ?>
 				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( 'Release updates aren’t shown here yet.', 'ran-booster' ); ?></p>
 			</div>

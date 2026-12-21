@@ -80,7 +80,10 @@ final class DeploymentAdminPresenter {
 			_n( '%d managed package needs attention.', '%d managed packages need attention.', $count, 'ran-booster' ),
 			$count
 		);
-		$show_credential = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled();
+		$show_credential = is_string( $primary['credential_id'] )
+			&& '' !== $primary['credential_id']
+			&& ! PackageMutationGuard::file_mods_disabled()
+			&& \RAN\Secrets\CredentialAuthority::held();
 		$detail_html     = 'running' === $primary['state']
 			? esc_html__( 'Still running. Review it in Activity.', 'ran-booster' )
 			: DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ), (string) $primary['provider_label'] );
@@ -117,10 +120,18 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		status_header( 400 );
-		$provider_label = '';
-		$facts          = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
-		/* translators: 1: safe deployment result, 2: activity ID, 3: activity page URL. */
-		$message = sprintf( __( '%1$s Activity ID: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
+		$provider_label   = '';
+		$facts            = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
+		$outcome_html     = $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label );
+		$outcome_has_link = 1 === preg_match( '/<a(?:\s|>)/i', $outcome_html );
+		if ( ! $outcome_has_link && current_user_can( 'manage_options' ) ) {
+			$activity_url = self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity';
+			/* translators: 1: safe deployment result, 2: activity page URL, 3: activity ID. */
+			$message = sprintf( __( '%1$s <a href="%2$s">Activity ID</a>: <code>%3$s</code>.', 'ran-booster' ), $outcome_html, esc_url( $activity_url ), esc_html( $reference ) );
+		} else {
+			/* translators: 1: safe deployment result, 2: activity ID. */
+			$message = sprintf( __( '%1$s Activity ID: <code>%2$s</code>.', 'ran-booster' ), $outcome_html, esc_html( $reference ) );
+		}
 
 		return $this->outcome( 'error', 'ran_booster_deployment_failed', $message, $reference, $operation, $outcome_code );
 	}
@@ -208,7 +219,7 @@ final class DeploymentAdminPresenter {
 		$state        = (string) $attempt['state'];
 		$package_type = (string) $attempt['package_type'];
 		$package_slug = (string) $attempt['package_slug'];
-		$activity_url = admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' )
+		$activity_url = self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity'
 			. '&attempt=' . rawurlencode( (string) $attempt['id'] ) . '&reference=' . rawurlencode( $reference );
 		if ( $failure->is_left_running() ) {
 			/* translators: 1: activity ID, 2: activity record link. */
@@ -1073,12 +1084,18 @@ final class DeploymentAdminPresenter {
 
 	/** @param array<string, int|string|null> $failure */
 	private function activity_url( array $failure ): string {
-		return admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity&attempt=' . rawurlencode( (string) $failure['attempt_id'] ) . '&reference=' . rawurlencode( (string) $failure['correlation_id'] ) );
+		return self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity&attempt=' . rawurlencode( (string) $failure['attempt_id'] ) . '&reference=' . rawurlencode( (string) $failure['correlation_id'] );
 	}
 
 	/** @param array<string, int|string|null> $failure */
 	private function credential_url( array $failure ): string {
-		return ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
+		return ProviderTabLinks::link( $this->links, self::admin_base_url(), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
+	}
+
+	private static function admin_base_url(): string {
+		return ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) )
+			? network_admin_url( 'admin.php' )
+			: admin_url( 'admin.php' );
 	}
 
 	/** @return array{urls:array<'plugin'|'theme', array<string, string>>,names:array<'plugin'|'theme', array<string, string>>,labels:array<string,string>} */

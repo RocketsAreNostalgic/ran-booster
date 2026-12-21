@@ -204,7 +204,7 @@ $repository_placeholder = array() === $locator_examples
 				$plugins_close      = '' !== $wp_plugins_url ? '</a>' : '';
 				$generic_recovery   = sprintf(
 					/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sWordPress → Plugins%2$s, then review Installation or generate a Diagnostic report.', 'ran-booster' ),
+					esc_html__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sPlugins%2$s.', 'ran-booster' ),
 					$plugins_open,
 					$plugins_close
 				);
@@ -212,14 +212,11 @@ $repository_placeholder = array() === $locator_examples
 					? esc_html( $no_providers_cause ) . ' ' . $generic_recovery
 					: $generic_recovery;
 			}
-			$no_providers_actions = '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=installation' ) . '">' . esc_html__( 'Review Installation', 'ran-booster' ) . '</a> '
-				. '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=support-report' ) . '">' . esc_html__( 'Generate Diagnostic report', 'ran-booster' ) . '</a>';
 			\RAN\Admin\Component\AdminNotice::print(
 				'warning',
 				'<p>' . wp_kses_post( $no_providers_body ) . '</p>',
 				array(
 					'title'      => __( 'No Git provider is loaded', 'ran-booster' ),
-					'actions'    => $no_providers_actions,
 					'attributes' => array(
 						'data-ran-booster-diagnostics-no-providers' => true,
 					),
@@ -463,7 +460,34 @@ $repository_placeholder = array() === $locator_examples
 								<br><code class="description"><?php echo esc_html( $result['code'] ); ?></code></th>
 							<td data-label="<?php esc_attr_e( 'Status', 'ran-booster' ); ?>"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $status_label, (string) $status_intent, array( 'class' => 'ran-booster-diagnostic-status ran-booster-diagnostic-status--' . $diagnostic_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></td>
 							<td data-label="<?php esc_attr_e( 'Details', 'ran-booster' ); ?>"><?php echo esc_html( $result['message'] ); ?></td>
-							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>"><?php echo esc_html( $result['remediation'] ); ?></td>
+							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>">
+								<?php
+								$can_open_troubleshooting_panel = current_user_can( 'manage_options' );
+								if ( 'local.deployment_attempts.attention_required' === $result['code'] ) {
+									echo wp_kses(
+										sprintf(
+											/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
+											esc_html__( 'Review %1$sDeployment activity%2$s and reconcile only after confirming the worker has stopped.', 'ran-booster' ),
+											$can_open_troubleshooting_panel ? '<a href="' . esc_url( $troubleshooting_base . '&panel=activity' ) . '">' : '',
+											$can_open_troubleshooting_panel ? '</a>' : ''
+										),
+										array( 'a' => array( 'href' => true ) )
+									);
+								} elseif ( 'local.database.schema_unavailable' === $result['code'] ) {
+									echo wp_kses(
+										sprintf(
+											/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+											esc_html__( 'Booster database storage needs attention. Review %1$sInstallation%2$s before trying again.', 'ran-booster' ),
+											$can_open_troubleshooting_panel ? '<a href="' . esc_url( $troubleshooting_base . '&panel=installation' ) . '">' : '',
+											$can_open_troubleshooting_panel ? '</a>' : ''
+										),
+										array( 'a' => array( 'href' => true ) )
+									);
+								} else {
+									echo esc_html( $result['remediation'] );
+								}
+								?>
+							</td>
 						</tr>
 					<?php } ?>
 					</tbody>

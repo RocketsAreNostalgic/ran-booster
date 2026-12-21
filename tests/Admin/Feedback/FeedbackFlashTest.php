@@ -202,8 +202,12 @@ final class FeedbackFlashTest extends TestCase {
 		$html = $this->render();
 
 		self::assertStringContainsString( 'data-feedback-key="deployment_runner_spawn_failed" data-intent="warning" data-feedback-standalone="1" role="status">', $html );
-		self::assertStringContainsString( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately.', $html );
-		self::assertStringContainsString( 'View activity</a>', $html );
+		self::assertStringContainsString(
+			'<span>The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run <a class="ran-booster-feedback__activity" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=diagnostics">Diagnostics</a> if deployments stay queued.</span>',
+			$html
+		);
+		self::assertStringNotContainsString( 'View activity', $html );
+		self::assertStringNotContainsString( 'Site Health', $html );
 	}
 
 	public function test_enqueue_records_the_current_site_and_keeps_one_of_each_code(): void {

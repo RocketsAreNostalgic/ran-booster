@@ -30,15 +30,26 @@ if ( ! defined( 'WPINC' ) ) {
 	</header>
 		<?php
 		if ( null === $secrets_storage ) {
-			$card_id          = 'ran-booster-storage';
-			$card_modifier    = 'ran-booster-settings__card--storage';
-			$card_title       = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
-			$card_description = esc_html__( 'Storage status is unavailable. No setup or recovery action has been performed.', 'ran-booster' );
-			$card_badge       = '';
-			$card_open        = true;
-			$card_body        = '';
-			$card_body_class  = '';
-			$card_attributes  = array();
+			$settings_installation_url = current_user_can( 'manage_options' )
+				? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=installation'
+				: '';
+			$card_id                   = 'ran-booster-storage';
+			$card_modifier             = 'ran-booster-settings__card--storage';
+			$card_title                = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
+			$card_description          = wp_kses(
+				sprintf(
+					/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+					esc_html__( '%1$sStorage status%2$s is unavailable. No setup or recovery action has been performed.', 'ran-booster' ),
+					'' !== $settings_installation_url ? '<a href="' . esc_url( $settings_installation_url ) . '">' : '',
+					'' !== $settings_installation_url ? '</a>' : ''
+				),
+				array( 'a' => array( 'href' => true ) )
+			);
+			$card_badge      = '';
+			$card_open       = true;
+			$card_body       = '';
+			$card_body_class = '';
+			$card_attributes = array();
 			require __DIR__ . '/settings-card.php';
 			?>
 		<?php } else { ?>

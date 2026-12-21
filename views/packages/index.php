@@ -415,12 +415,12 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<?php $package_checkbox_id = 'ran-booster-select-' . $package_view->get_type() . '-' . $package_row_number; ?>
 				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $row['reinstall_needs_attention'] && ! $row['working_copy'] ) ? '1' : '0' ); ?>">
 				<input type="hidden" name="ran_booster[adoption_tokens][<?php echo esc_attr( hash( 'sha256', $package_identifier ) ); ?>]" value="<?php echo esc_attr( \RAN\AdoptionIdentity::of( $package ) ?? '' ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>">
-				<label class="screen-reader-text" for="<?php echo esc_attr( $package_checkbox_id ); ?>"><?php echo esc_html( sprintf( /* translators: %s is a package name. */ __( 'Select %s', 'ran-booster' ), $package->name ) ); ?></label>
+				<label class="screen-reader-text" for="<?php echo esc_attr( $package_checkbox_id ); ?>"><?php echo esc_html( sprintf( /* translators: %s is a package name. */ __( 'Select %s', 'ran-booster' ), $package->get_display_name() ) ); ?></label>
 			</th>
 			<td class="column-primary ran-booster-package-row__identity">
 				<h3 class="ran-booster-package-row__title">
-					<span class="ran-booster-package-row__name"><?php echo esc_html( $package->name ); ?></span>
-					<span class="ran-booster-package-row__repo"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php echo esc_html( (string) $package->repository ); ?></span></span>
+					<span class="ran-booster-package-row__name"><?php echo esc_html( $package->get_display_name() ); ?></span>
+					<span class="ran-booster-package-row__repo"><?php \RAN\Admin\Component\AdminIcon::print_provider( $row_provider_extension, 'ran-booster-icon--muted', 14, true ); ?><span><?php echo esc_html( (string) $package->get_repository() ); ?></span></span>
 				</h3>
 				<div class="ran-booster-package-row__states">
 					<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">
@@ -432,7 +432,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
 						<?php if ( true === $row['awaiting_first_push'] ) { ?>
 							<?php if ( is_string( $row['push_setup_url'] ) ) { ?>
-								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+								<a class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 							<?php } else { ?>
 								<span class="ran-booster-package-row__push-state ran-booster-inline-label ran-booster-inline-label--tight"><?php \RAN\Admin\Component\AdminIcon::print( 'broadcast', 'ran-booster-icon--muted', 14 ); ?><span><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span></span>
 							<?php } ?>
@@ -490,7 +490,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<form action="" method="POST" class="ran-booster-package-row__update-form" data-ran-booster-package-mutation>
 							<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'update' ), $package_identifier ) ); ?>
 							<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'update' ) ); ?>">
-							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
+							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->get_repository() ); ?>">
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
 							<span class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
@@ -502,7 +502,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<span class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
 						</form>
 					<?php } ?>
-					<a href="<?php echo esc_url( (string) $row['edit_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+					<a href="<?php echo esc_url( (string) $row['edit_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 					<?php if ( ! $release_managed ) { ?>
 						<?php $extension_action_renderer->render( is_array( $row['extension_actions'] ) ? $row['extension_actions'] : array() ); ?>
 					<?php } ?>
@@ -543,7 +543,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<?php } else { ?>
 										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
 									<?php } ?>
-									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 								</dd>
 							</div>
 							<?php if ( null !== $observed_check && ( $observed_check['id'] ?? null ) !== ( $latest_check['id'] ?? null ) ) { ?>
@@ -581,7 +581,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<?php } else { ?>
 										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
 									<?php } ?>
-									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 								</dd>
 							</div>
 							<div>
@@ -603,7 +603,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 										<?php if ( '' !== (string) $row['latest_activity_at'] ) { ?>
 											<span><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) $row['latest_activity_at'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></span>
 										<?php } ?>
-										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->get_display_name() ); ?></span></a>
 									<?php } else { ?>
 										<?php esc_html_e( 'No activity recorded', 'ran-booster' ); ?>
 									<?php } ?>

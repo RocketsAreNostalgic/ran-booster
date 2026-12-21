@@ -18,9 +18,9 @@ final class FailingDashboardThemeRepository extends ThemeRepository {
 		throw PackageStorageFailure::invalid_provider_identity();
 	}
 
-	/** @return Package|null */
+	/** @return never */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): Package {
 		throw PackageStorageFailure::invalid_provider_identity();
 	}
 }

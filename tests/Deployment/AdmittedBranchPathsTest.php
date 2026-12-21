@@ -351,13 +351,13 @@ final class PathsPluginRepository extends PluginRepository {
 		return $this->managed;
 	}
 
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		return $this->managed[ (string) $file ] ?? throw new RuntimeException( 'Missing managed plugin.' );
 	}
 
-	public function from_slug( $slug ) {
+	public function from_slug( string $slug ): Plugin {
 		foreach ( $this->managed as $plugin ) {
-			if ( (string) $plugin->get_slug() === (string) $slug ) {
+			if ( (string) $plugin->get_slug() === $slug ) {
 				return $plugin;
 			}
 		}

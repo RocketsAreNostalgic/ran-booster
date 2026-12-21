@@ -19,9 +19,9 @@ final class FailingDashboardPluginRepository extends PluginRepository {
 		throw PackageStorageFailure::invalid_provider_identity();
 	}
 
-	/** @return Package|null */
+	/** @return never */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_plugin_from_file retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Package {
 		throw PackageStorageFailure::invalid_provider_identity();
 	}
 }

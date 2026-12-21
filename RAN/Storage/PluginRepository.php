@@ -1,14 +1,26 @@
 <?php
+/**
+ * WordPress plugin persistence and installation lookup repository.
+ *
+ * @package RAN\Booster
+ */
+
+declare(strict_types=1);
 
 namespace RAN\Storage;
 
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\ManagedReleaseConfiguration;
 
-/** @extends AbstractPackageRepository<Plugin> */
+/**
+ * Resolves installed WordPress plugins and persists their managed Booster storage rows.
+ *
+ * @extends AbstractPackageRepository<Plugin>
+ */
 class PluginRepository extends AbstractPackageRepository {
 
 	/**
@@ -17,7 +29,7 @@ class PluginRepository extends AbstractPackageRepository {
 	 * @return array<array-key, Package>
 	 * @throws \InvalidArgumentException When saved management settings are invalid.
 	 */
-	public function all_booster_plugins() {
+	public function all_booster_plugins(): array {
 		include_once ABSPATH . 'wp-admin/includes/plugin.php';
 
 		return $this->all_packages();
@@ -35,10 +47,10 @@ class PluginRepository extends AbstractPackageRepository {
 	}
 
 	/**
-	 * @param mixed $file Identifier is validated by package hydration.
-	 * @param array<string, mixed> $input Editable package fields, validated before persistence.
+	 * @param mixed                $file  Identifier validated during package hydration.
+	 * @param array<string, mixed> $input Editable package fields validated before persistence.
 	 */
-	public function edit_plugin( $file, $input ): PackageMutationResult {
+	public function edit_plugin( mixed $file, array $input ): PackageMutationResult {
 		return $this->edit_package( $file, $input );
 	}
 
@@ -46,7 +58,7 @@ class PluginRepository extends AbstractPackageRepository {
 	 * @param list<array<string, mixed>> $snapshots
 	 * @return array{selected: int, changed: int, unchanged: int}
 	 */
-	public function set_plugin_deployment_policies( array $snapshots, \RAN\Deployment\DeploymentPolicy $policy ): array {
+	public function set_plugin_deployment_policies( array $snapshots, DeploymentPolicy $policy ): array {
 		return $this->set_deployment_policies( $snapshots, $policy );
 	}
 
@@ -55,11 +67,12 @@ class PluginRepository extends AbstractPackageRepository {
 	}
 
 	/**
-	 * @param string $slug
-	 * @return Plugin
+	 * Locate an installed folder-based plugin by its exact directory slug.
+	 *
+	 * @throws PluginNotFound When no installed plugin folder matches `$slug`.
 	 */
-	public function from_slug( $slug ) {
-		/** @var array<string, array{Name:string,PluginURI:string,Version:string,Description:string,Author:string,AuthorURI:string,TextDomain:string,DomainPath:string,Network:bool,Title:string,AuthorName:string}> $plugins WordPress get_plugins() returns get_plugin_data() headers keyed by file. */
+	public function from_slug( string $slug ): Plugin {
+		/** @var array<string, array<string, mixed>> $plugins WordPress get_plugins() returns plugin headers keyed by file. */
 		$plugins = get_plugins();
 
 		foreach ( $plugins as $file => $plugin_info ) {
@@ -73,13 +86,15 @@ class PluginRepository extends AbstractPackageRepository {
 	}
 
 	/**
-	 * @param mixed $file Identifier is validated by package hydration.
-	 * @return Plugin $plugin
+	 * Load one managed plugin by its WordPress plugin file identifier.
+	 *
+	 * @param mixed $file Identifier validated during package hydration.
+	 * @return Plugin
 	 * @throws PluginNotFound
 	 * @throws PackageStorageFailure
 	 * @throws \InvalidArgumentException When saved management settings are invalid.
 	 */
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Package {
 		include_once ABSPATH . 'wp-admin/includes/plugin.php';
 
 		return $this->managed_package( $file );
@@ -127,8 +142,7 @@ class PluginRepository extends AbstractPackageRepository {
 		return isset( get_plugins()[ $identifier ] );
 	}
 
-	/** @return Plugin */
-	protected function package_from_installation( string $identifier ): Package {
+	protected function package_from_installation( string $identifier ): Plugin {
 		return Plugin::from_wp_array(
 			$identifier,
 			get_plugin_data( WP_PLUGIN_DIR . '/' . $identifier, false, false )
@@ -136,6 +150,6 @@ class PluginRepository extends AbstractPackageRepository {
 	}
 
 	protected function not_found_exception(): PluginNotFound {
-		return new PluginNotFound( 'Could not find plugin.' );
+		return PluginNotFound::for_identifier();
 	}
 }

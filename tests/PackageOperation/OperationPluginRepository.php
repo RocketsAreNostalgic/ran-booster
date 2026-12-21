@@ -41,10 +41,10 @@ final class OperationPluginRepository extends PluginRepository {
 		return $this->management_record;
 	}
 
-	public function from_slug( $slug ) {
-		$this->requested_slug = (string) $slug;
+	public function from_slug( string $slug ): Plugin {
+		$this->requested_slug = $slug;
 		if ( $this->exact_slug && $this->package->get_slug() !== $slug ) {
-			throw new PluginNotFound( 'Couldn\'t find plugin.' );
+			throw new PluginNotFound( 'Plugin not found.' );
 		}
 		return $this->package;
 	}
@@ -65,7 +65,7 @@ final class OperationPluginRepository extends PluginRepository {
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_plugin_from_file retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		if ( $this->unmanaged ) {
 			throw $this->not_found_exception();
 		}

@@ -291,7 +291,7 @@ final class DashboardWidgetTest extends TestCase {
 			/** @param list<Plugin>|null $items */
 			public function __construct( private ?array $items ) {}
 			/** @return list<Plugin> */
-			public function all_booster_plugins() {
+			public function all_booster_plugins(): array {
 				if ( null === $this->items ) {
 					throw new RuntimeException( 'Plugin store unavailable.' );
 				}
@@ -306,7 +306,7 @@ final class DashboardWidgetTest extends TestCase {
 			/** @param array<string, Theme>|null $items */
 			public function __construct( private ?array $items ) {}
 			/** @return array<string, Theme> */
-			public function all_booster_themes() {
+			public function all_booster_themes(): array {
 				if ( null === $this->items ) {
 					throw new RuntimeException( 'Theme store unavailable.' );
 				}

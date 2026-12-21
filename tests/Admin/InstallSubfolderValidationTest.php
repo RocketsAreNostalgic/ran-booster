@@ -778,7 +778,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 			public function __construct( private readonly Plugin $plugin ) {
 			}
 
-			public function from_slug( $slug ): Plugin {
+			public function from_slug( string $slug ): Plugin {
 				unset( $slug );
 
 				return $this->plugin;
@@ -796,7 +796,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 			public function __construct( private readonly Theme $theme ) {
 			}
 
-			public function from_slug( $slug ): Theme {
+			public function from_slug( string $slug ): Theme {
 				unset( $slug );
 
 				return $this->theme;

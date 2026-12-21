@@ -689,7 +689,7 @@ final readonly class PackageEditCheckCoordinator {
 					}
 				} elseif ( null === $failure && $package instanceof Package ) {
 					$state  = 'healthy';
-					$name   = (string) $package->name;
+					$name   = $package->get_display_name();
 					$reason = __( 'Booster can open this package’s saved management settings. Use its settings page to review its status or stop managing it.', 'ran-booster' );
 				} elseif ( null !== $failure ) {
 					$reason   = $this->package_settings_failure_reason( $failure );

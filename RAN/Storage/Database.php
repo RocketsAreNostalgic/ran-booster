@@ -398,6 +398,19 @@ class Database {
 		return '' !== $this->schema_connection()->last_error;
 	}
 
+	/** Return the WordPress table name for managed package records, honoring multisite base prefixes. */
+	public static function packages_table_name(): string {
+		$wpdb = $GLOBALS['wpdb'] ?? null;
+		if ( ! is_object( $wpdb ) ) {
+			return 'ran_booster_packages';
+		}
+
+		$is_multisite = function_exists( 'is_multisite' ) && is_multisite();
+		$prefix       = $is_multisite ? ( $wpdb->base_prefix ?? '' ) : ( $wpdb->prefix ?? '' );
+
+		return ( is_string( $prefix ) ? $prefix : '' ) . 'ran_booster_packages';
+	}
+
 	public static function attempt_table_name(): string {
 		$wpdb   = $GLOBALS['wpdb'] ?? null;
 		$prefix = is_object( $wpdb ) && isset( $wpdb->prefix ) && is_string( $wpdb->prefix )

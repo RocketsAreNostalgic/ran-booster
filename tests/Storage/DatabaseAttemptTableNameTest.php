@@ -54,4 +54,30 @@ final class DatabaseAttemptTableNameTest extends TestCase {
 
 		self::assertSame( $expected, Database::attempt_table_name() );
 	}
+
+	/** @return array<string, array{bool, mixed, string}> */
+	public static function packages_wpdb_cases(): array {
+		return array(
+			'object with string prefix'     => array( true, (object) array( 'prefix' => 'wp_custom_' ), 'wp_custom_ran_booster_packages' ),
+			'null global'                   => array( true, null, 'ran_booster_packages' ),
+			'unset global'                  => array( false, null, 'ran_booster_packages' ),
+			'object with non-string prefix' => array( true, (object) array( 'prefix' => 42 ), 'ran_booster_packages' ),
+		);
+	}
+
+	#[DataProvider( 'packages_wpdb_cases' )]
+	public function test_packages_table_name_uses_wpdb_prefix_when_available_and_falls_back_without_warnings(
+		bool $define_global,
+		mixed $wpdb_value,
+		string $expected
+	): void {
+		if ( $define_global ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise Database::packages_table_name() across global $wpdb states.
+			$GLOBALS['wpdb'] = $wpdb_value;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
+
+		self::assertSame( $expected, Database::packages_table_name() );
+	}
 }

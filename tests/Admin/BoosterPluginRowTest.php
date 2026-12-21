@@ -300,7 +300,7 @@ final class BoosterPluginRowTest extends TestCase {
 				public function __construct( private string $storage ) {
 				}
 
-				public function all_booster_plugins() {
+				public function all_booster_plugins(): array {
 					$GLOBALS['ran_booster_plugin_row_reads'][] = 'inventory';
 					if ( 'damaged' === $this->storage ) {
 						throw new \InvalidArgumentException( 'Damaged package row.' );

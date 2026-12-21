@@ -123,7 +123,13 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 				(string) $container->getMethod( $method )->getDocComment()
 			);
 		}
-		self::assertTrue( $container->getMethod( 'resolve' )->isPrivate() );
+		self::assertSame(
+			array( 'bind', 'make' ),
+			array_map(
+				static fn ( \ReflectionMethod $method ): string => $method->getName(),
+				$container->getMethods( \ReflectionMethod::IS_PUBLIC )
+			)
+		);
 
 		$secrets = new ReflectionClass( SecretsFile::class );
 		self::assertFalse( $secrets->hasMethod( 'credentialMaterials' ) );

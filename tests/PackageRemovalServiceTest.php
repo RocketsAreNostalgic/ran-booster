@@ -1241,7 +1241,7 @@ final class RemovalPluginRepository extends PluginRepository {
 	public function __construct( private readonly RemovalPlugin $package ) {
 	}
 
-	public function booster_plugin_from_file( $file ) {
+	public function booster_plugin_from_file( mixed $file ): Plugin {
 		unset( $file );
 		if ( $this->hydrate_fails ) {
 			throw new \RuntimeException( 'Corrupt package hydration.' );
@@ -1309,7 +1309,7 @@ final class RemovalThemeRepository extends ThemeRepository {
 	public function __construct( private readonly RemovalTheme $package ) {
 	}
 
-	public function booster_theme_from_stylesheet( $stylesheet ) {
+	public function booster_theme_from_stylesheet( mixed $stylesheet ): Theme {
 		unset( $stylesheet );
 		if ( $this->hydrate_fails ) {
 			throw new \RuntimeException( 'Corrupt package hydration.' );

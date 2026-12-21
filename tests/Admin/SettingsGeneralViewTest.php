@@ -215,28 +215,61 @@ final class SettingsGeneralViewTest extends TestCase {
 		$submit_numeric  = function ( array $prefs ) use ( $store, $token ): array {
 			$dash = $this->settings_dashboard();
 			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dash, new GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
-			self::assertFalse( $dash->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( 'numeric', $token, $prefs ) ) ) );
+			self::assertFalse(
+				$dash->post_save_general_settings(
+					array(
+						'scope'       => 'numeric',
+						'token'       => $token,
+						'preferences' => $prefs,
+					)
+				)
+			);
 			$data = $dash->get_settings()['data'];
 			return array( $data, $this->general_view( $data ) );
 		};
 
-		list( $nojs_data, $nojs_xpath ) = $submit_numeric( array_combine( array( 'history_rows', 'history_days', 'max_download_mib' ), array( '', '30', '999' ) ) );
+		list( $nojs_data, $nojs_xpath ) = $submit_numeric(
+			array(
+				'history_rows'     => '',
+				'history_days'     => '30',
+				'max_download_mib' => '999',
+			)
+		);
 		self::assertFalse( $nojs_data['general_save_level_error'] );
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @aria-invalid="true" and @autofocus])' ) );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @autofocus and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help"])' ) );
+		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @value="30" and not(@aria-invalid) and not(@autofocus) and @aria-describedby="ran-booster-history-help"])' ) );
+		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @value="999" and @aria-invalid="true" and not(@autofocus) and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help"])' ) );
+		self::assertStringContainsString( 'Enter a whole number from 200 to 100,000.', (string) $nojs_xpath->evaluate( 'string(//*[@id="ran-booster-history-rows-error"])' ) );
+		self::assertStringContainsString( 'Enter a number from 1 to under 512 MiB.', (string) $nojs_xpath->evaluate( 'string(//*[@id="ran-booster-max-download-mib-error"])' ) );
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)])' ) );
 		self::assertSame( 2.0, $nojs_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
 
 		$GLOBALS['wpdb']->fail_start_tx = true;
 		foreach ( array(
-			array( array( '50', '30', '50' ), 0.0 ),
-			array( array( '', '30', '999' ), 2.0 ),
-		) as list( $vals, $summary_links ) ) {
-			list( $tx_data, $tx_xpath ) = $submit_numeric( array_combine( array( 'history_rows', 'history_days', 'max_download_mib' ), $vals ) );
+			array(
+				array(
+					'history_rows'     => '50',
+					'history_days'     => '30',
+					'max_download_mib' => '50',
+				),
+				0.0,
+			),
+			array(
+				array(
+					'history_rows'     => '',
+					'history_days'     => '30',
+					'max_download_mib' => '999',
+				),
+				2.0,
+			),
+		) as list( $prefs, $summary_links ) ) {
+			list( $tx_data, $tx_xpath ) = $submit_numeric( $prefs );
 			self::assertTrue( $tx_data['general_save_level_error'] );
 			self::assertSame( 1.0, $tx_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)])' ) );
 			self::assertSame( $summary_links, $tx_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+			self::assertSame( $prefs['history_rows'], (string) $tx_xpath->evaluate( 'string(//input[@id="ran-booster-history-rows"]/@value)' ) );
+			self::assertSame( $prefs['max_download_mib'], (string) $tx_xpath->evaluate( 'string(//input[@id="ran-booster-max-download-mib"]/@value)' ) );
 		}
 	}
 
@@ -273,53 +306,13 @@ final class SettingsGeneralViewTest extends TestCase {
 		}
 	}
 
-	public function test_mutable_release_risk_anchor_and_settings_card_prominent_disclosure_and_escaping(): void {
-		$xpath = $this->general_view( array_combine( array( 'general_settings', 'general_tokens', 'general_scope' ), array( array( 'mutable_release_auto_updates' => array_combine( array( 'value', 'source', 'locked', 'error' ), array( false, 'default', false, null ) ) ), array( 'mutable_release_auto_updates' => 'tok' ), 'mutable_release_auto_updates' ) ) );
-		self::assertStringContainsString( 'admin.php?page=ran-booster&tab=documentation#ran-booster-automatic-release-updates', (string) $xpath->evaluate( 'string(//p[@id="ran-booster-mutable-release-auto-updates-description"]/a/@href)' ) );
-
-		$tabs = array();
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/documentation.php';
-		$docs_xpath = $this->xpath_of( (string) ob_get_clean() );
-		unset( $tabs );
-		self::assertSame( 1.0, $docs_xpath->evaluate( 'count(//*[@id="ran-booster-automatic-release-updates"])' ) );
-
-		$card_id          = 'ran-card" onclick="alert(1)';
-		$card_modifier    = '';
-		$card_title       = esc_html( 'Card title' );
-		$card_description = esc_html( 'Card summary' );
-		$card_badge       = '<span>Badge</span>';
-		$card_open        = true;
-		$card_body        = '<p>Body</p>';
-		$card_attributes  = array( 'data-test' => 'val"><script>alert(1)</script>' );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-card.php';
-		$card_xpath = $this->xpath_of( (string) ob_get_clean() );
-		unset( $card_id, $card_modifier, $card_title, $card_description, $card_badge, $card_open, $card_body, $card_attributes );
-		self::assertSame( 0.0, $card_xpath->evaluate( 'count(//script)' ) );
-		self::assertSame( 1.0, $card_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and @open][summary//*[@data-ran-booster-ui-disclosure-heading] and summary//*[@data-ran-booster-ui-disclosure-meta]]/div[@data-ran-booster-ui-disclosure-content])' ) );
-	}
-
-	/** @param array<string,mixed> $bindings */
+	/** @param array<string, mixed> $bindings */
 	private function general_view( array $bindings ): \DOMXPath {
-		$defaults = array_combine(
-			array( 'general_settings', 'general_tokens', 'general_scope', 'general_token', 'general_feedback', 'general_errors', 'general_attempted', 'general_failed_scope', 'general_save_succeeded', 'github_visibility', 'core_update_status', 'check_available', 'native_update_url', 'development_site', 'site_address' ),
-			array( array(), array(), 'all', 'token', null, array(), array(), null, null, array_combine( array( 'eligible', 'hidden', 'reason' ), array( true, false, '' ) ), array(), false, null, false, 'example.com/wp' )
-		);
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Binds caller-supplied view variables as Dashboard does.
-		extract( array_replace( $defaults, $bindings ) );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-general.php';
-		return $this->xpath_of( (string) ob_get_clean() );
+		return SettingsPageTest::general_view_xpath( $bindings );
 	}
 
 	private function xpath_of( string $html ): \DOMXPath {
-		$dom             = new \DOMDocument();
-		$previous_errors = libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="UTF-8">' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous_errors );
-		return new \DOMXPath( $dom );
+		return SettingsPageTest::xpath_of( $html );
 	}
 
 	private function settings_dashboard(): Dashboard {

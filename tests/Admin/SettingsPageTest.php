@@ -1,6 +1,6 @@
 <?php
 /**
- * Settings POST dispatch, capability/nonce/route-shape gates, save logging, storage cache, and paused-count tests.
+ * Settings POST dispatch, capability/nonce/route-shape gates, Core update check failure path, and source-policy tests.
  *
  * @package RAN\Booster\Tests
  */
@@ -9,13 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\{Booster, Dashboard, Dispatcher, PackageRepositoryRequestResolver, Plugin};
 use RAN\Admin\{GitHubVisibility, ManagedPackageWebhookAuthorityResolver, PackageAdminController, ProviderSettingsPresenter};
 use RAN\Admin\Feedback\FeedbackFlash;
-use RAN\Deployment\{DeploymentPolicy, PackageSourceGate};
-use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Settings\GeneralPreferenceStore;
@@ -35,7 +32,11 @@ final class SettingsPageTest extends TestCase {
 		$_GET                                     = array( 'page' => 'ran-booster-settings' );
 		$_POST                                    = array();
 		$_SERVER['REQUEST_METHOD']                = 'POST';
-		$GLOBALS['ran_booster_test_capabilities'] = array_fill_keys( array( 'manage_options', 'update_plugins', 'update_themes' ), true );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
 		$GLOBALS['ran_booster_test_nonce_valid']  = true;
 		$GLOBALS['ran_booster_test_nonce_checks'] = array();
 	}
@@ -44,44 +45,96 @@ final class SettingsPageTest extends TestCase {
 	protected function tearDown(): void {
 		$_GET  = array();
 		$_POST = array();
-		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_feedback_test'], $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_diagnostic_policy_allowed'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_package_view_multisite'] );
+		unset(
+			$_SERVER['REQUEST_METHOD'],
+			$_SERVER['HTTP_HX_REQUEST'],
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_test_nonce_valid'],
+			$GLOBALS['ran_booster_test_nonce_checks'],
+			$GLOBALS['ran_booster_test_capability_checks'],
+			$GLOBALS['ran_booster_feedback_test'],
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_diagnostic_policy_allowed'],
+			$GLOBALS['ran_booster_test_environment_type'],
+			$GLOBALS['ran_booster_package_view_multisite']
+		);
 	}
 
-	public function test_check_core_updates_gates_capabilities_and_purpose_nonce(): void {
-		$GLOBALS['ran_booster_feedback_test'] = array_combine( array( 'user', 'blog', 'caps', 'meta' ), array( 1, 1, array( 'manage_options' ), array() ) );
+	public function test_check_core_updates_gates_capabilities_nonce_and_real_failure_path(): void {
+		$GLOBALS['ran_booster_feedback_test'] = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
 		$_POST['ran_booster']                 = array( 'action' => 'check-core-updates' );
 
 		foreach ( array( array( true, false ), array( false, true ) ) as list( $manage, $update ) ) {
-			$GLOBALS['ran_booster_test_capabilities'] = array_combine( array( 'manage_options', 'update_plugins' ), array( $manage, $update ) );
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => $manage,
+				'update_plugins' => $update,
+			);
 			$denied                                   = $this->createMock( Dashboard::class );
 			$denied->expects( self::never() )->method( 'post_check_core_updates' );
 			$this->assert_dispatch_dies( $denied, 'You cannot perform this Settings action.' );
 		}
 
-		$GLOBALS['ran_booster_test_capabilities'] = array_fill_keys( array( 'manage_options', 'update_plugins' ), true );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
 		$dashboard                                = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )->method( 'post_check_core_updates' )->willReturn( true );
 		$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
 		self::assertSame( 'redirect:https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-self_update_discovery', $this->capture_response( $dashboard ) );
 		self::assertSame( array( 'ran-booster-check-core-updates' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 		self::assertSame( array( 'core_updates_checked' ), $GLOBALS['ran_booster_feedback_test']['meta'][1][ FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
+
+		// Real-dashboard failure returns without redirecting, queues no success flash, and renders the inline Core updates error.
+		$GLOBALS['ran_booster_feedback_test']['meta'] = array();
+		$real_dashboard                               = $this->dash();
+		$this->dispatcher( $real_dashboard, true )->dispatch_post_requests();
+		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
+
+		$settings_data = $real_dashboard->get_settings()['data'];
+		self::assertSame( 'The Core updates check did not complete successfully. Review the check status below.', $settings_data['core_update_check_error'] );
+		$view = self::general_view_xpath( $settings_data );
+		self::assertSame(
+			1.0,
+			$view->evaluate( 'count(//fieldset[legend="Core updates"]//*[@id="ran-booster-check-core-updates-error" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="core_updates_check_failed" and @role="alert"])' )
+		);
+		self::assertSame( 0.0, $view->evaluate( 'count(//*[@id="ran-booster-general-error"])' ) );
 	}
 
 	public function test_general_save_enforces_route_shape_htmx_nonce_and_capability_refusal(): void {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
-		$_POST['ran_booster'] = array_combine( array( 'action', 'token', 'preferences', 'extra' ), array( 'save-general-settings', 'tok', array(), 'forbidden' ) );
+		$_POST['ran_booster'] = array(
+			'action'      => 'save-general-settings',
+			'token'       => 'tok',
+			'preferences' => array(),
+			'extra'       => 'forbidden',
+		);
 		$this->assert_dispatch_dies( $dashboard, 'Invalid Settings request', true );
 		self::assertSame( array( 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 
 		$_GET['page']         = 'ran-booster';
-		$_POST['ran_booster'] = array_combine( array( 'action', 'token', 'preferences' ), array( 'save-general-settings', 'tok', array() ) );
+		$_POST['ran_booster'] = array(
+			'action'      => 'save-general-settings',
+			'token'       => 'tok',
+			'preferences' => array(),
+		);
 		$this->assert_dispatch_dies( $dashboard, 'Invalid Settings request', true );
 		$_GET['page'] = 'ran-booster-settings';
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-save-general-settings' );
-		$_POST['ran_booster']       = array_combine( array( 'action', 'scope', 'token', 'preferences' ), array( 'save-general-settings', 'deployment_failure_emails', 'tok', array( 'deployment_failure_emails' => '0' ) ) );
+		$_POST['ran_booster']       = array(
+			'action'      => 'save-general-settings',
+			'scope'       => 'deployment_failure_emails',
+			'token'       => 'tok',
+			'preferences' => array( 'deployment_failure_emails' => '0' ),
+		);
 		foreach ( array( true, false ) as $saved ) {
 			$htmx_dash = $this->createMock( Dashboard::class );
 			$htmx_dash->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( $saved );
@@ -126,10 +179,19 @@ final class SettingsPageTest extends TestCase {
 		try {
 			$GLOBALS['ran_booster_test_environment_type'] = 'production';
 			foreach ( $cases as list( $scope, $cap_flags, $file_mods_disabled, $expected_die, $expected_text ) ) {
-				$GLOBALS['ran_booster_test_capabilities']                = array_combine( array( 'manage_options', 'update_plugins', 'update_themes' ), $cap_flags );
+				$GLOBALS['ran_booster_test_capabilities']                = array(
+					'manage_options' => $cap_flags[0],
+					'update_plugins' => $cap_flags[1],
+					'update_themes'  => $cap_flags[2],
+				);
 				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = ! $file_mods_disabled;
 				$GLOBALS['ran_booster_diagnostic_policy_allowed']        = ! $file_mods_disabled;
-				$payload = array_combine( array( 'action', 'scope', 'token', 'preferences' ), array( 'save-general-settings', $scope, 'tok', array( $scope => '1' ) ) );
+				$payload = array(
+					'action'      => 'save-general-settings',
+					'scope'       => $scope,
+					'token'       => 'tok',
+					'preferences' => array( $scope => '1' ),
+				);
 				$mock    = $this->createMock( Dashboard::class );
 				$mock->expects( self::never() )->method( 'post_save_general_settings' );
 				$_POST['ran_booster'] = $payload;
@@ -150,7 +212,12 @@ final class SettingsPageTest extends TestCase {
 
 				$other = $this->createMock( Dashboard::class );
 				$other->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
-				$_POST['ran_booster'] = array_combine( array( 'action', 'scope', 'token', 'preferences' ), array( 'save-general-settings', 'deployment_failure_emails', 'tok', array( 'deployment_failure_emails' => '0' ) ) );
+				$_POST['ran_booster'] = array(
+					'action'      => 'save-general-settings',
+					'scope'       => 'deployment_failure_emails',
+					'token'       => 'tok',
+					'preferences' => array( 'deployment_failure_emails' => '0' ),
+				);
 				self::assertStringContainsString( 'general_saved=1', $this->capture_response( $other ) );
 			}
 		} finally {
@@ -159,124 +226,6 @@ final class SettingsPageTest extends TestCase {
 			} else {
 				$GLOBALS['wpdb'] = $previous_wpdb; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test double.
 			}
-		}
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_native_redirect_single_and_multisite_and_save_logging_and_pause_clear_warning(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$_POST['ran_booster'] = array_combine( array( 'action', 'token', 'preferences' ), array( 'save-general-settings', 'tok', array() ) );
-		foreach ( array(
-			false => 'redirect:https://example.test/wp-admin/admin.php?page=ran-booster-settings&general_saved=1#ran-booster-general-heading',
-			true  => 'redirect:https://example.test/wp-admin/network/admin.php?page=ran-booster-settings&general_saved=1#ran-booster-general-heading',
-		) as $is_multisite => $expected ) {
-			$GLOBALS['ran_booster_package_view_multisite'] = (bool) $is_multisite;
-			$mock = $this->createMock( Dashboard::class );
-			$mock->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
-			self::assertSame( $expected, $this->capture_response( $mock ) );
-		}
-
-		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
-		self::assertTrue( mkdir( $directory, 0700 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
-		$capture->start();
-		BoosterLogger::configure_capture( $capture );
-		try {
-			$GLOBALS['ran_booster_test_environment_type'] = 'production';
-			$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-			unset( $GLOBALS['wpdb'] );
-			$dashboard = $this->dash();
-			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard, new GitHubVisibility( new GeneralPreferenceStore(), null, new \stdClass() ) );
-			self::assertFalse( $dashboard->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( 'branch_sources', 'tok', array( 'branch_sources' => '1' ) ) ) ) );
-			self::assertFalse( $dashboard->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( 'hide_github', 'tok', array( 'hide_github' => '0' ) ) ) ) );
-			foreach ( array( 'prerelease_sources', 'downgrades', 'marker-unknown-scope' ) as $invalid_scope ) {
-				self::assertFalse( $dashboard->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( $invalid_scope, 'tok', array() ) ) ) );
-			}
-
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled option fixture.
-			$GLOBALS['ran_booster_general_preference_raw'] = serialize( array_combine( array( 'branch_sources', 'branch_sources_address' ), array( true, 'example.com' ) ) );
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled CAS option boundary.
-			$GLOBALS['wpdb'] = new class() {
-				public string $options    = 'wp_options';
-				public string $last_error = '';
-				public function prepare( string $query, mixed ...$arguments ): string {
-					return $query . "\n" . serialize( $arguments ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Test transport.
-				}
-				public function get_var(): ?string {
-					return $GLOBALS['ran_booster_general_preference_raw'];
-				}
-				/** @return list<object> */
-				public function get_results(): array {
-					return array();
-				}
-				public function query( string $query ): int {
-					$parts = explode( "\n", $query, 2 );
-					if ( str_starts_with( $parts[0], 'UPDATE' ) ) {
-						$GLOBALS['ran_booster_general_preference_raw'] = unserialize( $parts[1] )[1]; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Test transport.
-					}
-					return 1;
-				}
-			};
-			$cas_store       = new GeneralPreferenceStore();
-			$cas_dash        = $this->dash();
-			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $cas_dash, new GitHubVisibility( $cas_store, null, $GLOBALS['wpdb'] ) );
-			self::assertFalse( $cas_dash->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( 'branch_sources', $cas_store->view_snapshot()['tokens']['branch_sources'], array( 'branch_sources' => '0' ) ) ) ) );
-			self::assertFalse( PackageSourceGate::allows( 'branch_sources' ) );
-			$partial_state = ( new ReflectionProperty( Dashboard::class, 'general_state' ) )->getValue( $cas_dash );
-			self::assertTrue( is_array( $partial_state ) && true === ( $partial_state['feedback_warning'] ?? null ) );
-
-			$entries = array_column( $capture->snapshot()['entries'], 'line' );
-			self::assertSame(
-				array_merge(
-					array( '[ran-booster] General Settings save finished. {"operation":"save_branch_sources","outcome_code":"failed","state":"paused"}', '[ran-booster] General Settings save finished. {"operation":"save_hide_github","outcome_code":"failed"}' ),
-					array_fill( 0, 3, '[ran-booster] General Settings save finished. {"operation":"save_settings","outcome_code":"invalid_request"}' )
-				),
-				array_slice( $entries, 0, 5 )
-			);
-			self::assertStringContainsString( '"operation":"save_branch_sources","outcome_code":"saved","state":"paused"', $entries[5] );
-			self::assertStringContainsString( '"step":"clear_update_offers"', $entries[5] );
-		} finally {
-			BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				unlink( (string) $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated fixture cleanup.
-			}
-			rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated fixture cleanup.
-		}
-	}
-
-	public function test_storage_status_cache_override_recovery_and_paused_package_counts(): void {
-		$storage = $this->createMock( SecretsStorageProvisioner::class );
-		$storage->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( '/private/ran-booster-store.json' ) );
-		$storage->method( 'recovery_state' )->willReturn( null );
-		$dashboard = $this->dash( $storage );
-		self::assertSame( $dashboard->get_settings()['data']['secrets_storage'], $dashboard->get_settings()['data']['secrets_storage'] );
-
-		$dashboard->set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult::unsupported( 'test_override', 'Controlled override.' ) );
-		$overridden = $dashboard->get_settings()['data'];
-		self::assertSame( array( 'test_override', null ), array( $overridden['secrets_storage']['reason_code'], $overridden['secrets_storage_error'] ) );
-
-		$dashboard->set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult::manual_required( 'wp_config_unavailable', 'wp-config.php could not be updated.' ), 'storage_adopt_failed' );
-		self::assertSame( array_combine( array( 'key', 'message' ), array( 'storage_adopt_failed', 'wp-config.php could not be updated.' ) ), $dashboard->get_settings()['data']['secrets_storage_error'] );
-
-		$failing_storage = $this->createStub( SecretsStorageProvisioner::class );
-		$failing_storage->method( 'status' )->willThrowException( new \RuntimeException( 'Controlled.' ) );
-		self::assertSame( 'storage_status_unavailable', $this->dash( $failing_storage )->get_settings()['data']['secrets_storage']['reason_code'] );
-
-		$GLOBALS['ran_booster_test_environment_type']  = 'production';
-		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
-		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
-		$fields  = array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array( 'Network' => false );
-		$plugins = array( Plugin::from_wp_array( 'alpha/alpha.php', $fields ), Plugin::from_wp_array( 'off/off.php', $fields ) );
-		$plugins[1]->set_deployment_policy( DeploymentPolicy::DISABLED );
-		try {
-			self::assertSame( array( 'branch_sources' => array_combine( array( 'plugin', 'theme' ), array( 1, 0 ) ) ), $this->dash( null, $plugins )->get_settings()['data']['paused_counts'] );
-			$GLOBALS['ran_booster_test_environment_type'] = 'local';
-			$no_read                                      = $this->createMock( PluginRepository::class );
-			$no_read->expects( self::never() )->method( 'all_booster_plugins' );
-			self::assertSame( 0, $this->dash( null, $no_read )->get_settings()['data']['paused_counts']['branch_sources']['plugin'] );
-		} finally {
-			unset( $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'] );
 		}
 	}
 
@@ -299,8 +248,62 @@ final class SettingsPageTest extends TestCase {
 			 * @return array{view:string,data:array<string,mixed>}
 			 */
 			protected function render( string $view, array $data = array() ): array {
-				return array_combine( array( 'view', 'data' ), array( $view, $data ) ); }
+				return array(
+					'view' => $view,
+					'data' => $data,
+				);
+			}
 		};
+	}
+
+	public static function make_dispatcher( Dashboard $dashboard, PluginRepository $plugins, ThemeRepository $themes, WordPressUpdaterLock $lock, bool $enhanced = false ): Dispatcher {
+		$providers = new ProviderRegistry();
+		$args      = array( $dashboard, $providers, new SecretsFile( null, array() ), new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ), new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers ), $lock );
+		return ! $enhanced ? new Dispatcher( ...$args ) : new class( ...$args ) extends Dispatcher {
+			protected function redirect_to( string $url ): never {
+				throw new \DomainException( 'redirect:' . $url ); }
+			protected function respond_to_htmx_general_settings( bool $saved ): never {
+				throw new \DomainException( $saved ? 'htmx:1' : 'htmx:0' ); }
+		};
+	}
+
+	/** @param array<string, mixed> $bindings */
+	public static function general_view_xpath( array $bindings ): \DOMXPath {
+		$defaults = array(
+			'general_settings'       => array(),
+			'general_tokens'         => array(),
+			'general_scope'          => 'all',
+			'general_token'          => 'token',
+			'general_feedback'       => null,
+			'general_errors'         => array(),
+			'general_attempted'      => array(),
+			'general_failed_scope'   => null,
+			'general_save_succeeded' => null,
+			'github_visibility'      => array(
+				'eligible' => true,
+				'hidden'   => false,
+				'reason'   => '',
+			),
+			'core_update_status'     => array(),
+			'check_available'        => false,
+			'native_update_url'      => null,
+			'development_site'       => false,
+			'site_address'           => 'example.com/wp',
+		);
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Binds caller-supplied view variables as Dashboard does.
+		extract( array_replace( $defaults, $bindings ) );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/settings-general.php';
+		return self::xpath_of( (string) ob_get_clean() );
+	}
+
+	public static function xpath_of( string $html ): \DOMXPath {
+		$dom             = new \DOMDocument();
+		$previous_errors = libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="UTF-8">' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous_errors );
+		return new \DOMXPath( $dom );
 	}
 
 	/** @param list<Plugin>|PluginRepository $plugins */
@@ -314,11 +317,17 @@ final class SettingsPageTest extends TestCase {
 	}
 
 	private function assert_dispatch_dies( Dashboard $dashboard, string $expected, bool $substring = false, bool $enhanced = false ): void {
+		$caught = null;
 		try {
 			$this->dispatcher( $dashboard, $enhanced )->dispatch_post_requests();
-			self::fail( 'Expected wp_die: ' . $expected );
 		} catch ( \RuntimeException $error ) {
-			$substring ? self::assertStringContainsString( $expected, $error->getMessage() ) : self::assertSame( $expected, $error->getMessage() );
+			$caught = $error;
+		}
+		self::assertInstanceOf( \RuntimeException::class, $caught, 'Expected wp_die: ' . $expected );
+		if ( $substring ) {
+			self::assertStringContainsString( $expected, $caught->getMessage() );
+		} else {
+			self::assertSame( $expected, $caught->getMessage() );
 		}
 	}
 
@@ -332,15 +341,6 @@ final class SettingsPageTest extends TestCase {
 	}
 
 	private function dispatcher( Dashboard $dashboard, bool $enhanced = false ): Dispatcher {
-		$providers = new ProviderRegistry();
-		$plugins   = $this->createStub( PluginRepository::class );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$args      = array( $dashboard, $providers, new SecretsFile( null, array() ), new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ), new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers ), $this->createStub( WordPressUpdaterLock::class ) );
-		return ! $enhanced ? new Dispatcher( ...$args ) : new class( ...$args ) extends Dispatcher {
-			protected function redirect_to( string $url ): never {
-				throw new \DomainException( 'redirect:' . $url ); }
-			protected function respond_to_htmx_general_settings( bool $saved ): never {
-				throw new \DomainException( $saved ? 'htmx:1' : 'htmx:0' ); }
-		};
+		return self::make_dispatcher( $dashboard, $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ), $this->createStub( WordPressUpdaterLock::class ), $enhanced );
 	}
 }

@@ -52,14 +52,60 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 	public function test_blocking_gates_local_independence_and_simultaneous_group_six_failures(): void {
 		$status = $this->release_status( 'plugin', 'example/example.php' );
 
-		// Gate 1 failure: credential link shown only when authorized; local Gate 2 stays ok; gates 3-8 pending.
-		$with_link = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, array_combine( array( 'id', 'status', 'reason', 'checked_at' ), array( 1, 'failed', 'credential_rejected', 1795000000 ) ), DeploymentPolicy::MANUAL, null, array_combine( array( 'provider_access_reason', 'manage_credentials_url' ), array( 'GitHub returned 401 Bad credentials.', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials' ) ) );
-		self::assertSame( array( '1 of 8 ready', 'high', false, 'is-error', 'Manage credentials', 'is-ok' ), array( $with_link['badge_label'], $with_link['badge_intent'], $with_link['is_ready'], $with_link['gates'][0]['state'], $with_link['gates'][0]['fix_label'], $with_link['gates'][1]['state'] ) );
+		// Gate 1 failure: provider_access_reason detail preserved; credential link shown only when authorized; local Gate 2 stays ok; gates 3-8 pending.
+		$credentials_url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
+		$with_link       = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			array(
+				'id'         => 1,
+				'status'     => 'failed',
+				'reason'     => 'credential_rejected',
+				'checked_at' => 1795000000,
+			),
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'provider_access_reason' => 'GitHub returned 401 Bad credentials.',
+				'manage_credentials_url' => $credentials_url,
+			)
+		);
+		self::assertSame(
+			array( '1 of 8 ready', 'high', false, 'is-error', 'GitHub returned 401 Bad credentials.', 'Manage credentials', $credentials_url, 'is-ok' ),
+			array(
+				$with_link['badge_label'],
+				$with_link['badge_intent'],
+				$with_link['is_ready'],
+				$with_link['gates'][0]['state'],
+				$with_link['gates'][0]['message'],
+				$with_link['gates'][0]['fix_label'],
+				$with_link['gates'][0]['fix_url'],
+				$with_link['gates'][1]['state'],
+			)
+		);
 		for ( $i = 2; $i < 8; ++$i ) {
 			self::assertSame( array( 'is-pending', 'Can\'t check until repository access is confirmed.' ), array( $with_link['gates'][ $i ]['state'], $with_link['gates'][ $i ]['message'] ) );
 		}
-		$no_link = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, null, DeploymentPolicy::MANUAL, null, array_combine( array( 'checked', 'failure_reason', 'manage_credentials_url' ), array( true, 'credential_rejected', null ) ) );
+		$no_link = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'                => true,
+				'failure_reason'         => 'credential_rejected',
+				'provider_access_reason' => 'GitHub returned 401 Bad credentials.',
+				'manage_credentials_url' => null,
+			)
+		);
+		self::assertSame( 'GitHub returned 401 Bad credentials.', $no_link['gates'][0]['message'] );
 		self::assertNull( $no_link['gates'][0]['fix_url'] );
+		self::assertNull( $no_link['gates'][0]['fix_label'] );
 
 		// Blocking gates 3-5 pass earlier gates and name exact blocker downstream.
 		foreach ( array(

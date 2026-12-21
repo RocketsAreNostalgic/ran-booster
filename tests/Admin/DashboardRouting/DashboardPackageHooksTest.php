@@ -56,6 +56,16 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 		self::assertSame( 'Latest release: 1.1.0.', $index['package_extension_rows']['plugin/example.php']['status'] );
 		self::assertSame( $url, $this->canonical_query_url( $index['package_extension_actions']['plugin/example.php']['fixture:manage']['url'] ) );
 
+		// Whitespace-only add-on settings panels are ignored rather than emitting blank cards.
+		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_settings_sections'] = array(
+			static function (): void {
+				echo "   \n\t  ";
+			},
+		);
+		$_GET              = array( 'package' => 'plugin/example.php' );
+		$whitespace_panels = $dashboard->get_plugins()['data']['package_extension_panels'];
+		self::assertSame( array(), $whitespace_panels );
+
 		// Failing hooks degrade cleanly without breaking Core pages.
 		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_settings_sections']       = array(
 			static function (): void {
@@ -67,10 +77,12 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 				throw new RuntimeException( 'Management unavailable.' );
 			},
 		);
-		$_GET = array( 'package' => 'plugin/example.php' );
-		self::assertSame( array(), $dashboard->get_plugins()['data']['package_extension_panels'] );
-		$_GET = array();
-		self::assertSame( array(), $dashboard->get_plugins()['data']['package_extension_rows'] );
+		$_GET           = array( 'package' => 'plugin/example.php' );
+		$failing_panels = $dashboard->get_plugins()['data']['package_extension_panels'];
+		self::assertSame( array(), $failing_panels );
+		$_GET         = array();
+		$failing_rows = $dashboard->get_plugins()['data']['package_extension_rows'];
+		self::assertSame( array(), $failing_rows );
 	}
 
 	public function test_advanced_source_views_summary_projection_and_release_extension_arguments(): void {
@@ -86,12 +98,34 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 			$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
 			$dash = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, themes: $themes );
 
-			$_GET = array_combine( array( 'package', 'source_view', 'ran_booster_open_advanced' ), array( $id, 'branch', '1' ) );
+			// Closed by default; either source_view alone or ran_booster_open_advanced=1 opens Advanced source settings.
+			$_GET         = array( 'package' => $id );
+			$default_open = 'plugin' === $type ? $dash->get_plugins()['data'] : $dash->get_themes()['data'];
+			self::assertFalse( $default_open['package_source']['advanced_open'], $type );
+
+			$_GET       = array(
+				'package'     => $id,
+				'source_view' => 'branch',
+			);
+			$source_arg = 'plugin' === $type ? $dash->get_plugins()['data'] : $dash->get_themes()['data'];
+			self::assertTrue( $source_arg['package_source']['advanced_open'], $type );
+
+			$_GET = array(
+				'package'                   => $id,
+				'ran_booster_open_advanced' => '1',
+			);
 			$data = 'plugin' === $type ? $dash->get_plugins()['data'] : $dash->get_themes()['data'];
 			self::assertTrue( $data['package_source']['advanced_open'], $type );
 			self::assertSame( array( '<section>Advanced source settings</section>' ), $data['package_source']['advanced_sections'], $type );
 			self::assertArrayNotHasKey( 'sections', $data['package_source'], $type );
-			self::assertSame( array_combine( array( 'heading', 'badges', 'status' ), array( 'Branch', array( array( 'label' => 'packages/example' ) ), 'Active' ) ), $data['package_source']['advanced_summary_projection'] );
+			self::assertSame(
+				array(
+					'heading' => 'Branch',
+					'badges'  => array( array( 'label' => 'packages/example' ) ),
+					'status'  => 'Active',
+				),
+				$data['package_source']['advanced_summary_projection']
+			);
 			self::assertSame( 'Releases', $data['package_source']['choices']['release_asset']['heading'] );
 
 			// Saved release source stays unavailable without add-on.
@@ -100,7 +134,10 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 			$t_rel   = $this->createStub( ThemeRepository::class );
 			$p_rel->method( 'booster_plugin_from_file' )->willReturn( $rel_pkg );
 			$t_rel->method( 'booster_theme_from_stylesheet' )->willReturn( $rel_pkg );
-			$_GET     = array_combine( array( 'package', 'source_view' ), array( $id, 'branch' ) );
+			$_GET     = array(
+				'package'     => $id,
+				'source_view' => 'branch',
+			);
 			$rel_data = 'plugin' === $type ? $this->dashboard( $this->throwing_secrets(), plugins: $p_rel, themes: $t_rel )->get_plugins()['data'] : $this->dashboard( $this->throwing_secrets(), plugins: $p_rel, themes: $t_rel )->get_themes()['data'];
 			self::assertSame( array( 'release_asset', 'release_asset', true ), array( $rel_data['package_source']['current'], $rel_data['package_source']['selected'], $rel_data['package_source']['unavailable'] ) );
 		}
@@ -149,7 +186,10 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 
 		$_GET   = array( 'source_view' => 'release_asset' );
 		$create = $dash->get_plugins_create()['data'];
-		$_GET   = array_combine( array( 'package', 'source_view' ), array( 'plugin/example.php', 'release_asset' ) );
+		$_GET   = array(
+			'package'     => 'plugin/example.php',
+			'source_view' => 'release_asset',
+		);
 		$edit   = $dash->get_plugins()['data'];
 		$_GET   = array();
 		$index  = $dash->get_plugins()['data'];
@@ -158,6 +198,13 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 		$edit_url   = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Fexample.php';
 		self::assertSame( array( array( 'create', 'plugin', null, $create_url ), array( 'edit', 'plugin', 'plugin/example.php', $edit_url ) ), array( $calls['source'][0], array( $calls['source'][1][0], $calls['source'][1][1], $calls['source'][1][2], $this->canonical_query_url( $calls['source'][1][3] ) ) ) );
 		self::assertSame( array( array( 'create', 'plugin', 'branch', null, $create_url ), array( 'edit', 'plugin', 'release_asset', 'plugin/example.php', $edit_url ) ), array( $calls['section'][0], array( $calls['section'][1][0], $calls['section'][1][1], $calls['section'][1][2], $calls['section'][1][3], $this->canonical_query_url( $calls['section'][1][4] ) ) ) );
+		self::assertSame(
+			array(
+				array( 'Branch · repository default', 'create', 'plugin', 'branch', null ),
+				array( 'Releases', 'edit', 'plugin', 'release_asset', 'plugin/example.php' ),
+			),
+			$calls['summary']
+		);
 		self::assertSame( array( 'branch', 'release_asset', 'Published release fixture' ), array( $create['package_source']['selected'], $edit['package_source']['selected'], $edit['package_source']['advanced_summary'] ) );
 		self::assertSame( array( array( array( 'plugin/example.php' ), 'plugin', array( 'plugin/example.php' ) ) ), $calls['row'] );
 		self::assertSame( $edit_url, $this->canonical_query_url( $calls['action'][0][3] ) );

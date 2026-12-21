@@ -598,7 +598,7 @@ class Booster {
 
 	/** @return string */
 	public function get_name() {
-		return 'Booster';
+		return __( 'Booster', 'ran-booster' );
 	}
 
 	/**
@@ -1536,7 +1536,7 @@ class Booster {
 		}
 		$this->register_script( 'ran-booster-cards', 'assets/ran-booster-cards.js', array( 'wp-element', 'react-jsx-runtime', 'wp-dom-ready', 'wp-i18n', 'wp-a11y' ), enqueue: true );
 		if ( $has_ui_overlay ) {
-			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element' ) );
+			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element', 'wp-i18n' ), translated: true );
 		}
 	}
 

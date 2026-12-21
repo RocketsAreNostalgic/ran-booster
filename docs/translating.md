@@ -110,6 +110,18 @@ word-for-word. Keep these details intact:
   the source text clearly asks for prose around them to be translated.
 - **Markup:** preserve any HTML or other markup contained in a message while
   translating its human-readable text.
+- **Troubleshooting diagnostic messages:** Local troubleshooting diagnostic
+  messages and remediations are screened by `FailureText::display()` (a
+  512-byte plain-text safety screen). Printable UTF-8 with accents and
+  space-delimited slashes (` / `) are accepted, while 25+ character ASCII
+  letter/digit runs (for example `Bereitstellungswarteschlange`), 24+ character
+  mixed-case compound words (for example `WordPress-Zugangsdatendatei`),
+  attached slashes (`foo/bar`), and control or markup characters are rejected.
+  When a translated diagnostic message or remediation does not pass this screen,
+  Booster falls back to a concise safe English diagnostic message
+  (`Diagnostic result available.` / `Review Troubleshooting and run diagnostics
+  again.`) so healthy checks never fail. Keep diagnostic translations concise
+  and avoid 24+ character mixed-case or 25+ character ASCII compound words.
 
 If a source string is ambiguous or appears difficult to translate safely, open
 an issue or mention it in the pull request rather than guessing around a
@@ -247,15 +259,18 @@ In the pull request description, state:
 Open the pull request against `main` and follow the general contribution rules
 in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-At the time this guide was added, the repository did not yet contain bundled
-community translations. The release build treats `languages/` as a generated
-directory that holds only the template, so the first locale PR cannot ship until
-a maintainer updates `scripts/build-release.sh`, `scripts/verify-release.sh` and
-`tests/LocalisationCatalogContractTest.php` to add the committed locale file set
-to that directory: the editable `.po` source, the generated `.mo` catalogue, and
-every generated Jed `.json` catalogue for that locale. Translation contributors
-do not need to change unrelated PHP tests or runtime code unless a maintainer
-asks for that companion change during review.
+The release build (`scripts/build-release.sh`) and release verifier
+(`scripts/verify-release.sh`) automatically package and byte-verify committed
+locale file sets under `languages/` alongside the generated
+`languages/ran-booster.pot` template. Each committed locale must include at
+least both `languages/ran-booster-<locale>.po` and
+`languages/ran-booster-<locale>.mo`, and may also include
+`languages/ran-booster-<locale>.l10n.php` and generated Jed
+`languages/ran-booster-<locale>-<32-hex-hash>.json` catalogues. Committed
+`languages/ran-booster.pot` files, unexpected files under `languages/`, and
+incomplete locale sets are rejected automatically. Translation contributors do
+not need to change unrelated PHP tests or runtime code unless a maintainer asks
+for that companion change during review.
 
 ## Maintainer catalogue commands
 

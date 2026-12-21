@@ -59,7 +59,17 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 					<?php } ?>
 				<?php } ?>
 				<?php if ( $public_lookup_profile['stale'] ) { ?>
-					<option value="<?php echo esc_attr( $public_lookup_profile['configured_id'] ); ?>"<?php selected( true ); ?>><?php echo esc_html( 'Missing profile (' . $public_lookup_profile['configured_id'] . ')' ); ?></option>
+					<option value="<?php echo esc_attr( $public_lookup_profile['configured_id'] ); ?>"<?php selected( true ); ?>>
+						<?php
+						echo esc_html(
+							sprintf(
+								/* translators: %s: missing saved credential profile identifier. */
+								__( 'Missing profile (%s)', 'ran-booster' ),
+								$public_lookup_profile['configured_id']
+							)
+						);
+						?>
+					</option>
 				<?php } ?>
 				<?php
 			};

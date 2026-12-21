@@ -238,7 +238,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<option value=""><?php esc_html_e( 'All updates', 'ran-booster' ); ?></option>
 				<option value="automatic" <?php selected( 'automatic', $package_list_state['policy'] ); ?>><?php esc_html_e( 'Automatic', 'ran-booster' ); ?></option>
 				<option value="manual" <?php selected( 'manual', $package_list_state['policy'] ); ?>><?php esc_html_e( 'Manual', 'ran-booster' ); ?></option>
-				<option value="disabled" <?php selected( 'disabled', $package_list_state['policy'] ); ?>><?php esc_html_e( 'Disabled', 'ran-booster' ); ?></option>
+				<option value="disabled" <?php selected( 'disabled', $package_list_state['policy'] ); ?>><?php echo esc_html( _x( 'Disabled', 'updates policy', 'ran-booster' ) ); ?></option>
 			</select>
 			<label class="screen-reader-text" for="ran-booster-<?php echo esc_attr( $package_view->get_type() ); ?>-attention-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label>
 			<select id="ran-booster-<?php echo esc_attr( $package_view->get_type() ); ?>-attention-filter" name="attention">
@@ -284,7 +284,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			data-reinstall-confirm-title="<?php esc_attr_e( 'Reinstall selected branches?', 'ran-booster' ); ?>"
 			data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>"
 			data-reinstall-confirm-singular="<?php esc_attr_e( 'Reinstall the selected branch and overwrite local changes?', 'ran-booster' ); ?>"
-			data-reinstall-confirm-plural="<?php esc_attr_e( 'Reinstall {count} selected branches and overwrite local changes?', 'ran-booster' ); ?>"
+			data-reinstall-confirm-plural="<?php /* translators: {count}: Number of selected branch packages. */ esc_attr_e( 'Reinstall {count} selected branches and overwrite local changes?', 'ran-booster' ); ?>"
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'bulk' ) ); ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'bulk' ) ); ?>">

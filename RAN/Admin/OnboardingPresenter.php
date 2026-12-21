@@ -631,7 +631,7 @@ final readonly class OnboardingPresenter {
 					),
 					array(
 						'key'   => 'disabled',
-						'label' => __( 'Disabled', 'ran-booster' ),
+						'label' => _x( 'Disabled', 'updates policy', 'ran-booster' ),
 						'tone'  => 'muted',
 						'count' => $disabled,
 					),

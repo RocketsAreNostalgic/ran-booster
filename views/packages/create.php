@@ -321,7 +321,7 @@ $summary_repository_meta = sprintf(
 );
 $summary_updates_label = match ( $deployment_policy ) {
 	\RAN\Deployment\DeploymentPolicy::AUTOMATIC->value => __( 'Automatic', 'ran-booster' ),
-	\RAN\Deployment\DeploymentPolicy::DISABLED->value  => __( 'Disabled', 'ran-booster' ),
+	\RAN\Deployment\DeploymentPolicy::DISABLED->value  => _x( 'Disabled', 'updates policy', 'ran-booster' ),
 	default                                            => __( 'Manual', 'ran-booster' ),
 };
 $trimmed_branch      = trim( $branch_value );

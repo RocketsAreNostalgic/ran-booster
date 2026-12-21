@@ -34,6 +34,8 @@ final class LocalTroubleshootingPolicyTest extends TestCase {
 	}
 
 	public function test_missing_host_policy_reports_unavailable_before_any_filesystem_probe(): void {
+		$GLOBALS['ran_booster_test_init_has_run'] = true;
+		require_once dirname( __DIR__ ) . '/Storage/PackageStorageFailureWordPressFunctions.php';
 		self::assertFalse( function_exists( 'wp_is_file_mod_allowed' ) );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned policy constant without changing its runtime identity.
 		define( 'DISALLOW_FILE_MODS', false );

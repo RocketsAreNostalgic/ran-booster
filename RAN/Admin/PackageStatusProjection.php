@@ -207,7 +207,7 @@ final class PackageStatusProjection {
 			DeploymentPolicy::AUTOMATIC->value => $unavailable
 				? __( 'Automatic — unavailable', 'ran-booster' )
 				: __( 'Automatic', 'ran-booster' ),
-			DeploymentPolicy::DISABLED->value  => __( 'Disabled', 'ran-booster' ),
+			DeploymentPolicy::DISABLED->value  => _x( 'Disabled', 'updates policy', 'ran-booster' ),
 			default                            => __( 'Manual', 'ran-booster' ),
 		};
 	}

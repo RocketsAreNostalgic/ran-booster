@@ -739,7 +739,7 @@ class ProviderProfileAdminController {
 
 		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $truncated )
 			? $truncated . '...'
-			: 'Booster could not complete the credential request.';
+			: __( 'Booster could not complete the credential request.', 'ran-booster' );
 	}
 
 	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error, ?string $feedback_key = null ): string {

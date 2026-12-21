@@ -78,6 +78,54 @@ is_generated_entry() {
 	return 1
 }
 
+committed_language_files=()
+
+load_committed_language_files() {
+	local lang_tree tree_entry lang_path locale
+	local locale_re='[a-z]{2,3}(_[A-Z0-9]{2,3})?(_[A-Za-z0-9]+)?'
+	local po_re="^languages/ran-booster-(${locale_re})\\.po$"
+	local mo_re="^languages/ran-booster-(${locale_re})\\.mo$"
+	local php_re="^languages/ran-booster-(${locale_re})\\.l10n\\.php$"
+	local json_re="^languages/ran-booster-(${locale_re})-[0-9a-f]{32}\\.json$"
+	local all_locales='' po_locales='' mo_locales=''
+
+	committed_language_files=()
+	lang_tree=$(git ls-tree -r "$commit" -- languages)
+	[[ -z "$lang_tree" ]] && return 0
+
+	while IFS= read -r tree_entry; do
+		[[ -z "$tree_entry" ]] && continue
+		[[ "${tree_entry%% *}" != '120000' ]] \
+			|| fail 'release files must not contain symbolic links.'
+		lang_path=${tree_entry#*$'\t'}
+		if [[ "$lang_path" == 'languages/ran-booster.pot' ]]; then
+			fail 'generated translation template must not be committed in release ref: languages/ran-booster.pot'
+		fi
+		if [[ "$lang_path" =~ $po_re ]]; then
+			locale=${BASH_REMATCH[1]}
+			po_locales+="${locale}"$'\n'
+		elif [[ "$lang_path" =~ $mo_re ]]; then
+			locale=${BASH_REMATCH[1]}
+			mo_locales+="${locale}"$'\n'
+		elif [[ "$lang_path" =~ $php_re ]]; then
+			locale=${BASH_REMATCH[1]}
+		elif [[ "$lang_path" =~ $json_re ]]; then
+			locale=${BASH_REMATCH[1]}
+		else
+			fail "unexpected committed file under languages/: $lang_path"
+		fi
+		all_locales+="${locale}"$'\n'
+		committed_language_files+=( "$lang_path" )
+	done <<< "$lang_tree"
+
+	while IFS= read -r locale; do
+		[[ -z "$locale" ]] && continue
+		if ! grep -Fqx "$locale" <<< "$po_locales" || ! grep -Fqx "$locale" <<< "$mo_locales"; then
+			fail "incomplete committed locale file set under languages/ for ${locale}: both .po and .mo are required."
+		fi
+	done < <(printf '%s' "$all_locales" | LC_ALL=C sort -u)
+}
+
 load_release_manifest() {
 	local manifest entry existing tree_entry
 	local -a entries=()
@@ -112,11 +160,12 @@ load_release_manifest() {
 
 	local generated_entry committed_generated
 	for generated_entry in "${generated_entries[@]}"; do
+		if [[ "$generated_entry" == 'languages' ]]; then
+			load_committed_language_files
+			continue
+		fi
 		committed_generated=$(git ls-tree -r "$commit" -- "$generated_entry")
 		if [[ -n "$committed_generated" ]]; then
-			if [[ "$generated_entry" == 'languages' ]]; then
-				fail 'release ref contains committed files under languages/; committed translations are not packaged by the release build.'
-			fi
 			fail "generated release path must not be committed in release ref: $generated_entry"
 		fi
 	done
@@ -329,6 +378,9 @@ if zipinfo -l "$archive" | awk '$1 ~ /^l/ { found = 1 } END { exit !found }'; th
 fi
 
 git ls-tree -r --name-only "$commit" -- "${committed_entries[@]}" > "$core_files"
+if (( ${#committed_language_files[@]} > 0 )); then
+	printf '%s\n' "${committed_language_files[@]}" >> "$core_files"
+fi
 sed 's#^#ran-booster/#' "$core_files" > "$expected_files"
 append_runtime_files() {
 	local installed_root=$1

@@ -235,7 +235,7 @@ $package_settings_label = 'theme' === $package_type
 				<input type="hidden" name="ran_booster[action]" value="release-updater-lock">
 				<input type="hidden" name="ran_booster[lock_token]" value="<?php echo esc_attr( $lock_owner['token'] ); ?>">
 				<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that this deployment has stopped.', 'ran-booster' ); ?></label></p>
-				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Release', 'ran-booster' ); ?></button>
+				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php echo esc_html( _x( 'Release', 'release updater lock button', 'ran-booster' ) ); ?></button>
 			</form>
 		<?php } ?>
 	<?php } ?>

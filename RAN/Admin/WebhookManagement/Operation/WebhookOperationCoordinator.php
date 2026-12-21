@@ -602,7 +602,11 @@ final class WebhookOperationCoordinator {
 			$provider_code,
 			$existing['id'] ?? null,
 			array(
-				'label'        => 'Repository webhook for ' . $repository,
+				'label'        => sprintf(
+					/* translators: %s: Repository full name (for example, owner/repo). */
+					__( 'Repository webhook for %s', 'ran-booster' ),
+					$repository
+				),
 				'scope'        => 'repository',
 				'target'       => $existing['target'] ?? $repository,
 				'authority_id' => $existing['authority_id'] ?? $repository_id,

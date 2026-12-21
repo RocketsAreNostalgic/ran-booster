@@ -15,8 +15,16 @@ use RuntimeException;
 final class ThemeNotFound extends RuntimeException {
 
 	public static function for_identifier( string $identifier = '' ): self {
+		if ( ! function_exists( '__' ) || ( function_exists( 'did_action' ) && 0 === did_action( 'init' ) ) ) {
+			return new self( 'ran_booster_theme_not_found' );
+		}
 		$trimmed = trim( $identifier );
+		$message = '' === $trimmed
+			? __( 'Theme not found.', 'ran-booster' )
+			/* translators: %s: Theme identifier. */
+			: sprintf( __( 'Theme "%s" not found.', 'ran-booster' ), $trimmed );
 
-		return new self( '' === $trimmed ? 'Theme not found.' : sprintf( 'Theme "%s" not found.', $trimmed ) );
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		return new self( $message );
 	}
 }

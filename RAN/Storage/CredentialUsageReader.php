@@ -36,17 +36,17 @@ final class CredentialUsageReader {
 	 * @return array{total: int, packages: list<array{type: string, identifier: string, installed: bool}>}
 	 */
 	public function read( ProviderCode|string $provider, string $credential_id ): array {
-		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
+		$this->require_database_ready( 'ran_booster_credential_usage_db_unavailable' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
 			throw new RuntimeException( 'The repository credential identity is invalid.' );
 		}
-		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
+		[ $database, $table ] = $this->resolve_database( 'ran_booster_credential_usage_verify_failed' );
 
 		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id );
 		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, ...$arguments );
 		if ( ! is_string( $count_query ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 		// This safety-critical check must read current references immediately before deletion.
 		$total = $this->read_count( $database, $count_query );
@@ -64,29 +64,29 @@ final class CredentialUsageReader {
 			...array( self::DISPLAY_LIMIT )
 		);
 		if ( ! is_string( $detail_query ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 		// This bounded list explains the live references that block credential deletion.
 		$rows = $database->get_results( $detail_query );
 		$this->assert_query_succeeded( $database );
 		if ( ! is_array( $rows ) || count( $rows ) !== min( $total, self::DISPLAY_LIMIT ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 
 		$packages = array();
 		foreach ( $rows as $row ) {
 			if ( ! is_object( $row ) || ! isset( $row->type, $row->package ) || ! is_string( $row->package ) ) {
-				throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+				throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 			}
 			$type_value = $row->type;
 			if ( ! ( is_int( $type_value ) && in_array( $type_value, array( 1, 2 ), true ) )
 				&& ! ( is_string( $type_value ) && in_array( $type_value, array( '1', '2' ), true ) ) ) {
-				throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+				throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 			}
 			$type       = (string) $type_value;
 			$identifier = $row->package;
 			if ( '' === $identifier || trim( $identifier ) !== $identifier || strlen( $identifier ) > 255 || preg_match( '/[\x00-\x1F\x7F]/', $identifier ) ) {
-				throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+				throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 			}
 
 			$packages[] = array(
@@ -104,17 +104,17 @@ final class CredentialUsageReader {
 
 	/** Count private managed packages explicitly referencing one credential. */
 	public function count_private( ProviderCode|string $provider, string $credential_id ): int {
-		$this->require_database_ready( 'Booster could not verify repository credential usage because database storage is unavailable.' );
+		$this->require_database_ready( 'ran_booster_credential_usage_db_unavailable' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
 			throw new RuntimeException( 'The repository credential identity is invalid.' );
 		}
-		[ $database, $table ] = $this->resolve_database( 'Booster could not verify repository credential usage.' );
+		[ $database, $table ] = $this->resolve_database( 'ran_booster_credential_usage_verify_failed' );
 
 		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $credential_id );
 		$count_query           = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where . ' AND private = 1', $table, ...$arguments );
 		if ( ! is_string( $count_query ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 
 		return $this->read_count( $database, $count_query );
@@ -127,7 +127,7 @@ final class CredentialUsageReader {
 	 * @return int Number of managed package rows updated.
 	 */
 	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id ): int {
-		$this->require_database_ready( 'Booster could not reassign connected packages because database storage is unavailable.' );
+		$this->require_database_ready( 'ran_booster_credential_reassign_db_unavailable' );
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $from_credential_id )
 			|| ( null !== $to_credential_id
@@ -135,7 +135,7 @@ final class CredentialUsageReader {
 					|| $from_credential_id === $to_credential_id ) ) ) {
 			throw new RuntimeException( 'The replacement repository credential identity is invalid.' );
 		}
-		[ $database, $table ] = $this->resolve_database( 'Booster could not reassign connected packages to the replacement credential.' );
+		[ $database, $table ] = $this->resolve_database( 'ran_booster_credential_reassign_failed' );
 
 		[ $where, $arguments ] = $this->credential_where_clause( $provider_code->value, $from_credential_id );
 
@@ -157,7 +157,7 @@ final class CredentialUsageReader {
 			...$arguments
 		);
 		if ( ! is_string( $update_query ) || ! is_string( $count_query ) ) {
-			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
+			throw self::failure( 'ran_booster_credential_reassign_failed' );
 		}
 
 		try {
@@ -167,19 +167,19 @@ final class CredentialUsageReader {
 					$updated = $database->query( $update_query );
 					$this->assert_query_succeeded( $database );
 					if ( ! is_int( $updated ) || $updated < 0 ) {
-						throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
+						throw self::failure( 'ran_booster_credential_reassign_failed' );
 					}
 
 					$remaining = $database->get_var( $count_query );
 					$this->assert_query_succeeded( $database );
 					if ( ( ! is_int( $remaining ) && ( ! is_string( $remaining ) || '0' !== $remaining ) ) || 0 !== (int) $remaining ) {
-						throw new RuntimeException( 'Booster could not verify that connected packages were reassigned.' );
+						throw self::failure( 'ran_booster_credential_reassign_verify_failed' );
 					}
 
 					return $updated;
 				},
-				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
-				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
+				static fn (): never => throw self::failure( 'ran_booster_credential_reassign_failed' ),
+				static fn (): never => throw self::failure( 'ran_booster_credential_reassign_failed' ),
 				commit: function () use ( $database ): bool {
 					if ( false === $database->query( 'COMMIT' ) ) {
 						return false;
@@ -199,8 +199,8 @@ final class CredentialUsageReader {
 			if ( $failure instanceof RuntimeException ) {
 				throw $failure;
 			}
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure is not rendered; retain the original failure chain.
-			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.', 0, $failure );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; retain the original cause chain and escape at the admin boundary.
+			throw self::failure( 'ran_booster_credential_reassign_failed', $failure );
 		}
 	}
 
@@ -224,19 +224,19 @@ final class CredentialUsageReader {
 		return is_file( get_theme_root( $identifier ) . '/' . $identifier . '/style.css' );
 	}
 
-	private function require_database_ready( string $unavailable_message ): void {
+	private function require_database_ready( string $error_code ): void {
 		try {
 			$this->database_lifecycle->require_ready();
 		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
-			throw new RuntimeException( $unavailable_message );
+			throw self::failure( $error_code );
 		}
 	}
 
 	/**
 	 * @return array{0: \wpdb|CredentialUsageConnection, 1: string}
 	 */
-	private function resolve_database( string $connection_message ): array {
+	private function resolve_database( string $error_code ): array {
 		$database = $this->database;
 		if ( null === $database ) {
 			global $wpdb;
@@ -244,7 +244,7 @@ final class CredentialUsageReader {
 		}
 		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
-			throw new RuntimeException( $connection_message );
+			throw self::failure( $error_code );
 		}
 
 		return array( $database, $this->table_name ?? ran_booster_table_name() );
@@ -264,12 +264,12 @@ final class CredentialUsageReader {
 		$count = $database->get_var( $count_query );
 		$this->assert_query_succeeded( $database );
 		if ( ! is_int( $count ) && ( ! is_string( $count ) || 1 !== preg_match( '/^(0|[1-9][0-9]*)$/D', $count ) ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 
 		$total = (int) $count;
 		if ( $total < 0 || ( is_string( $count ) && (string) $total !== $count ) ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 
 		return $total;
@@ -278,7 +278,22 @@ final class CredentialUsageReader {
 	private function assert_query_succeeded( object $database ): void {
 		$error = property_exists( $database, 'last_error' ) ? trim( (string) $database->last_error ) : '';
 		if ( '' !== $error ) {
-			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
+			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
+	}
+
+	private static function failure( string $code, ?\Throwable $previous = null ): RuntimeException {
+		$message = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 )
+			? match ( $code ) {
+				'ran_booster_credential_usage_db_unavailable'    => __( 'Booster could not verify repository credential usage because database storage is unavailable.', 'ran-booster' ),
+				'ran_booster_credential_usage_verify_failed'     => __( 'Booster could not verify repository credential usage.', 'ran-booster' ),
+				'ran_booster_credential_reassign_db_unavailable' => __( 'Booster could not reassign connected packages because database storage is unavailable.', 'ran-booster' ),
+				'ran_booster_credential_reassign_verify_failed'  => __( 'Booster could not verify that connected packages were reassigned.', 'ran-booster' ),
+				default                                          => __( 'Booster could not reassign connected packages to the replacement credential.', 'ran-booster' ),
+			}
+			: $code;
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		return new RuntimeException( $message, 0, $previous );
 	}
 }

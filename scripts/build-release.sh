@@ -96,6 +96,11 @@ fi
 	git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=ran-booster/ "$commit" -- "${committed_entries[@]}" \
 		> "$tmp_dir/stage-core.tar"
 	tar -xf "$tmp_dir/stage-core.tar" -C "$stage_dir"
+	if (( ${#committed_language_files[@]} > 0 )); then
+		git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=ran-booster/ "$commit" -- "${committed_language_files[@]}" \
+			> "$tmp_dir/stage-languages.tar"
+		tar -xf "$tmp_dir/stage-languages.tar" -C "$stage_dir"
+	fi
 )
 
 for index in "${!package_roots[@]}"; do

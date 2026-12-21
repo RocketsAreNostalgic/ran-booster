@@ -943,7 +943,7 @@ final class PackageAdminController {
 		}
 
 		$policy_label = match ( $result->operation ) {
-			BulkPackageAction::POLICY_DISABLED => __( 'Disabled', 'ran-booster' ),
+			BulkPackageAction::POLICY_DISABLED => _x( 'Disabled', 'updates policy', 'ran-booster' ),
 			BulkPackageAction::POLICY_AUTOMATIC => __( 'Automatic', 'ran-booster' ),
 			default => __( 'Manual', 'ran-booster' ),
 		};

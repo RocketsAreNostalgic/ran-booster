@@ -23,21 +23,13 @@ const reviewButtonReappliers = new WeakMap();
 let activeCreateReleaseCleanup = null;
 
 const switchToBranchLockReason = () => {
-	const translate =
-		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-	return translate(
-		'Close Switch to branch to use this action.',
-		'ran-booster'
-	);
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	return __('Close Switch to branch to use this action.', 'ran-booster');
 };
 
 const switchToReleasesLockReason = () => {
-	const translate =
-		(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-	return translate(
-		'Close Switch to releases to use this action.',
-		'ran-booster'
-	);
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	return __('Close Switch to releases to use this action.', 'ran-booster');
 };
 
 const DIALOG_CANCEL_BUTTON_CLASS =
@@ -1569,18 +1561,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 		if (summary) {
 			const i18n = typeof wp !== 'undefined' ? wp?.i18n : null;
-			const translate = i18n?.__ || ((text) => text);
+			const __ = i18n?.__ || ((text) => text);
 			summary.textContent = preview
 				? summary.dataset?.ranBoosterTrackPreviewLabel ||
-					translate('Preview track', 'ran-booster')
+					__('Preview track', 'ran-booster')
 				: summary.dataset?.ranBoosterTrackStableLabel ||
-					translate('Stable track', 'ran-booster');
+					__('Stable track', 'ran-booster');
 			if (summary.dataset) {
 				summary.dataset.ranBoosterTrackShort = preview
 					? summary.dataset.ranBoosterTrackPreviewShort ||
-						translate('Preview', 'ran-booster')
+						__('Preview', 'ran-booster')
 					: summary.dataset.ranBoosterTrackStableShort ||
-						translate('Stable', 'ran-booster');
+						__('Stable', 'ran-booster');
 			}
 		}
 		syncUseReleasesState();
@@ -5960,13 +5952,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				return;
 			}
 			event.preventDefault();
-			const translate =
+			const __ =
 				(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
 			if (typeof window.ranBoosterOpenDialog === 'function') {
 				const handle = window.ranBoosterOpenDialog(button, content, {
-					title: translate('Release setup guide', 'ran-booster'),
+					title: __('Release setup guide', 'ran-booster'),
 					size: 'medium',
-					closeLabel: translate('Close', 'ran-booster'),
+					closeLabel: __('Close', 'ran-booster'),
 					className: 'ran-booster-release-setup-guide-dialog',
 				});
 				if (handle) {

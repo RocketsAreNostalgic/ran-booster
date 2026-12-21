@@ -58,8 +58,12 @@ final class ManualWebhookSetupViewTest extends TestCase {
 		self::assertStringContainsString( 'value="__replace__" data-profile-id="wh_repo_1" data-profile-nonce="' . $rep_nonce . '"', $replace_html );
 		self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $replace_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $replace_html );
-		self::assertStringContainsString( 'id="ran-booster-manual-webhook-secret" type="password"', $replace_html );
-		self::assertStringContainsString( 'required', $replace_html );
+		$dom = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $replace_html );
+		libxml_clear_errors();
+		$xpath = new \DOMXPath( $dom );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-manual-webhook-secret" and @type="password" and @required])' ) );
 
 		// 2. Non-replaceable repository profile (e.g. Booster-created): omits New, Replace, and editable form.
 		$non_replaceable                       = $setup;

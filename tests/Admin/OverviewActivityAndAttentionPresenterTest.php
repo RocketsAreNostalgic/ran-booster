@@ -75,6 +75,7 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 				$this->obj( array( 'operation', 'subject_type', 'subject_identity', 'status', 'sort_at' ), array( 'blueprint.apply', 'theme', 'removed-theme', 'incomplete', '2026-12-06 15:30:00' ) ),
 				$this->obj( array( 'operation', 'subject_type', 'subject_identity', 'status', 'reason', 'facts', 'sort_at' ), array( 'addon.report', 'site', 'site', 'failed', 'addon.source_tables_missing', '{"addon_slug":"wp-pusher-migrator"}', '2026-12-07 10:15:10' ) ),
 				$this->obj( array( 'operation', 'subject_type', 'subject_identity', 'status', 'reason', 'facts', 'sort_at' ), array( 'addon.report', 'site', 'site', 'failed', 'unrecognized_raw_reason', '{"addon_slug":"Bad <Slug>"}', '2026-12-07 10:15:55' ) ),
+				$this->obj( array( 'operation', 'subject_type', 'subject_identity', 'status', 'sort_at' ), array( 'webhook.check', 'repository', 'owner/repo', 'succeeded', '2026-12-07 10:14:00' ) ),
 			),
 		);
 		$records                  = $this->present( array( $plugin ), array(), $activity )['activity']['records'];
@@ -88,6 +89,8 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 		self::assertStringContainsString( 'source plugin database tables', $records[2]['operation_label'] );
 		self::assertNull( $records[3]['package_name'] );
 		self::assertSame( 'Add-on report', $records[3]['operation_label'] );
+		self::assertNull( $records[4]['package_name'] );
+		self::assertNull( $records[4]['package_url'] );
 
 		foreach ( array(
 			array( 'branch.deploy', 'Deploy' ),

@@ -77,22 +77,32 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 		);
 		$unadmitted                               = $this->render_overview(
 			null,
-			$base + array(
-				'provider_summaries' => array(
-					array(
-						'code'        => 'gh',
-						'label'       => 'GitHub',
-						'url'         => '/gh',
-						'admitted'    => false,
-						'message'     => $notice->sentence(),
-						'source_kind' => null,
-						'source_name' => null,
+			array_replace(
+				$base,
+				array(
+					'provider_summaries' => array(
+						array(
+							'code'        => 'gh',
+							'label'       => 'GitHub',
+							'url'         => '/gh',
+							'admitted'    => false,
+							'message'     => $notice->sentence(),
+							'source_kind' => null,
+							'source_name' => null,
+						),
 					),
-				),
+				)
 			)
 		);
-		self::assertStringContainsString( 'id="ran-booster-overview-attention"', $unadmitted );
-		self::assertStringContainsString( 'panel=installation', $unadmitted );
+		$dom                                      = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $unadmitted );
+		libxml_clear_errors();
+		$xpath = new \DOMXPath( $dom );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]/a[@href="/gh" and normalize-space(.)="GitHub"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]//a[contains(@href,"panel=installation")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[contains(@class,"ran-booster-overview-provider-origin") and contains(normalize-space(.),"Unavailable")])' ) );
+		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted );
 	}
 
 	/** @return array<string, array{string, string, string}> */

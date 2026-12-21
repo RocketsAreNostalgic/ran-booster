@@ -9,13 +9,16 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentStorageFailure;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Runtime\UnsupportedRuntimeException;
+use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\ThemeNotFound;
+use RuntimeException;
 
 /**
  * Package storage is read while the plugin file loads, before the textdomain exists. A failure built
@@ -107,23 +110,40 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 			'package_type'   => 'plugin',
 			'package_slug'   => 'demo/demo.php',
 		);
-		self::assertSame( 'Booster could not safely store deployment state.', DeploymentStorageFailure::unavailable()->getMessage() );
-		self::assertSame( 'Booster could not verify persisted deployment state.', DeploymentStorageFailure::inconsistent()->getMessage() );
-		self::assertSame( 'Booster could not verify persisted deployment state.', DeploymentStorageFailure::folder_managed()->getMessage() );
-		self::assertSame( 'Another Booster deployment is already running.', DeploymentStorageFailure::contention( $active_attempt )->getMessage() );
-		self::assertSame( 'Booster left a deployment attempt running.', DeploymentStorageFailure::left_running( $active_attempt )->getMessage() );
-		self::assertSame( 'Booster found an invalid deployment record.', DeploymentStorageFailure::invalid_record()->getMessage() );
-		self::assertSame( 'The deployment attempt is no longer available.', DeploymentStorageFailure::not_found()->getMessage() );
-		self::assertSame( 'The provider delivery ID was reused with different authenticated content.', DeploymentStorageFailure::delivery_conflict()->getMessage() );
-		self::assertSame( 'Booster could not commit deployment state.', DeploymentStorageFailure::transaction_commit_failed()->getMessage() );
-		self::assertSame( 'Booster deployment storage is unavailable because the database is unsupported.', DeploymentStorageFailure::unsupported_database()->getMessage() );
-		self::assertSame( 'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.', DeploymentStorageFailure::capacity_exhausted()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_storage_unavailable', DeploymentStorageFailure::unavailable()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_storage_inconsistent', DeploymentStorageFailure::inconsistent()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_storage_inconsistent', DeploymentStorageFailure::folder_managed()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_already_running', DeploymentStorageFailure::contention( $active_attempt )->getMessage() );
+		self::assertSame( 'ran_booster_deployment_left_running', DeploymentStorageFailure::left_running( $active_attempt )->getMessage() );
+		self::assertSame( 'ran_booster_deployment_invalid_record', DeploymentStorageFailure::invalid_record()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_not_found', DeploymentStorageFailure::not_found()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_delivery_conflict', DeploymentStorageFailure::delivery_conflict()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_commit_failed', DeploymentStorageFailure::transaction_commit_failed()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_database_unsupported', DeploymentStorageFailure::unsupported_database()->getMessage() );
+		self::assertSame( 'ran_booster_deployment_capacity_exhausted', DeploymentStorageFailure::capacity_exhausted()->getMessage() );
 
-		self::assertSame( 'Plugin not found.', PluginNotFound::for_identifier()->getMessage() );
-		self::assertSame( 'Plugin "demo/demo.php" not found.', PluginNotFound::for_identifier( 'demo/demo.php' )->getMessage() );
-		self::assertSame( 'Theme not found.', ThemeNotFound::for_identifier()->getMessage() );
-		self::assertSame( 'Theme "demo-theme" not found.', ThemeNotFound::for_identifier( 'demo-theme' )->getMessage() );
-		self::assertSame( 'Booster managed operations are unavailable on WordPress Multisite.', UnsupportedRuntimeException::multisite()->getMessage() );
+		self::assertSame( 'ran_booster_plugin_not_found', PluginNotFound::for_identifier()->getMessage() );
+		self::assertSame( 'ran_booster_plugin_not_found', PluginNotFound::for_identifier( 'demo/demo.php' )->getMessage() );
+		self::assertSame( 'ran_booster_theme_not_found', ThemeNotFound::for_identifier()->getMessage() );
+		self::assertSame( 'ran_booster_theme_not_found', ThemeNotFound::for_identifier( 'demo-theme' )->getMessage() );
+		self::assertSame( UnsupportedRuntimeException::ERROR_CODE, UnsupportedRuntimeException::multisite()->getMessage() );
+
+		self::assertSame(
+			'ran_booster_self_update_blocked',
+			$this->capture_runtime_message( static fn () => PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE ) )
+		);
+		self::assertSame(
+			'ran_booster_target_count_exceeded',
+			$this->capture_runtime_message( static fn () => PackageMutationGuard::assert_deployment_target_count( PackageMutationGuard::MAX_DEPLOYMENT_TARGETS + 1 ) )
+		);
+		self::assertSame(
+			'ran_booster_credential_usage_db_unavailable',
+			$this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->read( 'gh', 'cred_1' ) )
+		);
+		self::assertSame(
+			'ran_booster_credential_reassign_db_unavailable',
+			$this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->reassign( 'gh', 'cred_1', null ) )
+		);
 	}
 
 	#[RunInSeparateProcess]
@@ -143,6 +163,34 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 		self::assertSame( '[translated] Theme not found.', ThemeNotFound::for_identifier()->getMessage() );
 		self::assertSame( '[translated] Theme "demo-theme" not found.', ThemeNotFound::for_identifier( 'demo-theme' )->getMessage() );
 		self::assertSame( '[translated] Booster managed operations are unavailable on WordPress Multisite.', UnsupportedRuntimeException::multisite()->getMessage() );
+
+		self::assertSame(
+			'[translated] Booster cannot manage its own plugin files.',
+			$this->capture_runtime_message( static fn () => PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE ) )
+		);
+		self::assertSame(
+			'[translated] A webhook delivery matches too many managed packages.',
+			$this->capture_runtime_message( static fn () => PackageMutationGuard::assert_deployment_target_count( PackageMutationGuard::MAX_DEPLOYMENT_TARGETS + 1 ) )
+		);
+		self::assertSame(
+			'[translated] Booster could not verify repository credential usage because database storage is unavailable.',
+			$this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->read( 'gh', 'cred_1' ) )
+		);
+		self::assertSame(
+			'[translated] Booster could not reassign connected packages because database storage is unavailable.',
+			$this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->reassign( 'gh', 'cred_1', null ) )
+		);
+	}
+
+	/** @param callable(): mixed $callback */
+	private function capture_runtime_message( callable $callback ): string {
+		try {
+			$callback();
+		} catch ( RuntimeException $exception ) {
+			return $exception->getMessage();
+		}
+
+		self::fail( 'Expected RuntimeException to be thrown.' );
 	}
 
 	private function define_wordpress_functions( bool $init_has_run ): void {

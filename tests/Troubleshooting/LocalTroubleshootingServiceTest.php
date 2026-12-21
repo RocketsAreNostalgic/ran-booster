@@ -1281,7 +1281,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringNotContainsString( 'secretpass', $refused->message );
 	}
 
-	public function test_rejected_translation_falls_back_to_english_without_failing_healthy_checks(): void {
+	public function test_rejected_translation_falls_back_to_safe_english_without_failing_healthy_checks(): void {
 		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
 		try {
 			$GLOBALS['ran_booster_admin_test_translations'] = array(
@@ -1297,25 +1297,25 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			self::assertFalse( $payload['partial'] );
 			self::assertCount( 5, $payload['results'] );
 
-			// Rejected filesystem translation must still pass (never false-fail into local.filesystem.unavailable) and fall back to English.
+			// Rejected filesystem translation must still pass (never false-fail into local.filesystem.unavailable) and fall back to the safe constant.
 			$filesystem = $payload['results'][1];
 			self::assertSame( ProviderDiagnosticResult::PASSED, $filesystem->status );
 			self::assertSame( 'local.filesystem.ready', $filesystem->code );
-			self::assertSame(
-				'WordPress temporary storage and the credential-file location support secure local writes.',
-				$filesystem->message
-			);
+			self::assertSame( 'Diagnostic result available.', $filesystem->message );
 			self::assertSame( 'Keine Maßnahme erforderlich.', $filesystem->remediation );
 
-			// Rejected worker translation must not throw InvalidArgumentException and must fall back to English.
+			// Rejected worker translation must not throw InvalidArgumentException and must fall back to the safe constant.
 			$worker = $payload['results'][4];
 			self::assertSame( ProviderDiagnosticResult::PASSED, $worker->status );
 			self::assertSame( 'local.deployment_worker.ready', $worker->code );
-			self::assertSame(
-				'The sequential worker state is available (0 queued, 0 running).',
-				$worker->message
-			);
+			self::assertSame( 'Diagnostic result available.', $worker->message );
 			self::assertSame( 'Keine Maßnahme erforderlich.', $worker->remediation );
+
+			// Rejected remediation translation falls back to the safe remediation constant without failing the check.
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['No action is required.'] = 'Überprüfen Sie die Bereitstellungswarteschlange.';
+			$remediation_payload = $this->service()->diagnose();
+			self::assertSame( ProviderDiagnosticResult::PASSED, $remediation_payload['results'][1]->status );
+			self::assertSame( 'Review Troubleshooting and run diagnostics again.', $remediation_payload['results'][1]->remediation );
 		} finally {
 			if ( null === $previous_translations ) {
 				unset( $GLOBALS['ran_booster_admin_test_translations'] );

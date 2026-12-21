@@ -117,9 +117,11 @@ word-for-word. Keep these details intact:
   consecutive ASCII letters/digits, long mixed-case compound words (for example
   `WordPress-Zugangsdatendatei` or `Bereitstellungswarteschlange`), attached
   slashes (`foo/bar`), and control or markup characters are rejected. When a
-  translated diagnostic message does not pass this screen, Booster falls back
-  to the English source sentence so healthy checks never fail. Keep diagnostic
-  translations concise and avoid 24+ character ASCII compound words.
+  translated diagnostic message or remediation does not pass this screen,
+  Booster falls back to a concise safe English diagnostic message
+  (`Diagnostic result available.` / `Review Troubleshooting and run diagnostics
+  again.`) so healthy checks never fail. Keep diagnostic translations concise
+  and avoid 24+ character ASCII compound words.
 
 If a source string is ambiguous or appears difficult to translate safely, open
 an issue or mention it in the pull request rather than guessing around a

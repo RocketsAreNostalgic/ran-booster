@@ -15,10 +15,9 @@ final class UnsupportedRuntimeException extends \RuntimeException {
 	public const ERROR_CODE = 'runtime_unsupported';
 
 	public static function multisite(): self {
-		$can_translate = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
-		$message       = $can_translate
+		$message = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 )
 			? __( 'Booster managed operations are unavailable on WordPress Multisite.', 'ran-booster' )
-			: 'Booster managed operations are unavailable on WordPress Multisite.';
+			: self::ERROR_CODE;
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message );

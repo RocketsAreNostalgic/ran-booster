@@ -15,17 +15,14 @@ use RuntimeException;
 final class PluginNotFound extends RuntimeException {
 
 	public static function for_identifier( string $identifier = '' ): self {
-		$can_translate = function_exists( '__' ) && ( ! function_exists( 'did_action' ) || did_action( 'init' ) > 0 );
-		$trimmed       = trim( $identifier );
-		if ( '' === $trimmed ) {
-			$message = $can_translate ? __( 'Plugin not found.', 'ran-booster' ) : 'Plugin not found.';
-		} else {
-			$template = $can_translate
-				/* translators: %s: Plugin identifier. */
-				? __( 'Plugin "%s" not found.', 'ran-booster' )
-				: 'Plugin "%s" not found.';
-			$message = sprintf( $template, $trimmed );
+		if ( ! function_exists( '__' ) || ( function_exists( 'did_action' ) && 0 === did_action( 'init' ) ) ) {
+			return new self( 'ran_booster_plugin_not_found' );
 		}
+		$trimmed = trim( $identifier );
+		$message = '' === $trimmed
+			? __( 'Plugin not found.', 'ran-booster' )
+			/* translators: %s: Plugin identifier. */
+			: sprintf( __( 'Plugin "%s" not found.', 'ran-booster' ), $trimmed );
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
 		return new self( $message );

@@ -186,7 +186,7 @@ produce no JSON files at all. The exact hashes for any generated catalogues
 depend on the JavaScript source files represented by the translation. Generate
 them with WP-CLI; do not calculate or edit the hashes by hand.
 
-Whenever the PO changes, regenerate the MO and JSON files so the submitted
+Whenever the PO changes, regenerate the MO and JSON files so the tested
 runtime files match the editable source.
 
 ## Test the translation
@@ -226,10 +226,10 @@ only the generated `languages/ran-booster.pot` template at release build;
 (`.po`, `.mo`, `.l10n.php`, `.json`, or `.pot`).
 
 Because of this, bundled community translation pull requests cannot ship yet and
-wait on `#2009`, which plans to accept vetted `languages/ran-booster-<locale>.po`
-source files and compile runtime catalogues deterministically in CI rather than
-committing compiled binaries. Until `#2009` lands, do not commit `.po`, `.mo`,
-`.l10n.php`, `.json`, or `.pot` files under `languages/`.
+wait on `#2009`, which plans to accept vetted `.po` source files and compile
+runtime catalogues deterministically in CI rather than committing compiled
+binaries. Until `#2009` lands, do not commit `.po`, `.mo`, `.l10n.php`,
+`.json`, or `.pot` files under `languages/`.
 
 Once `#2009` is in place, prepare a focused branch such as:
 

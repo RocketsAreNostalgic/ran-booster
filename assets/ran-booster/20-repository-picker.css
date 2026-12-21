@@ -127,8 +127,8 @@
 	text-align: start;
 }
 
-.ran-booster-repository-picker__repository:hover,
-.ran-booster-branch-picker__item:hover {
+.ran-booster-repository-picker__repository:is(:hover, :focus-visible),
+.ran-booster-branch-picker__item:is(:hover, :focus-visible) {
 	position: relative;
 	z-index: 1;
 	background: var(--ran-booster-surface-info);
@@ -137,10 +137,6 @@
 
 .ran-booster-repository-picker__repository:focus-visible,
 .ran-booster-branch-picker__item:focus-visible {
-	position: relative;
-	z-index: 1;
-	background: var(--ran-booster-surface-info);
-	color: var(--ran-booster-link-strong);
 	outline: 2px solid var(--ran-booster-focus-color);
 	outline-offset: -2px;
 }
@@ -156,8 +152,10 @@
 	font-size: var(--ran-booster-font-size-sm);
 }
 
+/* Match .is-checking::before specificity (0,2,1) so reduced-motion stops the active progress stripe. */
 @media (prefers-reduced-motion: reduce) {
-	.ran-booster-repository-picker__list::before {
+	.ran-booster-repository-picker__list::before,
+	.ran-booster-repository-picker__list.is-checking::before {
 		animation: none;
 		transition: none;
 	}
@@ -207,7 +205,8 @@
 	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
-.ran-booster-branch-lookup__status.is-error {
+.ran-booster-branch-lookup__status.is-error,
+.ran-booster-branch-picker__status.is-error {
 	color: var(--ran-booster-status-error);
 }
 
@@ -219,10 +218,6 @@
 .ran-booster-branch-picker__filter {
 	flex: 1 1 14rem;
 	min-inline-size: 0;
-}
-
-.ran-booster-branch-picker__status.is-error {
-	color: var(--ran-booster-status-error);
 }
 
 .ran-booster-branch-picker__list {

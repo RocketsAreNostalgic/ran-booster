@@ -238,10 +238,6 @@
 	margin-block-end: var(--ran-booster-card-gap);
 }
 
-.ran-booster-admin .ran-booster-activity__header h3 {
-	margin-block-end: 0;
-}
-
 .ran-booster-admin .ran-booster-activity__header p {
 	margin-block-start: var(--ran-booster-card-heading-gap);
 	max-inline-size: 760px;
@@ -274,7 +270,11 @@
 .ran-booster-admin
 	.ran-booster-activity
 	.ran-booster-package-list-filters
-	select {
+	select,
+.ran-booster-admin
+	.ran-booster-activity
+	.ran-booster-package-list-filters
+	.ran-wp-ui-button {
 	flex: 0 0 auto;
 }
 
@@ -284,19 +284,10 @@
 	#ran-booster-activity-package {
 	flex: 1 1 0;
 	min-inline-size: 0;
-	min-width: 0;
 	max-inline-size: 100%;
-	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.ran-booster-admin
-	.ran-booster-activity
-	.ran-booster-package-list-filters
-	.ran-wp-ui-button {
-	flex: 0 0 auto;
 }
 
 .ran-booster-admin .ran-booster-activity__details {

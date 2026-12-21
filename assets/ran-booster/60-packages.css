@@ -10,10 +10,9 @@
 	margin-block-end: var(--ran-booster-card-gap);
 }
 
-.ran-booster-admin .ran-booster-package-intro > .description,
-.ran-booster-admin .ran-booster-package-intro > .notice,
-.ran-booster-admin .ran-booster-package-intro > .error,
-.ran-booster-admin .ran-booster-package-intro > .updated {
+.ran-booster-admin
+	.ran-booster-package-intro
+	> :is(.description, .notice, .error, .updated) {
 	margin: 0;
 }
 
@@ -85,7 +84,7 @@
 }
 
 .ran-booster-admin .ran-booster-package-toolbar.tablenav {
-	height: auto;
+	block-size: auto;
 	min-block-size: 32px;
 	margin-block: var(--ran-booster-space-10) 4px;
 }
@@ -618,11 +617,6 @@
 
 	.no-js .ran-booster-admin .ran-booster-package-row__details {
 		padding-inline: var(--ran-booster-space-10);
-	}
-
-	.ran-booster-admin .ran-booster-package-row__activity-summary {
-		flex-wrap: wrap;
-		white-space: normal;
 	}
 
 	.no-js

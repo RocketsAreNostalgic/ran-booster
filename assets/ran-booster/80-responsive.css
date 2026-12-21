@@ -150,7 +150,10 @@
 		.ran-booster-provider-management-table--webhook
 		> :is(thead, tbody)
 		> tr
-		> :is(th, td):nth-child(3) {
+		> :is(th, td):nth-child(3),
+	.ran-booster-admin
+		.ran-booster-data-table.ran-booster-repository-detail__packages
+		td:first-child {
 		min-inline-size: 0;
 	}
 
@@ -164,17 +167,15 @@
 		white-space: normal;
 	}
 
-	.ran-booster-admin
-		.ran-booster-data-table.ran-booster-repository-detail__packages
-		td:first-child {
-		min-inline-size: 0;
-	}
-
+	/* Stacked action and details cells omit data-label prefixes; keep specificity above the generic [data-label]::before rule below. */
 	.ran-booster-admin
 		.ran-booster-data-table.ran-booster-provider-management-table
 		> tbody
 		> tr
-		> .ran-booster-provider-management-table__actions {
+		> .ran-booster-provider-management-table__actions,
+	.ran-booster-admin
+		.ran-booster-data-table
+		.ran-booster-provider-management-table__details-cell {
 		display: block;
 	}
 
@@ -182,7 +183,10 @@
 		.ran-booster-data-table.ran-booster-provider-management-table
 		> tbody
 		> tr
-		> .ran-booster-provider-management-table__actions::before {
+		> .ran-booster-provider-management-table__actions::before,
+	.ran-booster-admin
+		.ran-booster-data-table
+		.ran-booster-provider-management-table__details-cell::before {
 		content: none;
 	}
 
@@ -225,18 +229,6 @@
 		display: flow-root;
 	}
 
-	.ran-booster-admin
-		.ran-booster-data-table
-		.ran-booster-provider-management-table__details-cell {
-		display: block;
-	}
-
-	.ran-booster-admin
-		.ran-booster-data-table
-		.ran-booster-provider-management-table__details-cell::before {
-		content: none;
-	}
-
 	.ran-booster-admin .ran-booster-status-summary,
 	.ran-booster-admin .ran-booster-status-summary__actions,
 	.ran-booster-admin .ran-booster-provider-management__header,
@@ -245,7 +237,8 @@
 	.ran-booster-admin .ran-booster-provider-table-navigation,
 	.ran-booster-admin .ran-booster-provider-task-panel__heading,
 	.ran-booster-admin .ran-booster-provider-repository-tools,
-	.ran-booster-admin .ran-booster-public-lookup-profile__controls {
+	.ran-booster-admin .ran-booster-public-lookup-profile__controls,
+	.ran-booster-repository-picker__toolbar {
 		align-items: stretch;
 		flex-direction: column;
 	}
@@ -358,11 +351,9 @@
 	}
 
 	.ran-booster-admin .ran-booster-data-table,
-	.ran-booster-admin .ran-booster-data-table tbody,
-	.ran-booster-admin .ran-booster-data-table tr,
-	.ran-booster-admin .ran-booster-data-table th,
-	.ran-booster-admin .ran-booster-data-table td {
+	.ran-booster-admin .ran-booster-data-table :is(tbody, tr, th, td) {
 		display: block;
+		/* stylelint-disable-next-line declaration-no-important -- Overrides inline column width attributes when stacking data tables on narrow screens. */
 		inline-size: auto !important;
 	}
 
@@ -476,11 +467,6 @@
 
 	.ran-booster-admin .ran-booster-repository-field .regular-text {
 		inline-size: 100%;
-	}
-
-	.ran-booster-repository-picker__toolbar {
-		align-items: stretch;
-		flex-direction: column;
 	}
 }
 

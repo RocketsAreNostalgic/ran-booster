@@ -15,6 +15,12 @@
  *    and View activity link.
  * 4. #755: Confirmed success Snackbar renders green semantic styling with WCAG 2.2 AA
  *    contrast and SVG icon + text cue, and 0 axe-core violations across all scanned states.
+ * 5. #1994 (@smoke): General Settings client-side HTMX confirmation/veto invariants — missing or
+ *    malformed `HX-Trigger-After-Swap`, non-string success message, numeric confirmation
+ *    conflict, real timeout + synthetic late `htmx:beforeOnLoad` veto, and malformed body /
+ *    missing token / Notice / baseline / badge / save-button swap veto.
+ * 6. #1994 (@smoke): General Settings data-loss guards — `beforeunload`, HTMX leave confirm,
+ *    cross-scope save queue, interrupted save history restoration, and toggle confirmation conflict.
  */
 
 import { expect, test } from '@playwright/test';
@@ -929,5 +935,835 @@ test.describe('J17: Step 4 DOM/feedback contracts (#1607, #1283, #1289, #1293, #
 
 		errors.assertClean();
 		assertZeroBlockedOutbound();
+	});
+
+	test('5. #1994: General Settings client-side HTMX confirmation, conflict, timeout, and malformed-swap veto invariants @smoke', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'Requires a fresh harness-owned disposable test site.'
+		);
+		const errors = trackBrowserErrors(page);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await loginAsAdmin(page, runtime);
+
+		const settingsUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-settings`;
+		const isSettingsPost = (url) =>
+			url.pathname.endsWith('/wp-admin/admin.php') &&
+			url.searchParams.get('page') === 'ran-booster-settings';
+
+		async function openSettings() {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await page.goto(settingsUrl, { waitUntil: 'domcontentloaded' });
+		}
+
+		async function buildToggleSavedFragment(nextToken) {
+			return page.evaluate((tokenValue) => {
+				const region = document.getElementById(
+					'ran-booster-general-deployment_failure_emails'
+				);
+				const clone = region.cloneNode(true);
+				clone.setAttribute('data-ran-booster-general-saved', '');
+				clone.setAttribute('data-ran-booster-j17-swapped', '1');
+				const form = clone.querySelector(
+					'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+				);
+				const currentConfirmed =
+					form.dataset.ranBoosterConfirmed === '1';
+				const nextConfirmed = !currentConfirmed;
+				form.dataset.ranBoosterConfirmed = nextConfirmed ? '1' : '0';
+				const checkbox = form.querySelector('input[role="switch"]');
+				checkbox.checked = nextConfirmed;
+				if (nextConfirmed) {
+					checkbox.setAttribute('checked', 'checked');
+				} else {
+					checkbox.removeAttribute('checked');
+				}
+				const switchHost = form.querySelector(
+					'[data-ran-booster-ui-switch="general-preference"]'
+				);
+				switchHost?.removeAttribute('data-ran-booster-ui-mounted');
+				const mount = switchHost?.querySelector(
+					'[data-ran-booster-ui-switch-mount]'
+				);
+				if (mount) {
+					mount.textContent = '';
+				}
+				const badge = form.querySelector(
+					'[data-ran-booster-toggle-status]'
+				);
+				if (badge) {
+					badge.textContent = nextConfirmed ? 'On' : 'Off';
+				}
+				const tokenInput = form.querySelector(
+					'input[name="ran_booster[token]"]'
+				);
+				const originalToken = tokenInput.value;
+				tokenInput.setAttribute('value', tokenValue);
+				return {
+					html: clone.outerHTML,
+					initialConfirmed: currentConfirmed,
+					initialBadge: currentConfirmed ? 'On' : 'Off',
+					originalToken,
+				};
+			}, nextToken);
+		}
+
+		// 5a + 5b. Saved marker without a valid HX-Trigger-After-Swap success header,
+		// or with a non-string success message, swaps the region but remains unconfirmed.
+		const invalidTriggerHeaders = [
+			null,
+			'{invalid',
+			'{}',
+			JSON.stringify({
+				'ran-booster:admin-mutation-success': { message: 1 },
+			}),
+			JSON.stringify({
+				'ran-booster:admin-mutation-success': {
+					message: { text: 'saved' },
+				},
+			}),
+		];
+
+		for (const header of invalidTriggerHeaders) {
+			await openSettings();
+			const toggleRegion = page.locator(
+				'#ran-booster-general-deployment_failure_emails'
+			);
+			const toggleForm = toggleRegion.locator(
+				'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+			);
+			const toggleSwitch = toggleForm.getByRole('switch').first();
+			await expect(toggleSwitch).toBeVisible();
+			const { html, initialConfirmed, initialBadge, originalToken } =
+				await buildToggleSavedFragment('newer-toggle-token');
+
+			await page.route(isSettingsPost, async (route) => {
+				if (route.request().method() !== 'POST') {
+					await route.continue();
+					return;
+				}
+				await route.fulfill({
+					status: 200,
+					contentType: 'text/html',
+					headers:
+						header === null
+							? {}
+							: { 'HX-Trigger-After-Swap': header },
+					body: html,
+				});
+			});
+
+			await toggleSwitch.click();
+			const scopeError = page.locator(
+				'#ran-booster-general-deployment_failure_emails-error'
+			);
+			await expect(scopeError).toBeVisible({ timeout: 10_000 });
+			await expect(toggleRegion).toHaveAttribute(
+				'data-ran-booster-j17-swapped',
+				'1'
+			);
+			await expect(scopeError).toContainText("didn't get a reply");
+			await expect(toggleForm).toHaveClass(
+				/ran-booster-settings--pending/
+			);
+			await expect(
+				toggleForm.locator('[data-ran-booster-toggle-status]')
+			).toHaveText(initialBadge);
+			expect(
+				await toggleForm.locator('input[role="switch"]').isChecked()
+			).toBe(!initialConfirmed);
+			await expect(
+				toggleForm.locator('[data-ran-booster-toggle-save]')
+			).toBeVisible();
+			await expect(
+				toggleForm.locator('input[name="ran_booster[token]"]')
+			).toHaveValue(originalToken);
+			await expect(
+				page.locator(
+					'.components-snackbar.ran-booster-snackbar--success'
+				)
+			).toHaveCount(0);
+		}
+
+		// 5c. Numeric confirmation conflict keeps submitted values and exposes newer saved snapshot.
+		await openSettings();
+		const numericForm = page.locator(
+			'form[data-ran-booster-settings-scope="numeric"]'
+		);
+		const historyRowsInput = numericForm.locator(
+			'#ran-booster-history-rows'
+		);
+		await expect(historyRowsInput).toBeVisible();
+		const conflictHtml = await page.evaluate(() => {
+			const region = document.getElementById(
+				'ran-booster-general-numeric'
+			);
+			const clone = region.cloneNode(true);
+			clone.setAttribute('data-ran-booster-general-saved', '');
+			const form = clone.querySelector(
+				'form[data-ran-booster-settings-scope="numeric"]'
+			);
+			const baseline = JSON.parse(
+				form.dataset.ranBoosterBaseline || '[]'
+			).map(([name, val]) =>
+				name === 'ran_booster[preferences][history_rows]'
+					? [name, '2600']
+					: [name, val]
+			);
+			form.dataset.ranBoosterBaseline = JSON.stringify(baseline);
+			form.querySelector('#ran-booster-history-rows').setAttribute(
+				'value',
+				'2600'
+			);
+			form.querySelector('input[name="ran_booster[token]"]').setAttribute(
+				'value',
+				'newer-numeric-conflict-token'
+			);
+			return clone.outerHTML;
+		});
+
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				headers: {
+					'HX-Trigger-After-Swap': JSON.stringify({
+						'ran-booster:admin-mutation-success': {
+							message: 'Settings saved.',
+						},
+					}),
+				},
+				body: conflictHtml,
+			});
+		});
+
+		await historyRowsInput.fill('2400');
+		await numericForm.locator('#ran-booster-save-numeric-bottom').click();
+		const numericErrorPrimary = page.locator(
+			'#ran-booster-general-numeric-error [data-ran-booster-ui-notice-primary]'
+		);
+		await expect(numericErrorPrimary).toBeVisible({ timeout: 10_000 });
+		await expect(numericErrorPrimary).toContainText(
+			'Settings changed before confirmation'
+		);
+		await expect(numericErrorPrimary).toContainText('2600');
+		await expect(historyRowsInput).toHaveValue('2400');
+		await expect(
+			numericForm.locator('input[name="ran_booster[token]"]')
+		).toHaveValue('newer-numeric-conflict-token');
+		await expect(numericForm).toHaveClass(/ran-booster-settings--pending/);
+		await expect(
+			numericForm.locator('[data-ran-booster-unsaved]')
+		).toHaveText('Unsaved numeric changes.');
+		await expect(
+			page.locator('.components-snackbar.ran-booster-snackbar--success')
+		).toHaveCount(0);
+
+		// 5d. Late response after a timeout cannot turn an unconfirmed save into success.
+		await openSettings();
+		const timeoutForm = page.locator(
+			'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+		);
+		const timeoutSwitch = timeoutForm.getByRole('switch').first();
+		await expect(timeoutSwitch).toBeVisible();
+		const timeoutFixture = await buildToggleSavedFragment(
+			'newer-timeout-token'
+		);
+		await page.evaluate(() => {
+			const form = document.querySelector(
+				'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+			);
+			form.setAttribute('hx-request', '{"timeout":150}');
+			window.htmx?.process?.(form);
+			window.__j17TimeoutXhr = null;
+			document.addEventListener(
+				'htmx:beforeRequest',
+				(ev) => {
+					if (ev.detail?.elt === form) {
+						window.__j17TimeoutXhr = ev.detail.xhr;
+					}
+				},
+				{ once: true, capture: true }
+			);
+		});
+
+		let releaseSlowRoute;
+		const slowRouteReleased = new Promise((resolve) => {
+			releaseSlowRoute = resolve;
+		});
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			await slowRouteReleased;
+			await route
+				.fulfill({
+					status: 200,
+					contentType: 'text/html',
+					headers: {
+						'HX-Trigger-After-Swap': JSON.stringify({
+							'ran-booster:admin-mutation-success': {
+								message: 'Settings saved.',
+							},
+						}),
+					},
+					body: timeoutFixture.html,
+				})
+				.catch(() => {});
+		});
+
+		await timeoutSwitch.click();
+		const timeoutError = page.locator(
+			'#ran-booster-general-deployment_failure_emails-error'
+		);
+		await expect(timeoutError).toBeVisible({ timeout: 10_000 });
+		await expect(timeoutError).toContainText("didn't get a reply");
+		await expect(
+			timeoutForm.locator('[data-ran-booster-toggle-status]')
+		).toHaveText(timeoutFixture.initialBadge);
+		await expect(
+			timeoutForm.locator('[data-ran-booster-toggle-save]')
+		).toBeVisible();
+
+		// Triggers a real HTMX request timeout (150ms) and then dispatches a synthetic
+		// htmx:beforeOnLoad event with overridden responseText on the captured XHR to
+		// exercise the shipped late-response veto handler.
+		releaseSlowRoute();
+		const lateDefaultPrevented = await page.evaluate((savedHtml) => {
+			const xhr = window.__j17TimeoutXhr;
+			if (!xhr) {
+				return false;
+			}
+			const lateEvent = new CustomEvent('htmx:beforeOnLoad', {
+				cancelable: true,
+				detail: { xhr },
+			});
+			Object.defineProperty(xhr, 'responseText', {
+				configurable: true,
+				value: savedHtml,
+			});
+			document.dispatchEvent(lateEvent);
+			return lateEvent.defaultPrevented;
+		}, timeoutFixture.html);
+		expect(lateDefaultPrevented).toBe(true);
+		await expect(timeoutError).toBeVisible();
+		await expect(timeoutError).toContainText("didn't get a reply");
+		await expect(
+			timeoutForm.locator('[data-ran-booster-toggle-status]')
+		).toHaveText(timeoutFixture.initialBadge);
+		await expect(
+			page.locator('.components-snackbar.ran-booster-snackbar--success')
+		).toHaveCount(0);
+
+		// 5e. Malformed response body, missing token, malformed Notice/baseline/save-button,
+		// or malformed toggle badge vetoes swap and preserves draft state.
+		await openSettings();
+		const malformedNumericBodies = await page.evaluate(() => {
+			const makeVariant = (mutate) => {
+				const region = document.getElementById(
+					'ran-booster-general-numeric'
+				);
+				const clone = region.cloneNode(true);
+				clone.setAttribute('data-ran-booster-general-saved', '');
+				clone.setAttribute('data-ran-booster-j17-swapped', '1');
+				mutate(clone);
+				return clone.outerHTML;
+			};
+			return [
+				'<div data-ran-booster-j17-swapped="1">missing numeric scope</div>',
+				makeVariant((clone) => {
+					clone
+						.querySelector('input[name="ran_booster[token]"]')
+						?.remove();
+				}),
+				makeVariant((clone) => {
+					clone
+						.querySelector('[data-ran-booster-ui-notice-primary]')
+						?.remove();
+				}),
+				makeVariant((clone) => {
+					clone
+						.querySelector(
+							'form[data-ran-booster-settings-scope="numeric"]'
+						)
+						?.setAttribute('data-ran-booster-baseline', '{invalid');
+				}),
+				makeVariant((clone) => {
+					clone
+						.querySelector('#ran-booster-save-numeric-bottom')
+						?.remove();
+				}),
+			];
+		});
+
+		for (const malformedBody of malformedNumericBodies) {
+			await openSettings();
+			const numericRegion = page.locator('#ran-booster-general-numeric');
+			const form = numericRegion.locator(
+				'form[data-ran-booster-settings-scope="numeric"]'
+			);
+			const input = form.locator('#ran-booster-history-rows');
+			await expect(input).toBeVisible();
+			const originalToken = await form
+				.locator('input[name="ran_booster[token]"]')
+				.inputValue();
+
+			await page.route(isSettingsPost, async (route) => {
+				if (route.request().method() !== 'POST') {
+					await route.continue();
+					return;
+				}
+				await route.fulfill({
+					status: 200,
+					contentType: 'text/html',
+					headers: {
+						'HX-Trigger-After-Swap': JSON.stringify({
+							'ran-booster:admin-mutation-success': {
+								message: 'Settings saved.',
+							},
+						}),
+					},
+					body: malformedBody,
+				});
+			});
+
+			await input.fill('2500');
+			await form.locator('#ran-booster-save-numeric-bottom').click();
+			const errorNotice = page.locator(
+				'#ran-booster-general-numeric-error'
+			);
+			await expect(errorNotice).toBeVisible({ timeout: 10_000 });
+			await expect(numericRegion).not.toHaveAttribute(
+				'data-ran-booster-j17-swapped',
+				'1'
+			);
+			await expect(errorNotice).toContainText("didn't get a reply");
+			await expect(input).toHaveValue('2500');
+			await expect(
+				form.locator('input[name="ran_booster[token]"]')
+			).toHaveValue(originalToken);
+			await expect(form).toHaveClass(/ran-booster-settings--pending/);
+			await expect(
+				page.locator(
+					'.components-snackbar.ran-booster-snackbar--success'
+				)
+			).toHaveCount(0);
+		}
+
+		// Malformed toggle badge response is vetoed before swap.
+		await openSettings();
+		const malformedToggleRegion = page.locator(
+			'#ran-booster-general-deployment_failure_emails'
+		);
+		const malformedToggleForm = malformedToggleRegion.locator(
+			'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+		);
+		const malformedToggleSwitch = malformedToggleForm
+			.getByRole('switch')
+			.first();
+		await expect(malformedToggleSwitch).toBeVisible();
+		const malformedBadgeFixture = await page.evaluate(() => {
+			const region = document.getElementById(
+				'ran-booster-general-deployment_failure_emails'
+			);
+			const clone = region.cloneNode(true);
+			clone.setAttribute('data-ran-booster-general-saved', '');
+			clone.setAttribute('data-ran-booster-j17-swapped', '1');
+			clone
+				.querySelector('[data-ran-booster-toggle-status]')
+				?.removeAttribute('data-ran-booster-badge');
+			const form = clone.querySelector(
+				'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+			);
+			return {
+				html: clone.outerHTML,
+				initialBadge:
+					form.dataset.ranBoosterConfirmed === '1' ? 'On' : 'Off',
+				originalToken: form.querySelector(
+					'input[name="ran_booster[token]"]'
+				).value,
+			};
+		});
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				headers: {
+					'HX-Trigger-After-Swap': JSON.stringify({
+						'ran-booster:admin-mutation-success': {
+							message: 'Settings saved.',
+						},
+					}),
+				},
+				body: malformedBadgeFixture.html,
+			});
+		});
+		await malformedToggleSwitch.click();
+		const malformedToggleError = page.locator(
+			'#ran-booster-general-deployment_failure_emails-error'
+		);
+		await expect(malformedToggleError).toBeVisible({ timeout: 10_000 });
+		await expect(malformedToggleRegion).not.toHaveAttribute(
+			'data-ran-booster-j17-swapped',
+			'1'
+		);
+		await expect(malformedToggleError).toContainText("didn't get a reply");
+		await expect(
+			malformedToggleForm.locator('[data-ran-booster-toggle-status]')
+		).toHaveText(malformedBadgeFixture.initialBadge);
+		await expect(
+			malformedToggleForm.locator('input[name="ran_booster[token]"]')
+		).toHaveValue(malformedBadgeFixture.originalToken);
+
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		expect(errors.pageErrors).toEqual([]);
+	});
+
+	test('6. #1994: General Settings data-loss guards (beforeunload, HTMX leave, cross-scope queue, history restore, toggle conflict) @smoke', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'Requires a fresh harness-owned disposable test site.'
+		);
+		const errors = trackBrowserErrors(page);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await loginAsAdmin(page, runtime);
+
+		const settingsUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-settings`;
+		const isSettingsPost = (url) =>
+			url.pathname.endsWith('/wp-admin/admin.php') &&
+			url.searchParams.get('page') === 'ran-booster-settings';
+
+		async function openSettings() {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await page.goto(settingsUrl, { waitUntil: 'domcontentloaded' });
+		}
+
+		// 6a + 6b. Pending numeric edits activate beforeunload and HTMX leave confirmation.
+		await openSettings();
+		const numericForm = page.locator(
+			'form[data-ran-booster-settings-scope="numeric"]'
+		);
+		const historyRows = numericForm.locator('#ran-booster-history-rows');
+		await expect(historyRows).toBeVisible();
+
+		const cleanBeforeUnload = await page.evaluate(() => {
+			const ev = new Event('beforeunload', { cancelable: true });
+			window.dispatchEvent(ev);
+			return ev.defaultPrevented;
+		});
+		expect(cleanBeforeUnload).toBe(false);
+
+		await historyRows.fill('2400');
+		const leaveGuards = await page.evaluate(() => {
+			const beforeUnload = new Event('beforeunload', {
+				cancelable: true,
+			});
+			window.dispatchEvent(beforeUnload);
+
+			const prompts = [];
+			const originalConfirm = window.confirm;
+			window.confirm = (msg) => {
+				prompts.push(String(msg));
+				return false;
+			};
+			const navEvent = new CustomEvent('htmx:beforeRequest', {
+				cancelable: true,
+				detail: {
+					elt: document.createElement('a'),
+					target:
+						document.getElementById('wpbody-content') ||
+						document.body,
+				},
+			});
+			try {
+				document.dispatchEvent(navEvent);
+			} finally {
+				window.confirm = originalConfirm;
+			}
+			return {
+				beforeUnloadPrevented: beforeUnload.defaultPrevented,
+				htmxLeavePrevented: navEvent.defaultPrevented,
+				prompts,
+			};
+		});
+		expect(leaveGuards.beforeUnloadPrevented).toBe(true);
+		expect(leaveGuards.htmxLeavePrevented).toBe(true);
+		expect(leaveGuards.prompts).toHaveLength(1);
+		expect(leaveGuards.prompts[0]).toMatch(
+			/Leave Settings with unsaved or unconfirmed changes/i
+		);
+
+		// 6c. Cross-scope save queue freezes numeric save behind an in-flight toggle save,
+		// then dispatches the queued numeric save once the toggle save succeeds.
+		await openSettings();
+		const queueToggleForm = page.locator(
+			'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+		);
+		const queueNumericForm = page.locator(
+			'form[data-ran-booster-settings-scope="numeric"]'
+		);
+		const queueToggleSwitch = queueToggleForm.getByRole('switch').first();
+		const queueNumericInput = queueNumericForm.locator(
+			'#ran-booster-history-rows'
+		);
+		await expect(queueToggleSwitch).toBeVisible();
+		await expect(queueNumericInput).toBeVisible();
+
+		const queueFixtures = await page.evaluate(() => {
+			const toggleRegion = document
+				.getElementById('ran-booster-general-deployment_failure_emails')
+				.cloneNode(true);
+			toggleRegion.setAttribute('data-ran-booster-general-saved', '');
+			const tForm = toggleRegion.querySelector(
+				'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+			);
+			const nextConfirmed = tForm.dataset.ranBoosterConfirmed !== '1';
+			tForm.dataset.ranBoosterConfirmed = nextConfirmed ? '1' : '0';
+			const checkbox = tForm.querySelector('input[role="switch"]');
+			checkbox.checked = nextConfirmed;
+			if (nextConfirmed) {
+				checkbox.setAttribute('checked', 'checked');
+			} else {
+				checkbox.removeAttribute('checked');
+			}
+			tForm
+				.querySelector(
+					'[data-ran-booster-ui-switch="general-preference"]'
+				)
+				?.removeAttribute('data-ran-booster-ui-mounted');
+			const mount = tForm.querySelector(
+				'[data-ran-booster-ui-switch-mount]'
+			);
+			if (mount) {
+				mount.textContent = '';
+			}
+			const numericRegion = document
+				.getElementById('ran-booster-general-numeric')
+				.cloneNode(true);
+			numericRegion.setAttribute('data-ran-booster-general-saved', '');
+			const nForm = numericRegion.querySelector(
+				'form[data-ran-booster-settings-scope="numeric"]'
+			);
+			const baseline = JSON.parse(
+				nForm.dataset.ranBoosterBaseline || '[]'
+			).map(([name, val]) =>
+				name === 'ran_booster[preferences][history_rows]'
+					? [name, '2400']
+					: [name, val]
+			);
+			nForm.dataset.ranBoosterBaseline = JSON.stringify(baseline);
+			nForm
+				.querySelector('#ran-booster-history-rows')
+				.setAttribute('value', '2400');
+			return {
+				toggleHtml: toggleRegion.outerHTML,
+				numericHtml: numericRegion.outerHTML,
+			};
+		});
+
+		let releaseToggle;
+		const toggleReleased = new Promise((resolve) => {
+			releaseToggle = resolve;
+		});
+		const observedScopes = [];
+		let firstPostSeen;
+		const firstPostArrived = new Promise((resolve) => {
+			firstPostSeen = resolve;
+		});
+
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			const body = route.request().postData() || '';
+			const isNumeric = body.includes('ran_booster%5Bscope%5D=numeric');
+			observedScopes.push(isNumeric ? 'numeric' : 'toggle');
+			if (!isNumeric) {
+				firstPostSeen();
+				await toggleReleased;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				headers: {
+					'HX-Trigger-After-Swap': JSON.stringify({
+						'ran-booster:admin-mutation-success': {
+							message: 'Settings saved.',
+						},
+					}),
+				},
+				body: isNumeric
+					? queueFixtures.numericHtml
+					: queueFixtures.toggleHtml,
+			});
+		});
+
+		await queueToggleSwitch.click();
+		await firstPostArrived;
+		await queueNumericInput.fill('2400');
+		await queueNumericForm
+			.locator('#ran-booster-save-numeric-bottom')
+			.click();
+
+		// Numeric save MUST queue behind the in-flight toggle save and lock numeric inputs.
+		expect(observedScopes).toEqual(['toggle']);
+		await expect(queueNumericInput).toBeDisabled();
+		await expect(
+			queueNumericForm.locator('[data-ran-booster-unsaved]')
+		).toHaveText('Waiting to save…');
+
+		releaseToggle();
+		await expect.poll(() => observedScopes).toEqual(['toggle', 'numeric']);
+		await expect(queueNumericInput).toBeEnabled({ timeout: 10_000 });
+		await expect(
+			queueNumericForm.locator('[data-ran-booster-unsaved]')
+		).toHaveText('No pending numeric changes.');
+
+		// 6d. Interrupted in-flight save restored from history surfaces as unconfirmed, not silent.
+		await openSettings();
+		const historyToggleForm = page.locator(
+			'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+		);
+		const historyToggleSwitch = historyToggleForm
+			.getByRole('switch')
+			.first();
+		await expect(historyToggleSwitch).toBeVisible();
+		let releaseHistoryPost;
+		const historyPostReleased = new Promise((resolve) => {
+			releaseHistoryPost = resolve;
+		});
+		let historyPostSeen;
+		const historyPostArrived = new Promise((resolve) => {
+			historyPostSeen = resolve;
+		});
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			historyPostSeen();
+			await historyPostReleased;
+			await route.abort().catch(() => {});
+		});
+		await historyToggleSwitch.click();
+		await historyPostArrived;
+
+		await page.evaluate(() => {
+			document.dispatchEvent(new Event('htmx:historyRestore'));
+		});
+		const historyError = page.locator(
+			'#ran-booster-general-deployment_failure_emails-error'
+		);
+		await expect(historyError).toBeVisible({ timeout: 10_000 });
+		await expect(historyError).toContainText("didn't get a reply");
+		await expect(
+			historyToggleForm.locator('[data-ran-booster-toggle-save]')
+		).toBeVisible();
+		releaseHistoryPost();
+
+		// 6e. Toggle confirmation conflict rejects silent confirmation and exposes current saved state.
+		await openSettings();
+		const conflictToggleForm = page.locator(
+			'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+		);
+		const conflictToggleSwitch = conflictToggleForm
+			.getByRole('switch')
+			.first();
+		await expect(conflictToggleSwitch).toBeVisible();
+		const toggleConflictFixture = await page.evaluate(() => {
+			const region = document
+				.getElementById('ran-booster-general-deployment_failure_emails')
+				.cloneNode(true);
+			region.setAttribute('data-ran-booster-general-saved', '');
+			const form = region.querySelector(
+				'form[data-ran-booster-settings-scope="deployment_failure_emails"]'
+			);
+			const currentConfirmed = form.dataset.ranBoosterConfirmed === '1';
+			form.querySelector('input[name="ran_booster[token]"]').setAttribute(
+				'value',
+				'newer-toggle-conflict-token'
+			);
+			form.querySelector(
+				'[data-ran-booster-ui-switch="general-preference"]'
+			)?.removeAttribute('data-ran-booster-ui-mounted');
+			const mount = form.querySelector(
+				'[data-ran-booster-ui-switch-mount]'
+			);
+			if (mount) {
+				mount.textContent = '';
+			}
+			return {
+				html: region.outerHTML,
+				initialConfirmed: currentConfirmed,
+				initialBadge: currentConfirmed ? 'On' : 'Off',
+			};
+		});
+
+		await page.route(isSettingsPost, async (route) => {
+			if (route.request().method() !== 'POST') {
+				await route.continue();
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				headers: {
+					'HX-Trigger-After-Swap': JSON.stringify({
+						'ran-booster:admin-mutation-success': {
+							message: 'Settings saved.',
+						},
+					}),
+				},
+				body: toggleConflictFixture.html,
+			});
+		});
+
+		await conflictToggleSwitch.click();
+		const toggleConflictPrimary = page.locator(
+			'#ran-booster-general-deployment_failure_emails-error [data-ran-booster-ui-notice-primary]'
+		);
+		await expect(toggleConflictPrimary).toBeVisible({ timeout: 10_000 });
+		await expect(toggleConflictPrimary).toContainText(
+			'Settings changed before confirmation'
+		);
+		await expect(toggleConflictPrimary).toContainText(
+			toggleConflictFixture.initialBadge
+		);
+		await expect(
+			conflictToggleForm.locator('[data-ran-booster-toggle-status]')
+		).toHaveText(toggleConflictFixture.initialBadge);
+		expect(
+			await conflictToggleForm.locator('input[role="switch"]').isChecked()
+		).toBe(toggleConflictFixture.initialConfirmed);
+		await expect(
+			conflictToggleForm.locator('[data-ran-booster-toggle-save]')
+		).toBeVisible();
+		await expect(
+			conflictToggleForm.locator('input[name="ran_booster[token]"]')
+		).toHaveValue('newer-toggle-conflict-token');
+		await expect(
+			page.locator('.components-snackbar.ran-booster-snackbar--success')
+		).toHaveCount(0);
+
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		expect(errors.pageErrors).toEqual([]);
 	});
 });

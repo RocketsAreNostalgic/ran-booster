@@ -52,7 +52,9 @@ final class PackageMutationGuard {
 					'event' => 'self_update_blocked',
 				)
 			);
-			throw new RuntimeException( 'Booster cannot manage its own plugin files.' );
+			$message = function_exists( '__' ) ? __( 'Booster cannot manage its own plugin files.', 'ran-booster' ) : 'Booster cannot manage its own plugin files.';
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+			throw new RuntimeException( $message );
 		}
 	}
 
@@ -63,7 +65,9 @@ final class PackageMutationGuard {
 		self::assert_package_mutation_allowed();
 
 		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) || array() === $identifiers ) {
-			throw new RuntimeException( 'The bulk package operation is invalid.' );
+			$message = function_exists( '__' ) ? __( 'The bulk package operation is invalid.', 'ran-booster' ) : 'The bulk package operation is invalid.';
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+			throw new RuntimeException( $message );
 		}
 	}
 
@@ -102,8 +106,9 @@ final class PackageMutationGuard {
 					'event' => 'file_mods_disabled',
 				)
 			);
+			$message = function_exists( '__' ) ? __( 'WordPress file modifications are disabled for this site.', 'ran-booster' ) : 'WordPress file modifications are disabled for this site.';
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED, 'WordPress file modifications are disabled for this site.' );
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED, $message );
 		}
 	}
 
@@ -116,7 +121,9 @@ final class PackageMutationGuard {
 					'event' => 'target_count_exceeded',
 				)
 			);
-			throw new RuntimeException( 'A webhook delivery matches too many managed packages.' );
+			$message = function_exists( '__' ) ? __( 'A webhook delivery matches too many managed packages.', 'ran-booster' ) : 'A webhook delivery matches too many managed packages.';
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+			throw new RuntimeException( $message );
 		}
 	}
 

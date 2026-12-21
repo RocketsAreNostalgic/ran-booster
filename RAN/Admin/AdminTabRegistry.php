@@ -1,4 +1,9 @@
 <?php
+/**
+ * Allowlist registry of provider and fixed Booster administration tabs.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -18,21 +23,21 @@ final class AdminTabRegistry {
 	private string $default_key;
 
 	public function __construct( ProviderRegistry $providers ) {
-		$this->add( AdminTab::page( 'overview', 'Overview', 'onboarding.php' ) );
+		$this->add( AdminTab::page( 'overview', __( 'Overview', 'ran-booster' ), 'onboarding.php' ) );
 
 		$metadata_rows = $providers->administration_metadata();
 		// The GitHub page stays reachable while GitHub is unavailable, so it can say why.
 		if ( ( null !== $providers->github_supplier() || $providers->bundled_github_failed() ) && ! in_array( 'gh', array_map( static fn ( \RAN\RepositoryProvider\ProviderMetadata $metadata ): string => $metadata->code->value, $metadata_rows ), true ) ) {
-			$this->add( AdminTab::provider( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) ) );
+			$this->add( AdminTab::provider( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', __( 'Owner', 'ran-booster' ) ) ) );
 		}
 
 		foreach ( $metadata_rows as $metadata ) {
 			$this->add( AdminTab::provider( $metadata ) );
 		}
 
-		$this->add( AdminTab::page( 'portability', 'Transporter', 'portability.php' ) );
-		$this->add( AdminTab::page( 'documentation', 'Documentation', 'documentation.php' ) );
-		$this->add( AdminTab::page( 'troubleshooting', 'Troubleshooting', 'troubleshooting.php' ) );
+		$this->add( AdminTab::page( 'portability', __( 'Transporter', 'ran-booster' ), 'portability.php' ) );
+		$this->add( AdminTab::page( 'documentation', __( 'Documentation', 'ran-booster' ), 'documentation.php' ) );
+		$this->add( AdminTab::page( 'troubleshooting', __( 'Troubleshooting', 'ran-booster' ), 'troubleshooting.php' ) );
 
 		$this->default_key = 'overview';
 	}

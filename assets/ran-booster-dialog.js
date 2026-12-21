@@ -1,3 +1,7 @@
+/**
+ * Shared WordPress UI Dialog, AlertDialog confirmation, and checkbox-gated consent modal host.
+ * Owns window.ranBoosterOpenDialog, moving server-rendered nodes in and restoring them on close.
+ */
 (function () {
 	'use strict';
 
@@ -22,6 +26,10 @@
 	// ranBoosterOpenDialog.consent builds a checkbox-gated confirmation
 	// dialog inside a hidden host outside the triggering form so Branch and
 	// Release Connect confirmations share one modal contract.
+	function __(text, domain) {
+		const translate = window.wp?.i18n?.__;
+		return typeof translate === 'function' ? translate(text, domain) : text;
+	}
 
 	const parts = [
 		'Root',
@@ -208,18 +216,16 @@
 					container: portal,
 				});
 			}
-			if (
+			popupProps.confirmButtonText =
 				typeof options?.confirmButtonText === 'string' &&
 				options.confirmButtonText !== ''
-			) {
-				popupProps.confirmButtonText = options.confirmButtonText;
-			}
-			if (
+					? options.confirmButtonText
+					: __('Confirm', 'ran-booster');
+			popupProps.cancelButtonText =
 				typeof options?.cancelButtonText === 'string' &&
 				options.cancelButtonText !== ''
-			) {
-				popupProps.cancelButtonText = options.cancelButtonText;
-			}
+					? options.cancelButtonText
+					: __('Cancel', 'ran-booster');
 			if (
 				options?.intent === 'irreversible' ||
 				options?.intent === 'warning'
@@ -633,12 +639,11 @@
 										: null,
 									title
 								),
-								createElement(
-									dialog.CloseIconButton,
-									options.closeLabel
-										? { label: options.closeLabel }
-										: null
-								)
+								createElement(dialog.CloseIconButton, {
+									label:
+										options.closeLabel ||
+										__('Close', 'ran-booster'),
+								})
 							),
 							body(),
 							footer
@@ -916,7 +921,7 @@
 				buildSide(
 					'current',
 					spec.currentIcon || 'blocks',
-					spec.currentLabel || 'Current',
+					spec.currentLabel || __('Current', 'ran-booster'),
 					spec.currentTitle || '',
 					spec.currentMeta || ''
 				)
@@ -933,7 +938,7 @@
 				buildSide(
 					'after',
 					spec.targetIcon || 'repo',
-					spec.targetLabel || 'After',
+					spec.targetLabel || __('After', 'ran-booster'),
 					spec.targetTitle || '',
 					spec.targetMeta || ''
 				)
@@ -978,7 +983,8 @@
 		cancelButton.type = 'button';
 		cancelButton.className =
 			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
-		cancelButton.textContent = options.cancelLabel || 'Cancel';
+		cancelButton.textContent =
+			options.cancelLabel || __('Cancel', 'ran-booster');
 
 		const confirmButton = doc.createElement('button');
 		confirmButton.type = 'button';
@@ -994,7 +1000,8 @@
 		if (options.confirmAttribute) {
 			confirmButton.setAttribute(options.confirmAttribute, '');
 		}
-		confirmButton.textContent = options.confirmLabel || 'Confirm';
+		confirmButton.textContent =
+			options.confirmLabel || __('Confirm', 'ran-booster');
 
 		const allChecked = function () {
 			return checkboxes.every(function (box) {

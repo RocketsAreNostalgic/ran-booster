@@ -79,10 +79,13 @@ final class LocalisationCatalogContractTest extends TestCase {
 		self::assertStringContainsString( "'languages'", $generated[1] );
 		self::assertStringContainsString( 'source "$script_dir/verify-release.sh"', $builder );
 		self::assertStringContainsString( 'make-pot.sh" --source "$stage_root" --output "$stage_root/languages/ran-booster.pot"', $builder );
+		self::assertStringContainsString( 'git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=ran-booster/ "$commit" -- "${committed_language_files[@]}"', $builder );
 		self::assertStringContainsString( 'make-pot.sh" --source "$pot_source" --output "$tmp_dir/expected.pot"', $verifier );
 		self::assertStringContainsString( "'ran-booster/languages/ran-booster.pot'", $verifier );
 		self::assertStringContainsString( 'git -c core.autocrlf=false -c core.eol=lf archive --format=tar "$commit" -- "${committed_entries[@]}"', $verifier );
 		self::assertStringContainsString( 'archived translation template does not match one regenerated from the release ref.', $verifier );
-		self::assertStringContainsString( 'release ref contains committed files under languages/; committed translations are not packaged by the release build.', $verifier );
+		self::assertStringContainsString( 'generated translation template must not be committed in release ref: languages/ran-booster.pot', $verifier );
+		self::assertStringContainsString( 'incomplete committed locale file set under languages/ for ${locale}: both .po and .mo are required.', $verifier );
+		self::assertStringContainsString( 'unexpected committed file under languages/: $lang_path', $verifier );
 	}
 }

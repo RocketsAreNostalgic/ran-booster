@@ -1,4 +1,9 @@
 <?php
+/**
+ * Display-safe exception for WordPress databases outside Booster's supported envelope.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -14,7 +19,15 @@ final class DatabaseCompatibilityFailure extends RuntimeException {
 	public const REQUIREMENT = 'Booster requires MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB. SQLite, PostgreSQL, and unverified database translation drop-ins are not supported.';
 
 	public function __construct( private readonly string $reason ) {
-		parent::__construct( self::REQUIREMENT );
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		parent::__construct( self::translated_requirement() );
+	}
+
+	/** Translated operator-facing database requirement message. */
+	public static function translated_requirement(): string {
+		return function_exists( '__' )
+			? __( 'Booster requires MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB. SQLite, PostgreSQL, and unverified database translation drop-ins are not supported.', 'ran-booster' )
+			: self::REQUIREMENT;
 	}
 
 	public function reason(): string {

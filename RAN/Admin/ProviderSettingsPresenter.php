@@ -188,7 +188,7 @@ final readonly class ProviderSettingsPresenter {
 				'provider'                     => array(
 					'code'                        => 'gh',
 					'label'                       => 'GitHub',
-					'owner_label'                 => 'Owner',
+					'owner_label'                 => __( 'Owner', 'ran-booster' ),
 					'trust_notice'                => null,
 					'credential_kinds'            => array(),
 					'webhook_scopes'              => array(),

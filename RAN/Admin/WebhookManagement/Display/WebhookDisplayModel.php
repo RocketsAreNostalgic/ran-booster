@@ -907,11 +907,14 @@ final class WebhookDisplayModel {
 	 */
 	public function notice(
 		string $code,
-		string $provider_label = 'Git provider',
+		string $provider_label = '',
 		?string $remediation = null,
 		?string $operation = null,
 		string $state = 'failed'
 	): string {
+		if ( '' === $provider_label ) {
+			$provider_label = __( 'Git provider', 'ran-booster' );
+		}
 		$is_remove = 'remove' === $operation;
 
 		if ( 'classic_scope_insufficient' === $code ) {

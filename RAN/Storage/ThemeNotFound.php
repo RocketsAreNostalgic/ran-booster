@@ -16,7 +16,17 @@ final class ThemeNotFound extends RuntimeException {
 
 	public static function for_identifier( string $identifier = '' ): self {
 		$trimmed = trim( $identifier );
+		if ( '' === $trimmed ) {
+			$message = function_exists( '__' ) ? __( 'Theme not found.', 'ran-booster' ) : 'Theme not found.';
+		} else {
+			$template = function_exists( '__' )
+				/* translators: %s: Theme identifier. */
+				? __( 'Theme "%s" not found.', 'ran-booster' )
+				: 'Theme "%s" not found.';
+			$message = sprintf( $template, $trimmed );
+		}
 
-		return new self( '' === $trimmed ? 'Theme not found.' : sprintf( 'Theme "%s" not found.', $trimmed ) );
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		return new self( $message );
 	}
 }

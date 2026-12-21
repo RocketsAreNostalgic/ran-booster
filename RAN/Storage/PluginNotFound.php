@@ -16,7 +16,17 @@ final class PluginNotFound extends RuntimeException {
 
 	public static function for_identifier( string $identifier = '' ): self {
 		$trimmed = trim( $identifier );
+		if ( '' === $trimmed ) {
+			$message = function_exists( '__' ) ? __( 'Plugin not found.', 'ran-booster' ) : 'Plugin not found.';
+		} else {
+			$template = function_exists( '__' )
+				/* translators: %s: Plugin identifier. */
+				? __( 'Plugin "%s" not found.', 'ran-booster' )
+				: 'Plugin "%s" not found.';
+			$message = sprintf( $template, $trimmed );
+		}
 
-		return new self( '' === $trimmed ? 'Plugin not found.' : sprintf( 'Plugin "%s" not found.', $trimmed ) );
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Plain-text domain exception; presentation owns escaping.
+		return new self( $message );
 	}
 }

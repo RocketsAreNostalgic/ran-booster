@@ -451,7 +451,7 @@ unset( $chapter );
 							sprintf(
 								/* translators: %s: Disabled deployment mode label formatted as bold. */
 								esc_html__( '%s blocks Booster branch reinstalls and push deployments, and suppresses managed release update offers. Use this for a package whose files on disk you are currently editing.', 'ran-booster' ),
-								'<strong>' . esc_html__( 'Disabled', 'ran-booster' ) . '</strong>'
+								'<strong>' . esc_html( _x( 'Disabled', 'updates policy', 'ran-booster' ) ) . '</strong>'
 							)
 						);
 						?>

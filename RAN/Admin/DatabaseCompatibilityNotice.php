@@ -1,4 +1,9 @@
 <?php
+/**
+ * Persistent administrator notice rendered when the site database is unsupported or not ready.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -55,10 +60,10 @@ final class DatabaseCompatibilityNotice {
 
 	private function message(): ?string {
 		if ( ! $this->database->is_supported() ) {
-			return DatabaseCompatibilityFailure::REQUIREMENT;
+			return DatabaseCompatibilityFailure::translated_requirement();
 		}
 
 		// The notice names Troubleshooting once, in its own linked sentence, so it omits the exception text's pointer.
-		return $this->database->is_ready() ? null : DatabaseLifecycleFailure::SUMMARY;
+		return $this->database->is_ready() ? null : DatabaseLifecycleFailure::translated_summary();
 	}
 }

@@ -935,7 +935,11 @@
 							policyLabel = __('Automatic', 'ran-booster');
 							policyIntent = 'stable';
 						} else if (policyValue === 'disabled') {
-							policyLabel = __('Disabled', 'ran-booster');
+							policyLabel = _x(
+								'Disabled',
+								'updates policy',
+								'ran-booster'
+							);
 							policyIntent = 'none';
 						}
 						if (updatesBadgeEl) {

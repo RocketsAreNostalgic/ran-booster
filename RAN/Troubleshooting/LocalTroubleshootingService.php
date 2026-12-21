@@ -44,25 +44,80 @@ class LocalTroubleshootingService {
 	private const LOOPBACK_TIMEOUT_SECONDS      = 3;
 	private const AUTO_UPDATE_CRON_HOOKS        = array( 'wp_maybe_auto_update', 'wp_version_check' );
 	private const LOOPBACK_PROBE_TOKEN          = 'ran_booster_probe';
-	/** Plain-ASCII `[summary, remediation]` pairs safe for `FailureText::display()` covering reachable `WebhookRejected` intake codes. */
-	private const REJECTION_DIAGNOSTICS        = array(
-		'signature_missing'               => array( 'missing webhook signature header', 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.' ),
-		'signature_malformed'             => array( 'malformed webhook signature header', 'Confirm the Git provider webhook uses the expected signature format and that no proxy alters or duplicates the signature header.' ),
-		'signature_mismatch'              => array( 'webhook signature did not match any saved signing secret', 'Verify that the webhook secret configured at the Git provider matches a saved Booster signing secret for this provider.' ),
-		'scope_mismatch'                  => array( 'matching signing secret is not scoped to the target repository', 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the provider tab.' ),
-		'profiles_missing'                => array( 'no webhook signing secrets saved for this provider', 'Add a webhook signing secret on the provider tab and configure the matching secret on the Git provider webhook.' ),
-		'profile_invalid'                 => array( 'saved webhook signing secret profile is invalid', 'Review and re-save the webhook signing secret on the provider tab.' ),
-		'profiles_over_limit'             => array( 'saved webhook signing secrets exceed the provider limit', 'Remove unused webhook signing secrets on the provider tab until the count is within the allowed limit.' ),
-		'secret_invalid'                  => array( 'saved webhook signing secret is invalid for the verification scheme', 'Replace the webhook signing secret with a valid secret meeting the provider verification requirements.' ),
-		'secret_store_unavailable'        => array( 'credentials sidecar was unavailable during webhook verification', 'Review Secure credential storage in Booster Settings to restore readable sidecar access.' ),
-		'timestamp_expired'               => array( 'webhook delivery timestamp fell outside the allowed window', 'Verify server clock synchronization and retry delivery from the Git provider.' ),
-		'delivery_replayed'               => array( 'duplicate webhook delivery ID was rejected by replay protection', 'Trigger a fresh webhook delivery rather than replaying an already-processed delivery ID.' ),
-		'verification_scheme_unsupported' => array( 'provider webhook verification scheme is unsupported', 'Update the Git provider integration plugin to a version compatible with this Booster release.' ),
-		'request_too_large'               => array( 'incoming webhook payload exceeded the 512 KiB size limit', 'Very large pushes can exceed the 512 KiB webhook limit; use Reinstall on the affected package to pull the latest commit, and inspect the delivery in the Git provider webhook history.' ),
-		'payload_invalid'                 => array( 'incoming webhook payload could not be parsed', 'Confirm the Git provider webhook content type is set to JSON and inspect recent deliveries.' ),
-		'event_fanout_exceeded'           => array( 'incoming webhook exceeded the maximum events per delivery', 'Avoid oversized multi-event webhook payloads and inspect recent deliveries in the Git provider.' ),
-	);
-	private const DEFAULT_REJECTION_DIAGNOSTIC = array( 'incoming webhook delivery was rejected', 'Review the provider Push-to-Deploy card and enable temporary logging in Troubleshooting if needed.' );
+
+	/**
+	 * Translated plain-text `[summary, remediation]` pair safe for `FailureText::display()` covering reachable `WebhookRejected` intake codes.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private static function rejection_diagnostic( string $reason ): array {
+		return match ( $reason ) {
+			'signature_missing'               => array(
+				__( 'missing webhook signature header', 'ran-booster' ),
+				__( 'Confirm a webhook secret is configured at the Git provider and check whether a proxy, CDN, or firewall is stripping the signature header.', 'ran-booster' ),
+			),
+			'signature_malformed'             => array(
+				__( 'malformed webhook signature header', 'ran-booster' ),
+				__( 'Confirm the Git provider webhook uses the expected signature format and that no proxy alters or duplicates the signature header.', 'ran-booster' ),
+			),
+			'signature_mismatch'              => array(
+				__( 'webhook signature did not match any saved signing secret', 'ran-booster' ),
+				__( 'Verify that the webhook secret configured at the Git provider matches a saved Booster signing secret for this provider.', 'ran-booster' ),
+			),
+			'scope_mismatch'                  => array(
+				__( 'matching signing secret is not scoped to the target repository', 'ran-booster' ),
+				__( 'Assign a repository-scoped or matching owner-scoped signing secret for the managed repository on the provider tab.', 'ran-booster' ),
+			),
+			'profiles_missing'                => array(
+				__( 'no webhook signing secrets saved for this provider', 'ran-booster' ),
+				__( 'Add a webhook signing secret on the provider tab and configure the matching secret on the Git provider webhook.', 'ran-booster' ),
+			),
+			'profile_invalid'                 => array(
+				__( 'saved webhook signing secret profile is invalid', 'ran-booster' ),
+				__( 'Review and re-save the webhook signing secret on the provider tab.', 'ran-booster' ),
+			),
+			'profiles_over_limit'             => array(
+				__( 'saved webhook signing secrets exceed the provider limit', 'ran-booster' ),
+				__( 'Remove unused webhook signing secrets on the provider tab until the count is within the allowed limit.', 'ran-booster' ),
+			),
+			'secret_invalid'                  => array(
+				__( 'saved webhook signing secret is invalid for the verification scheme', 'ran-booster' ),
+				__( 'Replace the webhook signing secret with a valid secret meeting the provider verification requirements.', 'ran-booster' ),
+			),
+			'secret_store_unavailable'        => array(
+				__( 'credentials sidecar was unavailable during webhook verification', 'ran-booster' ),
+				__( 'Review Secure credential storage in Booster Settings to restore readable sidecar access.', 'ran-booster' ),
+			),
+			'timestamp_expired'               => array(
+				__( 'webhook delivery timestamp fell outside the allowed window', 'ran-booster' ),
+				__( 'Verify server clock synchronization and retry delivery from the Git provider.', 'ran-booster' ),
+			),
+			'delivery_replayed'               => array(
+				__( 'duplicate webhook delivery ID was rejected by replay protection', 'ran-booster' ),
+				__( 'Trigger a fresh webhook delivery rather than replaying an already-processed delivery ID.', 'ran-booster' ),
+			),
+			'verification_scheme_unsupported' => array(
+				__( 'provider webhook verification scheme is unsupported', 'ran-booster' ),
+				__( 'Update the Git provider integration plugin to a version compatible with this Booster release.', 'ran-booster' ),
+			),
+			'request_too_large'               => array(
+				__( 'incoming webhook payload exceeded the 512 KiB size limit', 'ran-booster' ),
+				__( 'Very large pushes can exceed the 512 KiB webhook limit; use Reinstall on the affected package to pull the latest commit, and inspect the delivery in the Git provider webhook history.', 'ran-booster' ),
+			),
+			'payload_invalid'                 => array(
+				__( 'incoming webhook payload could not be parsed', 'ran-booster' ),
+				__( 'Confirm the Git provider webhook content type is set to JSON and inspect recent deliveries.', 'ran-booster' ),
+			),
+			'event_fanout_exceeded'           => array(
+				__( 'incoming webhook exceeded the maximum events per delivery', 'ran-booster' ),
+				__( 'Avoid oversized multi-event webhook payloads and inspect recent deliveries in the Git provider.', 'ran-booster' ),
+			),
+			default                           => array(
+				__( 'incoming webhook delivery was rejected', 'ran-booster' ),
+				__( 'Review the provider Push-to-Deploy card and enable temporary logging in Troubleshooting if needed.', 'ran-booster' ),
+			),
+		};
+	}
 
 	private ?WebhookStateStore $webhook_state = null;
 
@@ -94,8 +149,8 @@ class LocalTroubleshootingService {
 					new ProviderDiagnosticResult(
 						ProviderDiagnosticResult::FAILED,
 						'local.database.unsupported',
-						'The database does not meet Booster storage requirements.',
-						DatabaseCompatibilityFailure::REQUIREMENT
+						__( 'The database does not meet Booster storage requirements.', 'ran-booster' ),
+						DatabaseCompatibilityFailure::translated_requirement()
 					),
 				),
 				'partial' => true,
@@ -108,8 +163,8 @@ class LocalTroubleshootingService {
 					new ProviderDiagnosticResult(
 						ProviderDiagnosticResult::FAILED,
 						'local.database.schema_unavailable',
-						'Booster database storage is not ready.',
-						DatabaseLifecycleFailure::REQUIREMENT
+						__( 'Booster database storage is not ready.', 'ran-booster' ),
+						DatabaseLifecycleFailure::translated_requirement()
 					),
 				),
 				'partial' => true,
@@ -379,13 +434,13 @@ class LocalTroubleshootingService {
 		}
 		if ( null !== $this->database && ! $this->database->is_supported() ) {
 			return array(
-				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.unsupported', 'The database does not meet Booster storage requirements.', DatabaseCompatibilityFailure::REQUIREMENT ) ),
+				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.unsupported', __( 'The database does not meet Booster storage requirements.', 'ran-booster' ), DatabaseCompatibilityFailure::translated_requirement() ) ),
 				'partial' => true,
 			);
 		}
 		if ( null !== $this->database && ! $this->database->is_ready() ) {
 			return array(
-				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.schema_unavailable', 'Booster database storage is not ready.', DatabaseLifecycleFailure::REQUIREMENT ) ),
+				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.schema_unavailable', __( 'Booster database storage is not ready.', 'ran-booster' ), DatabaseLifecycleFailure::translated_requirement() ) ),
 				'partial' => true,
 			);
 		}
@@ -400,8 +455,8 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::FAILED,
 				'local.runtime.multisite_unsupported',
-				'Booster beta supports single-site WordPress installations only.',
-				'Use Booster on a single-site installation before running provider diagnostics.'
+				__( 'Booster beta supports single-site WordPress installations only.', 'ran-booster' ),
+				__( 'Use Booster on a single-site installation before running provider diagnostics.', 'ran-booster' )
 			);
 		}
 
@@ -411,16 +466,16 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::FAILED,
 				'local.runtime.unsupported',
-				'This site does not meet the supported WordPress and PHP runtime requirements.',
-				'Upgrade to WordPress 7.0 or newer and PHP 8.3 or newer, then run diagnostics again.'
+				__( 'This site does not meet the supported WordPress and PHP runtime requirements.', 'ran-booster' ),
+				__( 'Upgrade to WordPress 7.0 or newer and PHP 8.3 or newer, then run diagnostics again.', 'ran-booster' )
 			);
 		}
 
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::PASSED,
 			'local.runtime.ready',
-			'The WordPress and PHP runtime is supported for this single-site installation.',
-			'No action is required.'
+			__( 'The WordPress and PHP runtime is supported for this single-site installation.', 'ran-booster' ),
+			__( 'No action is required.', 'ran-booster' )
 		);
 	}
 
@@ -460,8 +515,8 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::PASSED,
 				'local.filesystem.ready',
-				'WordPress temporary storage and the credential-file location support secure local writes.',
-				'No action is required.'
+				__( 'WordPress temporary storage and the credential-file location support secure local writes.', 'ran-booster' ),
+				__( 'No action is required.', 'ran-booster' )
 			);
 		} catch ( Throwable ) {
 			return $this->filesystem_failure();
@@ -486,8 +541,8 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::PASSED,
 				'local.destinations.ready',
-				'The configured plugin and theme destinations support secure local writes.',
-				'No action is required.'
+				__( 'The configured plugin and theme destinations support secure local writes.', 'ran-booster' ),
+				__( 'No action is required.', 'ran-booster' )
 			);
 		} catch ( Throwable ) {
 			return $this->destination_failure();
@@ -505,24 +560,24 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::FAILED,
 				'local.deployment_attempts.unavailable',
-				'Booster could not read the durable deployment journal safely.',
-				'Check the Booster database schema and database connection, then run diagnostics again.'
+				__( 'Booster could not read the durable deployment journal safely.', 'ran-booster' ),
+				__( 'Check the Booster database schema and database connection, then run diagnostics again.', 'ran-booster' )
 			);
 		}
 		if ( null === $retention ) {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::FAILED,
 				'local.deployment_attempts.retention_unavailable',
-				'Booster could not validate the shared history retention settings.',
-				'Check RAN_BOOSTER_HISTORY_ROWS and RAN_BOOSTER_HISTORY_DAYS in wp-config.php, then run diagnostics again.'
+				__( 'Booster could not validate the shared history retention settings.', 'ran-booster' ),
+				__( 'Check RAN_BOOSTER_HISTORY_ROWS and RAN_BOOSTER_HISTORY_DAYS in wp-config.php, then run diagnostics again.', 'ran-booster' )
 			);
 		}
 		if ( ! $retention['valid'] ) {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::WARNING,
 				'local.deployment_attempts.retention_configuration_invalid',
-				'A history retention setting is invalid, so Booster is using the default for that setting.',
-				'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365, then run diagnostics again.'
+				__( 'A history retention setting is invalid, so Booster is using the default for that setting.', 'ran-booster' ),
+				__( 'Set RAN_BOOSTER_HISTORY_ROWS to an integer from 200 through 100000 and RAN_BOOSTER_HISTORY_DAYS from 1 through 365, then run diagnostics again.', 'ran-booster' )
 			);
 		}
 
@@ -531,16 +586,20 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::WARNING,
 				'local.deployment_attempts.attention_required',
-				sprintf( '%d deployment attempt%s require operator attention.', $unresolved, 1 === $unresolved ? '' : 's' ),
-				'Review Deployment activity and reconcile only after confirming the worker has stopped.'
+				sprintf(
+					/* translators: %d: Number of deployment attempts requiring operator attention. */
+					_n( '%d deployment attempt requires operator attention.', '%d deployment attempts require operator attention.', $unresolved, 'ran-booster' ),
+					$unresolved
+				),
+				__( 'Review Deployment activity and reconcile only after confirming the worker has stopped.', 'ran-booster' )
 			);
 		}
 
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::PASSED,
 			'local.deployment_attempts.ready',
-			'The durable deployment journal is available and no attempts require operator attention.',
-			'No action is required.'
+			__( 'The durable deployment journal is available and no attempts require operator attention.', 'ran-booster' ),
+			__( 'No action is required.', 'ran-booster' )
 		);
 	}
 
@@ -553,13 +612,35 @@ class LocalTroubleshootingService {
 
 	private function file_modifications_disabled_result(): ProviderDiagnosticResult {
 		list( $source, $attributions ) = InstallationFacts::file_mod_restriction_cause();
-		$labels                        = array_map( static fn ( array $entry ): string => ( 'mu_plugin' === $entry[0] ? 'must-use plugin ' : 'plugin ' ) . $entry[1], $attributions );
-		$candidate                     = array() !== $labels ? sprintf( 'WordPress file modifications are disabled by a file_mod_allowed filter (registered by %s).', implode( ', ', $labels ) ) : null;
+		$labels                        = array_map(
+			static fn ( array $entry ): string => 'mu_plugin' === $entry[0]
+				/* translators: %s: must-use plugin filename basename. */
+				? sprintf( __( 'must-use plugin %s', 'ran-booster' ), $entry[1] )
+				/* translators: %s: plugin directory slug or filename basename. */
+				: sprintf( __( 'plugin %s', 'ran-booster' ), $entry[1] ),
+			$attributions
+		);
+		$candidate                     = array() !== $labels
+			? sprintf(
+				/* translators: %s: Comma-separated list of plugins or must-use plugins registering the filter. */
+				__( 'WordPress file modifications are disabled by a file_mod_allowed filter (registered by %s).', 'ran-booster' ),
+				implode( ', ', $labels )
+			)
+			: null;
 
 		list( $message, $remediation ) = match ( true ) {
-			'constant' === $source => array( 'WordPress file modifications are disabled by the DISALLOW_FILE_MODS constant in wp-config.php.', 'Set DISALLOW_FILE_MODS to false or remove it in wp-config.php to allow Booster deployments, then run diagnostics again.' ),
-			null !== $candidate && FailureText::display( $candidate, 512 ) === $candidate => array( $candidate, 'Review the file_mod_allowed filter registered by that plugin or must-use plugin to allow Booster deployments, then run diagnostics again.' ),
-			default => array( 'WordPress file modifications are disabled by a file_mod_allowed filter.', 'Check active plugins, must-use plugins, and themes for a file_mod_allowed filter callback, then run diagnostics again.' ),
+			'constant' === $source => array(
+				__( 'WordPress file modifications are disabled by the DISALLOW_FILE_MODS constant in wp-config.php.', 'ran-booster' ),
+				__( 'Set DISALLOW_FILE_MODS to false or remove it in wp-config.php to allow Booster deployments, then run diagnostics again.', 'ran-booster' ),
+			),
+			null !== $candidate && FailureText::display( $candidate, 512 ) === $candidate => array(
+				$candidate,
+				__( 'Review the file_mod_allowed filter registered by that plugin or must-use plugin to allow Booster deployments, then run diagnostics again.', 'ran-booster' ),
+			),
+			default => array(
+				__( 'WordPress file modifications are disabled by a file_mod_allowed filter.', 'ran-booster' ),
+				__( 'Check active plugins, must-use plugins, and themes for a file_mod_allowed filter callback, then run diagnostics again.', 'ran-booster' ),
+			),
 		};
 
 		return new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.filesystem.modifications_disabled', $message, $remediation );
@@ -571,10 +652,34 @@ class LocalTroubleshootingService {
 		$ownership  = null !== $method && null === $configured ? $this->plugin_directory_ownership_mismatch() : null;
 
 		list( $message, $remediation ) = match ( true ) {
-			null !== $method && $configured === $method => array( sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s via explicit FS_METHOD constant).', $method ), 'Remove or change the FS_METHOD constant in wp-config.php to direct if PHP can write to WordPress directories safely, then run diagnostics again.' ),
-			null !== $method && true === $ownership => array( sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s; the PHP process user does not own WP_PLUGIN_DIR).', $method ), 'Align WordPress file and WP_PLUGIN_DIR ownership with the PHP process user or configure direct filesystem access in wp-config.php, then run diagnostics again.' ),
-			null !== $method => array( sprintf( 'WordPress cannot use the direct filesystem method required for unattended deployments (WordPress resolved %s instead of direct).', $method ), 'Verify WordPress directory ownership and permissions or configure direct filesystem access, then run diagnostics again.' ),
-			default => array( 'WordPress cannot use the direct filesystem method required for unattended deployments.', 'Configure direct WordPress filesystem access, then run diagnostics again.' ),
+			null !== $method && $configured === $method => array(
+				sprintf(
+					/* translators: %s: Configured WordPress filesystem method name. */
+					__( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s via explicit FS_METHOD constant).', 'ran-booster' ),
+					$method
+				),
+				__( 'Remove or change the FS_METHOD constant in wp-config.php to direct if PHP can write to WordPress directories safely, then run diagnostics again.', 'ran-booster' ),
+			),
+			null !== $method && true === $ownership => array(
+				sprintf(
+					/* translators: %s: Detected WordPress filesystem method name. */
+					__( 'WordPress cannot use the direct filesystem method required for unattended deployments (detected %s; the PHP process user does not own WP_PLUGIN_DIR).', 'ran-booster' ),
+					$method
+				),
+				__( 'Align WordPress file and WP_PLUGIN_DIR ownership with the PHP process user or configure direct filesystem access in wp-config.php, then run diagnostics again.', 'ran-booster' ),
+			),
+			null !== $method => array(
+				sprintf(
+					/* translators: %s: Resolved WordPress filesystem method name. */
+					__( 'WordPress cannot use the direct filesystem method required for unattended deployments (WordPress resolved %s instead of direct).', 'ran-booster' ),
+					$method
+				),
+				__( 'Verify WordPress directory ownership and permissions or configure direct filesystem access, then run diagnostics again.', 'ran-booster' ),
+			),
+			default => array(
+				__( 'WordPress cannot use the direct filesystem method required for unattended deployments.', 'ran-booster' ),
+				__( 'Configure direct WordPress filesystem access, then run diagnostics again.', 'ran-booster' ),
+			),
 		};
 
 		return new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.filesystem.direct_unavailable', $message, $remediation );
@@ -639,11 +744,20 @@ class LocalTroubleshootingService {
 		$no_recent_tick         = null === $last_activity_at || ( $now - $last_activity_at ) >= self::RECENT_WORKER_TICK_SECONDS;
 		$loopback               = $cron['disable_wp_cron'] ? null : $this->probe_wp_cron_loopback();
 
-		$context = sprintf( '%d queued, %d running', $queued, $running );
+		$context = sprintf(
+			/* translators: 1: Number of queued deployments, 2: Number of running deployments. */
+			__( '%1$d queued, %2$d running', 'ran-booster' ),
+			$queued,
+			$running
+		);
 		if ( null !== $last_activity_at ) {
-			$context .= sprintf( '; last worker activity %s', gmdate( 'Y-m-d\TH:i:s\Z', $last_activity_at ) );
+			$context .= sprintf(
+				/* translators: %s: UTC timestamp of the last recorded worker activity. */
+				__( '; last worker activity %s', 'ran-booster' ),
+				gmdate( 'Y-m-d\TH:i:s\Z', $last_activity_at )
+			);
 		} elseif ( $queued > 0 || $cron['disable_wp_cron'] ) {
-			$context .= '; no recent worker activity recorded';
+			$context .= __( '; no recent worker activity recorded', 'ran-booster' );
 		}
 
 		$findings     = array();
@@ -659,45 +773,61 @@ class LocalTroubleshootingService {
 
 		if ( is_array( $loopback ) && ! $loopback['ok'] ) {
 			$loopback_detail = null !== $loopback['status_code']
-				? sprintf( 'wp-cron.php loopback returned HTTP %d', $loopback['status_code'] )
+				? sprintf(
+					/* translators: %d: HTTP status code returned by wp-cron.php loopback. */
+					__( 'wp-cron.php loopback returned HTTP %d', 'ran-booster' ),
+					$loopback['status_code']
+				)
 				: match ( $loopback['error_category'] ) {
-					'timeout' => 'wp-cron.php loopback timed out',
-					'tls'     => 'wp-cron.php loopback failed with a TLS transport error',
-					'dns'     => 'wp-cron.php loopback failed with a DNS transport error',
-					default   => 'wp-cron.php loopback failed with a connection error',
+					'timeout' => __( 'wp-cron.php loopback timed out', 'ran-booster' ),
+					'tls'     => __( 'wp-cron.php loopback failed with a TLS transport error', 'ran-booster' ),
+					'dns'     => __( 'wp-cron.php loopback failed with a DNS transport error', 'ran-booster' ),
+					default   => __( 'wp-cron.php loopback failed with a connection error', 'ran-booster' ),
 				};
 			$add_finding(
 				'local.deployment_worker.loopback_failed',
 				$loopback_detail,
-				'Allow local loopback requests to wp-cron.php (check basic authentication, firewall rules, TLS certificates, and DNS), or configure system cron with DISABLE_WP_CRON.'
+				__( 'Allow local loopback requests to wp-cron.php (check basic authentication, firewall rules, TLS certificates, and DNS), or configure system cron with DISABLE_WP_CRON.', 'ran-booster' )
 			);
 		}
 		if ( $cron['doing_cron_stuck'] && null !== $cron['doing_cron_age_seconds'] ) {
 			$add_finding(
 				'local.deployment_worker.cron_lock_stuck',
-				sprintf( 'doing_cron lock held for %s', self::format_age( $cron['doing_cron_age_seconds'] ) ),
-				'Check for a stalled PHP cron process or stuck doing_cron lock in Site Health before requesting the deployment runner.'
+				sprintf(
+					/* translators: %s: Elapsed age of the stuck doing_cron lock. */
+					__( 'doing_cron lock held for %s', 'ran-booster' ),
+					self::format_age( $cron['doing_cron_age_seconds'] )
+				),
+				__( 'Check for a stalled PHP cron process or stuck doing_cron lock in Site Health before requesting the deployment runner.', 'ran-booster' )
 			);
 		}
 		if ( $cron['disable_wp_cron'] && ( $queued > 0 || null !== $worker_overdue_seconds ) && $no_recent_tick ) {
 			$add_finding(
 				'local.deployment_worker.cron_disabled',
-				'DISABLE_WP_CRON is enabled with no recent worker tick',
-				'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in Activity.'
+				__( 'DISABLE_WP_CRON is enabled with no recent worker tick', 'ran-booster' ),
+				__( 'Confirm an external system cron job runs wp-cron.php or wp cron event run, or use Request deployment runner in Activity.', 'ran-booster' )
 			);
 		}
 		if ( null !== $worker_overdue_seconds ) {
 			$add_finding(
 				'local.deployment_worker.wakeup_overdue',
-				sprintf( 'ran_booster_run_deployment overdue by %s', self::format_age( $worker_overdue_seconds ) ),
-				'Check WP-Cron execution in Site Health and confirm wp-cron.php can run due events before resubmitting work.'
+				sprintf(
+					/* translators: %s: Overdue duration of the scheduled deployment worker event. */
+					__( 'ran_booster_run_deployment overdue by %s', 'ran-booster' ),
+					self::format_age( $worker_overdue_seconds )
+				),
+				__( 'Check WP-Cron execution in Site Health and confirm wp-cron.php can run due events before resubmitting work.', 'ran-booster' )
 			);
 		}
 		if ( $queued > 0 && 0 === $running && 'scheduled' !== $wakeup['status'] ) {
 			$add_finding(
 				'local.deployment_worker.wakeup_missing',
-				sprintf( '%d deployment attempt%s %s queued without a verified WordPress wake-up', $queued, 1 === $queued ? '' : 's', 1 === $queued ? 'is' : 'are' ),
-				'Verify WordPress cron in Site Health, then refresh Deployment activity before resubmitting work.'
+				sprintf(
+					/* translators: %d: Number of queued deployment attempts without a verified WordPress wake-up. */
+					_n( '%d deployment attempt is queued without a verified WordPress wake-up', '%d deployment attempts are queued without a verified WordPress wake-up', $queued, 'ran-booster' ),
+					$queued
+				),
+				__( 'Verify WordPress cron in Site Health, then refresh Deployment activity before resubmitting work.', 'ran-booster' )
 			);
 		}
 
@@ -706,15 +836,15 @@ class LocalTroubleshootingService {
 			$auto_update_suffix = '';
 			if ( $cron['auto_update_due'] ) {
 				$auto_update_suffix = match ( $cron['auto_update_hooks'] ) {
-					array( 'wp_maybe_auto_update' ) => ' (including wp_maybe_auto_update)',
-					array( 'wp_version_check' )     => ' (including wp_version_check, which triggers wp_maybe_auto_update)',
-					default                         => ' (including wp_maybe_auto_update and wp_version_check)',
+					array( 'wp_maybe_auto_update' ) => __( ' (including wp_maybe_auto_update)', 'ran-booster' ),
+					array( 'wp_version_check' )     => __( ' (including wp_version_check, which triggers wp_maybe_auto_update)', 'ran-booster' ),
+					default                         => __( ' (including wp_maybe_auto_update and wp_version_check)', 'ran-booster' ),
 				};
 			}
 			$overdue_other_note = sprintf(
-				'%d overdue non-Booster WP-Cron task%s%s',
+				/* translators: 1: Number of overdue non-Booster WP-Cron tasks, 2: Optional auto-update hook note suffix. */
+				_n( '%1$d overdue non-Booster WP-Cron task%2$s', '%1$d overdue non-Booster WP-Cron tasks%2$s', $cron['overdue_other_count'], 'ran-booster' ),
 				$cron['overdue_other_count'],
-				1 === $cron['overdue_other_count'] ? '' : 's',
 				$auto_update_suffix
 			);
 			if ( null !== $cron['overdue_other_oldest_age_seconds'] && $cron['overdue_other_oldest_age_seconds'] >= $overdue_threshold ) {
@@ -722,8 +852,8 @@ class LocalTroubleshootingService {
 					'local.deployment_worker.cron_backlog',
 					$overdue_other_note,
 					$cron['auto_update_due']
-						? 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner may also trigger WordPress automatic updates.'
-						: 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner will also run due WordPress cron tasks.'
+						? __( 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner may also trigger WordPress automatic updates.', 'ran-booster' )
+						: __( 'Review overdue WP-Cron tasks in Site Health; requesting the deployment runner will also run due WordPress cron tasks.', 'ran-booster' )
 				);
 			}
 		}
@@ -736,29 +866,45 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::WARNING,
 				$primary_code,
-				self::join_bounded_clauses( sprintf( 'Deployment worker warning (%s): ', $context ), $findings, 512 ),
+				self::join_bounded_clauses(
+					sprintf(
+						/* translators: %s: Summary of deployment worker queue and recent activity. */
+						__( 'Deployment worker warning (%s): ', 'ran-booster' ),
+						$context
+					),
+					$findings,
+					512
+				),
 				$remediation
 			);
 		}
 
 		$notes = array();
 		if ( $cron['disable_wp_cron'] ) {
-			$notes[] = 'DISABLE_WP_CRON is enabled';
+			$notes[] = __( 'DISABLE_WP_CRON is enabled', 'ran-booster' );
 		}
 		if ( is_array( $loopback ) && null !== $loopback['status_code'] ) {
-			$notes[] = sprintf( 'wp-cron.php loopback HTTP %d', $loopback['status_code'] );
+			$notes[] = sprintf(
+				/* translators: %d: HTTP status code returned by wp-cron.php loopback. */
+				__( 'wp-cron.php loopback HTTP %d', 'ran-booster' ),
+				$loopback['status_code']
+			);
 		}
 		if ( null !== $overdue_other_note ) {
 			$notes[] = $overdue_other_note;
 		}
-		$prefix  = sprintf( 'The sequential worker state is available (%s)', $context );
+		$prefix = sprintf(
+			/* translators: %s: Summary of deployment worker queue and recent activity. */
+			__( 'The sequential worker state is available (%s)', 'ran-booster' ),
+			$context
+		);
 		$message = array() === $notes ? $prefix . '.' : self::join_bounded_clauses( $prefix . '; ', $notes, 512 );
 
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::PASSED,
 			'local.deployment_worker.ready',
 			$message,
-			'No action is required.'
+			__( 'No action is required.', 'ran-booster' )
 		);
 	}
 
@@ -1034,13 +1180,20 @@ class LocalTroubleshootingService {
 		if ( 1 === count( $providers ) ) {
 			$provider                      = $providers[0];
 			$record                        = $rejections[ $provider ];
-			list( $summary, $remediation ) = self::REJECTION_DIAGNOSTICS[ $record['reason'] ] ?? self::DEFAULT_REJECTION_DIAGNOSTIC;
+			list( $summary, $remediation ) = self::rejection_diagnostic( $record['reason'] );
 			$timestamp                     = WebhookStateStore::utc_seconds( $record['rejected_at'] );
 
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::WARNING,
 				'local.webhook_intake.rejected',
-				sprintf( 'Last rejected webhook intake for %s: %s (%s) at %s.', $provider, $record['reason'], $summary, $timestamp ),
+				sprintf(
+					/* translators: 1: Provider code, 2: Machine rejection reason code, 3: Rejection summary, 4: UTC timestamp. */
+					__( 'Last rejected webhook intake for %1$s: %2$s (%3$s) at %4$s.', 'ran-booster' ),
+					$provider,
+					$record['reason'],
+					$summary,
+					$timestamp
+				),
 				$remediation
 			);
 		}
@@ -1048,8 +1201,15 @@ class LocalTroubleshootingService {
 		$parts = array();
 		foreach ( array_slice( $providers, 0, 3 ) as $provider ) {
 			$record          = $rejections[ $provider ];
-			list( $summary ) = self::REJECTION_DIAGNOSTICS[ $record['reason'] ] ?? self::DEFAULT_REJECTION_DIAGNOSTIC;
-			$part            = sprintf( '%s %s at %s (%s)', $provider, $record['reason'], WebhookStateStore::utc_seconds( $record['rejected_at'] ), $summary );
+			list( $summary ) = self::rejection_diagnostic( $record['reason'] );
+			$part            = sprintf(
+				/* translators: 1: Provider code, 2: Machine rejection reason code, 3: UTC timestamp, 4: Rejection summary. */
+				__( '%1$s %2$s at %3$s (%4$s)', 'ran-booster' ),
+				$provider,
+				$record['reason'],
+				WebhookStateStore::utc_seconds( $record['rejected_at'] ),
+				$summary
+			);
 			if ( array() !== $parts && strlen( implode( '; ', array_merge( $parts, array( $part ) ) ) ) > 420 ) {
 				break;
 			}
@@ -1057,14 +1217,25 @@ class LocalTroubleshootingService {
 		}
 
 		$omitted = count( $providers ) - count( $parts );
-		$message = 'Last rejected webhook intake: ' . implode( '; ', $parts )
-			. ( $omitted > 0 ? sprintf( '; and %d more provider%s.', $omitted, 1 === $omitted ? '' : 's' ) : '.' );
+		$joined  = implode( '; ', $parts );
+		$message = $omitted > 0
+			? sprintf(
+				/* translators: 1: Semicolon-separated provider webhook rejection summaries, 2: Number of additional omitted providers. */
+				_n( 'Last rejected webhook intake: %1$s; and %2$d more provider.', 'Last rejected webhook intake: %1$s; and %2$d more providers.', $omitted, 'ran-booster' ),
+				$joined,
+				$omitted
+			)
+			: sprintf(
+				/* translators: %s: Semicolon-separated provider webhook rejection summaries. */
+				__( 'Last rejected webhook intake: %s.', 'ran-booster' ),
+				$joined
+			);
 
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::WARNING,
 			'local.webhook_intake.rejected',
 			$message,
-			'Review each provider Push-to-Deploy card to verify webhook signature headers, signing secrets, and repository scope.'
+			__( 'Review each provider Push-to-Deploy card to verify webhook signature headers, signing secrets, and repository scope.', 'ran-booster' )
 		);
 	}
 
@@ -1300,8 +1471,8 @@ class LocalTroubleshootingService {
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::FAILED,
 			'local.deployment_worker.unavailable',
-			'Booster could not inspect the sequential deployment worker safely.',
-			'Check the Booster deployment schema and WordPress cron support, then run diagnostics again.'
+			function_exists( '__' ) ? __( 'Booster could not inspect the sequential deployment worker safely.', 'ran-booster' ) : 'Booster could not inspect the sequential deployment worker safely.',
+			function_exists( '__' ) ? __( 'Check the Booster deployment schema and WordPress cron support, then run diagnostics again.', 'ran-booster' ) : 'Check the Booster deployment schema and WordPress cron support, then run diagnostics again.'
 		);
 	}
 
@@ -1309,8 +1480,8 @@ class LocalTroubleshootingService {
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::FAILED,
 			'local.filesystem.unavailable',
-			'WordPress temporary storage or the credential-file location did not complete a secure write test.',
-			'Check directory ownership, write permissions and symbolic links, then run diagnostics again.'
+			function_exists( '__' ) ? __( 'WordPress temporary storage or the credential-file location did not complete a secure write test.', 'ran-booster' ) : 'WordPress temporary storage or the credential-file location did not complete a secure write test.',
+			function_exists( '__' ) ? __( 'Check directory ownership, write permissions and symbolic links, then run diagnostics again.', 'ran-booster' ) : 'Check directory ownership, write permissions and symbolic links, then run diagnostics again.'
 		);
 	}
 
@@ -1318,8 +1489,8 @@ class LocalTroubleshootingService {
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::FAILED,
 			'local.destinations.unavailable',
-			'The configured plugin or theme destination did not complete a secure write test.',
-			'Check both deployment destination directories and their write permissions, then run diagnostics again.'
+			function_exists( '__' ) ? __( 'The configured plugin or theme destination did not complete a secure write test.', 'ran-booster' ) : 'The configured plugin or theme destination did not complete a secure write test.',
+			function_exists( '__' ) ? __( 'Check both deployment destination directories and their write permissions, then run diagnostics again.', 'ran-booster' ) : 'Check both deployment destination directories and their write permissions, then run diagnostics again.'
 		);
 	}
 

@@ -437,10 +437,10 @@ URL, installation ID, credentials, or usage statistics; GitHub processes the
 HTTPS request under GitHub's privacy policy and provides no IP or access logs
 to Rockets Are Nostalgic). Advisory checks carry security and compatibility
 notices only, are a best-effort informational convenience provided AS-IS under
-GPL-2.0 rather than a real-time monitoring service or SLA, and do not replace
-testing updates or subscribing to GitHub Security Advisories. Disable anytime
-in Booster → Settings or with `define( 'RAN_BOOSTER_ADVISORIES', false );` in
-`wp-config.php`.
+GPL-2.0-or-later rather than a real-time monitoring service or SLA, and do not
+replace testing updates or subscribing to GitHub Security Advisories. Disable
+anytime in Booster → Settings or with `define( 'RAN_BOOSTER_ADVISORIES', false );`
+in `wp-config.php`.
 
 Booster sends no usage statistics today. If optional usage statistics are
 offered in a future release, they will always be off by default and require

@@ -394,11 +394,10 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 			new ProviderDocumentationPresenter( $providers )
 		) extends Dashboard {
 			/**
-			 * @param string               $view
 			 * @param array<string, mixed> $data
 			 * @return array{view: string, data: array<string, mixed>}
 			 */
-			protected function render( $view, $data = array() ) {
+			protected function render( string $view, array $data = array() ): array {
 				return array(
 					'view' => $view,
 					'data' => $data,

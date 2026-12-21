@@ -1118,8 +1118,11 @@ final class SettingsPageTest extends TestCase {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The renderer spy and status double keep the fixed Settings cache contract local to this route test.
 final class SettingsPageDashboard extends Dashboard {
 
-	/** @return array{view:string,data:array<string,mixed>} */
-	protected function render( $view, $data = array() ): array {
+	/**
+	 * @param array<string, mixed> $data
+	 * @return array{view:string,data:array<string,mixed>}
+	 */
+	protected function render( string $view, array $data = array() ): array {
 		return array(
 			'view' => $view,
 			'data' => $data,

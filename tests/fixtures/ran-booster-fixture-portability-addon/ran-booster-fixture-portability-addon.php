@@ -4,7 +4,7 @@
  * Description: Test-only Portability API 6 consumer fixture.
  * Version: 0.0.0
  * Requires PHP: 8.2
- * License: GPL-2.0-only
+ * License: GPL-2.0-or-later
  */
 
 declare(strict_types=1);

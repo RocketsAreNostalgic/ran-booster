@@ -1845,56 +1845,68 @@ class Dashboard {
 	}
 
 	/**
-	 * @param string               $view
-	 * @param array<string, mixed> $data
-	 * @return mixed The included template result, or an overridden renderer result.
+	 * Render a Booster admin screen inside the shared base template after verifying manage_options.
+	 *
+	 * @param array<string, mixed> $data Controller-supplied view locals for the target template.
+	 * @return mixed The included base template result, or an overridden test renderer payload.
 	 */
-	protected function render( $view, $data = array() ) {
+	protected function render( string $view, array $data = array() ): mixed {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'ran-booster' ) );
+			wp_die( esc_html__( 'You are not allowed to access Booster administration pages.', 'ran-booster' ) );
 		}
 
-		$development_environment_detected = DevelopmentEnvironmentDetector::is_likely();
-
-		$data['development_environment_detected']    = $development_environment_detected;
-		$data['onboarding_local_development_notice'] = $this->should_show_local_development_notice(
-			$this->is_local_development_onboarding( $view, $data ),
-			DevelopmentSafetyNoticeController::SURFACE_ONBOARDING
-		);
-		$data['install_local_development_notice']    = $this->should_show_local_development_notice(
-			$this->is_local_development_install( $view ),
-			DevelopmentSafetyNoticeController::SURFACE_INSTALL
-		);
-		if ( isset( $data['package_view'] ) && $data['package_view'] instanceof PackagePagePresenter ) {
-			$type                        = $data['package_view']->get_type();
-			$data['package_return_list'] = 'packages/index' === $view ? self::package_list_query_arguments() : $this->package_return_context( $type );
-			$data['package_return_args'] = PackageEditCheckCoordinator::prefix_return_args( $type, $data['package_return_list'] );
-		}
+		$defaults = array();
 		if ( ! isset( $data['provider_extensions'] ) ) {
-			$provider_extensions = array();
-			if ( null !== $this->providers ) {
-				foreach ( $this->providers->metadata() as $provider_metadata ) {
-					if ( null !== $provider_metadata->extension ) {
-						$provider_extensions[ (string) $provider_metadata->code ] = $provider_metadata->extension;
-					}
+			$extensions = array();
+			foreach ( $this->providers?->metadata() ?? array() as $provider_metadata ) {
+				if ( null !== $provider_metadata->extension ) {
+					$extensions[ (string) $provider_metadata->code ] = $provider_metadata->extension;
 				}
 			}
-			$data['provider_extensions'] = $provider_extensions;
-		}
-		$data['messages']                            = $this->messages;
-		$data['name']                                = $this->booster->get_name();
-		$data['core_self_update_development_notice'] = $this->core_self_update_development_notice;
-		$data['updater_lock_owner']                  = $this->updater_lock_owner;
-		if ( null !== $this->plugin_headers ) {
-			$data['plugin_headers'] = $this->plugin_headers;
+			$defaults['provider_extensions'] = $extensions;
 		}
 		if ( ! isset( $data['tabs'] ) ) {
-			$data['tabs'] = $this->tab_navigation( '' );
+			$defaults['tabs'] = $this->tab_navigation( '' );
 		}
 
-		// Internal controllers provide a fixed set of view locals; no request keys reach extract().
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Internal controllers supply the fixed view-local keys after the manage_options capability check; request keys are not extracted.
-		extract( $data );
+		$overrides = array(
+			'view'                                => $view,
+			'development_environment_detected'    => DevelopmentEnvironmentDetector::is_likely(),
+			'onboarding_local_development_notice' => $this->should_show_local_development_notice(
+				$this->is_local_development_onboarding( $view, $data ),
+				DevelopmentSafetyNoticeController::SURFACE_ONBOARDING
+			),
+			'install_local_development_notice'    => $this->should_show_local_development_notice(
+				$this->is_local_development_install( $view ),
+				DevelopmentSafetyNoticeController::SURFACE_INSTALL
+			),
+			'messages'                            => $this->messages,
+			'name'                                => $this->booster->get_name(),
+			'core_self_update_development_notice' => $this->core_self_update_development_notice,
+			'updater_lock_owner'                  => $this->updater_lock_owner,
+		);
+		if ( isset( $data['package_view'] ) && $data['package_view'] instanceof PackagePagePresenter ) {
+			$package_type                     = $data['package_view']->get_type();
+			$return_list                      = 'packages/index' === $view ? self::package_list_query_arguments() : $this->package_return_context( $package_type );
+			$overrides['package_return_list'] = $return_list;
+			$overrides['package_return_args'] = PackageEditCheckCoordinator::prefix_return_args( $package_type, $return_list );
+		}
+		if ( null !== $this->plugin_headers ) {
+			$overrides['plugin_headers'] = $this->plugin_headers;
+		}
+
+		return self::include_base_view( array_merge( $data, $defaults, $overrides ) );
+	}
+
+	/**
+	 * Isolate base template execution from Dashboard instance state and bind controller-owned locals.
+	 *
+	 * @param array<string, mixed> $context Fixed controller-assembled view locals including 'view'.
+	 * @return mixed Included template return value.
+	 */
+	private static function include_base_view( array $context ): mixed {
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Dashboard::render() passes fixed controller locals after manage_options verification; request keys never enter $context.
+		extract( $context, EXTR_SKIP );
 
 		return include __DIR__ . '/../views/base.php';
 	}

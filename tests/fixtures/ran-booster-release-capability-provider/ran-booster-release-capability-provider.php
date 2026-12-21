@@ -4,7 +4,7 @@
  * Description: Test-only installed Provider API 17 release-capability fixture.
  * Version: 0.0.0
  * Requires PHP: 8.2
- * License: GPL-2.0-only
+ * License: GPL-2.0-or-later
  */
 
 declare(strict_types=1);

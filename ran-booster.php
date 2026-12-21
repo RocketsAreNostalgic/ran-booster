@@ -11,7 +11,7 @@
  * Requires PHP: 8.3
  * Author: Rockets Are Nostalgic
  * Author URI: https://github.com/RocketsAreNostalgic
- * License: GPL-2.0-only
+ * License: GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: ran-booster
  * Domain Path: /languages

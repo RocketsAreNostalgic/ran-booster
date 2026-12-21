@@ -77,7 +77,7 @@ final class ReleaseScriptContractTest extends TestCase {
 		);
 	}
 
-	public function test_release_scripts_package_valid_locales_and_reject_invalid_language_or_generated_paths(): void {
+	public function test_release_scripts_fail_closed_when_translations_or_generated_paths_are_committed(): void {
 		$this->run_contract(
 			$this->release_fixture_setup() . "\n" . <<<'BASH'
 			record_commit 'Seed release fixture'
@@ -92,77 +92,21 @@ final class ReleaseScriptContractTest extends TestCase {
 			bash scripts/verify-release.sh "$archive" "$version" "$clean_commit"
 			rm -rf languages
 
-			# A complete committed locale set (.po, .mo, optional .l10n.php and Jed .json) packages and verifies cleanly alongside the generated POT.
-			git reset --quiet --hard "$clean_commit"
-			mkdir -p languages
-			printf 'msgid "Hello"\nmsgstr "Bonjour"\n' > languages/ran-booster-fr_FR.po
-			printf 'MO fixture\n' > languages/ran-booster-fr_FR.mo
-			printf '<?php return array();\n' > languages/ran-booster-fr_FR.l10n.php
-			printf '{"locale_data":{"messages":{"":{}}}}\n' > languages/ran-booster-fr_FR-0740f819f199a9141dd38d191f417a06.json
-			record_commit 'Commit complete fr_FR locale file set'
-			locale_commit=$(git rev-parse HEAD)
-			bash scripts/build-release.sh "$locale_commit" "$version"
-			bash scripts/verify-release.sh "$archive" "$version" "$locale_commit"
-			for expected_lang in \
-				ran-booster/languages/ran-booster.pot \
-				ran-booster/languages/ran-booster-fr_FR.po \
-				ran-booster/languages/ran-booster-fr_FR.mo \
-				ran-booster/languages/ran-booster-fr_FR.l10n.php \
-				ran-booster/languages/ran-booster-fr_FR-0740f819f199a9141dd38d191f417a06.json; do
-				unzip -Z1 "$archive" | grep -Fqx "$expected_lang"
-			done
-
-			# Tampering with an archived locale file fails verification.
-			unzip -q "$archive" -d changed_locale
-			mkdir -p tampered_locale
-			cp "$archive" "tampered_locale/${archive##*/}"
-			printf '\n# tampered\n' >> changed_locale/ran-booster/languages/ran-booster-fr_FR.po
-			(cd changed_locale && zip -q -0 -X "../tampered_locale/${archive##*/}" ran-booster/languages/ran-booster-fr_FR.po)
-			reject_with 'archived Core file languages/ran-booster-fr_FR.po does not match the release ref.' \
-				bash scripts/verify-release.sh "tampered_locale/${archive##*/}" "$version" "$locale_commit"
-
-			# A committed POT template is always rejected.
-			git reset --quiet --hard "$clean_commit"
-			mkdir -p languages
-			printf 'fixture\n' > languages/ran-booster.pot
-			record_commit 'Commit generated POT template'
-			committed_pot=$(git rev-parse HEAD)
-			reject_with 'generated translation template must not be committed in release ref: languages/ran-booster.pot' \
-				bash scripts/build-release.sh "$committed_pot" "$version"
-			reject_with 'generated translation template must not be committed in release ref: languages/ran-booster.pot' \
-				bash scripts/verify-release.sh "$archive" "$version" "$committed_pot"
-
-			# Incomplete locale sets (missing .po or .mo) are rejected.
-			for incomplete_path in \
+			for translation_path in \
 				languages/ran-booster-fr_FR.po \
 				languages/ran-booster-fr_FR.mo \
 				languages/ran-booster-fr_FR.l10n.php \
-				languages/ran-booster-fr_FR-0740f819f199a9141dd38d191f417a06.json; do
+				languages/ran-booster-fr_FR-0740f819f199a9141dd38d191f417a06.json \
+				languages/ran-booster.pot; do
 				git reset --quiet --hard "$clean_commit"
-				mkdir -p languages
-				printf 'fixture\n' > "$incomplete_path"
-				record_commit "Commit incomplete $incomplete_path"
-				committed_incomplete=$(git rev-parse HEAD)
-				reject_with 'incomplete committed locale file set under languages/ for fr_FR: both .po and .mo are required.' \
-					bash scripts/build-release.sh "$committed_incomplete" "$version"
-				reject_with 'incomplete committed locale file set under languages/ for fr_FR: both .po and .mo are required.' \
-					bash scripts/verify-release.sh "$archive" "$version" "$committed_incomplete"
-			done
-
-			# Unexpected filenames or subdirectories under languages/ are rejected.
-			for stray_path in \
-				languages/notes.txt \
-				languages/ran-booster-fr_FR-notahash.json \
-				languages/sub/ran-booster-fr_FR.po; do
-				git reset --quiet --hard "$clean_commit"
-				mkdir -p "$(dirname "$stray_path")"
-				printf 'fixture\n' > "$stray_path"
-				record_commit "Commit stray $stray_path"
-				committed_stray=$(git rev-parse HEAD)
-				reject_with "unexpected committed file under languages/: $stray_path" \
-					bash scripts/build-release.sh "$committed_stray" "$version"
-				reject_with "unexpected committed file under languages/: $stray_path" \
-					bash scripts/verify-release.sh "$archive" "$version" "$committed_stray"
+				mkdir -p "$(dirname "$translation_path")"
+				printf 'fixture\n' > "$translation_path"
+				record_commit "Commit $translation_path"
+				committed_translation=$(git rev-parse HEAD)
+				reject_with 'release ref contains committed files under languages/; committed translations are not packaged by the release build.' \
+					bash scripts/build-release.sh "$committed_translation" "$version"
+				reject_with 'release ref contains committed files under languages/; committed translations are not packaged by the release build.' \
+					bash scripts/verify-release.sh "$archive" "$version" "$committed_translation"
 			done
 
 			git reset --quiet --hard "$clean_commit"

@@ -7,10 +7,9 @@
 # ran-booster-release.json is generated only in the temporary archive stage from
 # the selected version and immutable commit. ran-booster-packages.json is
 # generated there too, from the locked runtime package versions. languages/
-# always receives the generated translation template (languages/ran-booster.pot,
-# never committed) plus any validated committed locale file sets (.po, .mo,
-# optional .l10n.php, and Jed .json catalogues). The build and verification
-# scripts reject every path outside these two declarative allowlists.
+# holds the translation template, generated there by scripts/make-pot.sh from
+# the staged sources; it is not committed. The build and verification scripts
+# reject every path outside these two declarative allowlists.
 NOTICE.md
 RAN
 assets

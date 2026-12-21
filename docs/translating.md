@@ -259,18 +259,14 @@ In the pull request description, state:
 Open the pull request against `main` and follow the general contribution rules
 in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-The release build (`scripts/build-release.sh`) and release verifier
-(`scripts/verify-release.sh`) automatically package and byte-verify committed
-locale file sets under `languages/` alongside the generated
-`languages/ran-booster.pot` template. Each committed locale must include at
-least both `languages/ran-booster-<locale>.po` and
-`languages/ran-booster-<locale>.mo`, and may also include
-`languages/ran-booster-<locale>.l10n.php` and generated Jed
-`languages/ran-booster-<locale>-<32-hex-hash>.json` catalogues. Committed
-`languages/ran-booster.pot` files, unexpected files under `languages/`, and
-incomplete locale sets are rejected automatically. Translation contributors do
-not need to change unrelated PHP tests or runtime code unless a maintainer asks
-for that companion change during review.
+At the time this guide was added, the repository does not yet ship bundled
+community translations. The release build (`scripts/build-release.sh`) and
+release verifier (`scripts/verify-release.sh`) treat `languages/` as a
+build-time-only directory that holds only the generated
+`languages/ran-booster.pot` template and reject committed `.mo`, `.l10n.php`, or
+`.json` binaries; CI-compiled translations are planned under `#2009`.
+Translation contributors do not need to change unrelated PHP tests or runtime
+code unless a maintainer asks for that companion change during review.
 
 ## Maintainer catalogue commands
 

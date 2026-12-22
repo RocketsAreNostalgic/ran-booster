@@ -1,4 +1,9 @@
 <?php
+/**
+ * Recovery-only bootstrap used in place of Booster's normal runtime on Multisite.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -42,6 +47,7 @@ final class UnsupportedMultisiteBootstrap {
 		}
 	}
 
+	/** Prints the recovery notice at most once per request, only for users who can manage network plugins. */
 	public function render_notice(): void {
 		if ( ! current_user_can( 'manage_network_plugins' ) || $this->notice_rendered ) {
 			return;
@@ -51,7 +57,7 @@ final class UnsupportedMultisiteBootstrap {
 			. '<p>' . esc_html__( 'Package management and background deployments are paused. While this Multisite safety mode is active, Booster does not intentionally change shared plugin or theme files.', 'ran-booster' ) . '</p>'
 			. '<p>' . esc_html__( 'Back up the database, WordPress configuration and Booster private storage before recovery. Deactivate Booster network-wide before changing or restoring the installation. Do not delete Booster tables, its encryption key or encrypted secrets file as a workaround.', 'ran-booster' ) . '</p>'
 			. '<p>' . esc_html__( 'Booster itself may still be updated manually through WordPress Updates. Managed package updates remain paused until the site is restored to single-site WordPress or a future Multisite-compatible Booster release is installed.', 'ran-booster' ) . '</p>'
-			. '<p><a href="' . esc_url( $this->recovery_url() ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Read the version-specific Multisite recovery guide', 'ran-booster' ) . '<span class="screen-reader-text">' . esc_html__( ' (opens in a new tab)', 'ran-booster' ) . '</span></a></p>';
+			. '<p><a href="' . esc_url( $this->recovery_url() ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Read the Multisite recovery guide', 'ran-booster' ) . '<span class="screen-reader-text">' . esc_html__( ' (opens in a new tab)', 'ran-booster' ) . '</span></a></p>';
 		wp_admin_notice(
 			$body,
 			array(

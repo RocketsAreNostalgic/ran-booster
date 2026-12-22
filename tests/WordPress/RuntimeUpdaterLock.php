@@ -47,14 +47,6 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 		return '1700000002';
 	}
 
-	public function try_acquire_without_reclaim( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): ?string {
-		if ( $this->try_acquire_busy ) {
-			return null;
-		}
-
-		return $this->acquire( $owner_operation );
-	}
-
 	public function release( string $token ): bool {
 		if ( null !== $this->on_release ) {
 			( $this->on_release )( $token );

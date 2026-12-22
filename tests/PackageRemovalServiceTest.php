@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for removing and forgetting managed packages under the shared updater lock.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -1520,12 +1525,6 @@ final class RemovalUpdaterLock extends WordPressUpdaterLock {
 		}
 
 		return 'fixture-lock';
-	}
-
-	public function try_acquire_without_reclaim( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): ?string {
-		unset( $owner_operation );
-		$this->events[] = 'acquire';
-		return $this->available ? 'fixture-lock' : null;
 	}
 
 	public function current_token(): ?string {

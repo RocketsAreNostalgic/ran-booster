@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests that failure notices name and release only the Booster operation whose lock refused the request.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -40,15 +45,15 @@ final class UpdaterLockOwnerNoticeTest extends TestCase {
 	public static function refusals(): iterable {
 		yield 'an unrelated failure' => array( static function (): void {}, false );
 		yield 'a refused acquire' => array( static fn () => self::refuse( 'acquire' ), true );
-		yield 'a refused try' => array( static fn () => self::refuse( 'try' ), true );
+		yield 'a refused occupancy check' => array( static fn () => self::refuse( 'occupancy check' ), true );
 		yield 'the holder hands off after the refusal' => array(
 			static function ( AttemptRepositoryDatabase $database ): void {
-				self::refuse( 'try' );
+				self::refuse( 'occupancy check' );
 				self::hand_off( $database );
 			},
 			false,
 		);
-		foreach ( array( 'acquire', 'try' ) as $path ) {
+		foreach ( array( 'acquire', 'occupancy check' ) as $path ) {
 			// The holder releases and an unrelated operation takes the lock right after the refusing request's first lock-row statement.
 			yield "the holder hands off inside the {$path} refusal" => array(
 				static function ( AttemptRepositoryDatabase $database ) use ( $path ): void {
@@ -67,7 +72,7 @@ final class UpdaterLockOwnerNoticeTest extends TestCase {
 		}
 		yield 'a later acquisition reclaims an expired row' => array(
 			static function ( AttemptRepositoryDatabase $database ): void {
-				self::refuse( 'try' );
+				self::refuse( 'occupancy check' );
 				$database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
 				( new WordPressUpdaterLock() )->acquire();
 				// A started acquisition clears the earlier refusal.
@@ -97,7 +102,7 @@ final class UpdaterLockOwnerNoticeTest extends TestCase {
 			if ( 'acquire' === $path ) {
 				( new WordPressUpdaterLock() )->acquire();
 			} else {
-				self::assertNull( ( new WordPressUpdaterLock() )->try_acquire_without_reclaim() );
+				self::assertTrue( ( new WordPressUpdaterLock() )->is_occupied() );
 			}
 		} catch ( RuntimeException $failure ) {
 			self::assertSame( 'The WordPress updater is already running.', $failure->getMessage() );

@@ -60,7 +60,7 @@ $package_settings_label = 'theme' === $package_type
 		<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'That deployment record was not found.', 'ran-booster' ) ); ?>
 		<?php
 	} else {
-		$state_tones   = array(
+		$state_tones         = array(
 			'queued'          => 'pending',
 			'running'         => 'pending',
 			'succeeded'       => 'ok',
@@ -68,7 +68,7 @@ $package_settings_label = 'theme' === $package_type
 			'failed'          => 'error',
 			'needs_attention' => 'error',
 		);
-		$state_labels  = array(
+		$state_labels        = array(
 			'queued'          => __( 'Queued', 'ran-booster' ),
 			'running'         => __( 'Running', 'ran-booster' ),
 			'incomplete'      => __( 'Unconfirmed', 'ran-booster' ),
@@ -79,21 +79,37 @@ $package_settings_label = 'theme' === $package_type
 			'skipped'         => __( 'Skipped', 'ran-booster' ),
 			'needs_attention' => __( 'Needs attention', 'ran-booster' ),
 		);
-		$detail_state  = (string) ( $item['state'] ?? '' );
-		$detail_label  = $state_labels[ $detail_state ] ?? $detail_state;
-		$detail_intent = \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $detail_state ] ?? '' );
-		$origin_labels = array(
+		$detail_state        = (string) ( $item['state'] ?? '' );
+		$detail_label        = $state_labels[ $detail_state ] ?? $detail_state;
+		$detail_intent       = \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $detail_state ] ?? '' );
+		$origin_labels       = array(
 			'manual'  => __( 'Manual administrator action', 'ran-booster' ),
 			'webhook' => __( 'Repository webhook', 'ran-booster' ),
 		);
-		$outcome_label = in_array( $item['state'], array( 'failed', 'needs_attention' ), true )
+		$outcome_label       = in_array( $item['state'], array( 'failed', 'needs_attention' ), true )
 			? __( 'Failure reason', 'ran-booster' )
 			: __( 'Outcome', 'ran-booster' );
+		$show_recovery_steps = 'needs_attention' === $item['state'] || 'deployment_maintenance_active' === $item['outcome_code'];
+		$recovery_steps_url  = $show_recovery_steps && current_user_can( 'manage_options' )
+			? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-deployment-recovery'
+			: null;
 		?>
-		<p><strong><?php echo esc_html( $outcome_label ); ?>:</strong> <?php echo null === $item['outcome_code'] ? esc_html__( 'This operation has not reached a recorded outcome.', 'ran-booster' ) : wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $item['outcome_code'], $deployment_activity['outcome_facts'] ?? null, is_string( $deployment_activity['source_label'] ?? null ) ? $deployment_activity['source_label'] : '' ) ); ?></p>
-		<?php if ( 'needs_attention' === $item['state'] || 'deployment_maintenance_active' === $item['outcome_code'] ) { ?>
-			<p><a href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-deployment-recovery' ); ?>"><?php esc_html_e( 'Recovery steps', 'ran-booster' ); ?></a></p>
-		<?php } ?>
+		<p><strong><?php echo esc_html( $outcome_label ); ?>:</strong> <?php echo null === $item['outcome_code'] ? esc_html__( 'This operation has not reached a recorded outcome.', 'ran-booster' ) : wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $item['outcome_code'], $deployment_activity['outcome_facts'] ?? null, is_string( $deployment_activity['source_label'] ?? null ) ? $deployment_activity['source_label'] : '' ) ); ?>
+		<?php
+		if ( $show_recovery_steps ) {
+			echo ' ' . wp_kses(
+				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+					/* translators: 1: opening link tag to recovery steps documentation, or nothing; 2: closing link tag, or nothing. */
+					__( 'Follow the %1$srecovery steps%2$s before retrying.', 'ran-booster' ),
+					$recovery_steps_url,
+					true,
+					false
+				),
+				array( 'a' => array( 'href' => true ) )
+			);
+		}
+		?>
+		</p>
 		<?php if ( 'restoration_uncertain' === ( $item['outcome_code'] ?? null ) ) { ?>
 			<section aria-labelledby="ran-booster-historical-uncertainty-heading">
 				<?php

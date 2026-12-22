@@ -134,17 +134,28 @@ if ( array() !== $booster_rows ) {
 	</dl>
 	<?php
 }
-if ( array() !== $core_update_fields ) {
+if ( array() !== $core_update_fields || 'preference_disabled' === $self_update_reason ) {
+	$self_update_message_html = 'preference_disabled' === $self_update_reason
+		? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+			/* translators: 1: opening link tag to Settings, or nothing; 2: closing link tag, or nothing. */
+			__( 'Core updates are turned off in %1$sSettings%2$s.', 'ran-booster' ),
+			current_user_can( 'manage_options' ) ? $admin_base . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' : null,
+			true,
+			false
+		)
+		: esc_html( $self_update_message );
 	?>
 	<div class="ran-booster-troubleshooting__subsection">
 		<div class="ran-booster-troubleshooting__subsection-header">
 			<h5 class="ran-booster-troubleshooting__subsection-title"><?php esc_html_e( 'Core updates', 'ran-booster' ); ?></h5>
 		</div>
-		<p><?php echo esc_html( $self_update_message ); ?></p>
+		<p><?php echo wp_kses( $self_update_message_html, array( 'a' => array( 'href' => true ) ) ); ?></p>
+		<?php if ( array() !== $core_update_fields ) { ?>
 		<dl class="ran-booster-troubleshooting__fields-list">
-		<?php foreach ( $core_update_fields as $field_label => $field_value ) { ?>
+			<?php foreach ( $core_update_fields as $field_label => $field_value ) { ?>
 			<div><dt><?php echo esc_html( $field_label ); ?></dt><dd><code><?php echo esc_html( $field_value ); ?></code></dd></div><?php } ?>
 		</dl>
+		<?php } ?>
 	</div>
 	<?php
 }

@@ -215,8 +215,68 @@ final class OnboardingViewTest extends TestCase {
 				'activity_url'    => '/a',
 			)
 		);
-		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $missing_storage );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a> status is unavailable.',
+			$missing_storage
+		);
+		self::assertStringNotContainsString( 'Review storage</a>', $missing_storage );
 		self::assertSame( 2, substr_count( $this->render_view( array() ), '<span>Browse extensions</span></a>' ) );
+
+		$degraded = $this->render_view(
+			null,
+			$this->degraded_dashboard_payload(
+				array(
+					'storage_summary' => array(
+						'status'  => 'storage_needs_attention',
+						'message' => 'Encrypted credential storage is unreadable <script>x</script>.',
+					),
+				)
+			)
+		);
+		self::assertStringContainsString( 'Activity is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">unavailable</a>.', $degraded );
+		self::assertStringContainsString( 'Credential expiry reminders are unavailable. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">secure credential storage</a>.', $degraded );
+		self::assertStringContainsString( 'Provider is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">not admitted</a>.', $degraded );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Credential storage</a>: Encrypted credential storage is unreadable &lt;script&gt;x&lt;/script&gt;.', $degraded );
+		self::assertStringContainsString( 'Package status breakdown is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">unavailable</a>.', $degraded );
+		self::assertStringNotContainsString( '<script>', $degraded );
+
+		$empty_storage_message = $this->render_view(
+			null,
+			$this->degraded_dashboard_payload(
+				array(
+					'storage_summary' => array(
+						'status'  => 'storage_needs_attention',
+						'message' => '',
+					),
+				)
+			)
+		);
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a> needs attention.', $empty_storage_message );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
+		$unauthorized                             = $this->render_view( null, $this->degraded_dashboard_payload() );
+		self::assertStringContainsString( 'Activity is unavailable.', $unauthorized );
+		self::assertStringContainsString( 'Credential expiry reminders are unavailable. Review secure credential storage.', $unauthorized );
+		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $unauthorized );
+		self::assertStringContainsString( 'Provider is not admitted.', $unauthorized );
+		self::assertStringContainsString( 'Package status breakdown is unavailable.', $unauthorized );
+		self::assertStringNotContainsString( 'panel=installation', $unauthorized );
+
+		$unauthorized_storage_problem = $this->render_view(
+			null,
+			$this->degraded_dashboard_payload(
+				array(
+					'storage_summary' => array(
+						'status'  => 'storage_needs_attention',
+						'message' => 'Encrypted credential storage is unreadable.',
+					),
+				)
+			)
+		);
+		self::assertStringContainsString( 'Credential storage: Encrypted credential storage is unreadable.', $unauthorized_storage_problem );
 	}
 
 	public function test_throwing_migration_prompt_discards_partial_output_and_dev_notice_toggles(): void {
@@ -299,6 +359,47 @@ final class OnboardingViewTest extends TestCase {
 			'portability_url'     => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability',
 			'documentation_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation',
 			'troubleshooting_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting',
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private function degraded_dashboard_payload( array $overrides = array() ): array {
+		return array_merge(
+			array(
+				'view'               => 'dashboard',
+				'inventory'          => array(
+					'plugins'  => null,
+					'themes'   => null,
+					'complete' => false,
+				),
+				'attention'          => array(
+					'updates_available' => false,
+					'items'             => array(),
+					'total'             => 0,
+				),
+				'credential_expiry'  => array(
+					'status' => 'unavailable',
+					'total'  => null,
+					'items'  => array(),
+				),
+				'provider_summaries' => array(
+					array(
+						'code'     => 'gh',
+						'label'    => 'GitHub',
+						'url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+						'admitted' => false,
+						'message'  => null,
+					),
+				),
+				'storage_summary'    => null,
+				'plugins_url'        => '/p',
+				'themes_url'         => '/t',
+				'activity_url'       => '/a',
+			),
+			$overrides
 		);
 	}
 

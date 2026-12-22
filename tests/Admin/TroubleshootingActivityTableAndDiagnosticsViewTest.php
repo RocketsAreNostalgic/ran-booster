@@ -97,6 +97,26 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		self::assertStringContainsString( 'name="ran_booster[attempt_id]" value="7"', $detail );
 		self::assertStringContainsString( 'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"', $detail );
 		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail );
+		self::assertStringContainsString( 'Follow the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-deployment-recovery">recovery steps</a> before retrying.', $detail );
+
+		$prev_caps                                = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$denied_detail = self::render_attempts(
+				'detail',
+				array(
+					'detail'      => $attempt,
+					'unavailable' => false,
+				)
+			);
+			self::assertStringContainsString( 'Follow the recovery steps before retrying.', $denied_detail );
+			self::assertStringNotContainsString( 'tab=documentation#ran-booster-deployment-recovery', $denied_detail );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+		}
 	}
 
 	/** @return iterable<string, array{string, array<string, array<string, string>>, bool, ?array<string, bool>, bool, list<string>, list<string>}> */

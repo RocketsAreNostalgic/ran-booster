@@ -11,9 +11,16 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$dashboard_section = is_string( $overview_dashboard_section ?? null )
+$dashboard_section         = is_string( $overview_dashboard_section ?? null )
 	? $overview_dashboard_section
 	: ( ! empty( $overview_dashboard_activity ) ? 'activity' : 'packages' );
+$overview_admin_base       = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
+	? network_admin_url( 'admin.php' )
+	: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );
+$overview_installation_url = current_user_can( 'manage_options' ) && '' !== trim( $overview_admin_base )
+	? $overview_admin_base . '?page=ran-booster&tab=troubleshooting&panel=installation'
+	: null;
+$overview_inline_link_tags = array( 'a' => array( 'href' => true ) );
 
 if ( 'activity' === $dashboard_section ) {
 	$state_tones  = array(
@@ -58,7 +65,20 @@ if ( 'activity' === $dashboard_section ) {
 		</div>
 		<div class="ran-booster-settings-section__body">
 			<?php if ( empty( $activity['available'] ) ) { ?>
-				<p class="ran-booster-overview-card-note"><?php esc_html_e( 'Activity is unavailable.', 'ran-booster' ); ?></p>
+				<p class="ran-booster-overview-card-note">
+					<?php
+					echo wp_kses(
+						\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+							/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+							__( 'Activity is %1$sunavailable%2$s.', 'ran-booster' ),
+							$overview_installation_url,
+							true,
+							false
+						),
+						$overview_inline_link_tags
+					);
+					?>
+				</p>
 			<?php } elseif ( empty( $activity['records'] ) ) { ?>
 				<p class="ran-booster-overview-card-note"><?php esc_html_e( 'No recent activity.', 'ran-booster' ); ?></p>
 			<?php } else { ?>
@@ -159,7 +179,20 @@ if ( 'packages' === $dashboard_section ) {
 				</div>
 			</div>
 			<?php if ( ! $inventory_complete ) { ?>
-				<p class="ran-booster-overview-package-unavailable"><?php esc_html_e( 'Package status breakdown is unavailable.', 'ran-booster' ); ?></p>
+				<p class="ran-booster-overview-package-unavailable">
+					<?php
+					echo wp_kses(
+						\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+							/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+							__( 'Package status breakdown is %1$sunavailable%2$s.', 'ran-booster' ),
+							$overview_installation_url,
+							true,
+							false
+						),
+						$overview_inline_link_tags
+					);
+					?>
+				</p>
 			<?php } elseif ( array() !== $visible_indicators ) { ?>
 				<div class="ran-booster-overview-indicators">
 					<?php foreach ( $visible_indicators as $indicator ) { ?>
@@ -216,28 +249,30 @@ if ( 'packages' === $dashboard_section ) {
 			$provider_summaries,
 			static fn ( array $provider ): bool => true === ( $provider['admitted'] ?? null )
 		);
-		$provider_failure_note = null;
-		if ( ! $has_admitted_provider ) {
-			$overview_troubleshooting_url = null;
-			if ( current_user_can( 'manage_options' ) ) {
-				$overview_admin_base          = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
-					? network_admin_url( 'admin.php' )
-					: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );
-				$overview_troubleshooting_url = is_string( $onboarding['troubleshooting_url'] ?? null ) && '' !== trim( $onboarding['troubleshooting_url'] )
-					? $onboarding['troubleshooting_url']
-					: ( '' !== trim( $overview_admin_base ) ? $overview_admin_base . '?page=ran-booster&tab=troubleshooting' : null );
-			}
-			$provider_failure_note = \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
-				__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' ),
-				$overview_troubleshooting_url
-			);
-		}
+		$provider_failure_note = ! $has_admitted_provider
+			? \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
+				__( 'No Git provider is available because Booster’s GitHub module could not load.', 'ran-booster' )
+			)
+			: null;
 		?>
 		<?php if ( array() === $provider_summaries ) { ?>
 			<?php if ( null !== $provider_failure_note ) { ?>
 				<p class="ran-booster-overview-card-note"><?php echo wp_kses_post( $provider_failure_note ); ?></p>
 			<?php } else { ?>
-				<p class="ran-booster-overview-card-note"><?php esc_html_e( 'No provider settings are currently available.', 'ran-booster' ); ?></p>
+				<p class="ran-booster-overview-card-note">
+					<?php
+					echo wp_kses(
+						\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+							/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
+							__( 'No provider settings are currently %1$savailable%2$s.', 'ran-booster' ),
+							$overview_installation_url,
+							true,
+							false
+						),
+						$overview_inline_link_tags
+					);
+					?>
+				</p>
 			<?php } ?>
 		<?php } else { ?>
 			<ul class="ran-booster-overview-provider-list">

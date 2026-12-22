@@ -291,6 +291,41 @@ final class SettingsStorageViewTest extends TestCase {
 		}
 	}
 
+	public function test_settings_view_links_unavailable_storage_status_only_for_authorized_admins(): void {
+		$render = static function ( array $capabilities ): string {
+			$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			$secrets_storage                          = null;
+			$credential_storage_documentation_url     = 'https://example.test/docs#ran-booster-credential-storage';
+			$general_settings                         = array();
+			$general_token                            = 'tok';
+			$general_feedback                         = null;
+			$general_errors                           = array();
+			$general_attempted                        = array();
+			$github_visibility                        = array(
+				'hidden'   => false,
+				'eligible' => false,
+				'reason'   => '',
+			);
+			$core_update_status                       = array();
+			$check_available                          = false;
+			$native_update_url                        = null;
+			$development_site                         = false;
+			$site_address                             = 'https://example.test';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/settings.php';
+			return (string) ob_get_clean();
+		};
+		try {
+			$allowed = $render( array( 'manage_options' => true ) );
+			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Storage status</a> is unavailable.', $allowed );
+			$denied = $render( array( 'manage_options' => false ) );
+			self::assertStringContainsString( 'Storage status is unavailable.', $denied );
+			self::assertStringNotContainsString( 'panel=installation', $denied );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
 	private function xpath( string $html ): \DOMXPath {
 		$document = new \DOMDocument();
 		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );

@@ -76,10 +76,22 @@ final class FeedbackFlash {
 		$items = '';
 		foreach ( $flash['codes'] as $code ) {
 			$definition = is_string( $code ) ? self::definition( $code ) : null;
-			if ( null !== $definition ) {
-				$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
-				$items       .= self::item( $code, $definition[0], $definition[1], $activity_url, null, 'warning' === $definition[0] );
+			if ( null === $definition ) {
+				continue;
 			}
+			if ( 'deployment_runner_spawn_failed' === $code ) {
+				$diagnostics_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+					. '?page=ran-booster&tab=troubleshooting&panel=diagnostics';
+				$body_html       = '<span>' . sprintf(
+					esc_html( $definition[1] ),
+					'<a class="ran-booster-feedback__activity" href="' . esc_url( $diagnostics_url ) . '">',
+					'</a>'
+				) . '</span>';
+				$items          .= self::render_item( $code, $definition[0], $body_html, true );
+				continue;
+			}
+			$activity_url = ( $definition[2] ?? false ) ? self::activity_url() : null;
+			$items       .= self::item( $code, $definition[0], $definition[1], $activity_url, null, 'warning' === $definition[0] );
 		}
 		echo self::container( $items ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- container() escapes every dynamic value; the code is a closed vocabulary member.
 	}
@@ -93,15 +105,21 @@ final class FeedbackFlash {
 		?string $action_label = null,
 		bool $standalone = false
 	): string {
-		$link_label      = null !== $action_label && '' !== trim( $action_label )
+		$link_label = null !== $action_label && '' !== trim( $action_label )
 			? trim( $action_label )
 			: __( 'View activity', 'ran-booster' );
-		$activity        = null !== $activity_url && '' !== $activity_url
+		$activity   = null !== $activity_url && '' !== $activity_url
 			? ' <a class="ran-booster-feedback__activity" href="' . esc_url( $activity_url ) . '">' . esc_html( $link_label ) . '</a>'
 			: '';
+
+		return self::render_item( $key, $intent, esc_html( $text ) . $activity, $standalone );
+	}
+
+	/** The one item wrapper; $body_html must already be escaped. */
+	private static function render_item( string $key, string $intent, string $body_html, bool $standalone = false ): string {
 		$standalone_attr = $standalone ? ' data-feedback-standalone="1"' : '';
 
-		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '"' . $standalone_attr . ' role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . esc_html( $text ) . $activity . '</div>';
+		return '<div class="ran-booster-feedback__item" data-feedback-key="' . esc_attr( $key ) . '" data-intent="' . esc_attr( $intent ) . '"' . $standalone_attr . ' role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '">' . $body_html . '</div>';
 	}
 
 	/** The container the client host consumes, or nothing when there are no items. */
@@ -229,7 +247,8 @@ final class FeedbackFlash {
 			'deployment_runner_requested'         => array( 'success', __( 'The deployment runner was requested.', 'ran-booster' ), true ),
 			'deployment_runner_already_scheduled' => array( 'info', __( 'The deployment runner is already scheduled.', 'ran-booster' ), true ),
 			'deployment_runner_not_required'      => array( 'info', __( 'No queued deployments need the runner right now.', 'ran-booster' ) ),
-			'deployment_runner_spawn_failed'      => array( 'warning', __( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run Diagnostics or check Site Health if deployments stay queued.', 'ran-booster' ), true ),
+			/* translators: 1: opening link tag to Diagnostics; 2: closing link tag. */
+			'deployment_runner_spawn_failed'      => array( 'warning', __( 'The deployment runner is scheduled, but WordPress could not trigger WP-Cron immediately. Run %1$sDiagnostics%2$s if deployments stay queued.', 'ran-booster' ) ),
 			'deployment_worker_reconciled'        => array( 'success', __( 'The protected deployment action was accepted.', 'ran-booster' ), true ),
 			'deployment_retry_allowed'            => array( 'success', __( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.', 'ran-booster' ) ),
 			'debug_capture_started'               => array( 'success', __( 'Temporary logging capture started.', 'ran-booster' ) ),

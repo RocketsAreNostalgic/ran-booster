@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
@@ -38,13 +39,15 @@ final class DatabaseCompatibilityNotice {
 			return;
 		}
 		$this->rendered = true;
-		$description    = '<p>' . esc_html( $this->message() ?? '' ) . ' ' . wp_kses_post(
-			sprintf(
-				/* translators: 1: opening link tag to Troubleshooting; 2: closing link tag. */
-				esc_html__( 'Existing Booster data was left unchanged. Review %1$sTroubleshooting%2$s before re-enabling deployments.', 'ran-booster' ),
-				'<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting' ) . '">',
-				'</a>'
-			)
+		$description    = '<p>' . esc_html( $this->message() ?? '' ) . ' ' . wp_kses(
+			WebhookDisplayModel::link_sentence(
+				/* translators: 1: opening link tag to Installation; 2: closing link tag. */
+				__( 'Existing Booster data was left unchanged. Review %1$sInstallation%2$s before re-enabling deployments.', 'ran-booster' ),
+				( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=installation',
+				true,
+				false
+			),
+			array( 'a' => array( 'href' => true ) )
 		) . '</p>';
 		AdminNotice::print(
 			'error',
@@ -63,7 +66,7 @@ final class DatabaseCompatibilityNotice {
 			return DatabaseCompatibilityFailure::translated_requirement();
 		}
 
-		// The notice names Troubleshooting once, in its own linked sentence, so it omits the exception text's pointer.
+		// The notice names Installation once, in its own linked sentence, so it omits the exception text's pointer.
 		return $this->database->is_ready() ? null : DatabaseLifecycleFailure::translated_summary();
 	}
 }

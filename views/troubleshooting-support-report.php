@@ -32,8 +32,21 @@ $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::
 	<summary><?php esc_html_e( 'Evidence and recovery guidance', 'ran-booster' ); ?></summary>
 	<div data-ran-booster-ui-disclosure-content class="ran-booster-troubleshooting__disclosure-body ran-booster-disclosure__body">
 		<p><?php esc_html_e( 'Diagnostic runs from the last hour are included automatically.', 'ran-booster' ); ?></p>
-		<p><?php esc_html_e( 'Logging captures Booster events only. If evidence is missing, start Logging, reproduce the problem, then generate another report. Earlier events cannot be recovered.', 'ran-booster' ); ?></p>
-		<p><?php esc_html_e( 'If administration cannot load, use WordPress recovery mode or your host’s support. External server logs are not collected.', 'ran-booster' ); ?></p>
+		<p>
+			<?php
+			echo wp_kses(
+				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+					/* translators: 1: opening link tag to Logging, or nothing; 2: closing link tag, or nothing. */
+					__( 'Logging captures Booster events only. If evidence is missing, start %1$sLogging%2$s, reproduce the problem, then generate another report. Earlier events cannot be recovered.', 'ran-booster' ),
+					current_user_can( 'manage_options' ) ? $troubleshooting_base . '&panel=logging' : null,
+					true,
+					false
+				),
+				array( 'a' => array( 'href' => true ) )
+			);
+			?>
+		</p>
+		<p><?php esc_html_e( 'If administration cannot load, use WordPress recovery mode or inspect the PHP and web-server error logs on the server. External server logs are not collected.', 'ran-booster' ); ?></p>
 	</div>
 </details></div>
 	<div class="ran-booster-card-footer">

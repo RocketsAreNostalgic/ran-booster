@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for blocking package changes while WP Pusher is active.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -256,6 +261,7 @@ final class WpPusherCoexistencePolicyTest extends TestCase {
 		self::assertStringNotContainsString( 'is-dismissible', $html );
 		self::assertStringContainsString( $expected_text, $html );
 		self::assertStringNotContainsString( 'Legacy & "Deploy"', $html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/plugins.php">', $html );
 	}
 
 	public function test_init_buffers_coexistence_notice_into_booster_shell(): void {

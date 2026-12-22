@@ -175,6 +175,31 @@ final class ExtensionsPageTest extends TestCase {
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $plugin );
 		self::assertStringContainsString( 'Extension activated.', $this->render() );
 
+		// Result notices link Plugins only when the user can manage plugins.
+		$GLOBALS['ran_booster_extensions_active_plugins'] = array();
+		$_GET['ran_booster_extension_result']             = 'activation_failed';
+		self::assertStringContainsString( 'Check its status in <a href="https://example.test/wp-admin/plugins.php">Plugins</a> and try again.', $this->render() );
+		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
+		$denied_result = $this->render();
+		self::assertStringContainsString( 'Check its status in Plugins and try again.', $denied_result );
+		self::assertStringNotContainsString( 'href="https://example.test/wp-admin/plugins.php"', $denied_result );
+		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = true;
+
+		// Render failure notice links Booster installation.
+		$failing_container = new CoreContainer();
+		$failing_container->bind(
+			'RAN\\Dashboard',
+			new class() {
+				public function get_extensions(): never {
+					throw new \RuntimeException( 'Catalogue unavailable.' );
+				}
+			}
+		);
+		ob_start();
+		( new ExtensionsController( $failing_container, dirname( __DIR__, 2 ), 'https://example.test/wp-content/plugins/ran-booster' ) )->render_page();
+		$broken = (string) ob_get_clean();
+		self::assertStringContainsString( 'check the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Booster installation</a>.', $broken );
+
 		// Untrusted/XSS or non-scalar query values are rejected without reflection.
 		$_GET['ran_booster_extension_id']     = '<script>alert(1)</script>';
 		$_GET['ran_booster_extension_result'] = '<script>alert(1)</script>';
@@ -235,8 +260,8 @@ final class ExtensionsPageTest extends TestCase {
 					),
 				),
 				array( $migrator ),
-				array( 'Your installed version 0.1.0-beta.10 is older; update it in Plugins.' ),
-				array(),
+				array( 'Your installed version 0.1.0-beta.10 is older; update it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.' ),
+				array( 'Manage plugin' ),
 			),
 			'newer or unverified versions never offer downgrade' => array(
 				15,
@@ -254,8 +279,11 @@ final class ExtensionsPageTest extends TestCase {
 					),
 				),
 				array(),
-				array( 'Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue.', 'The installed extension version could not be verified; review it in Plugins before updating.' ),
-				array( 'update it in Plugins' ),
+				array(
+					'Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.',
+					'The installed extension version could not be verified; review it in <a href="https://example.test/wp-admin/plugins.php?s=Bitbucket">Plugins<span class="screen-reader-text">: RAN Booster for Bitbucket Cloud</span></a> before updating.',
+				),
+				array( 'update it in', 'Manage plugin' ),
 			),
 		);
 	}

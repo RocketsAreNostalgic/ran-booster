@@ -191,7 +191,7 @@ $repository_placeholder = array() === $locator_examples
 
 		<?php if ( ! $has_providers ) { ?>
 			<?php
-			$no_providers_body = \RAN\Admin\GitHubSupplierNotice::active_recovery_html( null, $troubleshooting_base, null, false );
+			$no_providers_body = \RAN\Admin\GitHubSupplierNotice::active_recovery_html();
 			if ( null === $no_providers_body ) {
 				$no_providers_cause = is_string( $troubleshooting['github_supplier'] ?? null ) && '' !== trim( $troubleshooting['github_supplier'] )
 					? trim( $troubleshooting['github_supplier'] )
@@ -199,27 +199,23 @@ $repository_placeholder = array() === $locator_examples
 				$can_manage_plugins = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
 				$wp_plugins_url     = $can_manage_plugins
 					? ( is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) )
-					: '';
-				$plugins_open       = '' !== $wp_plugins_url ? '<a href="' . esc_url( $wp_plugins_url ) . '">' : '';
-				$plugins_close      = '' !== $wp_plugins_url ? '</a>' : '';
-				$generic_recovery   = sprintf(
+					: null;
+				$generic_recovery   = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sWordPress → Plugins%2$s, then review Installation or generate a Diagnostic report.', 'ran-booster' ),
-					$plugins_open,
-					$plugins_close
+					__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sPlugins%2$s.', 'ran-booster' ),
+					$wp_plugins_url,
+					true,
+					false
 				);
 				$no_providers_body = '' !== $no_providers_cause
 					? esc_html( $no_providers_cause ) . ' ' . $generic_recovery
 					: $generic_recovery;
 			}
-			$no_providers_actions = '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=installation' ) . '">' . esc_html__( 'Review Installation', 'ran-booster' ) . '</a> '
-				. '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $troubleshooting_base . '&panel=support-report' ) . '">' . esc_html__( 'Generate Diagnostic report', 'ran-booster' ) . '</a>';
 			\RAN\Admin\Component\AdminNotice::print(
 				'warning',
 				'<p>' . wp_kses_post( $no_providers_body ) . '</p>',
 				array(
 					'title'      => __( 'No Git provider is loaded', 'ran-booster' ),
-					'actions'    => $no_providers_actions,
 					'attributes' => array(
 						'data-ran-booster-diagnostics-no-providers' => true,
 					),
@@ -463,7 +459,27 @@ $repository_placeholder = array() === $locator_examples
 								<br><code class="description"><?php echo esc_html( $result['code'] ); ?></code></th>
 							<td data-label="<?php esc_attr_e( 'Status', 'ran-booster' ); ?>"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $status_label, (string) $status_intent, array( 'class' => 'ran-booster-diagnostic-status ran-booster-diagnostic-status--' . $diagnostic_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></td>
 							<td data-label="<?php esc_attr_e( 'Details', 'ran-booster' ); ?>"><?php echo esc_html( $result['message'] ); ?></td>
-							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>"><?php echo esc_html( $result['remediation'] ); ?></td>
+							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>">
+								<?php
+								echo esc_html( $result['remediation'] );
+								if ( current_user_can( 'manage_options' ) ) {
+									$diagnostic_action_link = match ( $result['code'] ) {
+										'local.deployment_attempts.attention_required' => array(
+											$troubleshooting_base . '&panel=activity',
+											__( 'Open Deployment activity', 'ran-booster' ),
+										),
+										'local.database.schema_unavailable' => array(
+											$troubleshooting_base . '&panel=installation',
+											__( 'Open Installation', 'ran-booster' ),
+										),
+										default => null,
+									};
+									if ( null !== $diagnostic_action_link ) {
+										echo ' <a href="' . esc_url( $diagnostic_action_link[0] ) . '">' . esc_html( $diagnostic_action_link[1] ) . '</a>';
+									}
+								}
+								?>
+							</td>
 						</tr>
 					<?php } ?>
 					</tbody>

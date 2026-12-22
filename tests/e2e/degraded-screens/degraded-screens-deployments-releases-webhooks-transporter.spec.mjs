@@ -249,7 +249,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			page.getByRole('heading', { name: 'Before you retry', level: 4 })
 		).toBeVisible();
 		await expect(
-			page.getByRole('link', { name: 'Recovery steps', exact: true })
+			page.getByRole('link', { name: 'recovery steps', exact: true })
 		).toBeVisible();
 		await expect(
 			page.getByLabel(

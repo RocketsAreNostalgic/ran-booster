@@ -13,16 +13,23 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\DatabaseCompatibilityNotice;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\ProviderTabLinks;
 use RAN\Admin\SecretsRuntimeAvailabilityNotice;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\Plugin;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
@@ -197,9 +204,10 @@ final class DashboardWidgetTest extends TestCase {
 
 		self::assertSame( 'error', $payload['alert_tone'] );
 		self::assertSame( array( 'storage_unavailable', 'credential_expired', 'credential_expiring', 'webhook_rejected' ), array_column( $payload['alerts'], 'id' ) );
-		foreach ( array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'Troubleshoot' ) as $expected ) {
+		foreach ( array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) as $expected ) {
 			self::assertStringContainsString( $expected, $html );
 		}
+		self::assertStringNotContainsString( 'Troubleshoot', $html );
 
 		$superseded = $rejection + array(
 			'gh:1319710' => array(
@@ -250,6 +258,85 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringContainsString( 'Webhook rejected (signature_missing).', $html );
 		self::assertStringNotContainsString( '/srv/private/leaked-path', $html );
 		self::assertStringContainsString( '<span class="rbd-c">1</span>', $html );
+	}
+
+	public function test_webhook_rejection_alert_never_links_to_an_unavailable_provider_tab(): void {
+		$github = $this->createStub( RepositoryProvider::class );
+		$github->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', new ProviderAdminMetadata( array(), array() ) ) );
+		$providers = new ProviderRegistry( array( $github ) );
+		$links     = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) );
+		$presenter = new OnboardingPresenter( provider_tab_links: $links );
+
+		$available = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$this->webhook_store(
+				array(
+					'@rejected:gh' => array(
+						'schema_version' => 6,
+						'reason'         => 'signature_mismatch',
+						'rejected_at'    => '2026-12-18T08:30:00Z',
+					),
+				)
+			)
+		);
+		self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=push-to-deploy', $available['alerts'][0]['url'] );
+
+		$deactivated_store = $this->webhook_store(
+			array(
+				'@rejected:bb' => array(
+					'schema_version' => 6,
+					'reason'         => 'signature_mismatch',
+					'rejected_at'    => '2026-12-18T08:30:00Z',
+				),
+			)
+		);
+		$deactivated       = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$deactivated_store
+		);
+		self::assertStringEndsWith( 'admin.php?page=ran-booster-extensions', $deactivated['alerts'][0]['url'] );
+		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
+
+		$third_party = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$this->webhook_store(
+				array(
+					'@rejected:zz' => array(
+						'schema_version' => 6,
+						'reason'         => 'signature_mismatch',
+						'rejected_at'    => '2026-12-18T08:30:00Z',
+					),
+				)
+			)
+		);
+		self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $third_party['alerts'][0]['url'] );
+
+		$container = new CoreContainer();
+		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );
+		$container->bind( ThemeRepository::class, $this->themes_repo( array() ) );
+		$container->bind( ProviderTabLinks::class, $links );
+		$container->bind( WebhookStateStore::class, $deactivated_store );
+		$booster               = new Booster( $container );
+		$booster->booster_path = dirname( __DIR__, 2 ) . '/';
+
+		ob_start();
+		$booster->render_dashboard_widget();
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'admin.php?page=ran-booster-extensions"', $html );
+		self::assertStringNotContainsString( 'tab=bb', $html );
 	}
 
 	/** @return Booster&object{registered: list<array{widget_id: string, widget_name: string, callback: callable}>} */

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for the GitHub module supplier and conflict notices.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -100,9 +105,11 @@ final class GitHubSupplierNoticeTest extends TestCase {
 		self::assertStringContainsString( 'notice-warning', $first );
 		self::assertStringNotContainsString( 'GitHub is provided by Booster again.', $first );
 		self::assertStringContainsString(
-			'<p>GitHub is unavailable because Booster&#039;s GitHub module could not load. Reinstall RAN Booster from a published release archive in <a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">WordPress → Plugins</a>, or run <code>composer install</code> to update <code>vendor/</code> in a source checkout, so its bundled GitHub module matches this version of Booster. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Troubleshooting → Installation</a> or generate a <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=support-report">Diagnostic report</a> for details.</p>',
+			'<p>GitHub is unavailable because Booster&#039;s GitHub module could not load. Reinstall RAN Booster from a published release archive in <a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">Plugins</a>, or run <code>composer install</code> to update <code>vendor/</code> in a source checkout, so its bundled GitHub module matches this version of Booster.</p>',
 			$first
 		);
+		self::assertStringNotContainsString( 'panel=installation', $first );
+		self::assertStringNotContainsString( 'panel=support-report', $first );
 		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
 		self::assertSame(
 			"GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.",
@@ -133,12 +140,13 @@ final class GitHubSupplierNoticeTest extends TestCase {
 		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
 		$no_plugins_cap                       = (string) $bundled->recovery_html();
 		self::assertStringNotContainsString( 'plugins.php', $no_plugins_cap );
-		self::assertStringContainsString( 'panel=installation', $no_plugins_cap );
-		self::assertStringContainsString( 'panel=support-report', $no_plugins_cap );
+		self::assertStringNotContainsString( 'panel=installation', $no_plugins_cap );
+		self::assertStringNotContainsString( 'panel=support-report', $no_plugins_cap );
+		self::assertStringContainsString( 'in Plugins, or run', $no_plugins_cap );
 
 		$GLOBALS['ran_booster_supplier_caps'] = array( 'activate_plugins' );
 		$no_options_cap                       = (string) $bundled->recovery_html();
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster', $no_options_cap );
+		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $no_options_cap );
 		self::assertStringNotContainsString( 'panel=installation', $no_options_cap );
 		self::assertStringNotContainsString( 'panel=support-report', $no_options_cap );
 
@@ -196,7 +204,7 @@ final class GitHubSupplierNoticeTest extends TestCase {
 		$output = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'notice-warning', $output );
-		self::assertStringContainsString( 'Provider &quot;gl&quot; is unavailable because more than one plugin provides it: Alpha Provider, beta.', $output );
+		self::assertStringContainsString( 'Provider &quot;gl&quot; is unavailable because <a href="https://example.test/wp-admin/plugins.php">more than one plugin</a> provides it: Alpha Provider, beta.', $output );
 		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
 
 		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );

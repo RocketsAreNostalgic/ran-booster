@@ -36,10 +36,8 @@ final class GitHubSupplierNotice {
 	 * Escaped HTML recovery guidance when Booster's bundled GitHub module failed to load.
 	 */
 	private static function bundled_failure_html(
-		?string $troubleshooting_url = null,
 		?string $lead = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): string {
 		$lead_text        = $lead ?? __( "GitHub is unavailable because Booster's GitHub module could not load.", 'ran-booster' );
 		$safe_plugins_url = null !== $plugins_url ? self::escaped_url( $plugins_url ) : self::plugins_url( 'RAN Booster' );
@@ -47,31 +45,14 @@ final class GitHubSupplierNotice {
 		$plugins_close    = null !== $safe_plugins_url ? '</a>' : '';
 		$reinstall        = sprintf(
 			/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing; 3: composer install command wrapped in code tags; 4: vendor directory wrapped in code tags. */
-			esc_html( __( 'Reinstall RAN Booster from a published release archive in %1$sWordPress → Plugins%2$s, or run %3$s to update %4$s in a source checkout, so its bundled GitHub module matches this version of Booster.', 'ran-booster' ) ),
+			esc_html( __( 'Reinstall RAN Booster from a published release archive in %1$sPlugins%2$s, or run %3$s to update %4$s in a source checkout, so its bundled GitHub module matches this version of Booster.', 'ran-booster' ) ),
 			$plugins_open,
 			$plugins_close,
 			'<code>composer install</code>',
 			'<code>vendor/</code>'
 		);
 
-		$installation_url = $include_troubleshooting_links && null !== $troubleshooting_url
-			? self::escaped_url( self::with_query_param( $troubleshooting_url, 'panel', 'installation' ) )
-			: null;
-		$report_url       = $include_troubleshooting_links && null !== $troubleshooting_url
-			? self::escaped_url( self::with_query_param( $troubleshooting_url, 'panel', 'support-report' ) )
-			: null;
-		if ( null === $installation_url || null === $report_url ) {
-			return esc_html( $lead_text ) . ' ' . $reinstall;
-		}
-
-		return esc_html( $lead_text ) . ' ' . $reinstall . ' ' . sprintf(
-			/* translators: 1: opening link tag to Troubleshooting Installation; 2: closing link tag; 3: opening link tag to Diagnostic report; 4: closing link tag. */
-			esc_html( __( 'Review %1$sTroubleshooting → Installation%2$s or generate a %3$sDiagnostic report%4$s for details.', 'ran-booster' ) ),
-			'<a href="' . $installation_url . '">',
-			'</a>',
-			'<a href="' . $report_url . '">',
-			'</a>'
-		);
+		return esc_html( $lead_text ) . ' ' . $reinstall;
 	}
 
 	/**
@@ -79,11 +60,9 @@ final class GitHubSupplierNotice {
 	 */
 	public function recovery_html(
 		?string $lead = null,
-		?string $troubleshooting_url = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): ?string {
-		return self::recovery_html_for( $this->providers, $lead, $troubleshooting_url, $plugins_url, $include_troubleshooting_links );
+		return self::recovery_html_for( $this->providers, $lead, $plugins_url );
 	}
 
 	/**
@@ -91,14 +70,12 @@ final class GitHubSupplierNotice {
 	 */
 	public static function active_recovery_html(
 		?string $lead = null,
-		?string $troubleshooting_url = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): ?string {
 		$providers = self::$observed_providers?->get();
 
 		return $providers instanceof ProviderRegistry
-			? self::recovery_html_for( $providers, $lead, $troubleshooting_url, $plugins_url, $include_troubleshooting_links )
+			? self::recovery_html_for( $providers, $lead, $plugins_url )
 			: null;
 	}
 
@@ -129,24 +106,47 @@ final class GitHubSupplierNotice {
 	 * One sentence naming a conflicted non-GitHub provider and its claimants, or null when no conflict exists.
 	 */
 	public function conflict_sentence( string $provider_code ): ?string {
+		return $this->conflict_message( $provider_code );
+	}
+
+	/** Escaped HTML conflict notice linking WordPress Plugins when the current user can manage plugins. */
+	private function conflict_html( string $provider_code ): ?string {
+		$safe_plugins = self::plugins_url();
+		$link_open    = null !== $safe_plugins ? '<a href="' . $safe_plugins . '">' : '';
+		$link_close   = null !== $safe_plugins ? '</a>' : '';
+
+		return $this->conflict_message( $provider_code, $link_open, $link_close, true );
+	}
+
+	private function conflict_message(
+		string $provider_code,
+		string $link_open = '',
+		string $link_close = '',
+		bool $escape = false
+	): ?string {
 		$conflicts = $this->providers->conflicted_providers();
 		if ( ! array_key_exists( $provider_code, $conflicts ) ) {
 			return null;
 		}
 		$claimants = $conflicts[ $provider_code ];
+		$format    = static fn ( string $text ): string => $escape ? esc_html( $text ) : $text;
 		if ( count( $claimants ) < 2 ) {
 			return sprintf(
-				/* translators: %s: provider code. */
-				__( 'Provider "%s" is unavailable because more than one plugin provides it.', 'ran-booster' ),
-				$provider_code
+				/* translators: 1: provider code; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
+				$format( __( 'Provider "%1$s" is unavailable because %2$smore than one plugin%3$s provides it.', 'ran-booster' ) ),
+				$format( $provider_code ),
+				$link_open,
+				$link_close
 			);
 		}
 		$names = implode( ', ', array_map( self::plugin_name( ... ), $claimants ) );
 		return sprintf(
-			/* translators: 1: provider code, 2: comma-separated plugin names. */
-			__( 'Provider "%1$s" is unavailable because more than one plugin provides it: %2$s.', 'ran-booster' ),
-			$provider_code,
-			$names
+			/* translators: 1: provider code; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing; 4: comma-separated plugin names. */
+			$format( __( 'Provider "%1$s" is unavailable because %2$smore than one plugin%3$s provides it: %4$s.', 'ran-booster' ) ),
+			$format( $provider_code ),
+			$link_open,
+			$link_close,
+			$format( $names )
 		);
 	}
 
@@ -169,7 +169,7 @@ final class GitHubSupplierNotice {
 			return;
 		}
 		if ( $this->providers->bundled_github_failed() ) {
-			$this->print_notice_html( 'warning', self::bundled_failure_html( self::troubleshooting_url() ) );
+			$this->print_notice_html( 'warning', self::bundled_failure_html() );
 		}
 		$supplier = $this->pending_supplier();
 		if ( null !== $supplier ) {
@@ -186,9 +186,9 @@ final class GitHubSupplierNotice {
 			}
 		}
 		foreach ( array_keys( $this->providers->conflicted_providers() ) as $provider_code ) {
-			$message = $this->conflict_sentence( $provider_code );
-			if ( null !== $message ) {
-				$this->print_notice( 'warning', $message );
+			$html = $this->conflict_html( $provider_code );
+			if ( null !== $html ) {
+				$this->print_notice_html( 'warning', $html );
 			}
 		}
 	}
@@ -218,16 +218,12 @@ final class GitHubSupplierNotice {
 	private static function recovery_html_for(
 		ProviderRegistry $providers,
 		?string $lead = null,
-		?string $troubleshooting_url = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): ?string {
 		if ( $providers->bundled_github_failed() ) {
 			return self::bundled_failure_html(
-				$troubleshooting_url ?? self::troubleshooting_url(),
 				$lead,
-				$plugins_url,
-				$include_troubleshooting_links
+				$plugins_url
 			);
 		}
 		$supplier = $providers->github_supplier();
@@ -289,17 +285,6 @@ final class GitHubSupplierNotice {
 		};
 	}
 
-	private static function troubleshooting_url(): ?string {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			return null;
-		}
-		$base = function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' )
-			? network_admin_url( 'admin.php' )
-			: ( function_exists( 'admin_url' ) ? admin_url( 'admin.php' ) : '' );
-
-		return '' !== trim( $base ) ? $base . '?page=ran-booster&tab=troubleshooting' : null;
-	}
-
 	private static function plugins_url( ?string $search = null ): ?string {
 		$path         = null !== $search && '' !== $search ? 'plugins.php?s=' . rawurlencode( $search ) : 'plugins.php';
 		$is_multisite = function_exists( 'is_multisite' ) && is_multisite();
@@ -311,18 +296,6 @@ final class GitHubSupplierNotice {
 		}
 
 		return null;
-	}
-
-	private static function with_query_param( string $url, string $param, string $value ): string {
-		$trimmed = trim( $url );
-		if ( '' === $trimmed ) {
-			return '';
-		}
-		if ( function_exists( 'add_query_arg' ) ) {
-			return add_query_arg( $param, $value, $trimmed );
-		}
-
-		return $trimmed . ( str_contains( $trimmed, '?' ) ? '&' : '?' ) . rawurlencode( $param ) . '=' . rawurlencode( $value );
 	}
 
 	private static function escaped_url( string $url ): ?string {

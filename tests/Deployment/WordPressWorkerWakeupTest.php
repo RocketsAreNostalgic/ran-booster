@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for scheduling the deployment worker through WP-Cron.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -152,7 +157,7 @@ final class WordPressWorkerWakeupTest extends TestCase {
 			$booster->activate();
 			self::fail( 'Activation failure should terminate through wp_die().' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertStringContainsString( 'WordPress can create and update plugin tables', $exception->getMessage() );
+			self::assertStringContainsString( 'Confirm that the WordPress database user can create and update InnoDB plugin tables', $exception->getMessage() );
 			self::assertStringContainsString( 'WordPress left the plugin inactive', $exception->getMessage() );
 			self::assertStringNotContainsString( 'secret-token', $exception->getMessage() );
 			self::assertStringNotContainsString( '/srv/private', $exception->getMessage() );

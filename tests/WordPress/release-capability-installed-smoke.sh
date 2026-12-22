@@ -108,7 +108,8 @@ printf '%s\n' '<?php' '// Silence is golden.' > "$archive_root/theme/ran-booster
 
 export RAN_BOOSTER_RELEASE_CAPABILITY_ARCHIVE_ROOT="$archive_root"
 "$php_bin" "$wp_cli" eval-file "$proof" --user=admin --path="$wordpress"
-"$php_bin" "$wp_cli" eval-file "$public_release_proof" --user=admin --path="$wordpress"
+# Booster's debug log prints only bounded codes, so a failed inspection names its reason in the CI output.
+"$php_bin" "$wp_cli" eval-file "$public_release_proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
 
 probe_source="$root/tests/WordPress/native-lifecycle-bootstrap-probe.php"
 probe_target="$wordpress/wp-content/mu-plugins/ran-booster-c4-bootstrap-probe.php"

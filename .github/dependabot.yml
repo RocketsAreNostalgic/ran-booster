@@ -1,0 +1,80 @@
+# RAN package updates. The master copy and the rules are in
+# https://github.com/RocketsAreNostalgic/.github/blob/main/docs/quality/PACKAGE_UPDATES.md
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      # A person chooses major updates. This doesn't hold back security fixes.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      # quality-config needs exact versions of these. Update them together with it.
+      - dependency-name: '@wordpress/eslint-plugin'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@wordpress/prettier-config'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@wordpress/stylelint-config'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # This must match the version in ran-wp-ui-static. Update them together.
+      - dependency-name: '@wordpress/ui'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # These build the committed interface files, and a test checks their versions.
+      # Update them together, then rebuild.
+      - dependency-name: 'esbuild'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: 'rollup'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@rollup/plugin-node-resolve'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@rollup/plugin-commonjs'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # A test needs assets/lib/htmx to match this package exactly. Update them together.
+      - dependency-name: 'htmx.org'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns: ['*']
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: composer
+    directory: /
+    # Stay inside the ranges in composer.json. Some, such as the WordPress stubs,
+    # hold a package at the oldest version we support.
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      composer:
+        applies-to: version-updates
+        patterns: ['*']
+      composer-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(deps)
+    ignore:
+      # The shared workflow pins are updated separately.
+      - dependency-name: 'RocketsAreNostalgic/*'
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ['*']

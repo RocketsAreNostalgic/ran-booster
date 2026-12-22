@@ -52,7 +52,7 @@ Start with a public GitHub repository, so you don't need a token.
 3. Keep **Update source** on **Branch** and **Updates** on **Manual**, then click **Install plugin**.
 4. Activate it under **Plugins**. New installs arrive inactive.
 
-**Booster → Documentation** covers the next steps, including private repositories, Push-to-Deploy, and releases.
+The **Documentation** tab in Booster covers the next steps, including private repositories, Push-to-Deploy, and releases.
 
 ## Before you rely on it
 
@@ -72,6 +72,7 @@ Start with a public GitHub repository, so you don't need a token.
 | Change limits, emails, or other settings | [Settings](docs/settings.md) |
 | Fix a problem | **Booster → Troubleshooting** in WordPress |
 | Build a Git provider | [Custom Git providers](docs/custom-git-vendors.md) |
+| Stop using Booster | [Before you delete it](docs/operator-journeys.md#before-deleting-booster-on-the-source) |
 | Report a security problem in private | [Security policy](SECURITY.md) |
 | Find anything else | [Documentation index](docs/README.md) |
 

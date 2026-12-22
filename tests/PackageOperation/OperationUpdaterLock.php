@@ -33,17 +33,6 @@ final class OperationUpdaterLock extends WordPressUpdaterLock {
 		return $this->token;
 	}
 
-	public function try_acquire_without_reclaim( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): ?string {
-		unset( $owner_operation );
-		$this->events[] = 'acquire';
-		if ( ! $this->available ) {
-			return null;
-		}
-
-		$this->token = 'fixture-lock';
-		return $this->token;
-	}
-
 	public function release( string $token ): bool {
 		$this->events[] = 'release:' . $token;
 		return $this->releasable;

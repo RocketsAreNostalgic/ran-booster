@@ -877,7 +877,7 @@ final class ReleaseManagementControls {
 		return $sections;
 	}
 
-
+	/** Prints the static published-release help for the Documentation screen; it reads and changes no package state. */
 	public function render_documentation_content(): void {
 		?>
 				<p><?php esc_html_e( 'Published release management lets an eligible Booster-managed plugin or theme follow exact uploaded release ZIPs instead of a repository branch.', 'ran-booster' ); ?></p>
@@ -892,7 +892,7 @@ final class ReleaseManagementControls {
 				<p><?php esc_html_e( 'For a not-yet-managed package, candidate listing is metadata-only. Choose one of at most eight eligible releases; inspection downloads, validates and discards that exact ZIP, then binds the reviewed choice to installation with a fingerprint.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Install performs a fresh exact acquisition. Before WordPress changes files, Booster rechecks fingerprint continuity, archive shape and size, Git provider and local digests, headers and package identity. WordPress installs synchronously, then Booster verifies the installed identity and unchanged target activation before connecting it.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open the package settings, choose Releases, review Release readiness, then choose Use releases. Booster checks and installs the release in one step; viewing settings changes nothing.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'Switching to releases installs the newest release on the selected track, and switching back to Branch installs the chosen branch build. A package with Updates set to Disabled can\'t switch in either direction. Switching turns Automatic into Manual; Manual stays as it is. Webhook settings don\'t change.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Switching to releases installs the release you choose and confirm, which can be older than the installed version, and switching back to Branch installs the chosen branch build. A package with Updates set to Disabled can\'t switch in either direction. Switching turns Automatic into Manual; Manual stays as it is. Webhook settings don\'t change.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Use Check releases on the managed Plugins or Themes screen to refresh release metadata. Booster validates the candidate, but WordPress remains the installer. Open WordPress updates to use the administrator’s normal WordPress update workflow.', 'ran-booster' ); ?></p>
 				<h3><?php esc_html_e( 'Recovery and support', 'ran-booster' ); ?></h3>
 				<p><?php esc_html_e( 'Installed but unmanaged means a package now exists but Booster did not connect it. Verify its installed version and activation state before using Connect an installed plugin or Connect an installed theme, or retrying. An uncertain state or cleanup failure does not claim installation success: inspect installed packages and Booster management before retrying.', 'ran-booster' ); ?></p>

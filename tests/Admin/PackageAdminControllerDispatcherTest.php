@@ -452,7 +452,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		WordPressUpdaterLock::take_refusal();
 		try {
 			$token = ( new WordPressUpdaterLock() )->acquire();
-			self::assertNull( ( new WordPressUpdaterLock() )->try_acquire_without_reclaim() );
+			self::assertTrue( ( new WordPressUpdaterLock() )->is_occupied() );
 			$controller = new PackageAdminController();
 			// A non-lock bulk error never names the holder of a refusal left over from earlier in the request.
 			$url = $controller->bulk_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'credential_unavailable' ), array() );

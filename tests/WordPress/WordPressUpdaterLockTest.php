@@ -254,8 +254,7 @@ final class WordPressUpdaterLockTest extends TestCase {
 
 	public function test_core_accepts_and_issues_the_branch_updater_token_grammar(): void {
 		$lock     = new WordPressUpdaterLock();
-		$upstream = $lock->try_acquire_without_reclaim();
-		self::assertIsString( $upstream );
+		$upstream = $lock->acquire();
 		self::assertMatchesRegularExpression( '/\A[0-9]+\.[0-9]{27}\z/D', $upstream );
 		self::assertSame( $upstream, $lock->current_token() );
 		self::assertTrue( $lock->release( $upstream ) );
@@ -314,10 +313,10 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( array(), $this->database->option_rows );
 
 		// Callers that pass no operation, or an invalid code, record the generic one.
-		$token = (string) $lock->try_acquire_without_reclaim();
+		$token = $lock->acquire();
 		self::assertSame( WordPressUpdaterLock::DEFAULT_OPERATION, $lock->recorded_owner()['operation'] ?? null );
 		self::assertTrue( $lock->release( $token ) );
-		$token = (string) $lock->try_acquire_without_reclaim( 'Not A Code' );
+		$token = $lock->acquire( 'Not A Code' );
 		self::assertSame( $token . '|package_operation|1700000000', $this->database->option_rows[ self::OWNER ] );
 		self::assertTrue( $lock->release( $token ) );
 		$seen = null;

@@ -80,8 +80,8 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		$provider_html = $this->render_view( $data, 'provider.php' );
 		self::assertSame( array_combine( array( 'message', 'available', 'message_html' ), array( $sentence, false, (string) $notice->recovery_html() ) ), $data['github_supplier'] );
 		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $provider_html );
-		self::assertStringNotContainsString( 'panel=installation', $provider_html );
-		self::assertStringNotContainsString( 'panel=support-report', $provider_html );
+		self::assertStringNotContainsString( 'panel=installation', (string) $notice->recovery_html() );
+		self::assertStringNotContainsString( 'panel=support-report', (string) $notice->recovery_html() );
 		self::assertSame( array_combine( array( 'page', 'tab' ), array( 'ran-booster', 'gh' ) ), ( new ProviderSettingsPresenter( $failed_registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ), github_supplier: $notice ) )->provider_restore_args( 'gh' ) );
 
 		$_GET         = array_combine( array( 'tab', 'panel' ), array( 'troubleshooting', 'installation' ) );

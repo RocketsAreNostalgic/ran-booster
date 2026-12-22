@@ -260,7 +260,7 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringContainsString( '<span class="rbd-c">1</span>', $html );
 	}
 
-	public function test_webhook_rejection_alert_falls_back_to_activity_when_provider_tab_is_unavailable(): void {
+	public function test_webhook_rejection_alert_never_links_to_an_unavailable_provider_tab(): void {
 		$github = $this->createStub( RepositoryProvider::class );
 		$github->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', new ProviderAdminMetadata( array(), array() ) ) );
 		$providers = new ProviderRegistry( array( $github ) );
@@ -302,8 +302,26 @@ final class DashboardWidgetTest extends TestCase {
 			null,
 			$deactivated_store
 		);
-		self::assertStringContainsString( 'page=ran-booster&tab=troubleshooting&panel=activity', $deactivated['alerts'][0]['url'] );
+		self::assertStringEndsWith( 'admin.php?page=ran-booster-extensions', $deactivated['alerts'][0]['url'] );
 		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
+
+		$third_party = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$this->webhook_store(
+				array(
+					'@rejected:zz' => array(
+						'schema_version' => 6,
+						'reason'         => 'signature_mismatch',
+						'rejected_at'    => '2026-12-18T08:30:00Z',
+					),
+				)
+			)
+		);
+		self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $third_party['alerts'][0]['url'] );
 
 		$container = new CoreContainer();
 		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );
@@ -317,7 +335,7 @@ final class DashboardWidgetTest extends TestCase {
 		$booster->render_dashboard_widget();
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity', $html );
+		self::assertStringContainsString( 'admin.php?page=ran-booster-extensions"', $html );
 		self::assertStringNotContainsString( 'tab=bb', $html );
 	}
 

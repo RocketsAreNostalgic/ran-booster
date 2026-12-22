@@ -452,7 +452,11 @@ final readonly class OnboardingPresenter {
 			? sprintf( __( 'Webhook rejected (%s).', 'ran-booster' ), $latest_reason )
 			/* translators: 1: number of providers with rejected webhooks, 2: latest closed webhook rejection reason code. */
 			: sprintf( __( '%1$d providers rejected webhooks (%2$s).', 'ran-booster' ), $count, $latest_reason );
-		$fallback_url = self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' );
+		$fallback_url = self::admin_url_for(
+			ProviderSettingsPresenter::is_catalogue_provider( $latest_provider )
+				? 'page=ran-booster-extensions'
+				: 'page=ran-booster&tab=troubleshooting&panel=activity'
+		);
 		try {
 			$normalized_provider = ProviderCode::parse( $latest_provider )->value;
 			$review_url          = null === $this->provider_tab_links || $this->provider_tab_links->available( $normalized_provider )

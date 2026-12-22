@@ -426,10 +426,15 @@ final readonly class ProviderSettingsPresenter {
 				: array( 'page' => 'ran-booster-extensions' );
 		}
 
-		return '' !== $provider_code
-			&& in_array( $provider_code, array_column( \RAN\Booster::extension_declarations( false ), 'provider_code' ), true )
+		return self::is_catalogue_provider( $provider_code )
 			? array( 'page' => 'ran-booster-extensions' )
 			: array();
+	}
+
+	/** Whether the Extensions screen lists this provider, so an operator can restore it there. */
+	public static function is_catalogue_provider( string $provider_code ): bool {
+		return '' !== $provider_code
+			&& in_array( $provider_code, array_column( \RAN\Booster::extension_declarations( false ), 'provider_code' ), true );
 	}
 
 	/**

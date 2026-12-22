@@ -107,26 +107,6 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	}
 
 	/**
-	 * Acquire only an absent row without reclaiming expired tokens (inherited parent contract; Core mutations use `acquire()`).
-	 *
-	 * @throws DeploymentStorageFailure When option storage cannot be verified.
-	 */
-	public function try_acquire_without_reclaim( string $owner_operation = self::DEFAULT_OPERATION ): ?string {
-		self::$refused_by = null;
-		// The read that finds a row present refuses and names its holder; an insert lost to a racing owner names none.
-		$holder = $this->read_lock_value( $this->require_options_table() );
-		if ( null === $holder ) {
-			$token = $this->guard_storage( fn (): ?string => parent::try_acquire_without_reclaim() );
-			$token = null === $token ? null : $this->recorded( $token, $owner_operation );
-			if ( null !== $token ) {
-				return $token;
-			}
-		}
-		self::$refused_by = $holder;
-		return null;
-	}
-
-	/**
 	 * Acquire `auto_updater.lock`, reclaiming only valid hour-old rows and recording `$owner_operation`.
 	 *
 	 * @throws DeploymentStorageFailure When option storage cannot be verified.

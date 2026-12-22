@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for the cached Branch check result on the Dashboard and the lock owner it names.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -186,7 +191,7 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		$owner = new ReflectionProperty( Dashboard::class, 'updater_lock_owner' );
 		$check = new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' );
 		// A refusal left over from earlier in the request, then a check that never takes the lock: no one is named.
-		self::assertNull( ( new WordPressUpdaterLock() )->try_acquire_without_reclaim() );
+		self::assertTrue( ( new WordPressUpdaterLock() )->is_occupied() );
 		list( $dashboard, $package ) = $this->branch_check_dashboard( new WordPressUpdaterLock(), PackageSource::RELEASE_ASSET );
 		self::assertSame( 'unable_to_check', $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertNull( $owner->getValue( $dashboard ) );

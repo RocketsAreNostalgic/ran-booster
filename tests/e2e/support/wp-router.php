@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\E2E\Support;
 
+// Loaded here, not with auto_prepend_file, which PHP's server would run twice for one request.
+require_once dirname( __DIR__, 2 ) . '/Support/pinned-provider-dns.php';
+
 return ( static function (): bool {
 	if ( 'cli-server' !== PHP_SAPI ) {
 		return false;

@@ -34,6 +34,8 @@ proof="$root/tests/WordPress/release-capability-installed-smoke.php"
 native_seed="$root/tests/WordPress/native-lifecycle-installed-seed.php"
 native_proof="$root/tests/WordPress/native-lifecycle-installed-smoke.php"
 public_release_proof="$root/tests/WordPress/public-release-installed-smoke.php"
+# These proofs fake every provider response, so they must not depend on real DNS either (#2242).
+pinned_dns=(-d disable_functions=gethostbyname -d "auto_prepend_file=$root/tests/Support/pinned-provider-dns.php")
 fixture_source="$root/tests/fixtures/ran-booster-release-capability-provider"
 fixture_target="$wordpress/wp-content/plugins/ran-booster-release-capability-provider"
 plugin_target="$wordpress/wp-content/plugins/ran-booster-p2-fixture-plugin"
@@ -107,9 +109,9 @@ printf '%s\n' '<?php' '// Silence is golden.' > "$archive_root/theme/ran-booster
 "$php_bin" "$wp_cli" option add ran_booster_p2_theme_archive "$archive_root/theme.zip" --autoload=no --path="$wordpress"
 
 export RAN_BOOSTER_RELEASE_CAPABILITY_ARCHIVE_ROOT="$archive_root"
-"$php_bin" "$wp_cli" eval-file "$proof" --user=admin --path="$wordpress"
+"$php_bin" "${pinned_dns[@]}" "$wp_cli" eval-file "$proof" --user=admin --path="$wordpress"
 # Booster's debug log prints only bounded codes, so a failed inspection names its reason in the CI output.
-"$php_bin" "$wp_cli" eval-file "$public_release_proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
+"$php_bin" "${pinned_dns[@]}" "$wp_cli" eval-file "$public_release_proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
 
 probe_source="$root/tests/WordPress/native-lifecycle-bootstrap-probe.php"
 probe_target="$wordpress/wp-content/mu-plugins/ran-booster-c4-bootstrap-probe.php"
@@ -135,7 +137,7 @@ for scale in 1 5 10 20; do
 	"$php_bin" "$wp_cli" eval-file "$native_seed" --user=admin --path="$wordpress"
 	for (( target_index=1; target_index<=scale; ++target_index )); do
 		export RAN_BOOSTER_NATIVE_LIFECYCLE_INDEX="$target_index"
-		"$php_bin" "$wp_cli" eval-file "$native_proof" --user=admin --path="$wordpress"
+		"$php_bin" "${pinned_dns[@]}" "$wp_cli" eval-file "$native_proof" --user=admin --path="$wordpress"
 	done
 	"$php_bin" "$wp_cli" eval-file "$root/tests/WordPress/native-lifecycle-installed-verify.php" --user=admin --path="$wordpress"
 	"$php_bin" "$wp_cli" eval-file "$root/tests/WordPress/native-lifecycle-installed-cleanup.php" --user=admin --path="$wordpress"

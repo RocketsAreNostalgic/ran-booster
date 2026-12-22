@@ -1292,6 +1292,9 @@ export async function bootstrapE2eEnvironment() {
 				[
 					'-d',
 					'memory_limit=512M',
+					// wp-router.php supplies fixed provider DNS answers instead (#2242).
+					'-d',
+					'disable_functions=gethostbyname',
 					'-S',
 					`127.0.0.1:${wpPort}`,
 					'-t',

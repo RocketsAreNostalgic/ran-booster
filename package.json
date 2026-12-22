@@ -31,8 +31,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@babel/core": "7.29.7",
-    "@playwright/test": "1.66.0",
+    "@babel/core": "7.29.21",
+    "@playwright/test": "1.66.1",
     "@rocketsarenostalgic/quality-config": "github:RocketsAreNostalgic/ran-quality-config#7faebe578c509e9265769314fd41bb1485b868b0",
     "@rocketsarenostalgic/wp-ui-static": "github:RocketsAreNostalgic/ran-wp-ui-static#8c2f072e7b236015c1ae990aaa892db2ef757aba",
     "@rollup/plugin-commonjs": "29.0.3",
@@ -45,12 +45,12 @@
     "eslint": "9.39.5",
     "htmx.org": "2.0.10",
     "husky": "^9.1.7",
-    "prettier": "3.9.5",
+    "prettier": "3.10.3",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "rollup": "4.68.0",
-    "stylelint": "17.14.1",
-    "stylelint-scss": "7.2.0",
+    "stylelint": "17.16.0",
+    "stylelint-scss": "7.5.0",
     "typescript": "6.0.3"
   },
   "prettier": "@rocketsarenostalgic/quality-config/prettier"

@@ -25,6 +25,7 @@ use RAN\Admin\SecretsRuntimeAvailabilityNotice;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\Plugin;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -261,7 +262,7 @@ final class DashboardWidgetTest extends TestCase {
 
 	public function test_webhook_rejection_alert_falls_back_to_activity_when_provider_tab_is_unavailable(): void {
 		$github = $this->createStub( RepositoryProvider::class );
-		$github->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$github->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', new ProviderAdminMetadata( array(), array() ) ) );
 		$providers = new ProviderRegistry( array( $github ) );
 		$links     = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) );
 		$presenter = new OnboardingPresenter( provider_tab_links: $links );
@@ -282,7 +283,7 @@ final class DashboardWidgetTest extends TestCase {
 				)
 			)
 		);
-		self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=push-to-deploy', $available['alerts'][0]['action_url'] );
+		self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=push-to-deploy', $available['alerts'][0]['url'] );
 
 		$deactivated_store = $this->webhook_store(
 			array(
@@ -301,8 +302,8 @@ final class DashboardWidgetTest extends TestCase {
 			null,
 			$deactivated_store
 		);
-		self::assertStringContainsString( 'page=ran-booster&tab=troubleshooting&panel=activity', $deactivated['alerts'][0]['action_url'] );
-		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['action_url'] );
+		self::assertStringContainsString( 'page=ran-booster&tab=troubleshooting&panel=activity', $deactivated['alerts'][0]['url'] );
+		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
 
 		$container = new CoreContainer();
 		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );

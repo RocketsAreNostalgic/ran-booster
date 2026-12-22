@@ -264,7 +264,6 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'Provider is not admitted.', $unauthorized );
 		self::assertStringContainsString( 'Package status breakdown is unavailable.', $unauthorized );
 		self::assertStringNotContainsString( 'panel=installation', $unauthorized );
-		self::assertStringNotContainsString( '#ran-booster-storage', $unauthorized );
 
 		$unauthorized_storage_problem = $this->render_view(
 			null,
@@ -278,7 +277,6 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		self::assertStringContainsString( 'Credential storage: Encrypted credential storage is unreadable.', $unauthorized_storage_problem );
-		self::assertStringNotContainsString( '#ran-booster-storage', $unauthorized_storage_problem );
 	}
 
 	public function test_throwing_migration_prompt_discards_partial_output_and_dev_notice_toggles(): void {

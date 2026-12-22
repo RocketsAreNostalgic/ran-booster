@@ -314,7 +314,7 @@ final readonly class DeploymentOutcome {
 				__( 'Booster stopped the package before changing files, and no exact failed check was recorded. Check the package and settings, then retry once. If it repeats, turn on %s and retry to capture the cause.', 'ran-booster' ),
 				self::logging_label()
 			),
-			'downgrade_blocked'                 => __( 'Booster blocked an older branch package before changing files. Restore a full-site backup or use a publisher-provided down-migration for intentional recovery.', 'ran-booster' ),
+			'downgrade_blocked'                 => __( 'Booster stopped before changing files because the branch has an older Version than the installed package. Push the code with a higher Version, then retry.', 'ran-booster' ),
 			'lock_unavailable'                  => __( 'Another deployment is using the WordPress package lock. Wait for it to finish, check Activity for a pending recovery, then retry.', 'ran-booster' ),
 			'policy_blocked'                    => __( 'A package update policy blocked this deployment. Review the package Updates settings and WordPress file modification configuration, then retry.', 'ran-booster' ),
 			'target_is_working_copy'            => self::working_copy_message(),
@@ -369,7 +369,7 @@ final readonly class DeploymentOutcome {
 			'archive_entry_unsupported'         => __( 'The package archive contains a link or device entry. Rebuild the archive with only regular files and directories, then retry.', 'ran-booster' ),
 			'archive_cleanup_failed'            => __( 'Booster could not safely clean up a temporary archive or Git provider authentication. Check server temporary-file access and the Git provider integration, then retry.', 'ran-booster' ),
 			'deployment_snapshot_changed'       => __( 'The package changed while Booster prepared the deployment. Review the current package source, then start a new deployment.', 'ran-booster' ),
-			'deployment_destination_exists'     => __( 'The package destination already exists and cannot be replaced safely. Link the installed plugin or theme in Booster if it is correct; otherwise inspect it and Activity before retrying.', 'ran-booster' ),
+			'deployment_destination_exists'     => __( 'The package destination already exists and cannot be replaced safely. Connect the installed plugin or theme in Booster if it is correct; otherwise inspect it and Activity before retrying.', 'ran-booster' ),
 			'deployment_self_update_blocked'    => __( 'Booster cannot update itself during this deployment. Update Booster separately before retrying the managed package.', 'ran-booster' ),
 			'deployment_release_source_blocked' => __( 'Branch deployment is unavailable for this release-managed package. Use Published releases or WordPress Updates for the release source, or explicitly switch the package source back to Branch.', 'ran-booster' ),
 			'source_paused'                     => __( 'Updates are paused by a site setting.', 'ran-booster' ),

@@ -13,16 +13,22 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\DatabaseCompatibilityNotice;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\ProviderTabLinks;
 use RAN\Admin\SecretsRuntimeAvailabilityNotice;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
@@ -251,6 +257,67 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringContainsString( 'Webhook rejected (signature_missing).', $html );
 		self::assertStringNotContainsString( '/srv/private/leaked-path', $html );
 		self::assertStringContainsString( '<span class="rbd-c">1</span>', $html );
+	}
+
+	public function test_webhook_rejection_alert_falls_back_to_activity_when_provider_tab_is_unavailable(): void {
+		$github = $this->createStub( RepositoryProvider::class );
+		$github->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$providers = new ProviderRegistry( array( $github ) );
+		$links     = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) );
+		$presenter = new OnboardingPresenter( provider_tab_links: $links );
+
+		$available = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$this->webhook_store(
+				array(
+					'@rejected:gh' => array(
+						'schema_version' => 6,
+						'reason'         => 'signature_mismatch',
+						'rejected_at'    => '2026-12-18T08:30:00Z',
+					),
+				)
+			)
+		);
+		self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=push-to-deploy', $available['alerts'][0]['action_url'] );
+
+		$deactivated_store = $this->webhook_store(
+			array(
+				'@rejected:bb' => array(
+					'schema_version' => 6,
+					'reason'         => 'signature_mismatch',
+					'rejected_at'    => '2026-12-18T08:30:00Z',
+				),
+			)
+		);
+		$deactivated       = $presenter->build_dashboard_widget(
+			$this->plugins_repo( array() ),
+			$this->themes_repo( array() ),
+			null,
+			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
+			null,
+			$deactivated_store
+		);
+		self::assertStringContainsString( 'page=ran-booster&tab=troubleshooting&panel=activity', $deactivated['alerts'][0]['action_url'] );
+		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['action_url'] );
+
+		$container = new CoreContainer();
+		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );
+		$container->bind( ThemeRepository::class, $this->themes_repo( array() ) );
+		$container->bind( ProviderTabLinks::class, $links );
+		$container->bind( WebhookStateStore::class, $deactivated_store );
+		$booster               = new Booster( $container );
+		$booster->booster_path = dirname( __DIR__, 2 ) . '/';
+
+		ob_start();
+		$booster->render_dashboard_widget();
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity', $html );
+		self::assertStringNotContainsString( 'tab=bb', $html );
 	}
 
 	/** @return Booster&object{registered: list<array{widget_id: string, widget_name: string, callback: callable}>} */

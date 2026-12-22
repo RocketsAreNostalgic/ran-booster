@@ -34,13 +34,13 @@ $plain_text_summary = '' !== $report_json ? \RAN\Troubleshooting\SupportReport::
 		<p><?php esc_html_e( 'Diagnostic runs from the last hour are included automatically.', 'ran-booster' ); ?></p>
 		<p>
 			<?php
-			$logging_url = current_user_can( 'manage_options' ) ? $troubleshooting_base . '&panel=logging' : '';
 			echo wp_kses(
-				sprintf(
+				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to Logging, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'Logging captures Booster events only. If evidence is missing, start %1$sLogging%2$s, reproduce the problem, then generate another report. Earlier events cannot be recovered.', 'ran-booster' ),
-					'' !== $logging_url ? '<a href="' . esc_url( $logging_url ) . '">' : '',
-					'' !== $logging_url ? '</a>' : ''
+					__( 'Logging captures Booster events only. If evidence is missing, start %1$sLogging%2$s, reproduce the problem, then generate another report. Earlier events cannot be recovered.', 'ran-booster' ),
+					current_user_can( 'manage_options' ) ? $troubleshooting_base . '&panel=logging' : null,
+					true,
+					false
 				),
 				array( 'a' => array( 'href' => true ) )
 			);

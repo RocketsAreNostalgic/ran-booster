@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for background deployment failure notices, emails and package rows.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

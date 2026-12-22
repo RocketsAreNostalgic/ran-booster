@@ -448,11 +448,12 @@ class Booster {
 		$plugins_open                      = '' !== $plugins_url ? '<a href="' . esc_url( $plugins_url ) . '">' : '';
 		$plugins_close                     = '' !== $plugins_url ? '</a>' : '';
 		$message_html                      = match ( count( $active ) ) {
-			0 => sprintf(
+			0 => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-				esc_html__( 'Booster could not verify the list of active WordPress plugins, so package changes and deployments are paused. Repair the site active plugins option or %1$sdeactivate%2$s Booster to continue.', 'ran-booster' ),
-				$plugins_open,
-				$plugins_close
+				__( 'Booster could not verify the list of active WordPress plugins, so package changes and deployments are paused. Repair the site active plugins option or %1$sdeactivate%2$s Booster to continue.', 'ran-booster' ),
+				'' !== $plugins_url ? $plugins_url : null,
+				true,
+				false
 			),
 			1 => sprintf(
 				/* translators: 1: conflicting plugin name; 2: opening link tag to WordPress Plugins, or nothing; 3: closing link tag, or nothing. */
@@ -676,11 +677,14 @@ class Booster {
 			return;
 		}
 
-		$plugins       = $this->optional_service( \RAN\Storage\PluginRepository::class );
-		$themes        = $this->optional_service( \RAN\Storage\ThemeRepository::class );
-		$activity      = $this->optional_service( \RAN\Activity\ActivityStore::class );
-		$webhook_state = $this->optional_service( \RAN\Webhook\WebhookStateStore::class );
-		$presenter     = new \RAN\Admin\OnboardingPresenter();
+		$plugins            = $this->optional_service( \RAN\Storage\PluginRepository::class );
+		$themes             = $this->optional_service( \RAN\Storage\ThemeRepository::class );
+		$activity           = $this->optional_service( \RAN\Activity\ActivityStore::class );
+		$webhook_state      = $this->optional_service( \RAN\Webhook\WebhookStateStore::class );
+		$provider_tab_links = $this->optional_service( \RAN\Admin\ProviderTabLinks::class );
+		$presenter          = new \RAN\Admin\OnboardingPresenter(
+			provider_tab_links: $provider_tab_links instanceof \RAN\Admin\ProviderTabLinks ? $provider_tab_links : null
+		);
 
 		$payload    = $presenter->build_dashboard_widget(
 			$plugins instanceof \RAN\Storage\PluginRepository ? $plugins : null,

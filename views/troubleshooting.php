@@ -191,7 +191,7 @@ $repository_placeholder = array() === $locator_examples
 
 		<?php if ( ! $has_providers ) { ?>
 			<?php
-			$no_providers_body = \RAN\Admin\GitHubSupplierNotice::active_recovery_html( null, $troubleshooting_base, null, false );
+			$no_providers_body = \RAN\Admin\GitHubSupplierNotice::active_recovery_html();
 			if ( null === $no_providers_body ) {
 				$no_providers_cause = is_string( $troubleshooting['github_supplier'] ?? null ) && '' !== trim( $troubleshooting['github_supplier'] )
 					? trim( $troubleshooting['github_supplier'] )
@@ -199,14 +199,13 @@ $repository_placeholder = array() === $locator_examples
 				$can_manage_plugins = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
 				$wp_plugins_url     = $can_manage_plugins
 					? ( is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) )
-					: '';
-				$plugins_open       = '' !== $wp_plugins_url ? '<a href="' . esc_url( $wp_plugins_url ) . '">' : '';
-				$plugins_close      = '' !== $wp_plugins_url ? '</a>' : '';
-				$generic_recovery   = sprintf(
+					: null;
+				$generic_recovery   = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sPlugins%2$s.', 'ran-booster' ),
-					$plugins_open,
-					$plugins_close
+					__( 'No Git provider is currently loaded, so provider diagnostics cannot run. Verify that RAN Booster and any Git provider add-ons are installed and active in %1$sPlugins%2$s.', 'ran-booster' ),
+					$wp_plugins_url,
+					true,
+					false
 				);
 				$no_providers_body = '' !== $no_providers_cause
 					? esc_html( $no_providers_cause ) . ' ' . $generic_recovery
@@ -462,29 +461,22 @@ $repository_placeholder = array() === $locator_examples
 							<td data-label="<?php esc_attr_e( 'Details', 'ran-booster' ); ?>"><?php echo esc_html( $result['message'] ); ?></td>
 							<td data-label="<?php esc_attr_e( 'Action', 'ran-booster' ); ?>">
 								<?php
-								$can_open_troubleshooting_panel = current_user_can( 'manage_options' );
-								if ( 'local.deployment_attempts.attention_required' === $result['code'] ) {
-									echo wp_kses(
-										sprintf(
-											/* translators: 1: opening link tag to Deployment activity, or nothing; 2: closing link tag, or nothing. */
-											esc_html__( 'Review %1$sDeployment activity%2$s and reconcile only after confirming the worker has stopped.', 'ran-booster' ),
-											$can_open_troubleshooting_panel ? '<a href="' . esc_url( $troubleshooting_base . '&panel=activity' ) . '">' : '',
-											$can_open_troubleshooting_panel ? '</a>' : ''
+								echo esc_html( $result['remediation'] );
+								if ( current_user_can( 'manage_options' ) ) {
+									$diagnostic_action_link = match ( $result['code'] ) {
+										'local.deployment_attempts.attention_required' => array(
+											$troubleshooting_base . '&panel=activity',
+											__( 'Open Deployment activity', 'ran-booster' ),
 										),
-										array( 'a' => array( 'href' => true ) )
-									);
-								} elseif ( 'local.database.schema_unavailable' === $result['code'] ) {
-									echo wp_kses(
-										sprintf(
-											/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
-											esc_html__( 'Booster database storage needs attention. Review %1$sInstallation%2$s before trying again.', 'ran-booster' ),
-											$can_open_troubleshooting_panel ? '<a href="' . esc_url( $troubleshooting_base . '&panel=installation' ) . '">' : '',
-											$can_open_troubleshooting_panel ? '</a>' : ''
+										'local.database.schema_unavailable' => array(
+											$troubleshooting_base . '&panel=installation',
+											__( 'Open Installation', 'ran-booster' ),
 										),
-										array( 'a' => array( 'href' => true ) )
-									);
-								} else {
-									echo esc_html( $result['remediation'] );
+										default => null,
+									};
+									if ( null !== $diagnostic_action_link ) {
+										echo ' <a href="' . esc_url( $diagnostic_action_link[0] ) . '">' . esc_html( $diagnostic_action_link[1] ) . '</a>';
+									}
 								}
 								?>
 							</td>

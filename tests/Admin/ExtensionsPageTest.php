@@ -260,7 +260,7 @@ final class ExtensionsPageTest extends TestCase {
 					),
 				),
 				array( $migrator ),
-				array( 'Your installed version 0.1.0-beta.10 is older; update it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins</a>.' ),
+				array( 'Your installed version 0.1.0-beta.10 is older; update it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.' ),
 				array( 'Manage plugin' ),
 			),
 			'newer or unverified versions never offer downgrade' => array(
@@ -280,8 +280,8 @@ final class ExtensionsPageTest extends TestCase {
 				),
 				array(),
 				array(
-					'Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins</a>.',
-					'The installed extension version could not be verified; review it in <a href="https://example.test/wp-admin/plugins.php?s=Bitbucket">Plugins</a> before updating.',
+					'Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.',
+					'The installed extension version could not be verified; review it in <a href="https://example.test/wp-admin/plugins.php?s=Bitbucket">Plugins<span class="screen-reader-text">: RAN Booster for Bitbucket Cloud</span></a> before updating.',
 				),
 				array( 'update it in', 'Manage plugin' ),
 			),

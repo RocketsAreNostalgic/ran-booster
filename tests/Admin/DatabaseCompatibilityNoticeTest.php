@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for the unsupported-database admin notice.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for the closed-code feedback flash and its markup.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

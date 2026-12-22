@@ -135,12 +135,13 @@ if ( array() !== $booster_rows ) {
 	<?php
 }
 if ( array() !== $core_update_fields || 'preference_disabled' === $self_update_reason ) {
-	$self_update_message_html = 'preference_disabled' === $self_update_reason && current_user_can( 'manage_options' )
-		? sprintf(
-			/* translators: 1: opening link tag to Settings; 2: closing link tag. */
-			esc_html__( 'Core updates are turned off in %1$sSettings%2$s.', 'ran-booster' ),
-			'<a href="' . esc_url( $admin_base . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' ) . '">',
-			'</a>'
+	$self_update_message_html = 'preference_disabled' === $self_update_reason
+		? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+			/* translators: 1: opening link tag to Settings, or nothing; 2: closing link tag, or nothing. */
+			__( 'Core updates are turned off in %1$sSettings%2$s.', 'ran-booster' ),
+			current_user_can( 'manage_options' ) ? $admin_base . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' : null,
+			true,
+			false
 		)
 		: esc_html( $self_update_message );
 	?>

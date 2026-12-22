@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for the GitHub module supplier and conflict notices.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

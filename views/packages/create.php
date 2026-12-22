@@ -44,16 +44,7 @@ if ( array() === $provider_options ) {
 	$empty_provider_notice = is_string( $package_provider_settings['unavailable_notice_html'] ?? null ) && '' !== $package_provider_settings['unavailable_notice_html']
 		? $package_provider_settings['unavailable_notice_html']
 		: \RAN\Admin\GitHubSupplierNotice::active_recovery_html(
-			__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' ),
-			current_user_can( 'manage_options' )
-				? add_query_arg(
-					array(
-						'page' => 'ran-booster',
-						'tab'  => 'troubleshooting',
-					),
-					$package_view->get_admin_url()
-				)
-				: null
+			__( "No Git provider is available because Booster's GitHub module could not load.", 'ran-booster' )
 		);
 	?>
 <header class="ran-booster-package-settings__heading ran-booster-identity-header">

@@ -53,7 +53,8 @@ final readonly class OnboardingPresenter {
 	public const PRESENTATION_OPTION = GeneralPreferenceStore::OVERVIEW_PRESENTATION_OPTION;
 
 	public function __construct(
-		private ?WebhookReadiness $webhook_readiness = null
+		private ?WebhookReadiness $webhook_readiness = null,
+		private ?ProviderTabLinks $provider_tab_links = null
 	) {
 	}
 
@@ -451,11 +452,14 @@ final readonly class OnboardingPresenter {
 			? sprintf( __( 'Webhook rejected (%s).', 'ran-booster' ), $latest_reason )
 			/* translators: 1: number of providers with rejected webhooks, 2: latest closed webhook rejection reason code. */
 			: sprintf( __( '%1$d providers rejected webhooks (%2$s).', 'ran-booster' ), $count, $latest_reason );
+		$fallback_url = self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' );
 		try {
 			$normalized_provider = ProviderCode::parse( $latest_provider )->value;
-			$review_url          = self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' );
+			$review_url          = null === $this->provider_tab_links || $this->provider_tab_links->available( $normalized_provider )
+				? self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' )
+				: $fallback_url;
 		} catch ( InvalidProviderCode ) {
-			$review_url = self::admin_url_for( 'page=ran-booster&tab=troubleshooting&panel=activity' );
+			$review_url = $fallback_url;
 		}
 
 		return array(

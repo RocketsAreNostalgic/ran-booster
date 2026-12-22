@@ -92,17 +92,18 @@ $package_settings_label = 'theme' === $package_type
 		$show_recovery_steps = 'needs_attention' === $item['state'] || 'deployment_maintenance_active' === $item['outcome_code'];
 		$recovery_steps_url  = $show_recovery_steps && current_user_can( 'manage_options' )
 			? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-deployment-recovery'
-			: '';
+			: null;
 		?>
 		<p><strong><?php echo esc_html( $outcome_label ); ?>:</strong> <?php echo null === $item['outcome_code'] ? esc_html__( 'This operation has not reached a recorded outcome.', 'ran-booster' ) : wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $item['outcome_code'], $deployment_activity['outcome_facts'] ?? null, is_string( $deployment_activity['source_label'] ?? null ) ? $deployment_activity['source_label'] : '' ) ); ?>
 		<?php
 		if ( $show_recovery_steps ) {
 			echo ' ' . wp_kses(
-				sprintf(
+				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to recovery steps documentation, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'Follow the %1$srecovery steps%2$s before retrying.', 'ran-booster' ),
-					'' !== $recovery_steps_url ? '<a href="' . esc_url( $recovery_steps_url ) . '">' : '',
-					'' !== $recovery_steps_url ? '</a>' : ''
+					__( 'Follow the %1$srecovery steps%2$s before retrying.', 'ran-booster' ),
+					$recovery_steps_url,
+					true,
+					false
 				),
 				array( 'a' => array( 'href' => true ) )
 			);

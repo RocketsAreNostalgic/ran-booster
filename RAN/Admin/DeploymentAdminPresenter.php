@@ -11,6 +11,7 @@ namespace RAN\Admin;
 
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\AdminNotice;
+use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
@@ -125,7 +126,7 @@ final class DeploymentAdminPresenter {
 		$outcome_html     = $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label );
 		$outcome_has_link = 1 === preg_match( '/<a(?:\s|>)/i', $outcome_html );
 		if ( ! $outcome_has_link && current_user_can( 'manage_options' ) ) {
-			$activity_url = self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity';
+			$activity_url = WebhookManagementAdminUrl::for_path( 'admin.php' ) . '?page=ran-booster&tab=troubleshooting&panel=activity';
 			/* translators: 1: safe deployment result, 2: activity page URL, 3: activity ID. */
 			$message = sprintf( __( '%1$s <a href="%2$s">Activity ID</a>: <code>%3$s</code>.', 'ran-booster' ), $outcome_html, esc_url( $activity_url ), esc_html( $reference ) );
 		} else {
@@ -219,7 +220,7 @@ final class DeploymentAdminPresenter {
 		$state        = (string) $attempt['state'];
 		$package_type = (string) $attempt['package_type'];
 		$package_slug = (string) $attempt['package_slug'];
-		$activity_url = self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity'
+		$activity_url = WebhookManagementAdminUrl::for_path( 'admin.php' ) . '?page=ran-booster&tab=troubleshooting&panel=activity'
 			. '&attempt=' . rawurlencode( (string) $attempt['id'] ) . '&reference=' . rawurlencode( $reference );
 		if ( $failure->is_left_running() ) {
 			/* translators: 1: activity ID, 2: activity record link. */
@@ -1084,18 +1085,12 @@ final class DeploymentAdminPresenter {
 
 	/** @param array<string, int|string|null> $failure */
 	private function activity_url( array $failure ): string {
-		return self::admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity&attempt=' . rawurlencode( (string) $failure['attempt_id'] ) . '&reference=' . rawurlencode( (string) $failure['correlation_id'] );
+		return WebhookManagementAdminUrl::for_path( 'admin.php' ) . '?page=ran-booster&tab=troubleshooting&panel=activity&attempt=' . rawurlencode( (string) $failure['attempt_id'] ) . '&reference=' . rawurlencode( (string) $failure['correlation_id'] );
 	}
 
 	/** @param array<string, int|string|null> $failure */
 	private function credential_url( array $failure ): string {
-		return ProviderTabLinks::link( $this->links, self::admin_base_url(), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
-	}
-
-	private static function admin_base_url(): string {
-		return ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) )
-			? network_admin_url( 'admin.php' )
-			: admin_url( 'admin.php' );
+		return ProviderTabLinks::link( $this->links, WebhookManagementAdminUrl::for_path( 'admin.php' ), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
 	}
 
 	/** @return array{urls:array<'plugin'|'theme', array<string, string>>,names:array<'plugin'|'theme', array<string, string>>,labels:array<string,string>} */

@@ -1,9 +1,16 @@
 <?php
+/**
+ * Failure notices for managed plugins and themes on the WordPress Plugins and Themes screens.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
+use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\Secrets\CredentialAuthority;
@@ -24,6 +31,7 @@ final readonly class ManagedPluginFailureRows {
 	) {
 	}
 
+	/** Surface managed-plugin update failures and stuck runs under each plugin's row on the Plugins screen. */
 	public function register(): void {
 		if ( ! current_user_can( 'update_plugins' ) ) {
 			return;
@@ -153,11 +161,12 @@ final readonly class ManagedPluginFailureRows {
 		$can_view_activity = current_user_can( 'manage_options' );
 		if ( 'running' === $failure['state'] ) {
 			return wp_kses(
-				sprintf(
+				WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to deployment attempt in Activity, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'Still running. Review it in %1$sActivity%2$s.', 'ran-booster' ),
-					$can_view_activity ? '<a href="' . esc_url( $this->activity_url( $failure ) ) . '">' : '',
-					$can_view_activity ? '</a>' : ''
+					__( 'Still running. Review it in %1$sActivity%2$s.', 'ran-booster' ),
+					$can_view_activity ? $this->activity_url( $failure ) : null,
+					true,
+					false
 				),
 				array( 'a' => array( 'href' => true ) )
 			);
@@ -179,7 +188,7 @@ final readonly class ManagedPluginFailureRows {
 
 	/** @param array<string, int|string|null> $failure */
 	private function activity_url( array $failure ): string {
-		return self::admin_base_url()
+		return WebhookManagementAdminUrl::for_path( 'admin.php' )
 			. '?page=ran-booster&tab=troubleshooting&panel=activity'
 			. '&attempt=' . rawurlencode( (string) $failure['attempt_id'] )
 			. '&reference=' . rawurlencode( (string) $failure['correlation_id'] );
@@ -187,12 +196,6 @@ final readonly class ManagedPluginFailureRows {
 
 	/** @param array<string, int|string|null> $failure */
 	private function credential_url( array $failure ): string {
-		return ProviderTabLinks::link( $this->links, self::admin_base_url(), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
-	}
-
-	private static function admin_base_url(): string {
-		return ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) )
-			? network_admin_url( 'admin.php' )
-			: admin_url( 'admin.php' );
+		return ProviderTabLinks::link( $this->links, WebhookManagementAdminUrl::for_path( 'admin.php' ), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
 	}
 }

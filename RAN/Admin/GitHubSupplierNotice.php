@@ -60,12 +60,8 @@ final class GitHubSupplierNotice {
 	 */
 	public function recovery_html(
 		?string $lead = null,
-		?string $troubleshooting_url = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): ?string {
-		unset( $troubleshooting_url, $include_troubleshooting_links );
-
 		return self::recovery_html_for( $this->providers, $lead, $plugins_url );
 	}
 
@@ -74,11 +70,8 @@ final class GitHubSupplierNotice {
 	 */
 	public static function active_recovery_html(
 		?string $lead = null,
-		?string $troubleshooting_url = null,
-		?string $plugins_url = null,
-		bool $include_troubleshooting_links = true
+		?string $plugins_url = null
 	): ?string {
-		unset( $troubleshooting_url, $include_troubleshooting_links );
 		$providers = self::$observed_providers?->get();
 
 		return $providers instanceof ProviderRegistry

@@ -270,13 +270,10 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		);
 	}
 
-	public function test_troubleshooting_surfaces_link_settings_logging_diagnostics_and_zero_providers(): void {
+	public function test_installation_and_support_report_panels_link_settings_and_logging(): void {
 		$prev_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		try {
-			$GLOBALS['ran_booster_test_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-			);
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 			$troubleshooting                          = array( 'installation_details' => array() );
 			$core_self_update                         = array( 'reason' => 'preference_disabled' );
 			ob_start();
@@ -300,7 +297,17 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			self::assertStringContainsString( 'start <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging</a>', $support_html );
 			self::assertStringContainsString( 'inspect the PHP and web-server error logs on the server', $support_html );
 			self::assertStringNotContainsString( 'ask someone', $support_html );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+		}
+	}
 
+	public function test_diagnostics_panel_preserves_remediation_and_appends_capability_gated_links(): void {
+		$prev_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
 			$troubleshooting_panel = 'diagnostics';
 			$troubleshooting       = array(
 				'providers'   => array( 'gh' => 'GitHub' ),
@@ -321,17 +328,44 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 					),
 				),
 			);
+
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
-			$diag_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Deployment activity</a>', $diag_html );
-			self::assertStringContainsString( 'Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Installation</a> before trying again.', $diag_html );
+			$allowed_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Plain remediation. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Open Deployment activity</a>', $allowed_html );
+			self::assertStringContainsString( 'Plain db remediation. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Open Installation</a>', $allowed_html );
 
-			$troubleshooting = array(
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+			$denied_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Plain remediation.', $denied_html );
+			self::assertStringContainsString( 'Plain db remediation.', $denied_html );
+			self::assertStringNotContainsString( 'Open Deployment activity', $denied_html );
+			self::assertStringNotContainsString( 'Open Installation', $denied_html );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+			if ( null !== $prev_caps ) {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+		}
+	}
+
+	public function test_diagnostics_zero_providers_notice_gates_plugins_link_by_capability(): void {
+		$prev_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$troubleshooting_panel = 'diagnostics';
+			$troubleshooting       = array(
 				'providers'   => array(),
 				'credentials' => array(),
 				'ran'         => false,
 				'results'     => array(),
+			);
+
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
 			);
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';

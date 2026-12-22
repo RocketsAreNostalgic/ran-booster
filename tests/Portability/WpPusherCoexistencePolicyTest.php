@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for blocking package changes while WP Pusher is active.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

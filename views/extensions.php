@@ -37,9 +37,11 @@ $extension_state_labels        = array(
 	'Installed, inactive' => __( 'Installed, inactive', 'ran-booster' ),
 );
 $can_manage_plugins            = is_multisite() ? current_user_can( 'manage_network_plugins' ) : current_user_can( 'activate_plugins' );
-$plugins_open                  = $can_manage_plugins ? '<a href="' . esc_url( $plugins_url ) . '">' : '';
-$plugins_close                 = $can_manage_plugins ? '</a>' : '';
-$allowed_link_tags             = array( 'a' => array( 'href' => true ) );
+$linked_plugins_url            = $can_manage_plugins ? $plugins_url : null;
+$allowed_link_tags             = array(
+	'a'    => array( 'href' => true ),
+	'span' => array( 'class' => true ),
+);
 // The query carries only a fixed result code and catalogue ID, never error text.
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only notice state; the install POST is independently authorized.
 $result = isset( $_GET['ran_booster_extension_result'] ) && is_string( $_GET['ran_booster_extension_result'] ) ? wp_unslash( $_GET['ran_booster_extension_result'] ) : '';
@@ -48,50 +50,22 @@ $result_id        = isset( $_GET['ran_booster_extension_id'] ) && is_string( $_G
 $result_messages  = array(
 	'installed'                   => __( 'Extension installed.', 'ran-booster' ),
 	'activated'                   => __( 'Extension activated.', 'ran-booster' ),
-	'plugin_php_incompatible'     => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'Requires a different PHP version. Review in %1$sPlugins%2$s.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
-	'plugin_wp_incompatible'      => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'Requires a different WordPress version. Review in %1$sPlugins%2$s.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
-	'plugin_wp_php_incompatible'  => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'Requires different WordPress and PHP versions. Review in %1$sPlugins%2$s.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
-	'plugin_missing_dependencies' => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'Requires other plugins to be installed and active. Review in %1$sPlugins%2$s.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
-	'activation_failed'           => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'Activation could not be confirmed. Check its status in %1$sPlugins%2$s and try again.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
-	'already_installed'           => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'The extension or its destination already exists. Review %1$sPlugins%2$s and the plugin folder before trying again.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'plugin_php_incompatible'     => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Requires a different PHP version. Review in %1$sPlugins%2$s.', 'ran-booster' ), $linked_plugins_url, true, false ),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'plugin_wp_incompatible'      => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Requires a different WordPress version. Review in %1$sPlugins%2$s.', 'ran-booster' ), $linked_plugins_url, true, false ),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'plugin_wp_php_incompatible'  => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Requires different WordPress and PHP versions. Review in %1$sPlugins%2$s.', 'ran-booster' ), $linked_plugins_url, true, false ),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'plugin_missing_dependencies' => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Requires other plugins to be installed and active. Review in %1$sPlugins%2$s.', 'ran-booster' ), $linked_plugins_url, true, false ),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'activation_failed'           => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Activation could not be confirmed. Check its status in %1$sPlugins%2$s and try again.', 'ran-booster' ), $linked_plugins_url, true, false ),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'already_installed'           => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'The extension or its destination already exists. Review %1$sPlugins%2$s and the plugin folder before trying again.', 'ran-booster' ), $linked_plugins_url, true, false ),
 	'incompatible'                => esc_html__( 'This extension is not compatible with this version of Booster.', 'ran-booster' ),
 	'failed'                      => esc_html__( 'The extension could not be installed. Try again or use its release page.', 'ran-booster' ),
-	'uncertain'                   => sprintf(
-		/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-		esc_html__( 'The installation result could not be confirmed. Check %1$sPlugins%2$s before trying again.', 'ran-booster' ),
-		$plugins_open,
-		$plugins_close
-	),
+	/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
+	'uncertain'                   => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'The installation result could not be confirmed. Check %1$sPlugins%2$s before trying again.', 'ran-booster' ), $linked_plugins_url, true, false ),
 );
 $result_extension = null;
 foreach ( $extensions as $candidate ) {
@@ -121,11 +95,12 @@ foreach ( $extensions as $candidate ) {
 				$unconfirmed  = in_array( $result, array( 'installed', 'activated' ), true );
 				$intent       = $unconfirmed ? 'info' : 'warning';
 				$message_html = $unconfirmed
-					? sprintf(
+					? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
 						/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
-						esc_html__( 'Check the current extension status in %1$sPlugins%2$s.', 'ran-booster' ),
-						$plugins_open,
-						$plugins_close
+						__( 'Check the current extension status in %1$sPlugins%2$s.', 'ran-booster' ),
+						$linked_plugins_url,
+						true,
+						false
 					)
 					: $result_messages[ $result ];
 				\RAN\Admin\Component\AdminNotice::print(

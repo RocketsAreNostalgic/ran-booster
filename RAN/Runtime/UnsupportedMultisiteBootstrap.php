@@ -1,4 +1,9 @@
 <?php
+/**
+ * Recovery-only bootstrap used in place of Booster's normal runtime on Multisite.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -42,6 +47,7 @@ final class UnsupportedMultisiteBootstrap {
 		}
 	}
 
+	/** Prints the recovery notice at most once per request, only for users who can manage network plugins. */
 	public function render_notice(): void {
 		if ( ! current_user_can( 'manage_network_plugins' ) || $this->notice_rendered ) {
 			return;

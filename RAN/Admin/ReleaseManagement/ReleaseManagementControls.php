@@ -877,7 +877,7 @@ final class ReleaseManagementControls {
 		return $sections;
 	}
 
-
+	/** Prints the static published-release help for the Documentation screen; it reads and changes no package state. */
 	public function render_documentation_content(): void {
 		?>
 				<p><?php esc_html_e( 'Published release management lets an eligible Booster-managed plugin or theme follow exact uploaded release ZIPs instead of a repository branch.', 'ran-booster' ); ?></p>

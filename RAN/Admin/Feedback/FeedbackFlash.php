@@ -115,6 +115,7 @@ final class FeedbackFlash {
 		return self::render_item( $key, $intent, esc_html( $text ) . $activity, $standalone );
 	}
 
+	/** The one item wrapper; $body_html must already be escaped. */
 	private static function render_item( string $key, string $intent, string $body_html, bool $standalone = false ): string {
 		$standalone_attr = $standalone ? ' data-feedback-standalone="1"' : '';
 

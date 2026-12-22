@@ -603,11 +603,26 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$this->report( $code, $version );
 	}
 
+	/**
+	 * Start of a separate WP-CLI request that keeps this one's fixed provider DNS answers.
+	 *
+	 * @return list<string>
+	 */
+	private function wp_cli_command(): array {
+		$command = array( (string) getenv( 'PHP_BIN' ), '-d', 'memory_limit=512M' );
+		foreach ( array( 'disable_functions', 'auto_prepend_file' ) as $setting ) {
+			array_push( $command, '-d', $setting . '=' . ini_get( $setting ) );
+		}
+		$command[] = (string) getenv( 'WP_CLI_BIN' );
+
+		return $command;
+	}
+
 	private function compete( mixed $reply ): mixed {
 		if ( null !== $this->competing ) {
 			return $reply;
 		}
-		$command = array( (string) getenv( 'PHP_BIN' ), '-d', 'memory_limit=512M', (string) getenv( 'WP_CLI_BIN' ), 'eval-file', __FILE__, '--path=' . ABSPATH, '--user=' . (string) getenv( 'RAN_RELEASE_SWITCH_PROOF_USER' ) );
+		$command = array( ...$this->wp_cli_command(), 'eval-file', __FILE__, '--path=' . ABSPATH, '--user=' . (string) getenv( 'RAN_RELEASE_SWITCH_PROOF_USER' ) );
 		$env     = array_merge( getenv(), array( 'RAN_RELEASE_SWITCH_PROOF_PHASE' => 'compete' ) );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- A second real WP-CLI request must run while this one holds WordPress's installer.
 		$process = proc_open(
@@ -739,7 +754,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 			"<?php\nWP_CLI::add_wp_hook( 'muplugins_loaded', static function (): void {\n\t\$_SERVER['REQUEST_METHOD'] = 'POST';\n\t\$_SERVER['SCRIPT_NAME']    = '/wp-admin/admin-post.php';\n\t\$_POST['action']           = 'ran_booster_release_return_to_branch';\n}, PHP_INT_MIN );\n"
 		);
 		try {
-			$command = array( (string) getenv( 'PHP_BIN' ), '-d', 'memory_limit=512M', (string) getenv( 'WP_CLI_BIN' ), '--require=' . $bootstrap, 'eval-file', __FILE__, '--path=' . ABSPATH, '--user=' . (string) getenv( 'RAN_RELEASE_SWITCH_PROOF_USER' ) );
+			$command = array( ...$this->wp_cli_command(), '--require=' . $bootstrap, 'eval-file', __FILE__, '--path=' . ABSPATH, '--user=' . (string) getenv( 'RAN_RELEASE_SWITCH_PROOF_USER' ) );
 			$env     = array_merge(
 				getenv(),
 				array(

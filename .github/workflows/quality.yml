@@ -34,7 +34,7 @@ jobs:
       wordpress-matrix: ${{ steps.archive.outputs.wordpress-matrix }}
     steps:
       - name: Check out exact Quality revision
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -98,7 +98,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up PHP for runtime archive
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -265,7 +265,7 @@ jobs:
           grep -Fq 'RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater' "$runtime_file"
 
       - name: Upload verified runtime evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.archive.outputs.artifact-name }}
           path: |
@@ -284,7 +284,7 @@ jobs:
       timeout-minutes: 30
       steps:
           - name: Check out repository
-            uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+            uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
             with:
                 fetch-depth: 0
                 persist-credentials: false
@@ -312,13 +312,13 @@ jobs:
                 version: 11.7.0
 
           - name: Set up Node.js
-            uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+            uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
             with:
                 node-version-file: package.json
                 cache: pnpm
 
           - name: Set up PHP
-            uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+            uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
             with:
                 php-version: '8.3'
                 coverage: none
@@ -378,7 +378,7 @@ jobs:
       contents: read
     steps:
       - name: Check out exact analysis revision
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ needs.runtime-archive.outputs.source-commit }}
@@ -392,7 +392,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
 
       - name: Set up PHP for development analysis
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -429,7 +429,7 @@ jobs:
                   --health-retries=10
       steps:
           - name: Check out repository
-            uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+            uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
             with:
                 fetch-depth: 0
                 persist-credentials: false
@@ -444,7 +444,7 @@ jobs:
                 test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
 
           - name: Set up PHP and WP-CLI
-            uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+            uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
             with:
                 php-version: '8.3'
                 coverage: none
@@ -452,7 +452,7 @@ jobs:
                 tools: composer:v2, wp-cli:2.12.0
 
           - name: Download the verified release-candidate archive
-            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+            uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
             with:
                 name: ${{ needs.runtime-archive.outputs.artifact-name }}
                 path: build
@@ -581,7 +581,7 @@ jobs:
                   --health-retries=10
       steps:
           - name: Check out repository
-            uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+            uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
             with:
                 fetch-depth: 0
                 persist-credentials: false
@@ -596,7 +596,7 @@ jobs:
                 test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
 
           - name: Set up PHP and WP-CLI
-            uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+            uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
             with:
                 php-version: '8.3'
                 coverage: none
@@ -604,7 +604,7 @@ jobs:
                 tools: composer:v2, wp-cli:2.12.0
 
           - name: Download the verified runtime archive
-            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+            uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
             with:
                 name: ${{ needs.runtime-archive.outputs.artifact-name }}
                 path: build
@@ -1041,7 +1041,7 @@ jobs:
 
           - name: Upload Plugin Check results
             if: ${{ always() && matrix.plugin_check }}
-            uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
             with:
                 name: plugin-check-results-wp-${{ matrix.wordpress }}-${{ matrix.database }}
                 path: ${{ runner.temp }}/plugin-check-results-wp-${{ matrix.wordpress }}.json
@@ -1082,7 +1082,7 @@ jobs:
           --health-retries=10
     steps:
       - name: Check out repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -1105,7 +1105,7 @@ jobs:
           printf 'TMPDIR=%s\n' "${test_tmp}" >> "${GITHUB_ENV}"
 
       - name: Set up PHP and WP-CLI
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           coverage: none
@@ -1118,7 +1118,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-progress
 
       - name: Download the verified runtime archive
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.runtime-archive.outputs.artifact-name }}
           path: build
@@ -1235,7 +1235,7 @@ jobs:
       contents: read
     steps:
       - name: Check out exact source revision
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ needs.runtime-archive.outputs.source-commit }}
@@ -1249,7 +1249,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
 
       - name: Set up PHP floor
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           coverage: none

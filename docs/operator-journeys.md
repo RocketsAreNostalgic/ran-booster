@@ -17,7 +17,7 @@ The [Blueprint reference](portability-briefcase.md) retains format and policy de
 ## Create a Blueprint on the source
 
 1. Check the source and destination satisfy Booster's
-   [requirements](../README.md#requirements-and-support), including single-site
+   [requirements](../README.md#install), including single-site
    WordPress. On the source, open Booster → **Transporter** → **Create a Blueprint**.
 2. In **Packages**, select the managed plugins/themes to include.
    Review the package list even when all packages begin selected. Unselected

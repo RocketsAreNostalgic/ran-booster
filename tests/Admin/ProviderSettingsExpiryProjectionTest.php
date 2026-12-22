@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\ProviderProfileListPresenter;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
@@ -14,6 +15,7 @@ use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Webhook\WebhookStateStore;
 
 
 final class ProviderSettingsExpiryProjectionTest extends TestCase {
@@ -142,6 +144,98 @@ final class ProviderSettingsExpiryProjectionTest extends TestCase {
 		self::assertSame( 'No saved credentials are expired or expiring within 30 days.', $one['credential']['description'] );
 		self::assertSame( '1 local secret can verify signed deliveries. It does not prove a remote webhook exists.', $one['webhook']['description'] );
 		self::assertSame( '2 local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $many['webhook']['description'] );
+	}
+
+	/** @return iterable<string, array{string, array<string, bool>, bool, string, bool}> */
+	public static function webhook_rejection_link_cases(): iterable {
+		yield 'signature_mismatch authorized' => array(
+			'signature_mismatch',
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			),
+			false,
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">signing secret</a>',
+			true,
+		);
+		yield 'profiles_missing multisite' => array(
+			'profiles_missing',
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			),
+			true,
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">signing secret</a>',
+			true,
+		);
+		yield 'profile_invalid without activate_plugins' => array(
+			'profile_invalid',
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			),
+			false,
+			'Review and re-save the secret.',
+			false,
+		);
+		yield 'secret_store_unavailable authorized' => array( 'secret_store_unavailable', array( 'manage_options' => true ), false, 'Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>.', true );
+		yield 'secret_store_unavailable unauthorized' => array( 'secret_store_unavailable', array( 'manage_options' => false ), false, 'Review Secure credential storage.', false );
+		yield 'request_too_large authorized' => array( 'request_too_large', array( 'manage_options' => true ), false, 'Use Reinstall on the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories">affected package</a>', true );
+		yield 'unknown reason logging link' => array( 'processing_failure', array( 'manage_options' => true ), false, 'Enable temporary capture in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging</a>', true );
+		yield 'unknown reason unauthorized' => array( 'processing_failure', array( 'manage_options' => false ), false, 'Enable temporary capture in Logging if you need to trace a fresh delivery.', false );
+	}
+
+	/** @param array<string, bool> $caps */
+	#[DataProvider( 'webhook_rejection_link_cases' )]
+	public function test_storage_summaries_and_webhook_rejections_gate_action_links( string $reason, array $caps, bool $multisite, string $expected, bool $expects_link ): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+		$GLOBALS['ran_booster_test_capabilities']      = $caps;
+		try {
+			$stored    = array(
+				'@rejected:gh' => array(
+					'schema_version' => WebhookStateStore::SCHEMA_VERSION,
+					'reason'         => $reason,
+					'rejected_at'    => '2026-12-20T10:00:00Z',
+				),
+			);
+			$store     = new WebhookStateStore(
+				static fn (): bool => true,
+				static fn (): array => array(
+					'exists' => true,
+					'value'  => $stored,
+				)
+			);
+			$presenter = new ProviderProfileListPresenter( null, $store );
+			$summaries = $presenter->profile_summaries( true, array(), false, 0, 0, 0 );
+			$prefix    = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
+			if ( true === ( $caps['manage_options'] ?? true ) ) {
+				$storage_link = '<a href="' . $prefix . 'admin.php?page=ran-booster-settings#ran-booster-storage">encrypted credential storage</a>';
+				self::assertStringContainsString( $storage_link, (string) ( $summaries['credential']['description_html'] ?? '' ) );
+				self::assertStringContainsString( $storage_link, (string) ( $summaries['webhook']['description_html'] ?? '' ) );
+			} else {
+				self::assertStringNotContainsString( '<a ', (string) ( $summaries['credential']['description_html'] ?? '' ) );
+				self::assertStringNotContainsString( '<a ', (string) ( $summaries['webhook']['description_html'] ?? '' ) );
+			}
+
+			$projected     = $presenter->project(
+				array(
+					'provider'            => array(
+						'code'         => 'gh',
+						'label'        => 'GitHub',
+						'capabilities' => array( 'webhooks' => true ),
+					),
+					'provider_list_state' => array_fill_keys( array( 'search', 'kind', 'scope', 'status', 'orderby', 'order' ), '' ) + array(
+						'paged'    => 1,
+						'per_page' => 20,
+					),
+				)
+			);
+			$rejected_html = (string) ( $projected['webhook_last_rejected']['description_html'] ?? '' );
+			self::assertStringContainsString( $expected, $rejected_html );
+			self::assertSame( $expects_link, str_contains( $rejected_html, '<a ' ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
 	}
 
 	private function presenter( SecretsFile $secrets, InMemoryCredentialExpiryObservationStore $observations, CredentialUsageDatabase $database ): ProviderSettingsPresenter {

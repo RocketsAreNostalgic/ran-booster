@@ -201,6 +201,63 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertSame( 'notice-success', $up_unsup['result']['class'] ?? null );
 	}
 
+	/** @return iterable<string, array{string, string, ?string, 'secrets'|'webhooks', string, ?string, bool, bool, string}> */
+	public static function action_link_result_cases(): iterable {
+		yield 'local_profile_release_failed authorized' => array( 'local_profile_release_failed', 'upsert', null, 'secrets', 'Webhook secrets', null, true, false, '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Webhook secrets</a>' );
+		yield 'profile_cleanup_failed multisite' => array( 'profile_cleanup_failed', 'upsert', null, 'secrets', 'Webhook secrets', null, true, true, '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Webhook secrets</a>' );
+		yield 'secret_rollback_failed unauthorized' => array( 'secret_rollback_failed', 'upsert', null, 'secrets', 'Webhook secrets', null, false, false, 'Inspect Webhook secrets before retrying.' );
+		yield 'webhook_secret_exists authorized' => array( 'webhook_secret_exists', 'upsert', null, 'secrets', 'Webhook secrets', null, true, false, 'delete it in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Webhook secrets</a>' );
+		yield 'webhook_secret_limit_reached authorized' => array( 'webhook_secret_limit_reached', 'upsert', null, 'secrets', 'Webhook secrets', null, true, false, 'unused secret in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Webhook secrets</a>' );
+		yield 'secret_preparation_failed single destination' => array( 'secret_preparation_failed', 'upsert', null, 'secrets', 'Webhook secrets', null, true, false, 'review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Webhook secrets</a> and try again.' );
+		yield 'operation_failed external https' => array( 'operation_failed', 'upsert', null, 'webhooks', 'Git provider', 'https://github.com/owner/repo/settings/hooks', true, false, 'Check the webhook on the <a href="https://github.com/owner/repo/settings/hooks" target="_blank" rel="noopener noreferrer">Git provider <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a>, then Validate.' );
+		yield 'validate ping operation_failed external https' => array( 'configuration_confirmed', 'validate', 'operation_failed', 'webhooks', 'Git provider', 'https://github.com/owner/repo/settings/hooks', true, false, '<strong>Ping:</strong> Webhook management could not confirm the operation outcome. Check the webhook on the <a href="https://github.com/owner/repo/settings/hooks" target="_blank" rel="noopener noreferrer">Git provider <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a>, then Validate.' );
+		yield 'setup_compensation_incomplete external https' => array( 'setup_compensation_incomplete', 'upsert', null, 'webhooks', 'Git provider', 'https://github.com/owner/repo/settings/hooks', true, false, '<a href="https://github.com/owner/repo/settings/hooks" target="_blank" rel="noopener noreferrer">Git provider ' );
+		yield 'setup_failed_ambiguous invalid scheme fallback' => array( 'setup_failed_ambiguous', 'upsert', null, 'webhooks', 'Git provider', 'http://github.com/owner/repo/settings/hooks', true, false, 'Check the webhook on the Git provider, then Validate.' );
+		yield 'setup_outcome_unknown javascript scheme fallback' => array( 'setup_outcome_unknown', 'upsert', null, 'webhooks', 'Git provider', 'javascript:alert(1)', true, false, 'Check the webhook on the Git provider, then Validate.' );
+		yield 'reconfigure_failed_ambiguous missing url fallback' => array( 'reconfigure_failed_ambiguous', 'upsert', null, 'webhooks', 'Git provider', null, true, false, 'inspect the hook at the Git provider before retrying.' );
+	}
+
+	#[DataProvider( 'action_link_result_cases' )]
+	public function test_result_notices_render_gated_internal_and_safe_external_action_links( string $code, string $operation, ?string $ping, string $destination, string $phrase, ?string $webhooks_url, bool $authorized, bool $multisite, string $expected ): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+		$GLOBALS['ran_booster_test_capabilities']      = array_fill_keys( array( 'manage_options', 'activate_plugins' ), $authorized );
+		try {
+			$display = $this->display_model();
+			$result  = $display->panel_result_from_context(
+				'gh',
+				'GitHub',
+				'101',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				array_combine(
+					array( 'result', 'operation', 'state', 'ping', 'ping_state', 'since', 'remediation', 'ping_remediation' ),
+					array( $code, $operation, null === $ping ? 'failed' : 'succeeded', $ping, null === $ping ? null : 'failed', null, null, null )
+				)
+			);
+			self::assertIsArray( $result );
+			$target_entry = 'validate' === $operation ? ( $result['lines'][1] ?? array() ) : $result;
+			self::assertSame( $destination, $target_entry['link_destination'] ?? null );
+			$model      = array(
+				'result'       => $result,
+				'secrets_url'  => $display->provider_settings_url( 'gh', 'signing-secrets' ),
+				'webhooks_url' => $webhooks_url,
+			);
+			$panel_part = 'result';
+			ob_start();
+			require dirname( __DIR__, 4 ) . '/RAN/Admin/WebhookManagement/views/panel.php';
+			$html = (string) ob_get_clean();
+			self::assertStringContainsString( $expected, $html );
+			self::assertStringContainsString( $phrase, wp_strip_all_tags( $html ) );
+			if ( 'secret_preparation_failed' === $code ) {
+				self::assertStringNotContainsString( 'Secure credential storage', $result['message'] );
+			}
+			if ( ( ! $authorized && 'secrets' === $destination ) || ( 'webhooks' === $destination && ( null === $webhooks_url || ! str_starts_with( $webhooks_url, 'https://' ) ) ) ) {
+				self::assertStringNotContainsString( '<a ', $html );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
 	/** @return array<string, mixed> */
 	private function state_row( ?string $verified_at, ?string $created_secret_id = null ): array {
 		return array_combine(

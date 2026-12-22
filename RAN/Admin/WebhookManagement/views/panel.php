@@ -24,6 +24,8 @@ $file_mods_disabled     = true === ( $model['file_mods_disabled'] ?? false );
 $profile_disabled       = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
 $result_notices         = is_array( $model['result'] ?? null ) ? array( $model['result'] ) : array();
 $webhooks_url           = is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ? $model['webhooks_url'] : null;
+$secrets_url            = is_string( $model['secrets_url'] ?? null ) && '' !== $model['secrets_url'] ? $model['secrets_url'] : null;
+$has_webhook_settings   = ! array_key_exists( 'has_webhook_settings', $model ) || true === $model['has_webhook_settings'];
 $site_notice_id         = isset( $site_notice_id ) && is_string( $site_notice_id ) ? $site_notice_id : '';
 $site_blocked           = '' !== $site_notice_id;
 $manual_setup_available = isset( $manual_setup_available ) && true === $manual_setup_available;
@@ -31,7 +33,7 @@ $manual_disabled_reason = isset( $manual_disabled_reason ) && is_string( $manual
 $credential_error       = isset( $credential_error ) && is_string( $credential_error ) ? $credential_error : '';
 $webhook_profile_error  = isset( $webhook_profile_error ) && is_string( $webhook_profile_error ) ? $webhook_profile_error : '';
 
-$render_result_notices = static function () use ( $result_notices, $webhooks_url ): void {
+$render_result_notices = static function () use ( $result_notices, $webhooks_url, $secrets_url, $has_webhook_settings ): void {
 	?>
 		<?php if ( array() !== $result_notices ) : ?>
 			<div class="ran-booster-repository-webhook-management__result">
@@ -66,16 +68,23 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 				$description = '';
 				if ( isset( $notice['lines'] ) ) {
 					foreach ( $notice['lines'] as $index => $line ) {
+						$line_link_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::render_result_link_sentence( $line, $secrets_url, $webhooks_url, $has_webhook_settings );
+						$line_content   = null !== $line_link_html
+							? wp_kses( $line_link_html, \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::LINK_ALLOWED_HTML )
+							: esc_html( $line['text'] );
 						if ( null !== $listen && array_key_last( $notice['lines'] ) === $index ) {
-							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> <span data-ran-booster-webhook-listen-text>' . esc_html( $line['text'] ) . '</span></p>';
+							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> <span data-ran-booster-webhook-listen-text>' . $line_content . '</span></p>';
 						} else {
-							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> ' . esc_html( $line['text'] ) . '</p>';
+							$description .= '<p><strong>' . esc_html( $line['label'] ) . ':</strong> ' . $line_content . '</p>';
 						}
 					}
-				} elseif ( is_string( $notice['link_sentence'] ?? null ) ) {
-					$description .= '<p>' . wp_kses_post( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( $notice['link_sentence'], $webhooks_url, true ) ) . '</p>';
 				} else {
-					$description .= '<p' . ( null !== $listen ? ' data-ran-booster-webhook-listen-text' : '' ) . '>' . esc_html( $notice['message'] ) . '</p>';
+					$notice_link_html = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::render_result_link_sentence( $notice, $secrets_url, $webhooks_url, $has_webhook_settings );
+					if ( null !== $notice_link_html ) {
+						$description .= '<p>' . wp_kses( $notice_link_html, \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::LINK_ALLOWED_HTML ) . '</p>';
+					} else {
+						$description .= '<p' . ( null !== $listen ? ' data-ran-booster-webhook-listen-text' : '' ) . '>' . esc_html( $notice['message'] ) . '</p>';
+					}
 				}
 				foreach ( $notice['details'] ?? array() as $detail ) {
 					$description .= '<p>' . esc_html( $detail ) . '</p>';
@@ -197,7 +206,6 @@ if ( 'actions' === $panel_part ) {
 	return;
 }
 
-$has_webhook_settings          = ! array_key_exists( 'has_webhook_settings', $model ) || true === $model['has_webhook_settings'];
 $active_secret                 = is_array( $model['active_secret'] ?? null ) ? $model['active_secret'] : null;
 $has_credential_error          = '' !== $credential_error;
 $credential_error_message      = __( 'Select one saved credential, then try again.', 'ran-booster' );

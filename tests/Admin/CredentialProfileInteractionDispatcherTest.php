@@ -2046,7 +2046,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$action               = $request['action'];
 		self::assertIsString( $action );
 		$_GET['view'] = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
-		$expected     = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+		$expected     = 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.';
 
 		if ( ! $enhanced ) {
 			if ( 'save-access-profile' === $action ) {
@@ -2086,14 +2086,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( '#' . $error_region, $interaction->retarget );
 		self::assertStringContainsString( 'id="' . $error_region . '"', $html );
 		self::assertNull( $interaction->response );
-		self::assertStringContainsString( $expected, $html );
+		self::assertStringContainsString( $expected, wp_strip_all_tags( $html ) );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $html );
 		self::assertStringNotContainsString( 'fixture-host', $html );
 		self::assertStringNotContainsString( '/private/fixture/', $html );
 		self::assertStringNotContainsString( 'secret-canary', $html );
 	}
 
 	public function test_multibyte_unavailable_storage_translation_preserves_signed_response_bound(): void {
-		$source            = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+		$gettext_key       = 'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.';
+		$source            = 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.';
 		$padded_valid      = ' Secure storage hint. ';
 		$short_translation = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण उपलब्ध नहीं है। सेटिंग्स खोलें।';
 		$long_translation  = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण इस समय उपलब्ध नहीं है। इसे सेट अप करने या ठीक करने के लिए सेटिंग्स में सुरक्षित क्रेडेंशियल संग्रहण अनुभाग खोलें और जांचें।';
@@ -2115,7 +2117,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			list( $translated, $expected_signed )                 = $translation_case;
 			$GLOBALS['ran_booster_repository_admin_translations'] = array(
 				'ran-booster' => array(
-					$source => $translated,
+					$gettext_key => $translated,
 				),
 			);
 
@@ -2207,7 +2209,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				}
 				self::assertTrue( $fiber->isSuspended() );
 				self::assertSame( 422, $interaction->status );
-				self::assertStringContainsString( $expected_signed, $html );
+				self::assertStringContainsString( $expected_signed, wp_strip_all_tags( $html ) );
 				self::assertStringNotContainsString( 'fixture-host', $html );
 				self::assertStringNotContainsString( '/private/fixture/', $html );
 				self::assertStringNotContainsString( 'secret-canary', $html );
@@ -3791,7 +3793,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$broken_response      = $broken_interaction->dispatch( $broken_dispatcher );
 		self::assertSame( 'validation_failure', $broken_response->kind );
-		self::assertSame( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', $broken_response->feedback_message );
+		self::assertSame( 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.', $broken_response->feedback_message );
 		self::assertSame( array(), $usage_db_unmodified->queries );
 	}
 
@@ -3984,12 +3986,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'file changes disallowed native'   => array(
 				'file_mods_disabled',
 				false,
-				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.',
+				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage for manual setup instructions.',
 			),
 			'file changes disallowed enhanced' => array(
 				'file_mods_disabled',
 				true,
-				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.',
+				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage for manual setup instructions.',
 			),
 		);
 	}
@@ -4048,7 +4050,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertTrue( $fiber->isSuspended() );
 			self::assertSame( 422, $interaction->status );
 			self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
-			self::assertStringContainsString( $expected, $html );
+			self::assertStringContainsString( $expected, wp_strip_all_tags( $html ) );
+			if ( 'file_mods_disabled' === $reason ) {
+				self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $html );
+			}
 			self::assertStringNotContainsString( 'Encrypted storage created.', $html );
 			self::assertSame( array(), $secrets->credential_profiles( 'fixture' ) );
 		} finally {

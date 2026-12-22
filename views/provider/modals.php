@@ -65,7 +65,7 @@ $render_validity_indicator = static function ( string $id, string $field_key, st
 $render_modal_error = static function ( string $id, bool $visible = false, string $message = '' ): void {
 	\RAN\Admin\Component\AdminNotice::print(
 		'error',
-		'<p data-ran-booster-ui-notice-primary>' . esc_html( $visible ? $message : '' ) . '</p>',
+		'<p data-ran-booster-ui-notice-primary>' . ( $visible ? wp_kses( \RAN\Admin\ProviderProfileAdminController::storage_error_html( $message ), array( 'a' => array( 'href' => true ) ) ) : '' ) . '</p>',
 		array(
 			'id'         => $id,
 			'global'     => true,

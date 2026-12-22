@@ -186,7 +186,9 @@ final class RepositoryDetailRenderer {
 	): void {
 		$hard_reason = ! $receiver_ready && '' !== trim( $receiver_message ) && WebhookDisplayModel::receiver_unavailable_message( true ) !== $receiver_message;
 		if ( $management_supported ) {
-			$message = $hard_reason ? $receiver_message : esc_html__( 'Repository webhook management is temporarily unavailable for this repository.', 'ran-booster' );
+			$message = $hard_reason
+				? $receiver_message
+				: esc_html__( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', 'ran-booster' );
 			?>
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">

@@ -407,6 +407,7 @@ final class RepositoryWebhookManagementControls {
 						array(
 							'result'       => $result,
 							'webhooks_url' => $webhooks_url,
+							'secrets_url'  => $this->display->provider_settings_url( $provider_code, 'signing-secrets' ),
 						),
 						'result'
 					);

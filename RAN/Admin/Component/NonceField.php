@@ -165,7 +165,8 @@ final class NonceField {
 		?callable $emit_header = null,
 		?callable $terminate = null,
 		?string $error_field = null,
-		?string $feedback_key = null
+		?string $feedback_key = null,
+		?string $message_html = null
 	): never {
 		$status_fn = $emit_status ?? static fn ( int $code ) => status_header( $code );
 		$header_fn = $emit_header ?? static fn ( string $name, string $value ) => header( $name . ': ' . $value );
@@ -178,7 +179,7 @@ final class NonceField {
 			$header_fn( 'HX-Retarget', '#' . $error_region_id );
 			$header_fn( 'HX-Reselect', 'unset' );
 			$header_fn( 'HX-Reswap', 'outerHTML' );
-			echo self::scoped_error_notice_markup( $error_region_id, $message, $error_field, $feedback_key ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
+			echo self::scoped_error_notice_markup( $error_region_id, $message, $error_field, $feedback_key, $message_html ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
 			$end_fn();
 		}
 
@@ -191,7 +192,8 @@ final class NonceField {
 		string $error_region_id,
 		string $message,
 		?string $error_field = null,
-		?string $feedback_key = null
+		?string $feedback_key = null,
+		?string $message_html = null
 	): string {
 		$valid_field = is_string( $error_field ) && 1 === preg_match( '/\A[a-zA-Z0-9_.-]{1,128}\z/D', $error_field );
 		$attributes  = array(
@@ -210,10 +212,13 @@ final class NonceField {
 			$attributes['role'] = 'alert';
 		}
 		$attributes['tabindex'] = '-1';
+		$content_html           = null !== $message_html
+			? wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) )
+			: esc_html( $message );
 
 		return AdminNotice::markup(
 			'error',
-			'<p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p>',
+			'<p data-ran-booster-ui-notice-primary>' . $content_html . '</p>',
 			array(
 				'id'         => $error_region_id,
 				'global'     => true,

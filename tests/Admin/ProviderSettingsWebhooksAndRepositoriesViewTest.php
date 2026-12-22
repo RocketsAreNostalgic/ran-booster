@@ -1165,9 +1165,10 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			extract( $provider_view_data );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/provider.php';
-			$repositories_html = (string) ob_get_clean();
-			self::assertSame( ! $available, str_contains( $repositories_html, 'Managed repository status is temporarily unavailable.' ) );
-			self::assertStringNotContainsString( 'Repository inventory is unavailable; shown records may be incomplete.', $repositories_html );
+			$repositories_html         = (string) ob_get_clean();
+			$expected_unavailable_link = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Managed repository status</a> is temporarily unavailable.';
+			self::assertSame( ! $available, str_contains( $repositories_html, $expected_unavailable_link ) );
+			self::assertStringNotContainsString( 'Repository inventory', $repositories_html );
 
 			$provider_task      = 'push-to-deploy';
 			$provider_view_data = $this->provider_view_data( get_defined_vars() );
@@ -1214,11 +1215,12 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			extract( $provider_view_data );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/provider.php';
-			$html = (string) ob_get_clean();
+			$html                     = (string) ob_get_clean();
+			$expected_incomplete_note = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Repository inventory</a> is unavailable; shown records may be incomplete.';
 			self::assertStringContainsString( 'owner/saved-record', $html );
-			self::assertStringContainsString( 'Repository inventory is unavailable; shown records may be incomplete.', $html );
-			self::assertStringNotContainsString( 'Managed repository status is temporarily unavailable.', $html );
-			self::assertLessThan( (int) strpos( $html, 'ran-booster-collection' ), (int) strpos( $html, 'Repository inventory is unavailable; shown records may be incomplete.' ) );
+			self::assertStringContainsString( $expected_incomplete_note, $html );
+			self::assertStringNotContainsString( 'Managed repository status', $html );
+			self::assertLessThan( (int) strpos( $html, 'ran-booster-collection' ), (int) strpos( $html, $expected_incomplete_note ) );
 		}
 	}
 

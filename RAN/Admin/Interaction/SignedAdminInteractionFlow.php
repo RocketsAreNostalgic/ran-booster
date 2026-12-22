@@ -55,16 +55,21 @@ final class SignedAdminInteractionFlow {
 	/** @var Closure(): never */
 	private Closure $terminate;
 
+	/** @var Closure(string): string */
+	private Closure $format_error_html;
+
 	/**
 	 * @param callable(string, string, string, string): ?SignedAdminInteractionRequest $resolve_pending_request
-	 * @param (callable(): never)|null $terminate
+	 * @param (callable(): never)|null                                                 $terminate
+	 * @param (callable(string): string)|null                                          $format_error_html
 	 */
 	public function __construct(
 		callable $resolve_pending_request,
 		?callable $emit_header = null,
 		?callable $emit_status = null,
 		?callable $redirect = null,
-		?callable $terminate = null
+		?callable $terminate = null,
+		?callable $format_error_html = null
 	) {
 		$this->resolve_pending_request = Closure::fromCallable( $resolve_pending_request );
 		$this->emit_header             = null !== $emit_header ? Closure::fromCallable( $emit_header ) : static fn ( string $name, string $value ) => header( $name . ': ' . $value );
@@ -75,6 +80,7 @@ final class SignedAdminInteractionFlow {
 		$this->terminate               = null !== $terminate ? Closure::fromCallable( $terminate ) : static function (): never {
 			exit;
 		};
+		$this->format_error_html       = null !== $format_error_html ? Closure::fromCallable( $format_error_html ) : static fn ( string $message ): string => esc_html( $message );
 	}
 	public function is_enhanced_request( SignedAdminInteractionRequest $request ): bool {
 		// Transport metadata never authorizes an operation.
@@ -121,7 +127,8 @@ final class SignedAdminInteractionFlow {
 				$this->emit_header,
 				$this->terminate,
 				$error_field,
-				'interaction_' . $kind
+				'interaction_' . $kind,
+				( $this->format_error_html )( $message )
 			);
 		}
 
@@ -214,9 +221,10 @@ final class SignedAdminInteractionFlow {
 					AdminInteractionOutcome::VALIDATION_FAILURE,
 					AdminInteractionOutcome::UNEXPECTED_FAILURE => 'error',
 				};
-				$role = 'error' === $intent ? 'alert' : 'status';
+				$role              = 'error' === $intent ? 'alert' : 'status';
+				$format_error_html = $this->format_error_html;
 				\RAN\Admin\BoosterNoticeScope::render(
-					static function () use ( $intent, $role, $outcome ): void {
+					static function () use ( $intent, $role, $outcome, $format_error_html ): void {
 						// Booster screens load static Notice CSS; elsewhere emit a native WordPress admin notice.
 						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
 						if ( $booster && ! $outcome['fallback'] && in_array( $intent, array( 'success', 'info' ), true ) ) {
@@ -228,10 +236,13 @@ final class SignedAdminInteractionFlow {
 						if ( in_array( $intent, array( 'error', 'warning' ), true ) ) {
 							$attributes['data-feedback-key'] = 'interaction_' . $outcome['kind'];
 						}
+						$message_html = 'error' === $intent
+							? $format_error_html( $outcome['message'] )
+							: esc_html( $outcome['message'] );
 						if ( $booster ) {
-							AdminNotice::print_text(
+							AdminNotice::print(
 								$intent,
-								$outcome['message'],
+								'<p>' . wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ) . '</p>',
 								array(
 									'global'     => true,
 									'attributes' => $attributes,
@@ -239,7 +250,7 @@ final class SignedAdminInteractionFlow {
 							);
 						} else {
 							wp_admin_notice(
-								esc_html( $outcome['message'] ),
+								wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ),
 								array(
 									'type'       => $intent,
 									'attributes' => $attributes,

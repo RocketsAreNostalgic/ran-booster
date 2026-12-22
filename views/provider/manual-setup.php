@@ -15,6 +15,7 @@
  *   repository_profile: ?array{id: string, label: string, target?: string},
  *   can_save_secret: bool,
  *   save_disabled_reason: string,
+ *   save_disabled_reason_html?: string,
  *   storage_setup_on_save: bool,
  *   interaction_values: string,
  *   field_prefix: string,
@@ -43,6 +44,9 @@ $manual_can_save_secret      = $manual_credential_authority && $manual_setup['ca
 $manual_disabled_reason      = ! $manual_credential_authority
 	? __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' )
 	: $manual_setup['save_disabled_reason'];
+$manual_disabled_reason_html = $manual_credential_authority && is_string( $manual_setup['save_disabled_reason_html'] ?? null )
+	? $manual_setup['save_disabled_reason_html']
+	: '';
 $manual_storage_setup        = $manual_credential_authority && $manual_setup['storage_setup_on_save'];
 $manual_interaction_values   = $manual_setup['interaction_values'];
 $manual_prefix               = $manual_setup['field_prefix'];
@@ -241,7 +245,15 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 						<p class="description ran-booster-manual-setup__saved-hint" data-ran-booster-manual-saved-hint><?php esc_html_e( 'Saved secrets can’t be shown again.', 'ran-booster' ); ?></p>
 					<?php } ?>
 					<?php if ( $manual_show_disabled_note ) { ?>
-						<p class="description ran-booster-manual-setup__saved-hint"><?php echo esc_html( $manual_disabled_reason ); ?></p>
+						<p class="description ran-booster-manual-setup__saved-hint">
+							<?php
+							if ( '' !== $manual_disabled_reason_html ) {
+								echo wp_kses( $manual_disabled_reason_html, array( 'a' => array( 'href' => true ) ) );
+							} else {
+								echo esc_html( $manual_disabled_reason );
+							}
+							?>
+						</p>
 					<?php } ?>
 				</div>
 				<?php } ?>

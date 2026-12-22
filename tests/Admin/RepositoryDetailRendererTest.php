@@ -169,7 +169,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 				$out = (string) ob_get_contents();
 				self::assertStringNotContainsString( 'discarded partial fragment', $out );
 				self::assertStringNotContainsString( 'private callback failure', $out );
-				self::assertStringContainsString( 'Repository webhook management is temporarily unavailable', $out );
+				self::assertStringContainsString( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', $out );
+				self::assertStringNotContainsString( 'panel=installation', $out );
 			} finally {
 				while ( ob_get_level() > $level ) {
 					ob_end_clean();

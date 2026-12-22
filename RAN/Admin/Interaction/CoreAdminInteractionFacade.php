@@ -59,7 +59,8 @@ final class CoreAdminInteractionFacade implements
 			$emit_header,
 			$emit_status,
 			$redirect,
-			$terminate
+			$terminate,
+			ProviderProfileAdminController::storage_error_html( ... )
 		);
 	}
 

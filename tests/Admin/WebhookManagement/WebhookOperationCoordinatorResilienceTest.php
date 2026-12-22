@@ -336,7 +336,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 
 				$notice = $display->notice( $ambiguous_upsert['code'], 'GitHub', $ambiguous_upsert['remediation'], 'upsert', $ambiguous_upsert['state'] );
 				self::assertSame(
-					'Webhook management could not confirm whether setup changed the remote hook. Inspect the Git provider before retrying.',
+					'Webhook management could not confirm whether setup changed the remote hook. Check the webhook on the Git provider, then Validate.',
 					$notice,
 					$reason
 				);

@@ -11,6 +11,7 @@ namespace RAN\Admin;
 
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\{AdminHttpTransport, CoreAdminInteractionFacade, SignedAdminInteractionRequest};
+use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Dashboard;
 use RAN\Deployment\{PackageMutationGuard, RepositoryBranchCheckEvidenceStore};
 use RAN\Logging\BoosterLogger;
@@ -34,7 +35,7 @@ class ProviderProfileAdminController {
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
 	public const MANUAL_WEBHOOK_ERROR_REGION   = 'ran-booster-manual-webhook-profile-error';
 	private const string PROFILE_ID_PATTERN    = '/\A[A-Za-z0-9_-]{3,64}\z/D';
-	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+	private const STORAGE_UNAVAILABLE_TEMPLATE = 'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
 		'swap-access-profile'    => 'ran-booster-swap-access-profile-error',
@@ -476,8 +477,7 @@ class ProviderProfileAdminController {
 			)
 		);
 		if ( in_array( $action, array( 'save-access-profile', 'save-webhook-profile' ), true ) && null === $this->secrets->path() ) {
-			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			$message = __( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
+			$message = WebhookDisplayModel::link_sentence( self::file_mods_storage_sentence(), null, false );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( $message );
 		}
@@ -709,11 +709,43 @@ class ProviderProfileAdminController {
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request, $lock_holder );
 	}
 
-	private function storage_unavailable_error(): string {
-		/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */
-		$translated = __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' );
+	/**
+	 * Translated storage-unavailable error sentence with link placeholders for Secure credential storage.
+	 */
+	public static function storage_unavailable_sentence(): string {
+		/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. Keep under 255 UTF-8 bytes without tags. */
+		return __( 'Encrypted credential storage is unavailable. Open %1$sSecure credential storage%2$s to set it up or repair it.', 'ran-booster' );
+	}
 
-		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $translated ) ? $translated : self::STORAGE_UNAVAILABLE_FALLBACK;
+	/**
+	 * Translated file-mods-disabled storage-setup error sentence with link placeholders for Secure credential storage.
+	 */
+	public static function file_mods_storage_sentence(): string {
+		/* translators: 1: opening link tag to Secure credential storage; 2: closing link tag. Keep under 255 UTF-8 bytes without tags. */
+		return __( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open %1$sSecure credential storage%2$s for manual setup instructions.', 'ran-booster' );
+	}
+
+	/**
+	 * Render a provider-profile error message as escaped HTML, linking Core's fixed
+	 * storage-recovery error sentences when the current user can manage options.
+	 */
+	public static function storage_error_html( string $message ): string {
+		$storage_url = WebhookDisplayModel::storage_settings_url();
+		foreach ( array( self::storage_unavailable_sentence(), self::file_mods_storage_sentence(), self::STORAGE_UNAVAILABLE_TEMPLATE ) as $sentence ) {
+			if ( WebhookDisplayModel::link_sentence( $sentence, null, false ) === $message ) {
+				return WebhookDisplayModel::link_sentence( $sentence, $storage_url, true, false );
+			}
+		}
+
+		return esc_html( $message );
+	}
+
+	private function storage_unavailable_error(): string {
+		$translated = WebhookDisplayModel::link_sentence( self::storage_unavailable_sentence(), null, false );
+
+		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $translated )
+			? $translated
+			: WebhookDisplayModel::link_sentence( self::STORAGE_UNAVAILABLE_TEMPLATE, null, false );
 	}
 
 	private function bounded_interaction_error( string $error, bool $storage_unavailable ): string {
@@ -727,7 +759,7 @@ class ProviderProfileAdminController {
 			return $clean;
 		}
 		if ( $storage_unavailable ) {
-			return self::STORAGE_UNAVAILABLE_FALLBACK;
+			return WebhookDisplayModel::link_sentence( self::STORAGE_UNAVAILABLE_TEMPLATE, null, false );
 		}
 		$truncated = 1 === preg_match(
 			'/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*/',
@@ -908,7 +940,8 @@ class ProviderProfileAdminController {
 			$this->emit_htmx_header( ... ),
 			$this->terminate_htmx_response( ... ),
 			$error_field,
-			$feedback_key
+			$feedback_key,
+			self::storage_error_html( $message )
 		);
 	}
 

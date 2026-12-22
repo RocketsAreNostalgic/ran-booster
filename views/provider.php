@@ -299,34 +299,36 @@ if ( 'overview' !== $provider_view ) {
 			)
 		);
 	}
-	$provider_http_notice           = $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings )
+	$provider_http_notice                = $credential_authority_held && ! $credentials_read_only && ( $has_credential_settings || $has_webhook_settings )
 		? \RAN\Admin\ProviderSettingsPresenter::insecure_transport_notice( 'provider' )
 		: null;
-	$shows_webhook_http_endpoint    = 'signing-secrets' === $provider_view && $has_webhook_settings && is_string( $webhook_endpoint ?? null ) && 0 === stripos( trim( $webhook_endpoint ), 'http://' );
-	$webhook_endpoint_http_reminder = __( 'This site’s webhook endpoint URL uses plain HTTP. Use an HTTPS site URL so Git providers can deliver webhooks securely; manual updates and inbound verification are not blocked.', 'ran-booster' );
-	if ( null !== $provider_http_notice ) {
-		$http_notice_message    = $shows_webhook_http_endpoint
-			? $provider_http_notice['message'] . ' ' . $webhook_endpoint_http_reminder
-			: $provider_http_notice['message'];
-		$http_notice_attributes = array( 'data-ran-booster-http-transport-notice' => $provider_http_notice['mode'] );
+	$shows_webhook_http_endpoint         = 'signing-secrets' === $provider_view && $has_webhook_settings && is_string( $webhook_endpoint ?? null ) && 0 === stripos( trim( $webhook_endpoint ), 'http://' );
+	$webhook_endpoint_http_reminder_html = $shows_webhook_http_endpoint
+		? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+			/* translators: 1: opening link tag to WordPress site address settings; 2: closing link tag. */
+			__( 'This site’s webhook endpoint URL uses plain HTTP. Use an %1$sHTTPS site URL%2$s so Git providers can deliver webhooks securely; manual updates and inbound verification are not blocked.', 'ran-booster' ),
+			\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::site_address_settings_url(),
+			true,
+			false
+		)
+		: '';
+	if ( null !== $provider_http_notice || $shows_webhook_http_endpoint ) {
+		$http_notice_parts      = array();
+		$http_notice_attributes = array();
+		if ( null !== $provider_http_notice ) {
+			$http_notice_parts[] = esc_html( $provider_http_notice['message'] );
+			$http_notice_attributes['data-ran-booster-http-transport-notice'] = $provider_http_notice['mode'];
+		}
 		if ( $shows_webhook_http_endpoint ) {
+			$http_notice_parts[] = wp_kses( $webhook_endpoint_http_reminder_html, array( 'a' => array( 'href' => true ) ) );
 			$http_notice_attributes['data-ran-booster-webhook-http-endpoint-notice'] = true;
 		}
-		\RAN\Admin\Component\AdminNotice::print_text(
+		\RAN\Admin\Component\AdminNotice::print(
 			'warning',
-			$http_notice_message,
+			'<p>' . implode( ' ', $http_notice_parts ) . '</p>',
 			array(
 				'classes'    => array( 'ran-booster-provider__notice' ),
 				'attributes' => $http_notice_attributes,
-			)
-		);
-	} elseif ( $shows_webhook_http_endpoint ) {
-		\RAN\Admin\Component\AdminNotice::print_text(
-			'warning',
-			$webhook_endpoint_http_reminder,
-			array(
-				'classes'    => array( 'ran-booster-provider__notice' ),
-				'attributes' => array( 'data-ran-booster-webhook-http-endpoint-notice' => true ),
 			)
 		);
 	}

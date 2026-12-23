@@ -9,9 +9,9 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement\Display;
 
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\ExternalLinkMarker;
 use RAN\Admin\Interaction\AdminInteractionRequest;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -88,7 +88,7 @@ final class WebhookDisplayModel {
 	/** Network-aware Secure credential storage settings URL, gated on manage_options. */
 	public static function storage_settings_url(): ?string {
 		return current_user_can( 'manage_options' )
-			? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
+			? AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage'
 			: null;
 	}
 
@@ -122,25 +122,25 @@ final class WebhookDisplayModel {
 			'database_unavailable' => self::link_sentence(
 				/* translators: 1: opening link tag to Troubleshooting; 2: closing link tag. */
 				__( 'Webhook setup is paused while Booster\'s %1$sdatabase storage%2$s needs attention.', 'ran-booster' ),
-				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting' ),
+				AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting' ),
 				$linked
 			),
 			'secrets_storage_unavailable' => self::link_sentence(
 				/* translators: 1: opening link tag to secure credential storage in Settings; 2: closing link tag. */
 				__( 'Webhook setup is paused while %1$ssecure credential storage%2$s is unavailable; public repositories still update manually.', 'ran-booster' ),
-				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
+				AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
 				$linked
 			),
 			'secrets_storage_not_configured' => self::link_sentence(
 				/* translators: 1: opening link tag to secure credential storage in Settings; 2: closing link tag. */
 				__( 'Secure credential storage is not set up yet. Configure RAN_BOOSTER_ENCRYPTED_SECRETS_DIR in %1$sSettings%2$s to set up webhooks; public repositories still update manually.', 'ran-booster' ),
-				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
+				AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
 				$linked
 			),
 			'managed_packages_unavailable' => self::link_sentence(
 				/* translators: 1: opening link tag to the managed plugin list; 2: closing link tag. */
 				__( 'Webhook setup is paused because Booster couldn\'t read its %1$smanaged packages%2$s.', 'ran-booster' ),
-				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-plugins' ),
+				AdminRoutes::admin_url( 'admin.php?page=ran-booster-plugins' ),
 				$linked
 			),
 			default => null,
@@ -152,7 +152,7 @@ final class WebhookDisplayModel {
 		return self::link_sentence(
 			/* translators: 1: opening link tag to secure credential storage in Settings; 2: closing link tag. */
 			__( '%1$sSecure credential storage%2$s is not set up yet — saving your first secret creates secure storage.', 'ran-booster' ),
-			WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
+			AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
 			$linked
 		);
 	}
@@ -513,7 +513,7 @@ final class WebhookDisplayModel {
 			'webhook_profile_id'          => $preselected_profile,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
 			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
-			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
+			'form_action'                 => AdminRoutes::admin_url( 'admin-post.php' ),
 			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
 			'provider_code'               => $provider_code,
 			'provider_label'              => $provider_label,
@@ -641,7 +641,7 @@ final class WebhookDisplayModel {
 			'webhook_profile_id'          => null,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
 			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
-			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
+			'form_action'                 => AdminRoutes::admin_url( 'admin-post.php' ),
 			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
 			'provider_code'               => $provider_code,
 			'provider_label'              => $provider_label,
@@ -725,7 +725,7 @@ final class WebhookDisplayModel {
 
 		if ( null !== $since && $this->listens( $result_code, $ping_code, $delivered ) ) {
 			$result['listen'] = array(
-				'status' => WebhookManagementAdminUrl::for_path( 'admin-ajax.php' ) . '?' . http_build_query(
+				'status' => AdminRoutes::admin_url( 'admin-ajax.php' ) . '?' . http_build_query(
 					array(
 						'action'        => WebhookManagementController::DELIVERY_STATUS_ACTION,
 						'provider_code' => $provider_code,
@@ -892,7 +892,7 @@ final class WebhookDisplayModel {
 			'management_credential_id'    => null,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
 			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
-			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
+			'form_action'                 => AdminRoutes::admin_url( 'admin-post.php' ),
 			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
 			'provider_code'               => $provider_code,
 			'provider_label'              => $provider_label,
@@ -1147,7 +1147,7 @@ final class WebhookDisplayModel {
 	}
 
 	public function provider_settings_url( string $provider_code, string $view ): string {
-		return WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=' . rawurlencode( $view ) );
+		return AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=' . rawurlencode( $view ) );
 	}
 
 	/**
@@ -1467,7 +1467,7 @@ final class WebhookDisplayModel {
 	}
 
 	private function operation_url( string $operation, string $provider_code, string $repository_id ): string {
-		return WebhookManagementAdminUrl::for_path(
+		return AdminRoutes::admin_url(
 			'admin-post.php?action=' . WebhookManagementController::ADMIN_POST_ACTION
 			. '&_wpnonce=' . rawurlencode( wp_create_nonce( 'ran_booster_repository_webhook_' . implode( '_', array( $operation, $provider_code, $repository_id ) ) ) )
 		);

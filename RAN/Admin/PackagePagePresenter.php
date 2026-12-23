@@ -165,7 +165,7 @@ final class PackagePagePresenter {
 	}
 
 	public function get_admin_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		return AdminRoutes::admin_url();
 	}
 
 	public function get_action( string $operation ): string {

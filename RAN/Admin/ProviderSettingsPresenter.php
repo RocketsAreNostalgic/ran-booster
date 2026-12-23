@@ -139,7 +139,7 @@ final readonly class ProviderSettingsPresenter {
 			return null;
 		}
 
-		$resolved_admin_url = $admin_url ?? self::admin_base_url();
+		$resolved_admin_url = $admin_url ?? AdminRoutes::admin_url( '' );
 		if ( 0 === stripos( trim( $resolved_admin_url ), 'https://' ) ) {
 			return array(
 				'mode'    => 'reverse_proxy',
@@ -157,16 +157,8 @@ final readonly class ProviderSettingsPresenter {
 		);
 	}
 
-	private static function admin_base_url( string $path = '' ): string {
-		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
-			return network_admin_url( $path );
-		}
-
-		return function_exists( 'admin_url' ) ? admin_url( $path ) : $path;
-	}
-
 	private static function storage_settings_url(): string {
-		return self::admin_base_url( 'admin.php' ) . '?page=ran-booster-settings#ran-booster-storage';
+		return AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-storage';
 	}
 
 	public function provider_label( string $provider_code ): string {

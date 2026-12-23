@@ -88,7 +88,7 @@ final readonly class SettingsAdminController {
 		if ( get_option( OnboardingPresenter::PRESENTATION_OPTION, null ) !== $value ) {
 			wp_die( esc_html__( 'The Overview preference could not be saved. Try again.', 'ran-booster' ) );
 		}
-		( $this->redirect )( $this->admin_base_url() . '?page=ran-booster&tab=overview' );
+		( $this->redirect )( AdminRoutes::admin_url() . '?page=ran-booster&tab=overview' );
 	}
 
 	/** @param array<string, mixed> $request */
@@ -228,7 +228,7 @@ final readonly class SettingsAdminController {
 		$this->record_storage_activity( $action, $should_redirect, $activity_reason );
 		if ( $should_redirect ) {
 			FeedbackFlash::enqueue( $config['flash_code'] );
-			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
+			( $this->redirect )( AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-storage' );
 		}
 
 		// Keep a failed attempt local to this protected POST response. Paths and
@@ -284,7 +284,7 @@ final readonly class SettingsAdminController {
 		if ( ! $is_save ) {
 			if ( $this->dashboard->post_check_core_updates() ) {
 				FeedbackFlash::enqueue( 'core_updates_checked' );
-				( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' );
+				( $this->redirect )( AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-general-self_update_discovery' );
 			}
 			return;
 		}
@@ -294,7 +294,7 @@ final readonly class SettingsAdminController {
 			( $this->respond_general_settings )( $saved, is_string( $scope ) ? $scope : 'all', 200 );
 		}
 		if ( $saved ) {
-			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings&general_saved=1#ran-booster-general-heading' );
+			( $this->redirect )( AdminRoutes::admin_url() . '?page=ran-booster-settings&general_saved=1#ran-booster-general-heading' );
 		}
 	}
 
@@ -312,7 +312,7 @@ final readonly class SettingsAdminController {
 		$this->dashboard->add_message(
 			new WP_Error(
 				'ran_booster_storage_route_changed',
-				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>',
+				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>',
 				array( 'feedback' => 'storage_route_changed' )
 			)
 		);
@@ -391,9 +391,5 @@ final readonly class SettingsAdminController {
 				'step'          => $config['step'],
 			)
 		);
-	}
-
-	private function admin_base_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 	}
 }

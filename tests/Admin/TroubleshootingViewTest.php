@@ -298,33 +298,54 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			self::assertStringContainsString( 'inspect the PHP and web-server error logs on the server', $support_html );
 			self::assertStringNotContainsString( 'ask someone', $support_html );
 
-			$render_storage = static function ( string $state, bool $manage_options ): string {
-				$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => $manage_options );
+			$service        = new \RAN\Admin\GeneralSettingsAdminService(
+				$this->createStub( \RAN\Storage\PluginRepository::class ),
+				$this->createStub( \RAN\Storage\ThemeRepository::class )
+			);
+			$render_storage = static function ( ?\RAN\Secrets\SecretsStorageProvisioningResult $result, bool $manage_options ) use ( $service ): string {
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options'   => $manage_options,
+					'activate_plugins' => false,
+				);
 				$troubleshooting                          = array(
-					'storage' => array(
-						'state'   => $state,
-						'message' => 'Storage status is unavailable.',
-					),
+					'storage' => $service->storage_installation_projection( $result, 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage' ),
 				);
 				$core_self_update                         = array();
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/troubleshooting-installation.php';
 				return (string) ob_get_clean();
 			};
-			foreach ( array( 'unavailable', 'unknown' ) as $unreadable_state ) {
-				$allowed_storage = $render_storage( $unreadable_state, true );
-				self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $allowed_storage );
-				self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging in Troubleshooting</a>', $allowed_storage );
-				self::assertStringContainsString( 'panel=diagnostics">Open Diagnostics</a>', $allowed_storage );
-				self::assertStringContainsString( 'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>', $allowed_storage );
-				self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $allowed_storage );
 
-				$denied_storage = $render_storage( $unreadable_state, false );
-				self::assertStringContainsString( 'Logging in Troubleshooting', $denied_storage );
-				self::assertStringNotContainsString( '<a ', $denied_storage );
-			}
-			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">Open secure credential storage settings</a>', $render_storage( 'actionable', true ) );
-			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( 'actionable', false ) );
+			$unreadable_result = \RAN\Secrets\SecretsStorageProvisioningResult::unsupported( 'storage_status_unavailable', 'Storage status is unavailable. No setup or recovery action has been performed.' );
+			$allowed_storage   = $render_storage( $unreadable_result, true );
+			self::assertStringContainsString( 'id="ran-booster-installation-storage"', $allowed_storage );
+			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>', $allowed_storage );
+			self::assertStringContainsString( 'Turn on <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">logging</a>, then reload this page to record why. Also check that the web server can read the folder set in <code>RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code> in <code>wp-config.php</code>.', $allowed_storage );
+			self::assertStringContainsString( 'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>', $allowed_storage );
+			self::assertStringNotContainsString( 'Open Diagnostics', $allowed_storage );
+			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $allowed_storage );
+
+			$denied_storage = $render_storage( $unreadable_result, false );
+			self::assertStringContainsString( 'Turn on logging, then reload this page to record why. Also check that the web server can read the folder set in <code>RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code> in <code>wp-config.php</code>.', $denied_storage );
+			self::assertStringNotContainsString( '<a ', $denied_storage );
+
+			$unsupported_storage = $render_storage( \RAN\Secrets\SecretsStorageProvisioningResult::unsupported( 'sodium_unavailable', 'PHP sodium support is required.' ), true );
+			self::assertStringContainsString( 'PHP sodium support is required.', $unsupported_storage );
+			self::assertStringContainsString( 'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>', $unsupported_storage );
+			self::assertStringNotContainsString( 'wp-config.php', $unsupported_storage );
+			self::assertStringNotContainsString( 'panel=logging', $unsupported_storage );
+			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $unsupported_storage );
+
+			$unknown_storage = $render_storage( null, true );
+			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>', $unknown_storage );
+			self::assertStringContainsString( 'Credential storage status is checked only on demand for administrators who can manage plugins.', $unknown_storage );
+			self::assertStringNotContainsString( 'wp-config.php', $unknown_storage );
+			self::assertStringNotContainsString( 'panel=logging', $unknown_storage );
+			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $unknown_storage );
+
+			$actionable_result = \RAN\Secrets\SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'Manual setup required.' );
+			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">Open secure credential storage settings</a>', $render_storage( $actionable_result, true ) );
+			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( $actionable_result, false ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
 			if ( null !== $prev_caps ) {

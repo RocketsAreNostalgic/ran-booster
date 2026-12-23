@@ -28,8 +28,6 @@ final readonly class ManagedPluginFailureRows {
 	private const array CREDENTIAL_RECOVERY_CODES = array(
 		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
 		DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED,
-		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING,
-		DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID,
 	);
 
 	public function __construct(

@@ -155,7 +155,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 				if ( $throws ) {
 					echo 'discarded partial fragment';
 					ob_start();
-					throw new \RuntimeException( 'private callback failure' );
+					throw new \RuntimeException( 'private callback failure', 42 );
 				}
 				echo '   ';
 				return true;
@@ -194,6 +194,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 				self::assertCount( 1, $lines );
 				self::assertStringContainsString( '"step":"webhook_panel_render"', $lines[0] );
 				self::assertStringContainsString( '"outcome_code":"webhook_panel_render_failed"', $lines[0] );
+				self::assertStringContainsString( '"exception_class":"RuntimeException"', $lines[0] );
+				self::assertStringContainsString( '"exception_code":"42"', $lines[0] );
 				self::assertStringNotContainsString( 'private callback failure', $lines[0] );
 				self::assertStringNotContainsString( 'owner/repo', $lines[0] );
 			} else {

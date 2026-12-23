@@ -460,30 +460,38 @@ final readonly class OnboardingPresenter {
 			$normalized_provider = '';
 			$provider_available  = false;
 		}
+		$action_label   = __( 'Review', 'ran-booster' );
+		$action_context = __( 'rejected webhooks', 'ran-booster' );
 		if ( $provider_available ) {
 			$review_url = self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' );
 		} else {
-			$target     = PackageStatusProjection::unavailable_provider_restore_target(
+			$target = PackageStatusProjection::unavailable_provider_restore_target(
 				$latest_provider,
 				null,
 				self::admin_base_url(),
 				current_user_can( 'manage_options' )
 			);
-			$review_url = '' !== $target['url']
-				? $target['url']
-				: self::admin_url_for(
+			if ( 'plugins' === $target['kind'] && '' !== $target['url'] ) {
+				$action_label   = __( 'Open Plugins', 'ran-booster' );
+				$action_context = '';
+				$review_url     = $target['url'];
+			} elseif ( '' !== $target['url'] ) {
+				$review_url = $target['url'];
+			} else {
+				$review_url = self::admin_url_for(
 					in_array( $latest_reason, DeploymentCoordinator::REJECTED_DELIVERY_REASONS, true )
 						? 'page=ran-booster&tab=troubleshooting&panel=activity'
 						: 'page=ran-booster&tab=troubleshooting&panel=installation'
 				);
+			}
 		}
 
 		return array(
 			'id'             => 'webhook_rejected',
 			'severity'       => 'warning',
 			'message'        => $message,
-			'action_label'   => __( 'Review', 'ran-booster' ),
-			'action_context' => __( 'rejected webhooks', 'ran-booster' ),
+			'action_label'   => $action_label,
+			'action_context' => $action_context,
 			'url'            => $review_url,
 		);
 	}

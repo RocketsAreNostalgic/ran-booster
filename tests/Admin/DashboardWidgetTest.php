@@ -305,7 +305,7 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringEndsWith( 'admin.php?page=ran-booster-extensions', $deactivated['alerts'][0]['url'] );
 		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
 
-		$third_party_url = function ( string $reason, string $plugin_cap, bool $can_plugins, bool $multisite = false ) use ( $presenter ): string {
+		$third_party_alert = function ( string $reason, string $plugin_cap, bool $can_plugins, bool $multisite = false ) use ( $presenter ): array {
 			$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
 			$GLOBALS['ran_booster_test_capabilities']      = array(
 				'manage_options' => true,
@@ -320,13 +320,25 @@ final class DashboardWidgetTest extends TestCase {
 					),
 				)
 			);
-			return $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ), null, $store )['alerts'][0]['url'];
+			return $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ), null, $store )['alerts'][0];
 		};
 		try {
-			self::assertSame( 'https://example.test/wp-admin/plugins.php', $third_party_url( 'signature_mismatch', 'activate_plugins', true ) );
-			self::assertSame( 'https://example.test/wp-admin/network/plugins.php', $third_party_url( 'signature_mismatch', 'manage_network_plugins', true, true ) );
-			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=installation', $third_party_url( 'signature_mismatch', 'manage_network_plugins', false, true ) );
-			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $third_party_url( 'secret_invalid', 'manage_network_plugins', false, true ) );
+			$single_plugins = $third_party_alert( 'signature_mismatch', 'activate_plugins', true );
+			self::assertSame( 'https://example.test/wp-admin/plugins.php', $single_plugins['url'] );
+			self::assertSame( 'Open Plugins', $single_plugins['action_label'] );
+			self::assertSame( '', $single_plugins['action_context'] );
+
+			$network_plugins = $third_party_alert( 'signature_mismatch', 'manage_network_plugins', true, true );
+			self::assertSame( 'https://example.test/wp-admin/network/plugins.php', $network_plugins['url'] );
+			self::assertSame( 'Open Plugins', $network_plugins['action_label'] );
+
+			$installation_fallback = $third_party_alert( 'signature_mismatch', 'manage_network_plugins', false, true );
+			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=installation', $installation_fallback['url'] );
+			self::assertSame( 'Review', $installation_fallback['action_label'] );
+
+			$activity_fallback = $third_party_alert( 'secret_invalid', 'manage_network_plugins', false, true );
+			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $activity_fallback['url'] );
+			self::assertSame( 'Review', $activity_fallback['action_label'] );
 		} finally {
 			unset( $GLOBALS['ran_booster_package_view_multisite'] );
 			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );

@@ -26,6 +26,7 @@ $storage_statuses    = array(
 	'unavailable' => array( __( 'Unavailable', 'ran-booster' ), 'high', 3 ),
 );
 $storage_state       = is_string( $storage['state'] ?? null ) && isset( $storage_statuses[ $storage['state'] ] ) ? $storage['state'] : 'unknown';
+$storage_reason_code = is_string( $storage['reason_code'] ?? null ) ? $storage['reason_code'] : '';
 $storage_status      = $storage_statuses[ $storage_state ];
 $storage_labels      = array(
 	'configuration'       => __( 'Configuration constant', 'ran-booster' ),
@@ -250,23 +251,41 @@ ob_start();
 		<?php if ( empty( $storage['details'] ) || ! is_array( $storage['details'] ) ) { ?>
 			<p><?php esc_html_e( 'Storage details are unavailable for this request.', 'ran-booster' ); ?></p>
 		<?php } ?>
-		<?php if ( in_array( $storage_state, array( 'unavailable', 'unknown' ), true ) ) { ?>
+		<?php if ( 'unavailable' === $storage_state && 'storage_status_unavailable' === $storage_reason_code ) { ?>
 			<p>
 				<?php
+				$storage_unavailable_next_step = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+					/* translators: 1: opening link tag to Troubleshooting -> Logging, or nothing; 2: closing link tag, or nothing. */
+					__( 'Turn on %1$slogging%2$s, then reload this page to record why. Also check that the web server can read the folder set in RAN_BOOSTER_ENCRYPTED_SECRETS_DIR in wp-config.php.', 'ran-booster' ),
+					$can_manage_options ? $logging_url : null,
+					true,
+					false
+				);
+				$storage_unavailable_next_step = str_replace(
+					array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php' ),
+					array( '<code>RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>', '<code>wp-config.php</code>' ),
+					$storage_unavailable_next_step
+				);
 				echo wp_kses(
-					\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
-						/* translators: 1: opening link tag to Troubleshooting -> Logging, or nothing; 2: closing link tag, or nothing. */
-						__( 'Check wp-config.php (RAN_BOOSTER_ENCRYPTED_SECRETS_DIR) and server filesystem permissions, or turn on %1$sLogging in Troubleshooting%2$s and reload this page to record why storage status is unavailable.', 'ran-booster' ),
-						$can_manage_options ? $logging_url : null,
-						true,
-						false
-					),
-					array( 'a' => array( 'href' => true ) )
+					$storage_unavailable_next_step,
+					array(
+						'a'    => array( 'href' => true ),
+						'code' => array(),
+					)
 				);
 				?>
 			</p>
 			<?php if ( $can_manage_options ) { ?>
-				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
+				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
+			<?php } ?>
+		<?php } elseif ( 'unavailable' === $storage_state ) { ?>
+			<?php if ( $can_manage_options ) { ?>
+				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
+			<?php } ?>
+		<?php } elseif ( 'unknown' === $storage_state ) { ?>
+			<p><?php esc_html_e( 'Credential storage status is checked only on demand for administrators who can manage plugins. Reload this page with plugin-management permissions, or ask a site administrator who can manage plugins to review credential storage.', 'ran-booster' ); ?></p>
+			<?php if ( $can_manage_options ) { ?>
+				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
 			<?php } ?>
 		<?php } elseif ( $can_manage_options ) { ?>
 			<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_base . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Open secure credential storage settings', 'ran-booster' ); ?></a></p>
@@ -302,7 +321,7 @@ $entry_body  = (string) ob_get_clean();
 $entry_title = esc_html__( 'Secure storage & database', 'ran-booster' );
 $entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $unified_storage_badge[0], (string) $unified_storage_badge[1] );
 $entry_id    = 'ran-booster-installation-storage';
-$entry_open  = $storage_needs_attention || $database_needs_attention;
+$entry_open  = $storage_needs_attention || $database_needs_attention || 'unknown' === $storage_state;
 require __DIR__ . '/troubleshooting-installation-entry.php';
 
 // 4. Managed Plugins & Themes.

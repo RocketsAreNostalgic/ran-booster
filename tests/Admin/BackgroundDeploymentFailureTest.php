@@ -416,10 +416,12 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertStringNotContainsString( 'Review deployment</a>', $linked_explanation );
 		self::assertStringNotContainsString( 'Replace credential</a>', $linked_explanation );
 
-		$unlinked_explanation = $render_outcome( DeploymentOutcome::CODE_UPGRADER_FAILED );
-		self::assertStringContainsString( 'Review deployment</a>', $unlinked_explanation );
-		self::assertSame( 1, substr_count( $unlinked_explanation, '<a ' ) );
-		self::assertStringNotContainsString( 'Replace credential</a>', $unlinked_explanation );
+		foreach ( array( DeploymentOutcome::CODE_UPGRADER_FAILED, DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING ) as $activity_fallback_code ) {
+			$unlinked_explanation = $render_outcome( $activity_fallback_code );
+			self::assertStringContainsString( 'Review deployment</a>', $unlinked_explanation, $activity_fallback_code );
+			self::assertSame( 1, substr_count( $unlinked_explanation, '<a ' ), $activity_fallback_code );
+			self::assertStringNotContainsString( 'Replace credential</a>', $unlinked_explanation, $activity_fallback_code );
+		}
 
 		$restricted = $render_outcome( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, false );
 		self::assertStringContainsString( 'Git provider rejected', $restricted );

@@ -685,12 +685,13 @@ final class RepositoryDetailRenderer {
 		try {
 			$rendered = $render_webhook_panel();
 			$panel    = (string) ob_get_clean();
-		} catch ( \Throwable ) {
+		} catch ( \Throwable $exception ) {
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}
-			BoosterLogger::log(
+			BoosterLogger::log_exception(
 				'repository webhook panel unavailable',
+				$exception,
 				array(
 					'source'       => 'admin',
 					'step'         => 'webhook_panel_render',

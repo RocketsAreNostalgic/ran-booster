@@ -7,8 +7,12 @@ const source = fs.readFileSync(
 	'utf8'
 );
 
-function loadFunction(name) {
-	const start = source.indexOf(`\tfunction ${name}(`);
+function loadFunction(name, dependencies = {}) {
+	const syncStart = source.indexOf(`\tfunction ${name}(`);
+	const start =
+		syncStart !== -1
+			? syncStart
+			: source.indexOf(`\tasync function ${name}(`);
 	assert.notEqual(start, -1, `${name} must exist.`);
 	const bodyStart = source.indexOf(') {', start);
 	assert.notEqual(bodyStart, -1, `${name} must have a body.`);
@@ -18,8 +22,9 @@ function loadFunction(name) {
 			depth += 1;
 		} else if (source[index] === '}' && --depth === 0) {
 			return Function(
+				...Object.keys(dependencies),
 				`"use strict"; return (${source.slice(start, index + 1)});`
-			)();
+			)(...Object.values(dependencies));
 		}
 	}
 	throw new Error(`${name} must be complete.`);
@@ -159,4 +164,116 @@ test('an installed package matches only through the repository its Update URI na
 		),
 		null
 	);
+});
+
+test('repository picker eliminates raw innerHTML, outerHTML, and insertAdjacentHTML access', () => {
+	assert.doesNotMatch(
+		source,
+		/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/
+	);
+});
+
+test('setDomContent renders hostile strings strictly as plain text and clones parsed fragments safely', () => {
+	const hostile = '<img src=x onerror=alert(1)>';
+	const setDomContent = loadFunction('setDomContent', { document: null });
+	const imported = [];
+	const target = {
+		children: [],
+		textContent: 'stale',
+		ownerDocument: {
+			createElement(tag) {
+				return { tagName: tag.toUpperCase(), textContent: '' };
+			},
+			importNode(node, deep) {
+				const copy = { ...node, deep, imported: true };
+				imported.push(copy);
+				return copy;
+			},
+		},
+		replaceChildren(...nodes) {
+			this.children = nodes;
+		},
+	};
+
+	// Plain-text fallback writes textContent verbatim without creating elements.
+	assert.equal(setDomContent(target, null, hostile), true);
+	assert.equal(target.textContent, hostile);
+	assert.deepEqual(target.children, []);
+
+	// Paragraph mode wraps hostile text in a single <p> via textContent.
+	assert.equal(
+		setDomContent(
+			target,
+			null,
+			hostile,
+			'ran-booster-repository-lookup__busy'
+		),
+		true
+	);
+	assert.equal(target.children.length, 1);
+	assert.equal(target.children[0].tagName, 'P');
+	assert.equal(
+		target.children[0].className,
+		'ran-booster-repository-lookup__busy'
+	);
+	assert.equal(target.children[0].textContent, hostile);
+
+	// Empty paragraph class creates a plain <p> without an empty class property.
+	assert.equal(setDomContent(target, null, hostile, ''), true);
+	assert.equal('className' in target.children[0], false);
+	assert.equal(target.children[0].textContent, hostile);
+
+	// Parsed server fragments clone child nodes into the target document.
+	const fragment = { childNodes: [{ tagName: 'LI', textContent: hostile }] };
+	assert.equal(setDomContent(target, fragment, 'ignored'), true);
+	assert.equal(imported.length, 1);
+	assert.equal(target.children[0].imported, true);
+	assert.equal(target.children[0].textContent, hostile);
+
+	// Empty fragments clear stale text and report empty.
+	assert.equal(setDomContent(target, { childNodes: [] }), false);
+	assert.equal(target.textContent, '');
+});
+
+test('postHtmxFragment parses via DOMParser, checks markers, and strips script nodes', async () => {
+	let removedScripts = 0;
+	const candidate = {
+		getAttribute: (attr) =>
+			attr === 'data-ran-booster-picker-response' ? '1' : null,
+		querySelectorAll: (selector) =>
+			selector === 'script'
+				? [{ remove: () => (removedScripts += 1) }]
+				: [],
+	};
+	const postHtmxFragment = loadFunction('postHtmxFragment', {
+		window: {
+			fetch: async () => ({
+				ok: true,
+				status: 200,
+				text: async () =>
+					'<div data-ran-booster-picker-response="1"><script>alert(1)</script></div>',
+			}),
+			DOMParser: class {
+				parseFromString() {
+					return { body: { firstElementChild: candidate } };
+				}
+			},
+		},
+	});
+
+	const matched = await postHtmxFragment(
+		'/wp-admin/admin-ajax.php',
+		{ action: 'ran_booster_list_repositories' },
+		'data-ran-booster-picker-response'
+	);
+	assert.equal(matched.ok, true);
+	assert.equal(matched.root, candidate);
+	assert.equal(removedScripts, 1);
+
+	const rejected = await postHtmxFragment(
+		'/wp-admin/admin-ajax.php',
+		{},
+		'data-ran-booster-branch-response'
+	);
+	assert.equal(rejected.root, null);
 });

@@ -52,7 +52,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PackageAdminControllerDispatcherTest.php',
 		'tests/Admin/PackageBranchChangeSaveTest.php',
 		'tests/Admin/PackageEditSnapshotUnslashTest.php',
-		'tests/Admin/PortabilityControllerTest.php',
 		'tests/Admin/ProviderTrustNoticeTest.php',
 		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',

@@ -11,6 +11,7 @@ namespace RAN\Admin;
 
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\Secrets\CredentialAuthority;
@@ -22,6 +23,14 @@ use Throwable;
  * Adds WordPress-native failure notices for affected managed plugins and themes.
  */
 final readonly class ManagedPluginFailureRows {
+
+	/** Outcome codes where replacing the attached credential is the primary recovery action. */
+	private const array CREDENTIAL_RECOVERY_CODES = array(
+		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+		DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED,
+		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING,
+		DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID,
+	);
 
 	public function __construct(
 		private PluginRepository $plugins,
@@ -153,7 +162,7 @@ final readonly class ManagedPluginFailureRows {
 	}
 
 	/**
-	 * Build escaped HTML for one plugin-row or theme-notice failure body with capability-gated links.
+	 * Build escaped HTML for one plugin-row or theme-notice failure body led by its primary recovery link.
 	 *
 	 * @param array<string, int|string|null> $failure
 	 */
@@ -172,15 +181,22 @@ final readonly class ManagedPluginFailureRows {
 			);
 		}
 
-		$html = wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) );
-		if ( $can_view_activity ) {
-			$html .= ' <a href="' . esc_url( $this->activity_url( $failure ) ) . '">' . esc_html__( 'Review deployment', 'ran-booster' ) . '</a>';
+		$outcome_code = (string) $failure['outcome_code'];
+		$html         = wp_kses_post( DeploymentOutcomeMessage::for_code_html( $outcome_code ) );
+		if ( 1 === preg_match( '/<a(?:\s|>)/i', $html ) ) {
+			return $html;
 		}
-		if ( is_string( $failure['credential_id'] )
+
+		$can_replace_credential = is_string( $failure['credential_id'] )
 			&& '' !== $failure['credential_id']
 			&& ! PackageMutationGuard::file_mods_disabled()
-			&& CredentialAuthority::held() ) {
-			$html .= ' <a href="' . esc_url( $this->credential_url( $failure ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
+			&& CredentialAuthority::held();
+		if ( $can_replace_credential && in_array( $outcome_code, self::CREDENTIAL_RECOVERY_CODES, true ) ) {
+			return $html . ' <a href="' . esc_url( $this->credential_url( $failure ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
+		}
+
+		if ( $can_view_activity ) {
+			$html .= ' <a href="' . esc_url( $this->activity_url( $failure ) ) . '">' . esc_html__( 'Review deployment', 'ran-booster' ) . '</a>';
 		}
 
 		return $html;

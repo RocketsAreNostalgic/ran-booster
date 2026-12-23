@@ -16,6 +16,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\AdoptionIdentity;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
@@ -452,18 +453,29 @@ final readonly class OnboardingPresenter {
 			? sprintf( __( 'Webhook rejected (%s).', 'ran-booster' ), $latest_reason )
 			/* translators: 1: number of providers with rejected webhooks, 2: latest closed webhook rejection reason code. */
 			: sprintf( __( '%1$d providers rejected webhooks (%2$s).', 'ran-booster' ), $count, $latest_reason );
-		$fallback_url = self::admin_url_for(
-			ProviderSettingsPresenter::is_catalogue_provider( $latest_provider )
-				? 'page=ran-booster-extensions'
-				: 'page=ran-booster&tab=troubleshooting&panel=activity'
-		);
 		try {
 			$normalized_provider = ProviderCode::parse( $latest_provider )->value;
-			$review_url          = null === $this->provider_tab_links || $this->provider_tab_links->available( $normalized_provider )
-				? self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' )
-				: $fallback_url;
+			$provider_available  = null === $this->provider_tab_links || $this->provider_tab_links->available( $normalized_provider );
 		} catch ( InvalidProviderCode ) {
-			$review_url = $fallback_url;
+			$normalized_provider = '';
+			$provider_available  = false;
+		}
+		if ( $provider_available ) {
+			$review_url = self::admin_url_for( 'page=ran-booster&tab=' . rawurlencode( $normalized_provider ) . '&panel=push-to-deploy' );
+		} else {
+			$target     = PackageStatusProjection::unavailable_provider_restore_target(
+				$latest_provider,
+				null,
+				self::admin_base_url(),
+				current_user_can( 'manage_options' )
+			);
+			$review_url = '' !== $target['url']
+				? $target['url']
+				: self::admin_url_for(
+					in_array( $latest_reason, DeploymentCoordinator::REJECTED_DELIVERY_REASONS, true )
+						? 'page=ran-booster&tab=troubleshooting&panel=activity'
+						: 'page=ran-booster&tab=troubleshooting&panel=installation'
+				);
 		}
 
 		return array(

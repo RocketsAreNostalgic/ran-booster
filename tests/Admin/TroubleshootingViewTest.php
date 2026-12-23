@@ -297,6 +297,34 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			self::assertStringContainsString( 'start <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging</a>', $support_html );
 			self::assertStringContainsString( 'inspect the PHP and web-server error logs on the server', $support_html );
 			self::assertStringNotContainsString( 'ask someone', $support_html );
+
+			$render_storage = static function ( string $state, bool $manage_options ): string {
+				$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => $manage_options );
+				$troubleshooting                          = array(
+					'storage' => array(
+						'state'   => $state,
+						'message' => 'Storage status is unavailable.',
+					),
+				);
+				$core_self_update                         = array();
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/troubleshooting-installation.php';
+				return (string) ob_get_clean();
+			};
+			foreach ( array( 'unavailable', 'unknown' ) as $unreadable_state ) {
+				$allowed_storage = $render_storage( $unreadable_state, true );
+				self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $allowed_storage );
+				self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging in Troubleshooting</a>', $allowed_storage );
+				self::assertStringContainsString( 'panel=diagnostics">Open Diagnostics</a>', $allowed_storage );
+				self::assertStringContainsString( 'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>', $allowed_storage );
+				self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $allowed_storage );
+
+				$denied_storage = $render_storage( $unreadable_state, false );
+				self::assertStringContainsString( 'Logging in Troubleshooting', $denied_storage );
+				self::assertStringNotContainsString( '<a ', $denied_storage );
+			}
+			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">Open secure credential storage settings</a>', $render_storage( 'actionable', true ) );
+			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( 'actionable', false ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
 			if ( null !== $prev_caps ) {

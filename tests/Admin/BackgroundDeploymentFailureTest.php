@@ -376,6 +376,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertStringContainsString( 'Git provider rejected', $html );
 		self::assertStringContainsString( 'Replace credential', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
+		self::assertSame( 1, substr_count( $html, '<a ' ) );
+		self::assertStringNotContainsString( 'Review deployment</a>', $html );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		ob_start();
@@ -383,8 +385,45 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$locked = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'Review deployment</a>', $locked );
+		self::assertSame( 1, substr_count( $locked, '<a ' ) );
 		self::assertStringNotContainsString( 'replace_credential=', $locked );
 		self::assertStringNotContainsString( 'Replace credential</a>', $locked );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$render_outcome = function ( string $code, bool $manage_options = true ): string {
+			$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+				'manage_options'   => $manage_options,
+				'update_plugins'   => true,
+				'activate_plugins' => $manage_options,
+			);
+			$GLOBALS['ran_booster_background_failure_actions']    = array();
+
+			$plugin                          = $this->plugin( 'example' );
+			$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
+			$this->activity_db->read_results = array( array( $this->activity_row( 2, 'row-' . $code, 'plugin', $plugin, 'failed', $code, 'webhook' ) ) );
+			( new ManagedPluginFailureRows( $this->plugin_repository(), $this->monitor() ) )->register();
+			$hooks = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_example/example.php'] ?? array();
+			self::assertCount( 1, $hooks );
+			ob_start();
+			$hooks[0]['callback']( 'example/example.php' );
+			return (string) ob_get_clean();
+		};
+
+		$linked_explanation = $render_outcome( DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE );
+		self::assertStringContainsString( 'Download limits in Booster Settings</a>', $linked_explanation );
+		self::assertSame( 1, substr_count( $linked_explanation, '<a ' ) );
+		self::assertStringNotContainsString( 'Review deployment</a>', $linked_explanation );
+		self::assertStringNotContainsString( 'Replace credential</a>', $linked_explanation );
+
+		$unlinked_explanation = $render_outcome( DeploymentOutcome::CODE_UPGRADER_FAILED );
+		self::assertStringContainsString( 'Review deployment</a>', $unlinked_explanation );
+		self::assertSame( 1, substr_count( $unlinked_explanation, '<a ' ) );
+		self::assertStringNotContainsString( 'Replace credential</a>', $unlinked_explanation );
+
+		$restricted = $render_outcome( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, false );
+		self::assertStringContainsString( 'Git provider rejected', $restricted );
+		self::assertStringNotContainsString( '<a ', $restricted );
 	}
 
 	public function test_email_sends_for_unattended_webhook_and_bulk_runs_with_neutral_copy_and_respects_toggle(): void {

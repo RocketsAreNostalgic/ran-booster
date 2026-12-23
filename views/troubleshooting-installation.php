@@ -38,7 +38,10 @@ $database_status     = is_array( $troubleshooting['database'] ?? null ) ? $troub
 $package_inventory   = is_array( $troubleshooting['package_inventory'] ?? null ) ? $troubleshooting['package_inventory'] : null;
 $admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 $wp_plugins_url      = is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
+$can_manage_options  = current_user_can( 'manage_options' );
 $diagnostics_url     = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=diagnostics';
+$logging_url         = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=logging';
+$storage_docs_url    = $admin_base . '?page=ran-booster&tab=documentation#ran-booster-credential-storage';
 $requirements_url    = $admin_base . '?page=ran-booster&tab=documentation#ran-booster-requirements';
 $plugins_list_url    = $admin_base . '?page=ran-booster-plugins';
 $themes_list_url     = $admin_base . '?page=ran-booster-themes';
@@ -247,7 +250,27 @@ ob_start();
 		<?php if ( empty( $storage['details'] ) || ! is_array( $storage['details'] ) ) { ?>
 			<p><?php esc_html_e( 'Storage details are unavailable for this request.', 'ran-booster' ); ?></p>
 		<?php } ?>
-		<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_base . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Open secure credential storage settings', 'ran-booster' ); ?></a></p>
+		<?php if ( in_array( $storage_state, array( 'unavailable', 'unknown' ), true ) ) { ?>
+			<p>
+				<?php
+				echo wp_kses(
+					\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+						/* translators: 1: opening link tag to Troubleshooting -> Logging, or nothing; 2: closing link tag, or nothing. */
+						__( 'Check wp-config.php (RAN_BOOSTER_ENCRYPTED_SECRETS_DIR) and server filesystem permissions, or turn on %1$sLogging in Troubleshooting%2$s and reload this page to record why storage status is unavailable.', 'ran-booster' ),
+						$can_manage_options ? $logging_url : null,
+						true,
+						false
+					),
+					array( 'a' => array( 'href' => true ) )
+				);
+				?>
+			</p>
+			<?php if ( $can_manage_options ) { ?>
+				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
+			<?php } ?>
+		<?php } elseif ( $can_manage_options ) { ?>
+			<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_base . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Open secure credential storage settings', 'ran-booster' ); ?></a></p>
+		<?php } ?>
 	</div>
 	<?php if ( null !== $database_status ) { ?>
 	<div id="ran-booster-installation-database" class="ran-booster-troubleshooting__subsection">

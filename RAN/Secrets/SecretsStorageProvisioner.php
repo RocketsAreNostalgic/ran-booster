@@ -421,19 +421,38 @@ class SecretsStorageProvisioner {
 	}
 
 	/**
+	 * Fixed translated storage-setup failure templates with `%1$s`/`%2$s` link slots around "Secure credential storage".
+	 *
+	 * Stays free of admin URLs and HTML; plain-text callers format with empty slots while admin HTML surfaces link them.
+	 *
+	 * @return array{wp_config_not_writable: string, wp_config_unavailable: string, storage_key_present_without_path: string, default: string}
+	 */
+	public static function auto_provision_failure_templates(): array {
+		return array(
+			/* translators: 1: opening link tag to Secure credential storage, or empty string; 2: closing link tag, or empty string. Keep under 255 UTF-8 bytes without tags. */
+			'wp_config_not_writable'           => __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open %1$sSecure credential storage%2$s in Settings for manual setup instructions.', 'ran-booster' ),
+			/* translators: 1: opening link tag to Secure credential storage, or empty string; 2: closing link tag, or empty string. Keep under 255 UTF-8 bytes without tags. */
+			'wp_config_unavailable'            => __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open %1$sSecure credential storage%2$s in Settings for manual setup instructions.', 'ran-booster' ),
+			/* translators: 1: opening link tag to Secure credential storage, or empty string; 2: closing link tag, or empty string. Keep under 255 UTF-8 bytes without tags. */
+			'storage_key_present_without_path' => __( 'Nothing was saved. An existing database encryption key is present without a configured storage path. Open %1$sSecure credential storage%2$s in Settings to configure this site\'s own encrypted file or reset the database key.', 'ran-booster' ),
+			/* translators: 1: opening link tag to Secure credential storage, or empty string; 2: closing link tag, or empty string. Keep under 255 UTF-8 bytes without tags. */
+			'default'                          => __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open %1$sSecure credential storage%2$s in Settings for manual setup instructions.', 'ran-booster' ),
+		);
+	}
+
+	/**
 	 * Actionable storage-setup failure copy for a bounded provision_for_write() failure code.
 	 */
 	public static function auto_provision_failure_message( string $code ): string {
-		return match ( true ) {
-			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			in_array( $code, self::WP_CONFIG_WRITE_CODES, true ) => __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
-			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			'wp_config_unavailable' === $code                    => __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
-			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			'storage_key_present_without_path' === $code         => __( 'Nothing was saved. An existing database encryption key is present without a configured storage path. Open Secure credential storage in Settings to configure this site\'s own encrypted file or reset the database key.', 'ran-booster' ),
-			/* translators: Keep under 255 bytes (signed interaction notice cap). */
-			default                                              => __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' ),
+		$templates = self::auto_provision_failure_templates();
+		$key       = match ( true ) {
+			in_array( $code, self::WP_CONFIG_WRITE_CODES, true ) => 'wp_config_not_writable',
+			'wp_config_unavailable' === $code                    => 'wp_config_unavailable',
+			'storage_key_present_without_path' === $code         => 'storage_key_present_without_path',
+			default                                              => 'default',
 		};
+
+		return sprintf( $templates[ $key ], '', '' );
 	}
 
 	/**

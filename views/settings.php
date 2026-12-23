@@ -31,15 +31,15 @@ if ( ! defined( 'WPINC' ) ) {
 		<?php
 		if ( null === $secrets_storage ) {
 			$settings_installation_url = current_user_can( 'manage_options' )
-				? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=installation'
+				? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' ) . '#ran-booster-installation-storage'
 				: null;
 			$card_id                   = 'ran-booster-storage';
 			$card_modifier             = 'ran-booster-settings__card--storage';
 			$card_title                = '<span class="ran-booster-inline-label">' . \RAN\Admin\Component\AdminIcon::markup( 'lock', 'ran-booster-icon--muted', 16 ) . '<span>' . esc_html__( 'Secure credential storage', 'ran-booster' ) . '</span></span>';
 			$card_description          = wp_kses(
 				\RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
-					/* translators: 1: opening link tag to Installation, or nothing; 2: closing link tag, or nothing. */
-					__( '%1$sStorage status%2$s is unavailable. No setup or recovery action has been performed.', 'ran-booster' ),
+					/* translators: 1: opening link tag to Troubleshooting -> Installation, or nothing; 2: closing link tag, or nothing. */
+					__( 'Storage status is unavailable. No setup or recovery action has been performed. Check %1$sTroubleshooting → Installation%2$s for storage details and next steps.', 'ran-booster' ),
 					$settings_installation_url,
 					true,
 					false

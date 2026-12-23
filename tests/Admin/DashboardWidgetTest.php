@@ -305,23 +305,32 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertStringEndsWith( 'admin.php?page=ran-booster-extensions', $deactivated['alerts'][0]['url'] );
 		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
 
-		$third_party = $presenter->build_dashboard_widget(
-			$this->plugins_repo( array() ),
-			$this->themes_repo( array() ),
-			null,
-			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
-			null,
-			$this->webhook_store(
+		$third_party_url = function ( string $reason, string $plugin_cap, bool $can_plugins, bool $multisite = false ) use ( $presenter ): string {
+			$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+			$GLOBALS['ran_booster_test_capabilities']      = array(
+				'manage_options' => true,
+				$plugin_cap      => $can_plugins,
+			);
+			$store = $this->webhook_store(
 				array(
 					'@rejected:zz' => array(
 						'schema_version' => 6,
-						'reason'         => 'signature_mismatch',
+						'reason'         => $reason,
 						'rejected_at'    => '2026-12-18T08:30:00Z',
 					),
 				)
-			)
-		);
-		self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $third_party['alerts'][0]['url'] );
+			);
+			return $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ), null, $store )['alerts'][0]['url'];
+		};
+		try {
+			self::assertSame( 'https://example.test/wp-admin/plugins.php', $third_party_url( 'signature_mismatch', 'activate_plugins', true ) );
+			self::assertSame( 'https://example.test/wp-admin/network/plugins.php', $third_party_url( 'signature_mismatch', 'manage_network_plugins', true, true ) );
+			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=installation', $third_party_url( 'signature_mismatch', 'manage_network_plugins', false, true ) );
+			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $third_party_url( 'secret_invalid', 'manage_network_plugins', false, true ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+		}
 
 		$container = new CoreContainer();
 		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );

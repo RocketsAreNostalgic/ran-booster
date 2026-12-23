@@ -13,7 +13,9 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
+use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Extension\ExtensionMetadata;
+use RAN\Logging\BoosterLogger;
 
 /** Renders the Core-owned selected-repository relationship view. */
 final class RepositoryDetailRenderer {
@@ -186,9 +188,20 @@ final class RepositoryDetailRenderer {
 	): void {
 		$hard_reason = ! $receiver_ready && '' !== trim( $receiver_message ) && WebhookDisplayModel::receiver_unavailable_message( true ) !== $receiver_message;
 		if ( $management_supported ) {
-			$message = $hard_reason
-				? $receiver_message
-				: esc_html__( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', 'ran-booster' );
+			if ( $hard_reason ) {
+				$message = $receiver_message;
+			} else {
+				$logging_url = current_user_can( 'manage_options' )
+					? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
+					: null;
+				$message     = WebhookDisplayModel::link_sentence(
+					/* translators: 1: opening link tag to Troubleshooting -> Logging, or nothing; 2: closing link tag, or nothing. */
+					__( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work. Turn on %1$slogging in Troubleshooting%2$s to record why.', 'ran-booster' ),
+					$logging_url,
+					true,
+					false
+				);
+			}
 			?>
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
@@ -676,6 +689,14 @@ final class RepositoryDetailRenderer {
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}
+			BoosterLogger::log(
+				'repository webhook panel unavailable',
+				array(
+					'source'       => 'admin',
+					'step'         => 'webhook_panel_render',
+					'outcome_code' => 'webhook_panel_render_failed',
+				)
+			);
 			return '';
 		}
 

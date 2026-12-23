@@ -14,6 +14,14 @@ use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 
 final class RepositoryDetailRendererTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
+	protected function tearDown(): void {
+		$this->stop_log_capture();
+		unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_package_view_multisite'] );
+		parent::tearDown();
+	}
 	public function test_detail_badges_escape_labels_map_known_tones_and_hide_card_when_only_core_webhook_details_exist(): void {
 		$details = array();
 		$tones   = array(
@@ -142,7 +150,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'disabled aria-disabled="true">Manage webhook</button>', $html );
 
 		foreach ( array( false, true ) as $throws ) {
-			$fragment = static function () use ( $throws ): bool {
+			$this->start_log_capture();
+			$fragment                                 = static function () use ( $throws ): bool {
 				if ( $throws ) {
 					echo 'discarded partial fragment';
 					ob_start();
@@ -151,7 +160,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 				echo '   ';
 				return true;
 			};
-			$level    = ob_get_level();
+			$level                                    = ob_get_level();
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 			ob_start();
 			try {
 				( new RepositoryDetailRenderer() )->render(
@@ -170,6 +180,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 				self::assertStringNotContainsString( 'discarded partial fragment', $out );
 				self::assertStringNotContainsString( 'private callback failure', $out );
 				self::assertStringContainsString( 'Repository webhook management is temporarily unavailable for this repository; manual updates still work.', $out );
+				self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">logging in Troubleshooting</a>', $out );
 				self::assertStringNotContainsString( 'panel=installation', $out );
 			} finally {
 				while ( ob_get_level() > $level ) {
@@ -177,7 +188,32 @@ final class RepositoryDetailRendererTest extends TestCase {
 				}
 			}
 			self::assertSame( $level, ob_get_level() );
+			$lines = $this->captured_log_lines();
+			$this->stop_log_capture();
+			if ( $throws ) {
+				self::assertCount( 1, $lines );
+				self::assertStringContainsString( '"step":"webhook_panel_render"', $lines[0] );
+				self::assertStringContainsString( '"outcome_code":"webhook_panel_render_failed"', $lines[0] );
+				self::assertStringNotContainsString( 'private callback failure', $lines[0] );
+				self::assertStringNotContainsString( 'owner/repo', $lines[0] );
+			} else {
+				self::assertSame( array(), $lines );
+			}
 		}
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		$plain_html                               = $this->render_detail(
+			array(
+				'repository' => 'owner/repo',
+				'source_key' => 'branch',
+			),
+			'Fixture',
+			true,
+			'',
+			static fn (): bool => false
+		);
+		self::assertStringContainsString( 'Turn on logging in Troubleshooting to record why.', $plain_html );
+		self::assertStringNotContainsString( 'panel=logging', $plain_html );
 	}
 
 	public function test_escapes_owned_values_preserves_preescaped_panel_and_deduplicates_or_confirms_provider_actions(): void {

@@ -15,14 +15,12 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
-use RAN\Storage\AbstractPackageRepository;
 use RAN\Storage\Database;
-use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageMutationStatus;
 use RAN\Storage\PackageStorageFailure;
 use RuntimeException;
 use RAN\Tests\RANBoosterTestCase;
-use Throwable;
+use RAN\Tests\Support\PackageStorageTestRepository;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
@@ -254,32 +252,22 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertNull( $wpdb->rows[0]['subdirectory'] );
 	}
 
-	public function test_policy_only_and_noop_edits_keep_source_revision_while_other_changes_advance_it(): void {
+	public function test_policy_only_and_noop_edits_keep_source_revision_and_enforce_expected_policy_and_revision_cas(): void {
 		global $wpdb;
 
-		$token        = 'gh:repository-id:12345678-1234-4234-8234-123456789abc';
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'package_type'           => 1,
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => $token,
-			'private'                => 0,
-			'credential_id'          => 'cred-one',
-			'subdirectory'           => null,
-			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
-			'source'                 => PackageSource::BRANCH->value,
-			'source_revision'        => 4,
+		$row          = PackageStorageTestRepository::stored_row(
+			array(
+				'credential_id'   => 'cred-one',
+				'source_revision' => '4',
+			)
 		);
+		$wpdb->rows[] = $row;
 		$base_input   = array(
 			'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-one' ),
 			'subdirectory'             => null,
 			'expected_source'          => PackageSource::BRANCH->value,
 			'expected_source_revision' => 4,
-			'expected_adoption_token'  => $token,
+			'expected_adoption_token'  => $row['adoption_token'],
 		);
 		$storage      = $this->storage();
 
@@ -290,21 +278,61 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			self::assertSame( $policy->value, $wpdb->rows[0]['deployment_policy'] );
 		}
 
-		// Changing a non-policy field still advances source_revision and preserves stale-revision conflict detection.
-		$cred_change = $storage->edit_for_test(
+		// Optional expected_deployment_policy rejects a lockless rollback against a concurrent policy-only edit.
+		$updates_before_policy_conflict = count( $wpdb->updates );
+		$policy_conflict                = $storage->edit_for_test(
+			'example/example.php',
+			$base_input + array(
+				'deployment_policy'          => DeploymentPolicy::MANUAL->value,
+				'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
+			)
+		);
+		self::assertSame( PackageMutationStatus::CONFLICT, $policy_conflict->get_status() );
+		self::assertCount( $updates_before_policy_conflict, $wpdb->updates );
+		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
+
+		// A stale expected_source_revision still conflicts once a non-policy edit advances the revision.
+		$wpdb->rows[0]['source_revision'] = '5';
+		$stale                            = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ) );
+		self::assertSame( PackageMutationStatus::CONFLICT, $stale->get_status() );
+		self::assertSame( '5', $wpdb->rows[0]['source_revision'] );
+		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
+	}
+
+	/** @return iterable<string, array{ManagedRepository, ?string}> */
+	public static function non_policy_edit_changes(): iterable {
+		yield 'branch' => array( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'develop', false, 'cred-one' ), null );
+		yield 'subdirectory' => array( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-one' ), 'packages/example' );
+		yield 'private' => array( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', true, 'cred-one' ), null );
+		yield 'credential_id' => array( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-two' ), null );
+	}
+
+	#[DataProvider( 'non_policy_edit_changes' )]
+	public function test_non_policy_field_edits_advance_source_revision( ManagedRepository $repository, ?string $subdirectory ): void {
+		global $wpdb;
+
+		$row          = PackageStorageTestRepository::stored_row(
+			array(
+				'credential_id'   => 'cred-one',
+				'source_revision' => '4',
+			)
+		);
+		$wpdb->rows[] = $row;
+
+		$result = $this->storage()->edit_for_test(
 			'example/example.php',
 			array(
-				'repository'        => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-two' ),
-				'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
-			) + $base_input
+				'repository'               => $repository,
+				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+				'subdirectory'             => $subdirectory,
+				'expected_source'          => PackageSource::BRANCH->value,
+				'expected_source_revision' => 4,
+				'expected_adoption_token'  => $row['adoption_token'],
+			)
 		);
-		self::assertSame( PackageMutationStatus::CHANGED, $cred_change->get_status() );
-		self::assertSame( 5, $wpdb->rows[0]['source_revision'] );
 
-		$stale = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ) );
-		self::assertSame( PackageMutationStatus::CONFLICT, $stale->get_status() );
+		self::assertSame( PackageMutationStatus::CHANGED, $result->get_status() );
 		self::assertSame( 5, $wpdb->rows[0]['source_revision'] );
-		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
 	}
 
 	public function test_release_managed_edit_accepts_legacy_empty_root_subdirectory(): void {
@@ -697,7 +725,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		);
 		// Inject a failing Database to prove $execute bypasses require_recovery_storage() inside the transaction.
 		$GLOBALS['ran_booster_storage_test_options'][ Database::VERSION_OPTION ] = 'stale';
-		$unready_storage = new ProviderIdentityTestRepository( new Database() );
+		$unready_storage = new PackageStorageTestRepository( new Database() );
 		$record          = $unready_storage->native_recovery_record(
 			'example/example.php',
 			true,
@@ -1007,13 +1035,13 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$connection->schema_tables['other_ran_booster_deployment_attempts'] = $wpdb->schema_tables['wp_ran_booster_deployment_attempts'];
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Recovery must inspect the schema through the live fixture connection.
 		$wpdb       = $connection;
-		$storage    = new ProviderIdentityTestRepository( new Database() );
+		$storage    = new PackageStorageTestRepository( new Database() );
 		$identifier = 'example/example.php';
 		$package    = $this->package( $identifier );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
 		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
 		$snapshot                  = $storage->recovery_record( $identifier );
-		$storage                   = new ProviderIdentityTestRepository( new Database() );
+		$storage                   = new PackageStorageTestRepository( new Database() );
 		$rows                      = $connection->stored_rows();
 		$connection->queries       = array();
 		$connection->read_queries  = array();
@@ -1043,7 +1071,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_unhealthy_schema_refuses_recovery_before_guard_or_deletion(): void {
 		global $wpdb;
 		$this->install_fixture();
-		$storage = new ProviderIdentityTestRepository( new Database() );
+		$storage = new PackageStorageTestRepository( new Database() );
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
 		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
@@ -1072,7 +1100,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertArrayNotHasKey( 'package_type', $wpdb->schema_tables[ ran_booster_table_name() ]['indexes'] );
 	}
 
-	private function storage( int $type = 1 ): ProviderIdentityTestRepository {
+	private function storage( int $type = 1 ): PackageStorageTestRepository {
 		$lifecycle = new class() extends Database {
 			public function require_ready(): void {
 			}
@@ -1092,7 +1120,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			}
 		};
 
-		return new ProviderIdentityTestRepository( $lifecycle, $type );
+		return new PackageStorageTestRepository( $lifecycle, $type );
 	}
 
 	private function package( string $identifier ): Package {
@@ -1105,52 +1133,5 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 				return $this->identifier;
 			}
 		};
-	}
-}
-
-/** @extends AbstractPackageRepository<Package> */
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class ProviderIdentityTestRepository extends AbstractPackageRepository {
-
-	public function __construct( Database $database, private int $type = 1 ) {
-		parent::__construct( $database );
-	}
-
-	public function store_for_test( Package $package ): PackageMutationResult {
-		return $this->store_package( $package );
-	}
-
-	/** @param array<string, mixed> $input */
-	public function edit_for_test( string $identifier, array $input ): PackageMutationResult {
-		return $this->edit_package( $identifier, $input );
-	}
-
-	public function find_for_test( string $identifier ): Package {
-		return $this->managed_package( $identifier );
-	}
-
-	protected function package_type(): int {
-		return $this->type;
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of package_exists retains the production method contract; these inputs do not affect this controlled result.
-	protected function package_exists( string $identifier ): bool {
-		return true;
-	}
-
-	protected function package_from_installation( string $identifier ): Package {
-		return new class( $identifier ) extends AbstractPackage {
-
-			public function __construct( private readonly string $identifier = '' ) {
-			}
-
-			public function get_identifier(): string {
-				return $this->identifier;
-			}
-		};
-	}
-
-	protected function not_found_exception(): Throwable {
-		return new RuntimeException( 'Package not found.' );
 	}
 }

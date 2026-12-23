@@ -914,6 +914,19 @@ final class PortabilityControllerTest extends TestCase {
 					self::assertSame( 'skipped', $result['data']['status'] ?? null );
 				}
 
+				// Native apply preserves both row 0 and the maximum bounded row index 127 in the parsed selection.
+				$_SERVER['REQUEST_METHOD'] = 'POST';
+				$_POST                     = array(
+					'action'        => PortabilityController::APPLY_ACTION,
+					'selected_rows' => array( '0', '127' ),
+				);
+				$native                    = $controller->handle_native_request();
+				$native_results            = is_array( $native['portability_native_apply_results'] ?? null ) ? $native['portability_native_apply_results'] : array();
+				self::assertSame(
+					array( 'Example (example/example.php)', 'Row 128' ),
+					array_column( $native_results, 'label' )
+				);
+
 				foreach ( array( array(), array( '128' ), array( '-1' ), array( '01' ), array( 0 ), array( '0' => array() ), '0' ) as $invalid ) {
 					$_POST  = array(
 						'row'           => '0',
@@ -929,15 +942,39 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_saved_credential_choices_consume_the_real_provider_projection(): void {
-		$profiles = array(
+		$profiles       = array(
 			$this->profile_record( 'saved_one', 'Saved <one>', 'file', true, 'api-key', 'fixture', array( 'tenant' => 'configuration-canary' ) ),
 			$this->profile_record( 'constant_two', 'Constant profile', 'constant', true, 'api-key', 'fixture' ),
 		);
-		$secrets  = $this->createMock( SecretsFile::class );
-		$secrets->method( 'credential_profiles' )->willReturn( $profiles );
+		$other_profiles = array(
+			$this->profile_record( 'other_saved', 'Other <two>', 'file', true, 'classic', 'second' ),
+		);
+		$secrets        = $this->createMock( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturnCallback(
+			static fn ( ProviderCode|string $provider ): array => match ( (string) $provider ) {
+				'fixture' => $profiles,
+				'second'  => $other_profiles,
+				default   => array(),
+			}
+		);
 		$secrets->expects( self::never() )->method( 'credential_material' );
-		$registry = new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'fixture' ) ) );
-		$settings = $this->provider_settings( $registry, $secrets );
+		$second_policy = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialPolicy::class );
+		$second_policy->method( 'get_provider' )->willReturn( ProviderCode::parse( 'second' ) );
+		$second_provider = $this->make_browsable_provider(
+			'second',
+			'Second provider',
+			$second_policy,
+			static function (): never {
+				throw new RuntimeException( 'Repository access failed.', 404 );
+			}
+		);
+		$registry        = new ProviderRegistry(
+			array(
+				new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'fixture' ),
+				$second_provider,
+			)
+		);
+		$settings        = $this->provider_settings( $registry, $secrets );
 
 		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'fixture', 'source-id', 'owner/example', 'main', null );
 		$blueprint  = new PackageBlueprint(
@@ -986,20 +1023,25 @@ final class PortabilityControllerTest extends TestCase {
 		$card_html    = $this->preview_blueprint_html( $second, $blueprint, array(), $password );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview"', $card_html );
 
-		// Package-row picker for a package without an embedded credential also uses the fallback URL and excludes other providers.
+		// Package-row pickers for packages without embedded credentials use the fallback URL and isolate choices per provider.
 		$picker_html = $this->preview_blueprint_html(
 			$second,
 			new PackageBlueprint(
 				array(
 					$package,
-					new BlueprintPackage( 'plugin', 'other/other.php', 'Other', 'other-provider', 'other-id', 'owner/other', 'main', null ),
+					new BlueprintPackage( 'plugin', 'other/other.php', 'Other', 'second', 'other-id', 'owner/other', 'main', null ),
 				)
 			),
 			array( 'target_credentials' => array( 0 => 'saved_one' ) )
 		);
+		$xpath       = $this->xpath_for_html( $picker_html );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview"', $picker_html );
 		self::assertStringContainsString( '<option value="saved_one" selected="selected">Saved &lt;one&gt;</option>', $picker_html );
 		self::assertStringNotContainsString( 'constant_two', $picker_html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0"]//option[@value="saved_one"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0"]//option[@value="other_saved"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="1"]//option[@value="other_saved"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="1"]//option[@value="saved_one"])' ) );
 	}
 
 	public function test_preview_credential_settings_urls_use_network_admin_url_on_multisite_and_admin_url_on_single_site(): void {
@@ -1931,6 +1973,19 @@ final class PortabilityControllerTest extends TestCase {
 		$this->with_uploaded_blueprint(
 			new PackageBlueprint( array( $this->blueprint_package() ) ),
 			static function () use ( $controller ): void {
+				// Empty choices must be dropped so administrators without credential authority can still preview without hitting 403.
+				$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
+				$_POST['target_credentials']                          = array( 0 => '' );
+				$empty_choice = $controller->handle_preview();
+				self::assertIsArray( $empty_choice );
+				self::assertTrue( $empty_choice['success'] ?? false, 'Empty saved-credential choices must be dropped rather than requiring credential authority.' );
+				$_POST['target_credentials'] = array( 0 => 'saved-profile' );
+				$unauthorized                = $controller->handle_preview();
+				self::assertIsArray( $unauthorized );
+				self::assertFalse( $unauthorized['success'] ?? true );
+				self::assertSame( 403, $unauthorized['status'] ?? null );
+				unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
+
 				$_POST['target_credentials'] = array(
 					0   => 'saved-profile',
 					127 => 'last-profile',
@@ -6220,27 +6275,22 @@ PHP;
 		return $theme;
 	}
 
-	/** @return array{status:string,message:string,category?:string} */
+	/** @return array<mixed>&array{status:string,message:string} */
 	private function apply_failure( \Throwable $failure ): array {
 		$result = $this->invoke_private( $this->controller(), 'apply_failure', $failure );
 		self::assertIsArray( $result );
 		self::assertIsString( $result['status'] ?? null );
 		self::assertIsString( $result['message'] ?? null );
-		$typed = array(
-			'status'  => $result['status'],
-			'message' => $result['message'],
-		);
 		if ( array_key_exists( 'category', $result ) ) {
 			self::assertIsString( $result['category'] );
-			$typed['category'] = $result['category'];
 		}
 
-		return $typed;
+		return $result;
 	}
 
 	/**
 	 * @param array<string, mixed> $result
-	 * @return array{status:string,message:string}
+	 * @return array<mixed>&array{status:string,message:string}
 	 */
 	private function deployment_result( array $result ): array {
 		$mapped = $this->invoke_private( $this->application(), 'deployment_result', $result );
@@ -6248,10 +6298,7 @@ PHP;
 		self::assertIsString( $mapped['status'] ?? null );
 		self::assertIsString( $mapped['message'] ?? null );
 
-		return array(
-			'status'  => $mapped['status'],
-			'message' => $mapped['message'],
-		);
+		return $mapped;
 	}
 
 	private function application(): PortabilityApplicationService {

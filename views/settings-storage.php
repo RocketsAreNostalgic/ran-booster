@@ -579,6 +579,30 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				<?php if ( ! $shows_storage_override && 'automatic' === $storage_path_source ) { ?>
 					<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 				<?php } ?>
+				<?php if ( in_array( $storage_status, array( 'storage_healthy', 'path_configured' ), true ) && null === $storage_recovery ) { ?>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'warning',
+						'<p>' . wp_kses(
+							sprintf(
+								/* translators: 1: directory constant name, 2: wp-config.php filename, 3: encrypted secrets file name. */
+								esc_html__( 'Before deleting RAN Booster, verify that %1$s is not shared with another WordPress site on this server (such as a live site after copying %2$s and the database to staging). Deleting the plugin removes %3$s and any Booster-created storage folder at the configured path, erasing another site’s secrets.', 'ran-booster' ),
+								'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
+								'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
+								'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
+							),
+							array( 'code' => array( 'class' => true ) )
+						) . '</p>',
+						array(
+							'id'         => 'ran-booster-storage-shared-path-warning',
+							'title'      => __( 'Check for a shared staging or live storage path before deleting Booster', 'ran-booster' ),
+							'attributes' => array(
+								'data-ran-booster-storage-shared-path-warning' => 'delete',
+							),
+						)
+					);
+					?>
+				<?php } ?>
 			<?php } ?>
 			<p class="ran-booster-onboarding__storage-documentation">
 				<a href="<?php echo esc_url( $credential_storage_documentation_url ); ?>"><?php esc_html_e( 'Learn how Booster manages credentials and keys', 'ran-booster' ); ?></a>

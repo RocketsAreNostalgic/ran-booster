@@ -7,6 +7,8 @@
  * @var list<array<string, mixed>> $portability_credential_rows
  * @var list<int>|null             $portability_selected_rows
  * @var int|null                   $portability_next_review_start
+ * @var int|null                   $portability_current_review_start
+ * @var string|null                $portability_review_credentials_digest
  */
 
 defined( 'WPINC' ) || die;
@@ -438,8 +440,18 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 	<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $portability_trust_clause ); ?></p>
 <?php endif; ?>
 <div id="ran-booster-portability-package-review" class="ran-booster-collection">
-	<?php if ( isset( $portability_next_review_start ) && is_int( $portability_next_review_start ) && $portability_next_review_start > 0 ) : ?>
+	<?php
+	$portability_has_next_review_start    = isset( $portability_next_review_start ) && is_int( $portability_next_review_start ) && $portability_next_review_start > 0;
+	$portability_has_current_review_start = isset( $portability_current_review_start ) && is_int( $portability_current_review_start ) && ( $portability_current_review_start > 0 || $portability_has_next_review_start );
+	?>
+	<?php if ( $portability_has_next_review_start ) : ?>
 		<input type="hidden" name="review_start" value="<?php echo esc_attr( (string) $portability_next_review_start ); ?>" data-portability-review-start>
+	<?php endif; ?>
+	<?php if ( $portability_has_current_review_start ) : ?>
+		<input type="hidden" name="review_current_start" value="<?php echo esc_attr( (string) $portability_current_review_start ); ?>" data-portability-review-current-start>
+		<?php if ( isset( $portability_review_credentials_digest ) && is_string( $portability_review_credentials_digest ) && '' !== $portability_review_credentials_digest ) : ?>
+			<input type="hidden" name="review_credentials_digest" value="<?php echo esc_attr( $portability_review_credentials_digest ); ?>">
+		<?php endif; ?>
 	<?php endif; ?>
 	<div class="ran-booster-collection__toolbar ran-booster-portability__toolbar">
 		<p class="ran-booster-portability__toolbar-count">

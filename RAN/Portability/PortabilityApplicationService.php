@@ -315,7 +315,7 @@ final readonly class PortabilityApplicationService {
 			);
 			if ( null === $next_start_row
 				&& TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED === $verified[ $index ]->reason
-				&& ( $offset > 0 || 1 === $count ) ) {
+				&& $offset > 0 ) {
 				$next_start_row = $index;
 			}
 		}

@@ -7452,9 +7452,17 @@ PHP;
 				);
 			}
 		);
-		$operations = new PackageOperationService( $plugins, $themes, $coordinator, ( new ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $this->createStub( WordPressUpdaterLock::class ), new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ) );
+		$lock       = $this->createStub( WordPressUpdaterLock::class );
+		$operations = new PackageOperationService(
+			$plugins,
+			$themes,
+			$coordinator,
+			new \RAN\PackageRemoval\PackageRemovalService( $plugins, $themes, $this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ), null, $lock ),
+			$lock,
+			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) )
+		);
 		$controller = new PortabilityController(
-			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
 			new BlueprintArchive(),
 			new PortabilityApplicationService(
 				new BlueprintReviewer( $plugins, $themes ),
@@ -7489,14 +7497,25 @@ PHP;
 			$_POST['review_start'] = '1';
 			$review_two            = $controller->handle_native_request();
 			$xpath_two             = $this->xpath_for_html( (string) ( $review_two['portability_native_review_html'] ?? '' ) );
+			$digest_two            = (string) $xpath_two->evaluate( 'string(//input[@name="review_credentials_digest"]/@value)' );
 			self::assertSame( 'install', $review_two['portability_native_review_rows'][1]['action'] ?? null );
 			self::assertSame( '2', (string) $xpath_two->evaluate( 'string(//input[@name="review_start"][@data-portability-review-start]/@value)' ) );
+			self::assertSame( '1', (string) $xpath_two->evaluate( 'string(//input[@name="review_current_start"][@data-portability-review-current-start]/@value)' ) );
 
-			$_POST['review_start'] = '2';
-			$review_three          = $controller->handle_native_request();
+			// Changed credential choices during no-JS Update review repeat the current window (row 1) instead of skipping to row 2.
+			$_POST['review_start']              = '2';
+			$_POST['review_current_start']      = '1';
+			$_POST['review_credentials_digest'] = str_repeat( '0', 64 );
+			$review_repeat                      = $controller->handle_native_request();
+			self::assertSame( 'install', $review_repeat['portability_native_review_rows'][1]['action'] ?? null );
+			self::assertSame( 'blocked', $review_repeat['portability_native_review_rows'][2]['action'] ?? null );
+
+			// Unchanged credential choices advance to the next window (row 2).
+			$_POST['review_credentials_digest'] = $digest_two;
+			$review_three                       = $controller->handle_native_request();
 			self::assertSame( 'install', $review_three['portability_native_review_rows'][2]['action'] ?? null );
 
-			unset( $_POST['review_start'] );
+			unset( $_POST['review_start'], $_POST['review_current_start'], $_POST['review_credentials_digest'] );
 			$_POST['action']            = PortabilityController::APPLY_ACTION;
 			$_POST['selected_rows']     = array( '1', '2' );
 			$_POST['row_actions']       = array(

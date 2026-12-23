@@ -850,7 +850,14 @@ final readonly class PortabilityController {
 				$this->log_credential_refusal( $refusal );
 				return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
 			}
-			$review_start = $this->requested_index( 'review_start', PackageBlueprint::MAX_PACKAGES ) ?? 0;
+			$next_start    = $this->requested_index( 'review_start', PackageBlueprint::MAX_PACKAGES ) ?? 0;
+			$current_start = $this->requested_index( 'review_current_start', PackageBlueprint::MAX_PACKAGES );
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only after PREVIEW_NONCE_ACTION validation.
+			$previous_digest = is_string( $_POST['review_credentials_digest'] ?? null ) ? wp_unslash( $_POST['review_credentials_digest'] ) : null;
+			$current_digest  = $this->credential_selection_digest( $decisions, $targets );
+			$review_start    = $native_form && null !== $current_start && is_string( $previous_digest ) && ! hash_equals( $current_digest, $previous_digest )
+				? $current_start
+				: $next_start;
 			return array(
 				'built' => $native_form
 					? $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions, $selected_rows, $review_start )
@@ -1152,12 +1159,15 @@ final readonly class PortabilityController {
 	 * @return array{html: string, rows: list<array<string, mixed>>, lookups: array<int, string>}
 	 */
 	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, array $lookup_decisions = array(), ?array $selected_rows = null, int $review_start = 0 ): array {
-		$next_review_start = null;
-		$items             = $this->application->review( $blueprint, $credential_decisions, $target_credential_ids, $review_start, $next_review_start );
-		$apply_ranks       = array_flip( PortabilityApplicationService::apply_order( $blueprint ) );
-		$rows              = array();
-		$provider_list     = null;
-		$local_report      = $this->application->local_report( $blueprint );
+		$package_count      = count( $blueprint->packages );
+		$current_start      = $package_count > 0 && $review_start > 0 && $review_start < $package_count ? $review_start : 0;
+		$next_review_start  = null;
+		$items              = $this->application->review( $blueprint, $credential_decisions, $target_credential_ids, $current_start, $next_review_start );
+		$apply_ranks        = array_flip( PortabilityApplicationService::apply_order( $blueprint ) );
+		$rows               = array();
+		$provider_list      = null;
+		$local_report       = $this->application->local_report( $blueprint );
+		$credentials_digest = $this->credential_selection_digest( $credential_decisions, $target_credential_ids );
 
 		foreach ( $items as $index => $item ) {
 			$credential_ordinal         = $this->credential_ordinal_for_package( $blueprint, $item->package );
@@ -1202,11 +1212,30 @@ final readonly class PortabilityController {
 				$local_report['requirements']['summary'],
 				$this->provider_trust_notices( $blueprint ),
 				$selected_rows,
-				$next_review_start
+				$next_review_start,
+				$current_start,
+				$credentials_digest
 			),
 			'rows'    => $rows,
 			'lookups' => $lookups,
 		);
+	}
+
+	/**
+	 * Non-secret digest of reviewed credential choices so no-JS Update review repeats the current window when choices change.
+	 *
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $decisions
+	 * @param array<int, string>                                                    $targets
+	 */
+	private function credential_selection_digest( array $decisions, array $targets ): string {
+		$normalized = array();
+		foreach ( $decisions as $ordinal => $decision ) {
+			$normalized[ $ordinal ] = array( $decision['action']->value, $decision['target_id'] );
+		}
+		ksort( $normalized, SORT_NUMERIC );
+		ksort( $targets, SORT_NUMERIC );
+
+		return hash( 'sha256', (string) wp_json_encode( array( $normalized, $targets ) ) );
 	}
 
 	/** @return list<int>|null */
@@ -2016,14 +2045,16 @@ final readonly class PortabilityController {
 	 * @param list<string> $provider_trust_notices
 	 * @param list<int>|null $selected_rows
 	 */
-	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array(), array $provider_trust_notices = array(), ?array $selected_rows = null, ?int $next_review_start = null ): string {
+	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array(), array $provider_trust_notices = array(), ?array $selected_rows = null, ?int $next_review_start = null, int $current_review_start = 0, string $credentials_digest = '' ): string {
 
-		$portability_review_rows            = $rows;
-		$portability_requirements_summary   = $requirements_summary;
-		$portability_credential_rows        = $credentials;
-		$non_bundled_provider_trust_notices = $provider_trust_notices;
-		$portability_selected_rows          = $selected_rows;
-		$portability_next_review_start      = $next_review_start;
+		$portability_review_rows               = $rows;
+		$portability_requirements_summary      = $requirements_summary;
+		$portability_credential_rows           = $credentials;
+		$non_bundled_provider_trust_notices    = $provider_trust_notices;
+		$portability_selected_rows             = $selected_rows;
+		$portability_next_review_start         = $next_review_start;
+		$portability_current_review_start      = $current_review_start;
+		$portability_review_credentials_digest = $credentials_digest;
 		try {
 			$provider_extensions = $this->provider_settings->provider_extensions();
 		} catch ( Throwable ) {

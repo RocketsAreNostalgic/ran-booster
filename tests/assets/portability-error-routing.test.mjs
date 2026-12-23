@@ -36,6 +36,8 @@ function extractHelper(name) {
 
 const exportFieldErrorSelector = extractHelper('exportFieldErrorSelector');
 const importFieldErrorTarget = extractHelper('importFieldErrorTarget');
+const orderRowsForApply = extractHelper('orderRowsForApply');
+const reviewStartForRequest = extractHelper('reviewStartForRequest');
 
 /*
  * Translated-copy independence is enforced jointly by these pure code-only
@@ -127,5 +129,83 @@ test('portability export field error routing does not compare translated passwor
 	assert.doesNotMatch(
 		slice,
 		/The passwords do not match|Choose a Blueprint password|Password is too short/
+	);
+});
+
+test('orderRowsForApply places parent themes before child themes and preserves independent order', () => {
+	const row = (id, applyOrder) => ({
+		id,
+		getAttribute: (name) =>
+			name === 'data-portability-apply-order' ? applyOrder : null,
+	});
+	assert.deepEqual(
+		orderRowsForApply([row('acme-child', '1'), row('storefront', '0')]).map(
+			(entry) => entry.id
+		),
+		['storefront', 'acme-child']
+	);
+	assert.deepEqual(
+		orderRowsForApply([
+			row('alpha-plugin', '0'),
+			row('a-grandchild', '4'),
+			row('b-independent', '1'),
+			row('m-parent', '3'),
+			row('z-grandparent', '2'),
+			row('missing-order', null),
+			row('malformed-order', 'bad'),
+		]).map((entry) => entry.id),
+		[
+			'alpha-plugin',
+			'b-independent',
+			'z-grandparent',
+			'm-parent',
+			'a-grandchild',
+			'missing-order',
+			'malformed-order',
+		]
+	);
+});
+
+test('reviewStartForRequest advances preview requests and repeats current window on credential refresh', () => {
+	const container = (values) => ({
+		querySelector: (selector) =>
+			selector in values ? { value: values[selector] } : null,
+	});
+	const review = container({
+		'[data-portability-review-start]': '4',
+		'[data-portability-review-current-start]': '2',
+	});
+	assert.equal(reviewStartForRequest(review, false), '4');
+	assert.equal(reviewStartForRequest(review, true), '2');
+	assert.equal(
+		reviewStartForRequest(
+			container({ '[data-portability-review-start]': '0' }),
+			false
+		),
+		null
+	);
+	assert.equal(
+		reviewStartForRequest(
+			container({ '[data-portability-review-current-start]': 'bad' }),
+			true
+		),
+		null
+	);
+	assert.equal(reviewStartForRequest(null, false), null);
+});
+
+test('portability JS wires reviewStartForRequest into htmx:configRequest and orderRowsForApply into Apply', () => {
+	const configStart = source.indexOf("'htmx:configRequest'");
+	assert.notEqual(configStart, -1);
+	const configSlice = source.slice(configStart, configStart + 600);
+	assert.match(configSlice, /reviewStartForRequest\(review,\s*isRefresh\)/);
+	assert.match(configSlice, /params\.review_start\s*=\s*reviewStart;/);
+
+	const applyStart = source.indexOf("apply?.addEventListener('click'");
+	assert.notEqual(applyStart, -1);
+	const applySlice = source.slice(applyStart, applyStart + 200);
+	assert.match(
+		applySlice,
+		/const rows = orderRowsForApply\(selectedRows\(\)\);/
 	);
 });

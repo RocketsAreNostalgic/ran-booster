@@ -2587,27 +2587,37 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, $slug, 'repo-' . $slug, false, 'main', null );
 			}
 		);
-		$secrets   = $this->createStub( SecretsFile::class );
-		$verifier  = new BlueprintRepositoryVerifier(
+		$secrets    = $this->createStub( SecretsFile::class );
+		$plugins    = $this->createStub( PluginRepository::class );
+		$themes     = $this->createStub( ThemeRepository::class );
+		$lock       = $this->createStub( WordPressUpdaterLock::class );
+		$verifier   = new BlueprintRepositoryVerifier(
 			new ProviderRegistry( array( $provider ) ),
 			$secrets,
 			static function () use ( &$now ): float {
 				return $now;
 			}
 		);
-		$service   = new PortabilityApplicationService(
-			new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+		$operations = new PackageOperationService(
+			$plugins,
+			$themes,
+			$this->createStub( DeploymentCoordinator::class ),
+			new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock ),
+			$lock
+		);
+		$service    = new PortabilityApplicationService(
+			new BlueprintReviewer( $plugins, $themes ),
 			$verifier,
-			( new \ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+			$operations,
 			$secrets
 		);
-		$blueprint = new PackageBlueprint(
+		$blueprint  = new PackageBlueprint(
 			array_map(
 				static fn ( string $slug ): BlueprintPackage => new BlueprintPackage( 'plugin', $slug . '/' . $slug . '.php', ucfirst( $slug ), 'gh', 'repo-' . $slug, 'owner/' . $slug, 'main', null ),
 				array( 'alpha', 'bravo', 'charlie', 'delta', 'echo' )
 			)
 		);
-		$actions   = static fn ( array $items ): array => array_map( static fn ( \RAN\Portability\BlueprintPlanItem $item ): string => $item->action->value, $items );
+		$actions    = static fn ( array $items ): array => array_map( static fn ( \RAN\Portability\BlueprintPlanItem $item ): string => $item->action->value, $items );
 
 		$next  = null;
 		$first = $service->review( $blueprint, array(), array(), 0, $next );

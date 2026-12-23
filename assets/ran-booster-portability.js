@@ -1257,26 +1257,39 @@
 			window.htmx.process(form);
 		}
 
+		/**
+		 * Resolve the review_start cursor to send with a preview or credential-refresh request.
+		 *
+		 * @param {{ querySelector?: (selector: string) => { value?: string } | null } | null} container           Review container element.
+		 * @param {boolean}                                                                    isCredentialRefresh Whether the request comes from a credential control.
+		 * @return {string | null} Positive row index string, or null to start from row 0.
+		 */
+		function reviewStartForRequest(container, isCredentialRefresh) {
+			const selector = isCredentialRefresh
+				? '[data-portability-review-current-start]'
+				: '[data-portability-review-start]';
+			const value = container?.querySelector?.(selector)?.value;
+			return typeof value === 'string' && /^[1-9]\d*$/.test(value)
+				? value
+				: null;
+		}
+
 		root.addEventListener('htmx:configRequest', function (event) {
 			const params = event.detail?.parameters;
-			if (!isPreviewFormRequest(event) || !params) {
+			if (!params) {
 				return;
 			}
-			appendCredentialDecisions(params);
-			const reviewStart = review?.querySelector?.(
-				'[data-portability-review-start]'
-			)?.value;
-			if (
-				typeof reviewStart === 'string' &&
-				/^[1-9]\d*$/.test(reviewStart)
-			) {
-				if (typeof params.set === 'function') {
-					params.set('review_start', reviewStart);
-				} else if (typeof params.append === 'function') {
-					params.append('review_start', reviewStart);
-				} else {
-					params.review_start = reviewStart;
-				}
+			const isPreview = isPreviewFormRequest(event);
+			const isRefresh = !isPreview && handlesCredentialRefresh(event);
+			if (!isPreview && !isRefresh) {
+				return;
+			}
+			if (isPreview) {
+				appendCredentialDecisions(params);
+			}
+			const reviewStart = reviewStartForRequest(review, isRefresh);
+			if (reviewStart) {
+				params.review_start = reviewStart;
 			}
 		});
 		root.addEventListener('htmx:beforeRequest', function (event) {

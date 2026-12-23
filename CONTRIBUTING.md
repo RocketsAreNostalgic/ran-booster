@@ -155,14 +155,11 @@ nonempty identity, capability or nonce checks.
 `ActivityStore`, `LocalDataRemover`, and `Database` require real `\wpdb`
 connections (or test doubles extending `\wpdb` in isolated unit tests).
 Admission occurs at the existing operation boundary after lifecycle readiness,
-not in the constructor. Error channels remain optional. Deployment reads clear
-a declared error slot before querying and read it afterwards through ordinary
-PHP property access; inaccessible declared slots still require working magic
-accessors. When no slot is declared, deployment reads use a callable
-`__get`/`__set` pair if present, rejecting incomplete pairs before querying.
-Managed-release reads inspect a declared error slot after querying without
-requiring or clearing it. All row/result validation remains required. Magic
-dispatch alone no longer satisfies these native method contracts.
+not in the constructor. Deployment reads clear `\wpdb::$last_error` before
+querying and inspect it afterwards. Managed-release reads inspect
+`\wpdb::$last_error` after querying without clearing it. All row/result
+validation remains required. Magic dispatch alone no longer satisfies these
+native method contracts.
 
 This is a deliberate narrowing of accepted injected objects, not a claim that
 all structural database objects are `wpdb`. The separate `Database` capability

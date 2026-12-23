@@ -1256,7 +1256,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress version for release-updater activation.
 			$GLOBALS['wp_version'] = '7.0';
 
-			define( 'RAN_BOOSTER_SECRETS_FILE', $plugin_root . '/secrets.json' );
+			$secrets_dir = $plugin_root . '/secrets';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated private secrets directory for real SecretsFile resolution.
+			self::assertTrue( mkdir( $secrets_dir, 0700 ) );
+			define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $secrets_dir );
 			$container       = new CoreContainer();
 			$runtime         = new Booster( $container );
 			$release_updater = \RAN\WordPress\ReleaseUpdaterBootstrap::register();
@@ -1490,9 +1493,13 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			self::assertArrayHasKey( 'ordinary/ordinary.php', $refresh_transient->response );
 			self::assertFalse( $refresh_auto_update );
 			self::assertFalse( $extension_auto_update );
-			self::assertFalse( file_exists( $plugin_root . '/secrets.json.lock' ), 'Post-latch update refresh must perform zero managed credential lookups.' );
+			self::assertSame( 0, $wpdb->site_key_reads, 'Post-latch update refresh must perform zero managed credential lookups.' );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_http_requests'], 'Post-latch update refresh must perform zero HTTP requests for catalogue extensions.' );
 			self::assertSame( array(), $autoloaded_after_replace, 'Post-latch update refresh must trigger zero uncached RAN\\* autoloads.' );
+
+			// Positive control: verify the counter increments when a real managed credential lookup occurs.
+			self::assertNull( $container->make( \RAN\Secrets\SecretsFile::class )->credentials_for( 'gh' )->credential_material( 'cred-1' ) );
+			self::assertGreaterThan( 0, $wpdb->site_key_reads, 'Positive control: a real credential lookup must increment site_key_reads.' );
 		} finally {
 			$this->remove_directory_recursive( $plugin_root );
 		}
@@ -1896,16 +1903,22 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		);
 	}
 
-	/** @return object{prefix:string,options:string,last_error:string,lock_value:?string,delete_count:int} */
+	/** @return object{prefix:string,options:string,last_error:string,last_result:list<object>,lock_value:?string,delete_count:int,site_key_reads:int} */
 	private function create_recording_lock_wpdb(): object {
 		return new class() {
-			public string $prefix      = 'wp_';
-			public string $options     = 'wp_options';
-			public string $last_error  = '';
+			public string $prefix     = 'wp_';
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			/** @var list<object> */
+			public array $last_result  = array();
 			public ?string $lock_value = null;
 			public int $delete_count   = 0;
+			public int $site_key_reads = 0;
 
 			public function prepare( string $query, mixed ...$args ): string {
+				if ( in_array( \RAN\Secrets\SiteKeyStore::OPTION_NAME, $args, true ) ) {
+					++$this->site_key_reads;
+				}
 				$index = 0;
 				return (string) preg_replace_callback(
 					'/%[is]/',
@@ -1919,6 +1932,12 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			}
 
 			public function query( string $sql ): int {
+				if ( str_contains( $sql, \RAN\Secrets\SiteKeyStore::OPTION_NAME ) ) {
+					$this->last_error  = '';
+					$this->last_result = array();
+
+					return 0;
+				}
 				if ( str_starts_with( $sql, 'INSERT IGNORE INTO ' ) && 1 === preg_match( "/VALUES \('auto_updater\.lock', '([^']+)', 'off'\)/", $sql, $match ) ) {
 					if ( null !== $this->lock_value ) {
 						return 0;

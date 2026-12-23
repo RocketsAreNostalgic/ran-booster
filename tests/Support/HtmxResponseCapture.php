@@ -115,6 +115,10 @@ final class HtmxResponseCapture {
 		$this->statuses[] = $code;
 	}
 
+	/**
+	 * Record an emitted response header; stops capture at terminating HTMX headers
+	 * (`HX-Redirect`, `HX-Refresh`, `HX-Reswap: none`), validating emitted headers rather than proving `exit` ran.
+	 */
 	public function record_header( string $header_line ): void {
 		$parts = explode( ':', $header_line, 2 );
 		$name  = trim( $parts[0] );

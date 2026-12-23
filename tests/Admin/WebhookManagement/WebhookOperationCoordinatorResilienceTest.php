@@ -153,7 +153,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			check_throw: $plain_throw,
 			delete_throw: $plain_throw,
 		);
-		$coordinator = $this->coordinator_with_custom_locks( $provider );
+		$coordinator = $this->coordinator( $provider );
 
 		$upsert = $coordinator->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
 		self::assertSame( 'setup_outcome_unknown', $upsert['code'] );
@@ -171,14 +171,14 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 
 		// Ping throw after a succeeded check.
 		$ping_provider = new ControllerTestLifecycleProvider( ping_throw: $plain_throw );
-		$ping_validate = $this->coordinator_with_custom_locks( $ping_provider )->execute( 'validate', 'gh', '101', 'cred_1', null );
+		$ping_validate = $this->coordinator( $ping_provider )->execute( 'validate', 'gh', '101', 'cred_1', null );
 		self::assertSame( 'operation_failed', $ping_validate['ping_code'] );
 		self::assertSame( 'failed', $ping_validate['ping_state'] );
 
 		// Lock acquire and release throws are logged secret-free without masking the outcome.
 		$this->lease_database->acquire_throw = new \RuntimeException( 'lock acquire boom secret-webhook-canary' );
 		try {
-			$lock_fail = $this->coordinator_with_custom_locks( new ControllerTestLifecycleProvider() )
+			$lock_fail = $this->coordinator( new ControllerTestLifecycleProvider() )
 				->execute( 'validate', 'gh', '101', 'cred_1', null );
 		} finally {
 			$this->lease_database->acquire_throw = null;
@@ -187,7 +187,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 
 		$this->lease_database->release_throw = new \RuntimeException( 'lock release boom secret-webhook-canary' );
 		try {
-			$unlock_fail = $this->coordinator_with_custom_locks( new ControllerTestLifecycleProvider() )
+			$unlock_fail = $this->coordinator( new ControllerTestLifecycleProvider() )
 				->execute( 'validate', 'gh', '101', 'cred_1', null );
 		} finally {
 			$this->lease_database->release_throw = null;
@@ -218,7 +218,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 		try {
 			$activity_conn = new InMemoryActivityConnection();
 			$activity      = new ActivityStore( $activity_conn );
-			$carried_coord = $this->coordinator_with_custom_locks(
+			$carried_coord = $this->coordinator(
 				new ControllerTestLifecycleProvider(
 					upsert_throw: $carried_rate,
 					check_throw: $carried_timed,
@@ -254,7 +254,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 					'response_invalid'  => $carried_invalid,
 				) as $reason => $upsert_throw
 			) {
-				$ambiguous_upsert = $this->coordinator_with_custom_locks(
+				$ambiguous_upsert = $this->coordinator(
 					new ControllerTestLifecycleProvider( upsert_throw: $upsert_throw )
 				)->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
 				self::assertSame( 'setup_outcome_unknown', $ambiguous_upsert['code'], $reason );
@@ -297,7 +297,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			$rendered_remove = $remove_harness['display']->notice( (string) $remove_context['result'], 'GitHub', $remove_context['remediation'], $remove_context['operation'], $remove_context['state'] );
 			self::assertStringContainsString( 'Validate or inspect the hook on GitHub before retrying', $rendered_remove );
 
-			$ping_carried = $this->coordinator_with_custom_locks(
+			$ping_carried = $this->coordinator(
 				new ControllerTestLifecycleProvider( ping_throw: $carried_dns )
 			)->execute( 'validate', 'gh', '101', 'cred_1', null );
 			self::assertSame( 'dns_failed', $ping_carried['ping_code'] );
@@ -321,7 +321,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			// 3. Unreviewed carried source_code values (synthetic hostnames, private slugs, opaque codes) are omitted from webhook logs.
 			foreach ( array( 'internal.example.test', 'acme_client_portal', 'opaque_custom_code' ) as $unreviewed_code ) {
 				$before = count( $this->captured_log_lines() );
-				$this->coordinator_with_custom_locks(
+				$this->coordinator(
 					new ControllerTestLifecycleProvider(
 						check_throw: new ProviderRequestFailed(
 							new ProviderFailure( 'http_4xx_other', 422, source_code: $unreviewed_code )
@@ -1288,7 +1288,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			$provider      = new ControllerTestLifecycleProvider(
 				ping_result: RepositoryWebhookOperationResult::failed( 'ping_unsupported', 'Test pings are not supported.' )
 			);
-			$coordinator   = $this->coordinator_with_custom_locks( $provider, activity: $activity );
+			$coordinator   = $this->coordinator( $provider, activity: $activity );
 
 			$validate = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
 			self::assertTrue( $validate['successful'] );
@@ -1309,15 +1309,5 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
-	}
-
-	private function coordinator_with_custom_locks(
-		ControllerTestLifecycleProvider $provider,
-		?ActivityStore $activity = null
-	): WebhookOperationCoordinator {
-		return $this->coordinator(
-			$provider,
-			activity: $activity
-		);
 	}
 }

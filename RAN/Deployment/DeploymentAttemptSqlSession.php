@@ -428,23 +428,12 @@ final readonly class DeploymentAttemptSqlSession {
 				|| false !== stripos( $text, 'sqlstate[40001]' ) );
 	}
 
-	private function clear_database_error( object $database ): void {
-		if ( property_exists( $database, 'last_error' ) ) {
-			$database->last_error = '';
-		} elseif ( method_exists( $database, '__set' ) && is_callable( array( $database, '__set' ) ) ) {
-			$database->__set( 'last_error', '' );
-		}
+	private function clear_database_error( \wpdb $database ): void {
+		$database->last_error = '';
 	}
 
-	private function read_database_error( object $database ): string {
-		if ( property_exists( $database, 'last_error' ) ) {
-			return (string) $database->last_error;
-		}
-		if ( method_exists( $database, '__get' ) && is_callable( array( $database, '__get' ) ) ) {
-			return (string) $database->__get( 'last_error' );
-		}
-
-		return '';
+	private function read_database_error( \wpdb $database ): string {
+		return (string) $database->last_error;
 	}
 
 	private function same_stored_value( mixed $stored, mixed $expected ): bool {

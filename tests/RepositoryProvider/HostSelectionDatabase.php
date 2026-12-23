@@ -8,8 +8,10 @@ require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 /** Actual host composition uses canonical options SQL fixtures and a passive bundled main file. */
 final class HostSelectionDatabase extends \wpdb {
-	public string $prefix  = 'wp_';
-	public string $options = 'wp_options';
+	public string $prefix                 = 'wp_';
+	public string $options                = 'wp_options';
+	public int $site_key_reads            = 0;
+	public ?string $site_key_option_value = null;
 	public string $basename;
 	private string $main_file;
 	private SelectionContextDatabase $authority;
@@ -44,6 +46,22 @@ final class HostSelectionDatabase extends \wpdb {
 		if ( is_string( $query ) && str_starts_with( ltrim( $query ), 'CREATE TABLE' ) ) {
 			return false;
 		}
+		if ( is_string( $query ) && str_contains( $query, \RAN\Secrets\SiteKeyStore::OPTION_NAME ) ) {
+			$this->last_error = '';
+			if ( null === $this->site_key_option_value ) {
+				$this->last_result = array();
+
+				return 0;
+			}
+			if ( str_contains( $query, 'SELECT autoload ' ) ) {
+				$this->last_result = array( (object) array( 'autoload' => 'off' ) );
+
+				return 1;
+			}
+			$this->last_result = array( (object) array( 'option_value' => $this->site_key_option_value ) );
+
+			return 1;
+		}
 		return $this->authority->query( $query );
 	}
 	public function get_charset_collate(): string {
@@ -58,6 +76,9 @@ final class HostSelectionDatabase extends \wpdb {
 	 * @param mixed  ...$arguments
 	 */
 	public function prepare( $query, ...$arguments ): string {
+		if ( in_array( \RAN\Secrets\SiteKeyStore::OPTION_NAME, $arguments, true ) ) {
+			++$this->site_key_reads;
+		}
 		return $this->authority->prepare( $query, ...$arguments );
 	}
 	/**

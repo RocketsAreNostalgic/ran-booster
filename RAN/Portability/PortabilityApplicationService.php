@@ -164,11 +164,6 @@ final readonly class PortabilityApplicationService {
 		return $this->reviewer->installed_package_identity( $package );
 	}
 
-	/** Returns the active provider's canonical HTTPS repository base URL when registered. */
-	public function provider_repository_url_base( string $provider ): ?string {
-		return $this->verifier->repository_url_base( $provider );
-	}
-
 	/** Resolve a repository's canonical HTTPS web URL respecting RepositoryWebUrlResolver with no fallback. */
 	public function resolve_provider_repository_web_url(
 		string $provider,

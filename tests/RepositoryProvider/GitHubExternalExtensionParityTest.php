@@ -115,9 +115,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 
-		( new BoosterServiceProvider(
-			static fn ( ProviderSecretPolicyCatalog $policies ): SecretsFile => new Phase5SecretsFile( $policies )
-		) )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
 
 		$container->make( ProviderRegistry::class )->seal();
 		$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
@@ -532,21 +530,5 @@ final class Phase5BundledReleaseUpdater {
 				);
 			}
 		};
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class Phase5SecretsFile extends SecretsFile {
-	private Phase5CredentialStore $credentials;
-
-	public function __construct( ProviderSecretPolicyCatalog $policies ) {
-		parent::__construct( '/unused/phase5-github-extension-secrets.php', array(), $policies );
-		$this->credentials = new Phase5CredentialStore();
-	}
-
-	public function credentials_for( ProviderCode|string $provider ): ProviderCredentialStore {
-		unset( $provider );
-
-		return $this->credentials;
 	}
 }

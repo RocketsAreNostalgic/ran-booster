@@ -44,7 +44,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_attempt_cache_deletes']         = array();
 		$GLOBALS['ran_booster_storage_test_persistent_cache'] = array();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-		$wpdb = new StorageTestWpdb();
+		$wpdb = StorageTestWpdb::create();
 	}
 
 	public function test_direct_fixture_cleanup_preserves_exact_record_and_failures(): void {
@@ -52,7 +52,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			foreach ( array( 'current', 'absent', 'read-failure', 'false-write', 'zero-write', 'readback-failure', 'replacement' ) as $state ) {
 				$GLOBALS['ran_booster_storage_test_options'] = array();
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-				$GLOBALS['wpdb'] = new StorageTestWpdb();
+				$GLOBALS['wpdb'] = StorageTestWpdb::create();
 				$wpdb            = $GLOBALS['wpdb'];
 				$this->install_fixture();
 				$id         = 1 === $type ? 'fixture/fixture.php' : 'fixture';
@@ -79,17 +79,17 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 					public function require_ready(): void {
 					}
 
-					/** @return array{connection: StorageTestWpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: null} */
+					/** @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: string} */
 					public function require_recovery_ready( ?object $expected_connection = null ): array {
 						global $wpdb;
-						$connection = $expected_connection instanceof StorageTestWpdb ? $expected_connection : $wpdb;
+						$connection = $expected_connection instanceof \wpdb ? $expected_connection : $wpdb;
 						return array(
 							'connection' => $connection,
 							'table'      => ran_booster_table_name(),
 							'prefix'     => $connection->prefix,
 							'database'   => $connection->database_name,
 							'handle'     => $connection->dbh,
-							'thread_id'  => null,
+							'thread_id'  => '41',
 						);
 					}
 				};
@@ -401,7 +401,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
-			$wpdb                  = new StorageTestWpdb();
+			$wpdb                  = StorageTestWpdb::create();
 			$storage               = $this->storage();
 			$wpdb->insert_result   = false;
 			$wpdb->insert_race_row = $this->stored_row();
@@ -478,7 +478,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
-			$wpdb              = new StorageTestWpdb();
+			$wpdb              = StorageTestWpdb::create();
 			$storage           = $this->storage();
 			$wpdb->fail_commit = true;
 
@@ -655,7 +655,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$this->assert_ambiguous_write( $insert_result, PackageStorageOperation::INSERT );
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = new StorageTestWpdb();
+		$wpdb                                  = StorageTestWpdb::create();
 		$wpdb->rows[]                          = $this->stored_row();
 		$wpdb->successful_reads_before_failure = 2;
 		$package->set_adoption_token( 'gh:repository-id:12345678-1234-4234-8234-123456789abc' );
@@ -664,7 +664,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$this->assert_ambiguous_write( $update_result, PackageStorageOperation::UPDATE );
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = new StorageTestWpdb();
+		$wpdb                                  = StorageTestWpdb::create();
 		$wpdb->rows[]                          = $this->stored_row();
 		$wpdb->update_result                   = 0;
 		$wpdb->successful_reads_before_failure = 2;
@@ -672,14 +672,14 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$this->assert_ambiguous_write( $zero_update_result, PackageStorageOperation::UPDATE );
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = new StorageTestWpdb();
+		$wpdb                                  = StorageTestWpdb::create();
 		$wpdb->rows[]                          = $this->stored_row();
 		$wpdb->successful_reads_before_failure = 2;
 		$edit_result                           = $storage->edit_for_test( 'example/example.php', $this->edit_input() );
 		$this->assert_ambiguous_write( $edit_result, PackageStorageOperation::UPDATE );
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = new StorageTestWpdb();
+		$wpdb                                  = StorageTestWpdb::create();
 		$wpdb->rows[]                          = $this->stored_row();
 		$wpdb->update_result                   = 0;
 		$wpdb->successful_reads_before_failure = 2;
@@ -687,7 +687,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$this->assert_ambiguous_write( $zero_edit_result, PackageStorageOperation::UPDATE );
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb         = new StorageTestWpdb();
+		$wpdb         = StorageTestWpdb::create();
 		$wpdb->rows[] = $this->stored_row();
 		$this->install_fixture();
 		$storage       = $this->storage();
@@ -704,7 +704,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 		// Zero affected rows is now rejected before readback, rather than an ambiguous idempotent raw delete.
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reset the focused WordPress database test double.
-		$wpdb         = new StorageTestWpdb();
+		$wpdb         = StorageTestWpdb::create();
 		$wpdb->rows[] = $this->stored_row();
 		$this->install_fixture();
 		$storage             = $this->storage();
@@ -814,18 +814,15 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$wpdb->query_failure_contains = null;
 
 		$previous_wpdb                     = $wpdb;
-		$throwing_wpdb                     = new class() extends StorageTestWpdb {
-
-			public int $presentation_throws = 0;
-
-			public function query( string $query ): int|false {
-				if ( str_contains( $query, 'ran_booster_overview_presentation' ) ) {
-					++$this->presentation_throws;
-					throw new RuntimeException( 'Simulated presentation update failure.' );
-				}
-
-				return parent::query( $query );
+		$presentation_throws               = 0;
+		$throwing_wpdb                     = StorageTestWpdb::create();
+		$throwing_wpdb->on_query           = static function ( string $query, \Closure $fallback ) use ( &$presentation_throws ): int|false {
+			if ( str_contains( $query, 'ran_booster_overview_presentation' ) ) {
+				++$presentation_throws;
+				throw new RuntimeException( 'Simulated presentation update failure.' );
 			}
+
+			return $fallback( $query );
 		};
 		$throwing_wpdb->presentation_value = 'automatic';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace only the focused database double to verify catch-block token attachment.
@@ -833,7 +830,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		try {
 			$package_with_failed_pref = $this->package();
 			self::assertTrue( $this->storage()->store_for_test( $package_with_failed_pref )->is_successful() );
-			self::assertSame( 1, $throwing_wpdb->presentation_throws );
+			self::assertSame( 1, $presentation_throws );
 			self::assertSame( 'automatic', $throwing_wpdb->presentation_value );
 			self::assertIsString( \RAN\AdoptionIdentity::of( $package_with_failed_pref ) );
 		} finally {
@@ -941,7 +938,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_attempt_cache_deletes']         = array();
 		$GLOBALS['ran_booster_storage_test_persistent_cache'] = array( 'options:alloptions' => array( 'stale' => true ) );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace only the focused database double for failed-COMMIT coverage.
-		$wpdb              = new StorageTestWpdb();
+		$wpdb              = StorageTestWpdb::create();
 		$wpdb->fail_commit = true;
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fixture owns the exact stored option value.
 		$wpdb->general_settings_value = serialize(

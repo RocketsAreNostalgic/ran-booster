@@ -19,7 +19,9 @@ use PHPUnit\Framework\TestCase;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 use RuntimeException;
 
@@ -171,16 +173,20 @@ final class BoosterLoggerTest extends TestCase {
 		);
 		$line = $this->last_line();
 		self::assertStringContainsString( 'wp_http.http_request_failed', $line );
-		$projected = SupportReport::safe_log( $line );
-		self::assertNotNull( $projected );
-		self::assertStringContainsString( 'attempt=', $projected );
-		self::assertStringContainsString( 'source_code=wp_http.http_request_failed', $projected );
-
 		foreach ( array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' ) as $unlisted ) {
-			$unlisted_projected = SupportReport::safe_log( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"' . $unlisted . '"}' );
-			self::assertNotNull( $unlisted_projected );
-			self::assertStringNotContainsString( $unlisted, $unlisted_projected );
-			self::assertStringNotContainsString( 'source_code=', $unlisted_projected );
+			self::assertTrue( $this->capture->append( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"' . $unlisted . '"}' ) );
+		}
+
+		$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $this->capture ) )->generate( array() )['text'];
+		$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+		self::assertCount( 5, $entries );
+		self::assertSame( '12', $entries[0]['attempt'] ?? null );
+		self::assertSame( 'wp_http.http_request_failed', $entries[0]['source_code'] ?? null );
+
+		foreach ( array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' ) as $index => $unlisted ) {
+			$unlisted_entry = $entries[ $index + 1 ];
+			self::assertArrayNotHasKey( 'source_code', $unlisted_entry );
+			self::assertStringNotContainsString( $unlisted, $report );
 		}
 	}
 
@@ -628,7 +634,7 @@ final class BoosterLoggerTest extends TestCase {
 	}
 
 	public function test_provider_source_accepts_only_bundled_or_addon_and_projects_safely(): void {
-		foreach ( array( 'bundled', 'addon' ) as $source ) {
+		foreach ( array( 'bundled', 'addon' ) as $index => $source ) {
 			BoosterLogger::log(
 				'provider registration provider factory failed',
 				array(
@@ -642,9 +648,9 @@ final class BoosterLoggerTest extends TestCase {
 				'[ran-booster] provider registration provider factory failed {"step":"provider_factory","provider":"gh","provider_source":"' . $source . '"}',
 				$line
 			);
-			$projected = SupportReport::safe_log( $line );
-			self::assertNotNull( $projected );
-			self::assertStringContainsString( 'provider_source=' . $source, $projected );
+			$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $this->capture ) )->generate( array() )['text'];
+			$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+			self::assertSame( $source, $entries[ $index ]['provider_source'] ?? null );
 		}
 
 		foreach ( array( null, true, false, 0, 1, 1.5, array(), new \stdClass(), '', ' bundled', "addon\n", 'bundled_failed', 'ghp_secret123456789012345678901234', '/var/www/plugin.php' ) as $unsafe ) {

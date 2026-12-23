@@ -228,7 +228,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		$prev_get  = $_GET;
 		$prev_opts = $GLOBALS['ran_booster_activity_options'] ?? null;
 		$reference = str_repeat( 'c', 32 );
-		$attempts  = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' );
+		$attempts  = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
 		$db        = new \RAN\Tests\Activity\ActivityConnection();
 		$presenter = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
 		$retained  = (object) array_replace(

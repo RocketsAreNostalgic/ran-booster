@@ -45,24 +45,32 @@ $ran_booster_result     = array(
 );
 try {
 	global $wpdb;
-	$ran_booster_database = new class( $wpdb, $ran_booster_ready_marker, $ran_booster_release_marker, $ran_booster_identifier ) implements \RAN\Storage\DeploymentWriteConnection {
-		public string $last_error = '';
-		public string $options;
+	$ran_booster_database = new class( $wpdb, $ran_booster_ready_marker, $ran_booster_release_marker, $ran_booster_identifier ) extends \wpdb {
 		private bool $barrier_reached = false;
 
-		/** @param wpdb $database The actual WordPress connection wrapped by this installed proof. */
+		/** @param \wpdb $database The actual WordPress connection wrapped by this installed proof. */
 		public function __construct(
-			private object $database,
+			private \wpdb $database,
 			private string $ready_marker,
 			private string $release_marker,
 			private string $identifier
 		) {
-			$this->options = $database->options;
+			$this->last_error  = '';
+			$this->options     = $database->options;
+			$this->prefix      = $database->prefix;
+			$this->base_prefix = $database->base_prefix;
+			$this->dbname      = $database->dbname;
+			$this->dbh         = $database->dbh;
+			$this->is_mysql    = $database->is_mysql;
+			$this->ready       = $database->ready;
 		}
 
-		/** @param literal-string $query */
-		public function prepare( string $query, mixed ...$arguments ): string {
-			$prepared = $this->database->prepare( $query, ...$arguments );
+		/**
+		 * @param literal-string $query
+		 * @param mixed          ...$args
+		 */
+		public function prepare( $query, ...$args ): string {
+			$prepared = $this->database->prepare( $query, ...$args );
 			if ( ! is_string( $prepared ) ) {
 				throw new RuntimeException( 'The delivery-intake fixture query could not be prepared.' );
 			}
@@ -74,27 +82,116 @@ try {
 			return (string) $this->database->db_server_info();
 		}
 
-		public function suppress_errors( bool $suppress = true ): bool {
+		/** @param bool $suppress */
+		public function suppress_errors( $suppress = true ): bool {
 			return (bool) $this->database->suppress_errors( $suppress );
 		}
 
-		public function query( string $query ): int|bool {
+		/**
+		 * @param string $query
+		 * @return int|bool
+		 */
+		public function query( $query ) {
 			$result           = $this->database->query( $query );
 			$this->last_error = (string) $this->database->last_error;
 
 			return $result;
 		}
 
-		/** @param array<string, mixed> $data */
-		public function insert( string $table, array $data ): int|bool {
-			$result           = $this->database->insert( $table, $data );
+		/**
+		 * @param string               $table
+		 * @param array<string, mixed> $data
+		 * @param mixed                $format
+		 * @return int|bool
+		 */
+		public function insert( $table, $data, $format = null ) {
+			$result           = $this->database->insert( $table, $data, $format );
 			$this->last_error = (string) $this->database->last_error;
 
 			return $result;
 		}
 
-		/** @return array<array-key, mixed>|null */
-		public function get_results( string $query ): ?array {
+		/**
+		 * @param string|null $query
+		 * @param int         $x
+		 * @param int         $y
+		 */
+		public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+			$result           = $this->database->get_var( $query, $x, $y );
+			$this->last_error = (string) $this->database->last_error;
+
+			return $result;
+		}
+
+		/**
+		 * @param string|null                  $query
+		 * @param 'ARRAY_A'|'ARRAY_N'|'OBJECT' $output
+		 * @param int<0, max>                  $y
+		 * @return array<array-key, mixed>|object|null
+		 */
+		public function get_row( $query = null, $output = 'OBJECT', $y = 0 ) {
+			$result           = $this->database->get_row( $query, $output, $y );
+			$this->last_error = (string) $this->database->last_error;
+
+			return $result;
+		}
+
+		/**
+		 * @param string|null $query
+		 * @param int         $x
+		 * @return array<array-key, mixed>
+		 */
+		public function get_col( $query = null, $x = 0 ): array {
+			$result           = $this->database->get_col( $query, $x );
+			$this->last_error = (string) $this->database->last_error;
+
+			return $result;
+		}
+
+		/**
+		 * @param string               $table
+		 * @param array<string, mixed> $data
+		 * @param array<string, mixed> $where
+		 * @param mixed                $format
+		 * @param mixed                $where_format
+		 * @return int|false
+		 */
+		public function update( $table, $data, $where, $format = null, $where_format = null ) {
+			$result           = $this->database->update( $table, $data, $where, $format, $where_format );
+			$this->last_error = (string) $this->database->last_error;
+
+			return $result;
+		}
+
+		/**
+		 * @param string               $table
+		 * @param array<string, mixed> $where
+		 * @param mixed                $where_format
+		 * @return int|false
+		 */
+		public function delete( $table, $where, $where_format = null ) {
+			$result           = $this->database->delete( $table, $where, $where_format );
+			$this->last_error = (string) $this->database->last_error;
+
+			return $result;
+		}
+
+		public function get_charset_collate(): string {
+			return (string) $this->database->get_charset_collate();
+		}
+
+		/** @param string $text */
+		public function esc_like( $text ): string {
+			return (string) $this->database->esc_like( $text );
+		}
+
+		/**
+		 * @param string|null $query
+		 * @param string      $output
+		 * @return array<array-key, mixed>|null
+		 */
+		public function get_results( $query = null, $output = 'OBJECT' ): ?array {
+			unset( $output );
 			// Both workers pause before acquiring the management-row lock, then genuinely contend on that lock.
 			if ( ! $this->barrier_reached && $query === $this->prepare( 'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE', ran_booster_table_name(), 1, $this->identifier, $this->identifier ) ) {
 				$this->barrier_reached = true;
@@ -121,7 +218,7 @@ try {
 			return is_array( $result ) ? $result : null;
 		}
 	};
-	$ran_booster_attempts = ( new RAN\Deployment\DeploymentAttemptRepository( $ran_booster_database ) )->admit_webhook_batch(
+	$ran_booster_attempts = ( new RAN\Deployment\DeploymentAttemptRepository( $ran_booster_database, database_lifecycle: new RAN\Storage\Database( $wpdb ) ) )->admit_webhook_batch(
 		$ran_booster_provider,
 		$ran_booster_delivery_id,
 		$ran_booster_digest,

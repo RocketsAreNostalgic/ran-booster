@@ -504,17 +504,22 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 		$provider = new WebhookAdmissionBoundaryProvider( $policy );
 		$registry = new ProviderRegistry( array( $provider ) );
 
-		$lifecycle = $use_real_database_lifecycle
-			? new Database( $this->attempt_database )
-			: $this->createStub( Database::class );
-		$attempts  = new DeploymentAttemptRepository(
+		if ( $use_real_database_lifecycle ) {
+			require_once dirname( __DIR__ ) . '/Storage/StorageTestWpdb.php';
+			$lifecycle_database                 = \RAN\Tests\Storage\StorageTestWpdb::create();
+			$lifecycle_database->innodb_support = $this->attempt_database->innodb_support;
+			$lifecycle                          = new Database( $lifecycle_database );
+		} else {
+			$lifecycle = $this->createStub( Database::class );
+		}
+		$attempts = new DeploymentAttemptRepository(
 			$this->attempt_database,
 			'wp_ran_booster_deployment_attempts',
 			$clock ?? static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-12 12:00:00 UTC' ),
 			database_lifecycle: $lifecycle,
 			activity: $activity
 		);
-		$lock      = $this->createMock( WordPressUpdaterLock::class );
+		$lock     = $this->createMock( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willThrowException( new RuntimeException( 'Execution lock unused in admission boundary test.' ) );
 
 		$coordinator = new DeploymentCoordinator(

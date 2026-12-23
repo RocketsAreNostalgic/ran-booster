@@ -16,7 +16,6 @@ use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
-use RAN\Storage\SchemaConnection;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -101,16 +100,17 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				'credential_id'  => '',
 				'adoption_token' => $deleted_token,
 			),
-		) ) extends SchemaConnection {
+		) ) extends \wpdb {
 			public string $prefix   = 'wp_';
 			public int $write_calls = 0;
 			public int $read_calls  = 0;
 
-			/** @param list<object> $rows */
-			public function __construct( private array $rows ) {
+			/** @param list<object> $fixture_rows */
+			public function __construct( private array $fixture_rows ) {
 			}
 
-			public function query( string $query ): int {
+			/** @param string $query */
+			public function query( $query ): int {
 				unset( $query );
 				++$this->write_calls;
 				return 0;
@@ -120,30 +120,49 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				return '';
 			}
 
-			public function esc_like( string $value ): string {
-				return $value;
+			/** @param string $text */
+			public function esc_like( $text ): string {
+				return (string) $text;
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-				return $query;
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				unset( $args );
+				return (string) $query;
 			}
 
-			public function get_var( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
+				unset( $query, $x, $y );
 				++$this->read_calls;
 				return null;
 			}
 
-			public function get_row( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				unset( $query, $output, $y );
 				return null;
 			}
 
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				unset( $query );
-				return $this->rows;
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
+				return $this->fixture_rows;
 			}
 		};
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled storage fixture for unavailable_managed_records().

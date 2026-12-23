@@ -43,43 +43,18 @@ final class SignedAdminInteractionFlow {
 	/** @var Closure(string, string, string, string): ?SignedAdminInteractionRequest */
 	private Closure $resolve_pending_request;
 
-	/** @var Closure(string, string): void */
-	private Closure $emit_header;
-
-	/** @var Closure(int): void */
-	private Closure $emit_status;
-
-	/** @var Closure(string): void */
-	private Closure $redirect;
-
-	/** @var Closure(): never */
-	private Closure $terminate;
-
 	/** @var Closure(string): string */
 	private Closure $format_error_html;
 
 	/**
 	 * @param callable(string, string, string, string): ?SignedAdminInteractionRequest $resolve_pending_request
-	 * @param (callable(): never)|null                                                 $terminate
 	 * @param (callable(string): string)|null                                          $format_error_html
 	 */
 	public function __construct(
 		callable $resolve_pending_request,
-		?callable $emit_header = null,
-		?callable $emit_status = null,
-		?callable $redirect = null,
-		?callable $terminate = null,
 		?callable $format_error_html = null
 	) {
 		$this->resolve_pending_request = Closure::fromCallable( $resolve_pending_request );
-		$this->emit_header             = null !== $emit_header ? Closure::fromCallable( $emit_header ) : static fn ( string $name, string $value ) => header( $name . ': ' . $value );
-		$this->emit_status             = null !== $emit_status ? Closure::fromCallable( $emit_status ) : static fn ( int $status ) => status_header( $status );
-		$this->redirect                = null !== $redirect ? Closure::fromCallable( $redirect ) : static function ( string $url ): void {
-			wp_safe_redirect( $url );
-		};
-		$this->terminate               = null !== $terminate ? Closure::fromCallable( $terminate ) : static function (): never {
-			exit;
-		};
 		$this->format_error_html       = null !== $format_error_html ? Closure::fromCallable( $format_error_html ) : static fn ( string $message ): string => esc_html( $message );
 	}
 	public function is_enhanced_request( SignedAdminInteractionRequest $request ): bool {
@@ -114,26 +89,23 @@ final class SignedAdminInteractionFlow {
 			if ( $this->has_success_feedback( $kind ) || self::WARNING === $kind || null !== $lock ) {
 				// A success reloads the page, as a provider save does: the message is held server side and shown by the page it lands on, which a located swap would reach only through its follow-up request.
 				// A lock refusal loads the page too, so it can offer that owner's Release form outside the submitted form.
-				( $this->emit_status )( $this->status( $kind ) );
-				( $this->emit_header )( 'HX-Redirect', $this->signed_outcome_url( $request, $kind, $message, $lock ) );
-				( $this->terminate )();
+				status_header( $this->status( $kind ) );
+				header( 'HX-Redirect: ' . $this->signed_outcome_url( $request, $kind, $message, $lock ) );
+				exit;
 			}
 
 			NonceField::respond_htmx_error(
 				$this->status( $kind ),
 				$message,
 				$request->error_region_id,
-				$this->emit_status,
-				$this->emit_header,
-				$this->terminate,
-				$error_field,
-				'interaction_' . $kind,
-				( $this->format_error_html )( $message )
+				error_field: $error_field,
+				feedback_key: 'interaction_' . $kind,
+				message_html: ( $this->format_error_html )( $message )
 			);
 		}
 
-		( $this->redirect )( $this->signed_outcome_url( $request, $kind, $message, $lock ) );
-		( $this->terminate )();
+		wp_safe_redirect( $this->signed_outcome_url( $request, $kind, $message, $lock ) );
+		exit;
 	}
 
 	/**
@@ -160,17 +132,17 @@ final class SignedAdminInteractionFlow {
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}
-			( $this->emit_status )( $this->status( $kind ) );
-			( $this->emit_header )( 'HX-Trigger', $this->success_trigger( $request, $message ) );
-			( $this->emit_header )( 'HX-Refresh', 'true' );
-			( $this->terminate )();
+			status_header( $this->status( $kind ) );
+			header( 'HX-Trigger: ' . $this->success_trigger( $request, $message ) );
+			header( 'HX-Refresh: true' );
+			exit;
 		}
 
-		( $this->emit_status )( $this->status( $kind ) );
-		( $this->emit_header )( 'HX-Replace-Url', wp_make_link_relative( $request->canonical_url ) );
-		( $this->emit_header )( 'HX-Trigger-After-Swap', $this->success_trigger( $request, $message ) );
+		status_header( $this->status( $kind ) );
+		header( 'HX-Replace-Url: ' . wp_make_link_relative( $request->canonical_url ) );
+		header( 'HX-Trigger-After-Swap: ' . $this->success_trigger( $request, $message ) );
 		echo $fragment; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The add-on renderer owns escaping; the exact row wrapper is validated above.
-		( $this->terminate )();
+		exit;
 	}
 
 	private function success_trigger( SignedAdminInteractionRequest $request, string $message ): string {
@@ -204,9 +176,9 @@ final class SignedAdminInteractionFlow {
 		if ( $this->is_htmx_target( $request ) ) {
 			// The neutral fallback is a persistent notice, never a timed success event.
 			if ( ! $outcome['fallback'] && $this->has_success_feedback( $outcome['kind'] ) ) {
-				AdminHttpTransport::emit_success_trigger( $outcome['message'], $request->operation, $this->emit_header );
+				AdminHttpTransport::emit_success_trigger( $outcome['message'], $request->operation );
 			}
-			( $this->emit_header )( 'HX-Replace-Url', wp_make_link_relative( $request->canonical_url ) );
+			header( 'HX-Replace-Url: ' . wp_make_link_relative( $request->canonical_url ) );
 
 			return $verified;
 		}

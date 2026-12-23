@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -31,6 +32,7 @@ use RAN\Storage\Database;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Support\HtmxResponseCapture;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
@@ -431,41 +433,27 @@ final class OperatorActionDispatcherTest extends TestCase {
 
 	public function test_htmx_expired_nonce_and_capability_refusal_for_dispatcher_and_deployment_actions(): void {
 		// Direct check of the shared HTMX expired-nonce responder format read by ran-booster-enhanced-mutations.js.
-		$status  = null;
-		$headers = array();
-		$markup  = '';
-		ob_start();
-		try {
-			\RAN\Admin\Component\NonceField::respond_htmx_expired(
-				'Your session expired. Reload the page and try again.',
-				'ran-booster-debug-capture-error',
-				static function ( int $code ) use ( &$status ): void {
-					$status = $code;
-				},
-				static function ( string $name, string $value ) use ( &$headers ): void {
-					$headers[ $name ] = $value;
-				},
-				static function (): never {
-					throw new \RuntimeException( 'EXPIRED_SENT' );
-				}
-			);
-		} catch ( \RuntimeException $sent ) {
-			self::assertSame( 'EXPIRED_SENT', $sent->getMessage() );
-		} finally {
-			$markup = (string) ob_get_clean();
-		}
-		self::assertSame( 422, $status );
+		$direct = HtmxResponseCapture::capture(
+			static function (): void {
+				\RAN\Admin\Component\NonceField::respond_htmx_expired(
+					'Your session expired. Reload the page and try again.',
+					'ran-booster-debug-capture-error'
+				);
+			}
+		);
+		self::assertTrue( $direct->terminated );
+		self::assertSame( 422, $direct->status );
 		self::assertSame(
 			array(
 				'HX-Retarget' => '#ran-booster-debug-capture-error',
 				'HX-Reselect' => 'unset',
 				'HX-Reswap'   => 'outerHTML',
 			),
-			$headers
+			$direct->header_map
 		);
-		self::assertStringContainsString( 'id="ran-booster-debug-capture-error"', $markup );
-		self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $markup );
-		self::assertStringContainsString( '<p data-ran-booster-ui-notice-primary>Your session expired. Reload the page and try again.</p>', $markup );
+		self::assertStringContainsString( 'id="ran-booster-debug-capture-error"', $direct->body );
+		self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $direct->body );
+		self::assertStringContainsString( '<p data-ran-booster-ui-notice-primary>Your session expired. Reload the page and try again.</p>', $direct->body );
 
 		// Expired nonce over HTMX across Dispatcher (debug capture, troubleshooting) and DeploymentAdminController.
 		foreach ( array(
@@ -495,25 +483,15 @@ final class OperatorActionDispatcherTest extends TestCase {
 			$_POST['ran_booster']                     = $case['request'];
 			$GLOBALS['ran_booster_test_capabilities'] = array();
 			$GLOBALS['ran_booster_test_nonce_checks'] = array();
-			$captured                                 = null;
-			try {
-				\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
-					static function ( string $message, ?string $region ) use ( &$captured ): never {
-						$captured = array( $message, $region );
-						throw new \RuntimeException( 'EXPIRED_INTERCEPTED' );
-					},
-					function (): void {
-						$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
-					}
-				);
-				self::fail( 'An expired HTMX nonce must terminate via the shared expired-session responder.' );
-			} catch ( \RuntimeException $intercepted ) {
-				self::assertSame( 'EXPIRED_INTERCEPTED', $intercepted->getMessage() );
-			}
-			self::assertSame(
-				array( 'Your session expired. Reload the page and try again.', $case['region'] ),
-				$captured
+			$captured                                 = HtmxResponseCapture::capture(
+				function (): void {
+					$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
+				}
 			);
+			self::assertTrue( $captured->terminated, 'An expired HTMX nonce must terminate via the shared expired-session responder.' );
+			self::assertSame( 422, $captured->status );
+			self::assertSame( '#' . $case['region'], $captured->header( 'HX-Retarget' ) );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 
 			// Capability failure over HTMX keeps its permission denial and never shows the expired-session message.

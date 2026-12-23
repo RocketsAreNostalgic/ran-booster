@@ -36,7 +36,6 @@ use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
-use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
@@ -276,7 +275,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		self::assertInstanceOf( WebhookNormalizer::class, $provider );
 		$this->registry = new ProviderRegistry( array( $provider ) );
-		$activity_db    = $this->createMock( DeploymentWriteConnection::class );
+		$activity_db    = $this->createMock( \wpdb::class );
 		$activity_db->expects( self::never() )->method( 'query' );
 		$activity_db->expects( self::never() )->method( 'insert' );
 		$activity_db->expects( self::never() )->method( 'get_results' );

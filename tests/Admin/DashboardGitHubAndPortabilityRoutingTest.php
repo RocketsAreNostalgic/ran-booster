@@ -38,7 +38,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		$registry->seal();
 		$notice        = new GitHubSupplierNotice( $registry );
 		$expected_html = (string) $notice->recovery_html();
-		$dashboard     = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), providers: $registry, github_supplier: $notice );
+		$dashboard     = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ), providers: $registry, github_supplier: $notice );
 
 		$_GET['tab'] = 'gh';
 		$data        = $dashboard->get_index()['data'];
@@ -56,7 +56,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		$_GET['tab'] = 'bb';
 		self::assertSame( 'bb', $dashboard->get_index()['data']['selected_provider'] );
 
-		$presenter = new ProviderSettingsPresenter( $registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ), github_supplier: $notice );
+		$presenter = new ProviderSettingsPresenter( $registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages', $this->createStub( \RAN\Storage\Database::class ) ), github_supplier: $notice );
 		self::assertSame( array_combine( array( 'admitted', 'message', 'source_kind', 'source_name' ), array( false, $sentence, null, null ) ), $presenter->overview_provider_facts()['gh'] );
 		self::assertSame( array_combine( array( 'page', 'tab' ), array( 'ran-booster', 'gh' ) ), $presenter->provider_restore_args( 'gh' ) );
 		self::assertSame( array( 'page' => 'ran-booster-extensions' ), $presenter->provider_restore_args( 'bb' ) );
@@ -73,7 +73,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		$failed_registry->seal();
 		$sentence      = "GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.";
 		$notice        = new GitHubSupplierNotice( $failed_registry );
-		$secrets       = new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() );
+		$secrets       = new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) );
 		$dashboard     = $this->dashboard( $secrets, providers: $failed_registry, github_supplier: $notice );
 		$_GET['tab']   = 'gh';
 		$data          = $dashboard->get_index()['data'];
@@ -82,7 +82,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $provider_html );
 		self::assertStringNotContainsString( 'panel=installation', (string) $notice->recovery_html() );
 		self::assertStringNotContainsString( 'panel=support-report', (string) $notice->recovery_html() );
-		self::assertSame( array_combine( array( 'page', 'tab' ), array( 'ran-booster', 'gh' ) ), ( new ProviderSettingsPresenter( $failed_registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ), github_supplier: $notice ) )->provider_restore_args( 'gh' ) );
+		self::assertSame( array_combine( array( 'page', 'tab' ), array( 'ran-booster', 'gh' ) ), ( new ProviderSettingsPresenter( $failed_registry, $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages', $this->createStub( \RAN\Storage\Database::class ) ), github_supplier: $notice ) )->provider_restore_args( 'gh' ) );
 
 		$_GET         = array_combine( array( 'tab', 'panel' ), array( 'troubleshooting', 'installation' ) );
 		$installation = $dashboard->get_index()['data'];
@@ -100,7 +100,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		self::assertSame( 1, substr_count( $addon_html, '<p class="ran-booster-provider__supplier">GitHub is provided by supplier-fixture-a.</p>' ) );
 		self::assertStringNotContainsString( 'ran-booster-provider__notice', $addon_html );
 		$this->assert_balanced_containers( $addon_html );
-		$addon_presenter = new ProviderSettingsPresenter( $addon_registry, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ), github_supplier: $addon_notice );
+		$addon_presenter = new ProviderSettingsPresenter( $addon_registry, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages', $this->createStub( \RAN\Storage\Database::class ) ), github_supplier: $addon_notice );
 		self::assertSame( array_combine( array( 'admitted', 'message', 'source_kind', 'source_name' ), array( true, null, 'replacement', 'supplier-fixture-a' ) ), $addon_presenter->overview_provider_facts()['gh'] );
 		self::assertSame( array( 'page' => 'ran-booster-extensions' ), $addon_presenter->provider_restore_args( 'gh' ) );
 		$_GET['tab'] = 'bb';
@@ -110,7 +110,7 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 		$bundled->seal();
 		$_GET['tab'] = 'gh';
 		self::assertNull( $this->dashboard( $secrets, providers: $bundled, github_supplier: new GitHubSupplierNotice( $bundled ) )->get_index()['data']['github_supplier'] );
-		self::assertSame( 'bundled', ( new ProviderSettingsPresenter( $bundled, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages' ) ) )->overview_provider_facts()['gh']['source_kind'] );
+		self::assertSame( 'bundled', ( new ProviderSettingsPresenter( $bundled, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_packages', $this->createStub( \RAN\Storage\Database::class ) ) ) )->overview_provider_facts()['gh']['source_kind'] );
 	}
 
 	#[RunInSeparateProcess]

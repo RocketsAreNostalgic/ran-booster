@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Support;
 
-use RAN\Storage\DeploymentWriteConnection;
-
 /** In-memory SQL boundary for branch verification and history lifecycle tests. */
-final class BranchActivityConnection implements DeploymentWriteConnection {
+final class BranchActivityConnection extends \wpdb {
 	/** @var array<int,array<string,mixed>> */
 	public array $records = array();
 	/** @var array<string,list<mixed>> */
@@ -16,12 +14,23 @@ final class BranchActivityConnection implements DeploymentWriteConnection {
 	public bool $fail_insert   = false;
 	public bool $fail_complete = false;
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query                     = (string) $query;
 		$this->arguments[ $query ] = array_values( $arguments );
 		return $query;
 	}
 
-	public function insert( string $table, array $data ): mixed {
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $format );
 		if ( 'test_activity' !== $table ) {
 			throw new \RuntimeException( 'Unexpected activity table.' );
 		}
@@ -33,8 +42,13 @@ final class BranchActivityConnection implements DeploymentWriteConnection {
 		return 1;
 	}
 
-	public function query( string $query ): mixed {
-		$args = $this->arguments[ $query ] ?? array();
+	/**
+	 * @param string $query
+	 * @return int|false
+	 */
+	public function query( $query ) {
+		$query = (string) $query;
+		$args  = $this->arguments[ $query ] ?? array();
 		if ( str_contains( $query, 'SET status =' ) ) {
 			if ( $this->fail_complete ) {
 				return false;
@@ -47,7 +61,13 @@ final class BranchActivityConnection implements DeploymentWriteConnection {
 		return 1;
 	}
 
-	public function get_results( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+		unset( $output );
+		$query = (string) $query;
 		if ( $this->fail_read ) {
 			return false;
 		}

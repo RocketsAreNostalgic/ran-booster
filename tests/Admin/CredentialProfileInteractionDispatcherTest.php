@@ -2072,15 +2072,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'operation' => 'core:' . $action,
 			'target'    => ProviderProfileAdminController::TARGET_KEY,
 		);
-		$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-		ob_start();
-		try {
-			$fiber->start();
-			$html = (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-		self::assertTrue( $fiber->isSuspended() );
+		$capture                          = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		$html                             = $capture->body;
+		self::assertTrue( $capture->terminated );
 		self::assertSame( 422, $interaction->status );
 		$error_region = $interaction->facade()->provider_profile_request( $action, 'fixture' )->error_region_id;
 		self::assertSame( '#' . $error_region, $interaction->retarget );
@@ -2199,15 +2193,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'operation' => 'core:' . $action,
 					'target'    => ProviderProfileAdminController::TARGET_KEY,
 				);
-				$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-				ob_start();
-				try {
-					$fiber->start();
-					$html = (string) ob_get_contents();
-				} finally {
-					ob_end_clean();
-				}
-				self::assertTrue( $fiber->isSuspended() );
+				$capture                          = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+				$html                             = $capture->body;
+				self::assertTrue( $capture->terminated );
 				self::assertSame( 422, $interaction->status );
 				self::assertStringContainsString( $expected_signed, wp_strip_all_tags( $html ) );
 				self::assertStringNotContainsString( 'fixture-host', $html );
@@ -2291,15 +2279,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'operation' => 'core:' . $action,
 					'target'    => ProviderProfileAdminController::TARGET_KEY,
 				);
-				$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-				ob_start();
-				try {
-					$fiber->start();
-					$html = (string) ob_get_contents();
-				} finally {
-					ob_end_clean();
-				}
-				self::assertTrue( $fiber->isSuspended() );
+				$capture                          = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+				$html                             = $capture->body;
+				self::assertTrue( $capture->terminated );
 				self::assertSame( 422, $interaction->status );
 				self::assertSame( 1, preg_match( '//u', $html ) );
 				self::assertStringContainsString( 'aक', $html );
@@ -2621,9 +2603,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'secret'        => 'NEVER-REDISPLAY',
 		);
 		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
-		$fiber                = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-		$fiber->start();
-		self::assertTrue( $fiber->isTerminated(), 'Native failure must continue rendering this POST, not terminate with a redirect.' );
+		$capture              = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		self::assertFalse( $capture->terminated, 'Native failure must continue rendering this POST, not terminate with a redirect.' );
 		self::assertNull( $interaction->response );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame(
@@ -2979,15 +2960,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'operation' => 'core:delete-webhook-profile',
 			'target'    => ProviderProfileAdminController::TARGET_KEY,
 		);
-		$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-		ob_start();
-		try {
-			$fiber->start();
-			$html = (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-		self::assertTrue( $fiber->isSuspended() );
+		$capture                          = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		$html                             = $capture->body;
+		self::assertTrue( $capture->terminated );
 		self::assertSame( 422, $interaction->status );
 		self::assertStringContainsString( 'Confirm this deletion before continuing.', $html );
 		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
@@ -3355,15 +3330,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'confirmed'      => '1',
 			'replacement_id' => 'cred_missing',
 		);
-		$fiber                            = new \Fiber( static fn () => $htmx_dispatcher->dispatch_post_requests() );
-		ob_start();
-		try {
-			$fiber->start();
-			$html = (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-		self::assertTrue( $fiber->isSuspended() );
+		$capture                          = $htmx_interaction->capture_call( static fn () => $htmx_dispatcher->dispatch_post_requests() );
+		$html                             = $capture->body;
+		self::assertTrue( $capture->terminated );
 		self::assertSame( 422, $htmx_interaction->status );
 		self::assertSame( '#ran-booster-swap-access-profile-error', $htmx_interaction->retarget );
 		self::assertStringContainsString( 'The chosen replacement credential is no longer available.', $html );
@@ -3739,15 +3708,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'confirmed'      => '1',
 				'replacement_id' => $bad_id,
 			);
-			$fiber                            = new \Fiber( static fn () => $htmx_dispatcher->dispatch_post_requests() );
-			ob_start();
-			try {
-				$fiber->start();
-				$html = (string) ob_get_contents();
-			} finally {
-				ob_end_clean();
-			}
-			self::assertTrue( $fiber->isSuspended() );
+			$capture                          = $htmx_interaction->capture_call( static fn () => $htmx_dispatcher->dispatch_post_requests() );
+			$html                             = $capture->body;
+			self::assertTrue( $capture->terminated );
 			self::assertSame( 422, $htmx_interaction->status );
 			self::assertStringContainsString( $expected_error, $html );
 			self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
@@ -3999,7 +3962,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	#[DataProvider( 'storage_setup_failure_cases' )]
 	public function test_unconfigured_storage_setup_failures_name_exact_reason_and_save_nothing( string $reason, bool $enhanced, string $expected ): void {
 		$policies        = new ProviderSecretPolicyCatalog();
-		$secrets         = new SecretsFile( null, array(), $policies );
+		$secrets         = new SecretsFile( null, array(), $policies, new \RAN\Tests\Secrets\InMemorySiteKeyStore( 'unconfigured-storage-setup-' . $reason ) );
 		$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
 		$provisioner     = $this->createMock( SecretsStorageProvisioner::class );
 		if ( 'file_mods_disabled' === $reason ) {
@@ -4039,15 +4002,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'operation' => 'core:save-access-profile',
 				'target'    => ProviderProfileAdminController::TARGET_KEY,
 			);
-			$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-			ob_start();
-			try {
-				$fiber->start();
-				$html = (string) ob_get_contents();
-			} finally {
-				ob_end_clean();
-			}
-			self::assertTrue( $fiber->isSuspended() );
+			$capture                          = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+			$html                             = $capture->body;
+			self::assertTrue( $capture->terminated );
 			self::assertSame( 422, $interaction->status );
 			self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
 			self::assertStringContainsString( $expected, wp_strip_all_tags( $html ) );
@@ -4232,9 +4189,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	private function native_failure( Dashboard $dashboard, CapturingProviderProfileInteraction $interaction, Dispatcher $dispatcher ): string {
-		$fiber = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-		$fiber->start();
-		self::assertTrue( $fiber->isTerminated(), 'Native failures must return to rendering the current POST.' );
+		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		self::assertFalse( $capture->terminated, 'Native failures must return to rendering the current POST.' );
 		self::assertNull( $interaction->response, 'No redirect or flash outcome may be produced.' );
 		self::assertCount( 1, $dashboard->messages );
 		$message = $dashboard->messages[0];
@@ -4379,15 +4335,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			);
 			$_POST['ran_booster']             = $submitted_request;
 
-			$fiber = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-			ob_start();
-			try {
-				$fiber->start();
-				$html = (string) ob_get_contents();
-			} finally {
-				ob_end_clean();
-			}
-			self::assertTrue( $fiber->isSuspended(), $case['form_source'] );
+			$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+			$html    = $capture->body;
+			self::assertTrue( $capture->terminated, $case['form_source'] );
 			self::assertSame( 422, $interaction->status, $case['form_source'] );
 			self::assertSame( '#' . $case['region'], $interaction->retarget, $case['form_source'] );
 			self::assertStringContainsString( 'id="' . $case['region'] . '"', $html, $case['form_source'] );
@@ -4583,7 +4533,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'operation' => 'core:save-access-profile',
 			'target'    => ProviderProfileAdminController::TARGET_KEY,
 		);
-		$bad_url_htmx_fiber               = new \Fiber(
+		$bad_url_capture                  = $interaction->capture_call(
 			static fn () => $controller->manage_credential_profiles(
 				array(
 					'action'        => 'save-access-profile',
@@ -4598,14 +4548,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				)
 			)
 		);
-		ob_start();
-		try {
-			$bad_url_htmx_fiber->start();
-			$bad_url_htmx_html = (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-		self::assertTrue( $bad_url_htmx_fiber->isSuspended() );
+		$bad_url_htmx_html                = $bad_url_capture->body;
+		self::assertTrue( $bad_url_capture->terminated );
 		self::assertSame( 422, $interaction->status );
 		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
 		self::assertStringContainsString( 'data-ran-booster-error-field="configuration.instance_url"', $bad_url_htmx_html );
@@ -4633,7 +4577,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// 2d. Saving a percent-encoded URL path preserves %20 without sanitize_text_field() corruption.
 		$interaction->response = null;
-		$percent_url_fiber     = new \Fiber(
+		$interaction->capture_call(
 			static fn () => $controller->manage_credential_profiles(
 				array(
 					'action'        => 'save-access-profile',
@@ -4648,7 +4592,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				)
 			)
 		);
-		$percent_url_fiber->start();
 		self::assertNotNull( $interaction->response );
 		self::assertSame( 'success', $interaction->response->kind );
 		$percent_profiles = $secrets->credential_profiles( 'selfhosted' );
@@ -4719,15 +4662,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			),
 			'secret'        => '',
 		);
-		$refusal_fiber                    = new \Fiber( static fn () => $controller->manage_credential_profiles( $htmx_refusal_request ) );
-		ob_start();
-		try {
-			$refusal_fiber->start();
-			$refusal_html = (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-		self::assertTrue( $refusal_fiber->isSuspended() );
+		$refusal_capture                  = $interaction->capture_call( static fn () => $controller->manage_credential_profiles( $htmx_refusal_request ) );
+		$refusal_html                     = $refusal_capture->body;
+		self::assertTrue( $refusal_capture->terminated );
 		self::assertSame( 422, $interaction->status );
 		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
 		self::assertStringContainsString( 'data-ran-booster-error-field="secret"', $refusal_html );
@@ -4736,7 +4673,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// 6. Editing a non-host-determining field with blank secret succeeds and retains the secret.
 		$interaction->response = null;
-		$non_host_fiber        = new \Fiber(
+		$interaction->capture_call(
 			static fn () => $controller->manage_credential_profiles(
 				array(
 					'action'        => 'save-access-profile',
@@ -4752,7 +4689,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				)
 			)
 		);
-		$non_host_fiber->start();
 		self::assertNotNull( $interaction->response );
 		self::assertSame( 'success', $interaction->response->kind );
 		self::assertSame( 'beta', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['owner'] ?? null );
@@ -4760,7 +4696,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// 7. Re-entering a fresh secret allows changing the host-determining URL.
 		$interaction->response = null;
-		$fresh_secret_fiber    = new \Fiber(
+		$interaction->capture_call(
 			static fn () => $controller->manage_credential_profiles(
 				array(
 					'action'        => 'save-access-profile',
@@ -4776,7 +4712,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				)
 			)
 		);
-		$fresh_secret_fiber->start();
 		self::assertNotNull( $interaction->response );
 		self::assertSame( 'success', $interaction->response->kind );
 		self::assertSame( 'https://git.two.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
@@ -4933,7 +4868,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'operation' => 'core:save-access-profile',
 			'target'    => ProviderProfileAdminController::TARGET_KEY,
 		);
-		$rename_fiber                     = new \Fiber(
+		$interaction->capture_call(
 			static fn () => $controller->manage_credential_profiles(
 				array(
 					'action'        => 'save-access-profile',
@@ -4949,7 +4884,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				)
 			)
 		);
-		$rename_fiber->start();
 		self::assertNotNull( $interaction->response );
 		self::assertSame( 'success', $interaction->response->kind );
 		$updated = $secrets->credential_material( 'optself', $saved_id );
@@ -5210,35 +5144,38 @@ final class CapturingProviderProfileInteraction {
 	private CoreAdminInteractionFacade $facade;
 
 	public function __construct() {
-		$this->facade = new CoreAdminInteractionFacade(
-			emit_header: function ( string $name, string $value ): void {
-				if ( 'HX-Retarget' === $name ) {
-					$this->retarget = $value;
-				}
-				if ( 'HX-Redirect' === $name ) {
-					$this->enhanced_redirect = true;
-					$this->capture_redirect( $value );
-				}
-			},
-			emit_status: function ( int $status ): void {
-				$this->status = $status;
-			},
-			redirect: $this->capture_redirect( ... ),
-			terminate: static function (): never {
-				\Fiber::suspend();
-				throw new \RuntimeException( 'A completed provider-profile response cannot resume.' );
-			}
-		);
+		$this->facade = new CoreAdminInteractionFacade();
 	}
 
 	public function facade(): CoreAdminInteractionFacade {
 		return $this->facade;
 	}
 
+	public function capture_call( callable $callback ): \RAN\Tests\Support\HtmxResponseCapture {
+		$capture = \RAN\Tests\Support\HtmxResponseCapture::capture( $callback );
+		if ( null !== $capture->status ) {
+			$this->status = $capture->status;
+		}
+		if ( null !== $capture->header( 'HX-Retarget' ) ) {
+			$this->retarget = $capture->header( 'HX-Retarget' );
+		}
+		if ( null !== $capture->header( 'HX-Redirect' ) ) {
+			$this->enhanced_redirect = true;
+			$this->capture_redirect( $capture->header( 'HX-Redirect' ) );
+		} elseif ( isset( $capture->redirects[0] ) ) {
+			$this->capture_redirect( $capture->redirects[0] );
+		}
+
+		return $capture;
+	}
+
 	public function dispatch( Dispatcher $dispatcher ): CapturedProviderProfileResponse {
-		$fiber = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
-		$fiber->start();
-		if ( ! $fiber->isSuspended() || null === $this->response ) {
+		$capture = $this->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		if ( '' !== $capture->body ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replays captured response bytes into the test's own output buffer.
+			echo $capture->body;
+		}
+		if ( ! $capture->terminated || null === $this->response ) {
 			throw new \RuntimeException( 'Provider profile response was not captured.' );
 		}
 

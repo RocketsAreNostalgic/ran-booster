@@ -17,8 +17,6 @@ use DateTimeZone;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
-use RAN\Storage\DeploymentWriteConnection;
-use RAN\Storage\SqlReadConnection;
 use Throwable;
 
 /**
@@ -77,7 +75,7 @@ final readonly class DeploymentAttemptSqlSession {
 			$marker = bin2hex( random_bytes( 16 ) );
 			$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
 			$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
-			if ( false === $database->query( $set ) ) {
+			if ( ! is_string( $set ) || ! is_string( $check ) || false === $database->query( $set ) ) {
 				throw DeploymentStorageFailure::unavailable();
 			}
 			if ( ( self::ISOLATION_SERIALIZABLE === $isolation || self::ISOLATION_READ_COMMITTED === $isolation )
@@ -306,10 +304,6 @@ final readonly class DeploymentAttemptSqlSession {
 	/** @return list<object> */
 	public function read_rows( string $query ): array {
 		$database = $this->read_connection();
-		$magic    = ! property_exists( $database, 'last_error' ) && ( method_exists( $database, '__get' ) || method_exists( $database, '__set' ) );
-		if ( $magic && ( ! is_callable( array( $database, '__get' ) ) || ! is_callable( array( $database, '__set' ) ) ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
 		$this->clear_database_error( $database );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Durable state cannot use object caching.
 		$rows = $database->get_results( $query );
@@ -325,8 +319,13 @@ final readonly class DeploymentAttemptSqlSession {
 
 	public function prepare( string $query, mixed ...$arguments ): string {
 		$this->require_storage_support();
+		// @phpstan-ignore argument.type (DeploymentAttemptSqlSession builds dynamic SET/IN clauses solely from validated column identifiers and literal placeholders.)
+		$prepared = $this->read_connection()->prepare( $query, ...$arguments );
+		if ( ! is_string( $prepared ) ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
 
-		return $this->read_connection()->prepare( $query, ...$arguments );
+		return $prepared;
 	}
 
 	public function require_write_ready(): void {
@@ -390,7 +389,7 @@ final readonly class DeploymentAttemptSqlSession {
 		}
 	}
 
-	private function is_retryable_deadlock( Throwable $exception, \wpdb|DeploymentWriteConnection $database ): bool {
+	private function is_retryable_deadlock( Throwable $exception, \wpdb $database ): bool {
 		if ( $exception instanceof DeploymentStorageFailure ) {
 			if ( 0 !== $exception->getCode()
 				|| DeploymentStorageFailure::unavailable()->getMessage() !== $exception->getMessage() ) {
@@ -429,23 +428,12 @@ final readonly class DeploymentAttemptSqlSession {
 				|| false !== stripos( $text, 'sqlstate[40001]' ) );
 	}
 
-	private function clear_database_error( object $database ): void {
-		if ( property_exists( $database, 'last_error' ) ) {
-			$database->last_error = '';
-		} elseif ( method_exists( $database, '__set' ) && is_callable( array( $database, '__set' ) ) ) {
-			$database->__set( 'last_error', '' );
-		}
+	private function clear_database_error( \wpdb $database ): void {
+		$database->last_error = '';
 	}
 
-	private function read_database_error( object $database ): string {
-		if ( property_exists( $database, 'last_error' ) ) {
-			return (string) $database->last_error;
-		}
-		if ( method_exists( $database, '__get' ) && is_callable( array( $database, '__get' ) ) ) {
-			return (string) $database->__get( 'last_error' );
-		}
-
-		return '';
+	private function read_database_error( \wpdb $database ): string {
+		return (string) $database->last_error;
 	}
 
 	private function same_stored_value( mixed $stored, mixed $expected ): bool {
@@ -460,16 +448,16 @@ final readonly class DeploymentAttemptSqlSession {
 		}
 	}
 
-	private function read_connection(): \wpdb|SqlReadConnection {
-		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof SqlReadConnection ) {
+	private function read_connection(): \wpdb {
+		if ( ! $this->database instanceof \wpdb ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 
 		return $this->database;
 	}
 
-	private function write_connection(): \wpdb|DeploymentWriteConnection {
-		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof DeploymentWriteConnection ) {
+	private function write_connection(): \wpdb {
+		if ( ! $this->database instanceof \wpdb ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 

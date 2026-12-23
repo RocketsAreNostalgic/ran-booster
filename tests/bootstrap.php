@@ -59,6 +59,9 @@ require dirname( __DIR__ ) . '/vendor/autoload.php';
 // Unit tests run on a development site unless a test of the package source gate says otherwise.
 require __DIR__ . '/Support/PackageSourceGateWordPressFunctions.php';
 
+// Always provide the native \wpdb test double class so \wpdb-extending doubles work in isolated processes too.
+require_once __DIR__ . '/Storage/DatabaseDropInWpdb.php';
+
 // Load canonical global WordPress test stubs for the main PHPUnit process (and PreserveGlobalState(true)
 // child processes, which replay parent-included files). PreserveGlobalState(false) isolated processes run via
 // PHPUnit stdin ('Standard input code') and stay clean-slate for bootstrap/early-translation tests.

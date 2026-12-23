@@ -2382,13 +2382,7 @@ final class LocalDataRemoverTest extends TestCase {
 		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']   = 'keep';
 		$GLOBALS['ran_booster_uninstall_cache_deletes']              = array();
 
-		$database = new class( $this->database ) extends \RAN\Storage\SchemaConnection {
-			public string $prefix;
-			public string $base_prefix;
-			public string $options;
-			public string $sitemeta;
-			public string $usermeta;
-
+		$database = new class( $this->database ) extends \wpdb {
 			public function __construct( private readonly UninstallDatabase $inner ) {
 				$this->prefix      = $inner->prefix;
 				$this->base_prefix = $inner->base_prefix;
@@ -2397,11 +2391,16 @@ final class LocalDataRemoverTest extends TestCase {
 				$this->usermeta    = $inner->usermeta;
 			}
 
-			public function query( string $query ): int|bool {
-				if ( 1 === preg_match( "/^DELETE FROM `wp_options` WHERE option_name LIKE '([^']+)%' AND CAST\\(option_name AS BINARY\\) LIKE CAST\\('([^']+)%' AS BINARY\\)$/", $query, $matches )
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
+				$sql = (string) $query;
+				if ( 1 === preg_match( "/^DELETE FROM `wp_options` WHERE option_name LIKE '([^']+)%' AND CAST\\(option_name AS BINARY\\) LIKE CAST\\('([^']+)%' AS BINARY\\)$/", $sql, $matches )
 					&& $matches[1] === $matches[2] ) {
-					$this->inner->writes[] = $query;
-					if ( null !== $this->inner->failure_contains && str_contains( $query, $this->inner->failure_contains ) ) {
+					$this->inner->writes[] = $sql;
+					if ( null !== $this->inner->failure_contains && str_contains( $sql, $this->inner->failure_contains ) ) {
 						return false;
 					}
 					$prefix  = str_replace( array( '\\_', '\\%', '\\\\' ), array( '_', '%', '\\' ), stripslashes( $matches[1] ) );
@@ -2416,30 +2415,56 @@ final class LocalDataRemoverTest extends TestCase {
 					return $deleted;
 				}
 
-				return $this->inner->query( $query );
+				$result            = $this->inner->query( $sql );
+				$this->last_result = $this->inner->last_result;
+				$this->last_error  = $this->inner->last_error;
+
+				return $result;
 			}
 
 			public function get_charset_collate(): string {
 				return $this->inner->get_charset_collate();
 			}
 
-			public function esc_like( string $value ): string {
-				return $this->inner->esc_like( $value );
+			/** @param string $text */
+			public function esc_like( $text ): string {
+				return $this->inner->esc_like( $text );
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
-				return $this->inner->prepare( $query, ...$arguments );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): mixed {
+				return $this->inner->prepare( $query, ...$args );
 			}
 
-			public function get_var( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
+				unset( $x, $y );
 				return $this->inner->get_var( $query );
 			}
 
-			public function get_row( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				unset( $output, $y );
 				return $this->inner->get_row( $query );
 			}
 
-			public function get_results( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				unset( $output );
 				return $this->inner->get_results( $query );
 			}
 		};

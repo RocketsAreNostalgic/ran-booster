@@ -31,7 +31,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	public function test_provider_tab_builds_only_the_selected_provider_settings(): void {
 		$_GET['tab'] = 'bb';
 
-		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
+		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ) )->get_index()['data'];
 
 		self::assertSame( 'bb', $data['tab'] );
 		self::assertSame( 'provider.php', $data['tab_view'] );
@@ -57,7 +57,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			'order'           => 'desc',
 		);
 
-		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
+		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ) )->get_index()['data'];
 
 		self::assertSame( 'signing-secrets', $data['provider_view'] );
 		self::assertSame( 'push-to-deploy', $data['provider_task'] );
@@ -79,7 +79,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$_GET['orderby'] = 'unknown';
 		unset( $_GET['view'], $_GET['panel'], $_GET['repository_view'] );
 
-		$fallback = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
+		$fallback = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ) )->get_index()['data'];
 
 		self::assertSame( 'overview', $fallback['provider_view'] );
 		self::assertSame( 'repositories', $fallback['provider_task'] );
@@ -149,7 +149,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			),
 		) as list( $tab, $query ) ) {
 			$_GET = array_merge( array( 'tab' => $tab ), $query );
-			$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), provider_credentials: true )->get_index()['data'];
+			$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ), provider_credentials: true )->get_index()['data'];
 			self::assertArrayNotHasKey( 'route_not_found', $data, (string) wp_json_encode( $query ) );
 		}
 	}
@@ -168,7 +168,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			'kind'     => 'api-key',
 			'secret'   => 'NEVER-REDISPLAY',
 		);
-		$dashboard                 = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), provider_credentials: true );
+		$dashboard                 = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ), provider_credentials: true );
 		$dashboard->messages       = array(
 			array(
 				'type'    => 'error',
@@ -384,7 +384,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 
 		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			provider_credentials: true
 		)->get_index()['data'];
@@ -515,7 +515,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			)
 		);
 		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			provider_credentials: true
 		)->get_index()['data'];
@@ -570,7 +570,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 
 		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			themes: $themes,
 			provider_credentials: true
@@ -600,7 +600,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 
 		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			provider_credentials: true
 		)->get_index()['data'];
@@ -644,7 +644,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 
 		$data       = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			themes: $themes,
 			provider_credentials: true
@@ -675,7 +675,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 
 		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( '/path/that/does/not/exist.php' ) ),
 			plugins: $plugins,
 			provider_credentials: true
 		)->get_index()['data'];
@@ -869,7 +869,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			)
 		);
 		$dashboard        = $this->dashboard(
-			new SecretsFile( null, array(), ShippedSecretPolicyCatalog::create() ),
+			new SecretsFile( null, array(), ShippedSecretPolicyCatalog::create(), new \RAN\Tests\Secrets\InMemorySiteKeyStore( 'provider-route-unconfigured' ) ),
 			plugins: $plugins,
 			providers: new ProviderRegistry( array( $provider ) ),
 			branch_check_evidence: $evidence,

@@ -36,6 +36,22 @@ final class ReleaseScriptContractTest extends TestCase {
 			reject_with 'does not contain the complete Core runtime allowlist' \
 				bash scripts/verify-release.sh "$archive" "$version" "$empty_manifest"
 
+			# Runtime UI manifest stays shipped; build-provenance JSONs are excluded and fail closed if tampered into an archive.
+			unzip -Z1 "$archive" > archive-entries.txt
+			grep -Fqx 'ran-booster/assets/lib/ran-booster-ui-manifest.json' archive-entries.txt
+			for excluded_path in \
+				assets/lib/ran-booster-wp-ui-static.json \
+				assets/lib/ran-booster-wpds-tokens.json \
+				views/generated/ran-admin-shell.provenance.json; do
+				! grep -Fqx "ran-booster/$excluded_path" archive-entries.txt
+				mkdir -p "tamper-excluded/ran-booster/$(dirname "$excluded_path")"
+				cp "$excluded_path" "tamper-excluded/ran-booster/$excluded_path"
+				cp "$archive" "tamper-excluded/${archive##*/}"
+				(cd tamper-excluded && zip -q -0 -X "${archive##*/}" "ran-booster/$excluded_path")
+				reject_with "development, secret, log, or archive path is forbidden: ran-booster/$excluded_path" \
+					bash scripts/verify-release.sh "tamper-excluded/${archive##*/}" "$version" "$committed"
+			done
+
 			unzip -q "$archive" -d changed
 			mkdir tampered
 			for path in assets/release-fixture.css ran-booster.php readme.txt; do
@@ -207,6 +223,11 @@ final class ReleaseScriptContractTest extends TestCase {
 				cp "$source_root/$path" "$path"
 			done
 			printf 'body {}\n' > assets/release-fixture.css
+			mkdir -p assets/lib views/generated
+			printf '{"assets":[]}\n' > assets/lib/ran-booster-ui-manifest.json
+			printf '{"static":true}\n' > assets/lib/ran-booster-wp-ui-static.json
+			printf '{"tokens":true}\n' > assets/lib/ran-booster-wpds-tokens.json
+			printf '{"provenance":true}\n' > views/generated/ran-admin-shell.provenance.json
 			printf '<?php // View fixture.\n' > views/release-fixture.php
 
 			# Provide small local files for the committed packaging policy's surfaces.

@@ -228,24 +228,41 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			'resolved_at'             => null,
 			'resolved_by'             => null,
 		);
-		$attempt_db     = new class( $attempt_row ) implements \RAN\Storage\SqlReadConnection {
-			public string $last_error = '';
-			public function __construct( private object $row ) {
+		$attempt_db     = new class( $attempt_row ) extends \wpdb {
+			public function __construct( private object $attempt_row ) {
 			}
-			public function prepare( string $query, mixed ...$args ): string {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
 				unset( $args );
-				return $query;
+				return (string) $query;
 			}
-			public function get_row( string $query, string $output = 'OBJECT', int $y = 0 ): object {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): object {
 				unset( $query, $output, $y );
-				return $this->row;
+				return $this->attempt_row;
 			}
-			/** @return list<object> */
-			public function get_results( string $query, string $output = 'OBJECT' ): array {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
 				unset( $query, $output );
-				return array( $this->row );
+				return array( $this->attempt_row );
 			}
-			public function get_var( ?string $query = null, int $x = 0, int $y = 0 ): string {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): string {
 				unset( $query, $x, $y );
 				return 'wp_ran_booster_deployment_attempts';
 			}
@@ -382,24 +399,41 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 			'resolved_by'             => null,
 		);
 		$has_attempt  = true;
-		$attempt_db   = new class( $attempt_row, $has_attempt ) implements \RAN\Storage\SqlReadConnection {
-			public string $last_error = '';
-			public function __construct( private object $row, private bool &$active ) {
+		$attempt_db   = new class( $attempt_row, $has_attempt ) extends \wpdb {
+			public function __construct( private object $attempt_row, private bool &$active ) {
 			}
-			public function prepare( string $query, mixed ...$args ): string {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
 				unset( $args );
-				return $query;
+				return (string) $query;
 			}
-			public function get_row( string $query, string $output = 'OBJECT', int $y = 0 ): ?object {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): ?object {
 				unset( $query, $output, $y );
-				return $this->active ? $this->row : null;
+				return $this->active ? $this->attempt_row : null;
 			}
-			/** @return list<object> */
-			public function get_results( string $query, string $output = 'OBJECT' ): array {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
 				unset( $query, $output );
-				return $this->active ? array( $this->row ) : array();
+				return $this->active ? array( $this->attempt_row ) : array();
 			}
-			public function get_var( ?string $query = null, int $x = 0, int $y = 0 ): string {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): string {
 				unset( $query, $x, $y );
 				return 'wp_ran_booster_deployment_attempts';
 			}

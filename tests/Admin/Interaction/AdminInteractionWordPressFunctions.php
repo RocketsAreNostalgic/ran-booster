@@ -5,6 +5,36 @@ declare(strict_types=1);
 namespace RAN\Admin\Interaction;
 
 require_once __DIR__ . '/InteractionMetaDatabaseDouble.php';
+require_once dirname( __DIR__, 2 ) . '/Support/HtmxResponseCapture.php';
+require_once dirname( __DIR__, 2 ) . '/Support/NonceFieldHttpFunctions.php';
+
+use RAN\Tests\Support\HtmxResponseCapture;
+
+function header( string $header, bool $replace = true, int $response_code = 0 ): void {
+	unset( $replace, $response_code );
+	$capture = HtmxResponseCapture::active();
+	if ( null !== $capture ) {
+		$capture->record_header( $header );
+	}
+}
+
+function status_header( int $code, string $description = '' ): void {
+	unset( $description );
+	$capture = HtmxResponseCapture::active();
+	if ( null !== $capture ) {
+		$capture->record_status( $code );
+	}
+}
+
+function wp_safe_redirect( string $location, int $status = 302, string $x_redirect_by = 'WordPress' ): bool {
+	unset( $status, $x_redirect_by );
+	$capture = HtmxResponseCapture::active();
+	if ( null !== $capture ) {
+		$capture->record_redirect( $location );
+	}
+
+	return true;
+}
 
 function __( string $text, string $domain = 'default' ): string {
 	return $GLOBALS['ran_booster_interaction_test_translations'][ $domain ][ $text ] ?? $text;

@@ -1112,7 +1112,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			);
 		}
 		$attempt_db->rows                         = $rows;
-		$real_attempts                            = new LocalTroubleshootingServiceFixture( new SecretsFile( $this->secrets_directory . '/secrets.json', array() ), $this->temporary_directory, $this->plugin_directory, $this->theme_directory, new DeploymentAttemptRepository( $attempt_db, 'wp_ran_booster_deployment_attempts' ) );
+		$real_attempts                            = new LocalTroubleshootingServiceFixture( new SecretsFile( $this->secrets_directory . '/secrets.json', array() ), $this->temporary_directory, $this->plugin_directory, $this->theme_directory, new DeploymentAttemptRepository( $attempt_db, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) ) );
 		$real_attempts->use_deployment_dependency = true;
 		$real_attempts->disable_wp_cron           = true;
 		$real_attempts->now                       = $now;
@@ -1171,7 +1171,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			$this->temporary_directory,
 			$this->plugin_directory,
 			$this->theme_directory,
-			new DeploymentAttemptRepository( $empty_attempts_db, 'wp_ran_booster_deployment_attempts' )
+			new DeploymentAttemptRepository( $empty_attempts_db, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) )
 		);
 		$wakeup_only->use_deployment_dependency = true;
 		$wakeup_only->disable_wp_cron           = true;

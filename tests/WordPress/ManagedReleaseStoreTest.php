@@ -37,17 +37,16 @@ final class ManagedReleaseStoreTest extends TestCase {
 		}
 	}
 
-	public function test_read_only_connection_can_read_release_configuration_without_write_methods(): void {
-		$database = $this->createMock( \RAN\Storage\SqlReadConnection::class );
+	public function test_configuration_read_only_invokes_prepare_and_get_results(): void {
+		$database = $this->createMock( \wpdb::class );
 		$database->expects( self::once() )->method( 'prepare' )->willReturn( 'prepared fixture query' );
 		$database->expects( self::once() )->method( 'get_results' )->with( 'prepared fixture query' )->willReturn( array( (object) array( 'release_configuration' => null ) ) );
 		$store = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
 		self::assertNull( $store->configuration( 'plugin', 'installed/example.php' ) );
 	}
 
-	public function test_read_only_connection_cannot_start_a_release_transaction(): void {
-		$database = $this->createStub( \RAN\Storage\SqlReadConnection::class );
-		$store    = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
+	public function test_undeclared_release_connection_cannot_start_a_release_transaction(): void {
+		$store = new ManagedReleaseStore( new \stdClass(), $this->createStub( Database::class ) );
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'The managed release database is unavailable.' );
 		$store->transition( 'plugin', 'installed/example.php', PackageSource::RELEASE_ASSET, 4, PackageSource::BRANCH, null, 7, 'gh:fixture-repository:11111111-1111-4111-8111-111111111111' );
@@ -91,7 +90,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 			self::assertSame( $failure, $caught );
 		}
 
-		self::assertSame( array(), $database->queries );
+		self::assertSame( array(), $database->executed_queries );
 		self::assertSame( 0, $database->reads );
 		self::assertSame( array(), $database->updates );
 	}
@@ -104,7 +103,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 
 		self::assertFalse( $store->transition( 'plugin', 'installed/example.php', PackageSource::RELEASE_ASSET, 0, PackageSource::BRANCH, null, 7, 'gh:fixture-repository:11111111-1111-4111-8111-111111111111' ) );
 		self::assertFalse( $store->change_channel( 'plugin', 'installed/example.php', 0, 'prerelease', 7, 'gh:fixture-repository:11111111-1111-4111-8111-111111111111' ) );
-		self::assertSame( array(), $database->queries );
+		self::assertSame( array(), $database->executed_queries );
 		self::assertSame( 0, $database->reads );
 		self::assertSame( array(), $database->updates );
 	}
@@ -166,7 +165,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 		$lifecycle->expects( self::exactly( 5 ) )->method( 'require_ready' )->willReturnCallback(
 			static function () use ( $database, &$readiness_calls ): void {
 				if ( 0 === $readiness_calls++ ) {
-					self::assertSame( array(), $database->queries, 'Schema readiness must precede transaction commands.' );
+					self::assertSame( array(), $database->executed_queries, 'Schema readiness must precede transaction commands.' );
 				}
 			}
 		);
@@ -419,8 +418,8 @@ final class ManagedReleaseStoreTest extends TestCase {
 		);
 		self::assertSame( 1, $database->reads );
 		self::assertSame( array(), $database->updates );
-		self::assertSame( 'ROLLBACK', end( $database->queries ) );
-		self::assertNotContains( 'COMMIT', $database->queries );
+		self::assertSame( 'ROLLBACK', end( $database->executed_queries ) );
+		self::assertNotContains( 'COMMIT', $database->executed_queries );
 		self::assertSame( PackageSource::BRANCH->value, $database->row['source'] );
 	}
 
@@ -458,8 +457,8 @@ final class ManagedReleaseStoreTest extends TestCase {
 			)
 		);
 		self::assertSame( array(), $database->updates );
-		self::assertSame( 'ROLLBACK', end( $database->queries ) );
-		self::assertContains( 'START TRANSACTION', $database->queries );
+		self::assertSame( 'ROLLBACK', end( $database->executed_queries ) );
+		self::assertContains( 'START TRANSACTION', $database->executed_queries );
 		self::assertSame( PackageSource::BRANCH->value, $database->row['source'] );
 	}
 
@@ -487,7 +486,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 		$lifecycle->expects( self::exactly( 4 ) )->method( 'require_ready' )->willReturnCallback(
 			static function () use ( $database, &$readiness_calls ): void {
 				if ( 0 === $readiness_calls++ ) {
-					self::assertSame( array(), $database->queries, 'Schema readiness must precede transaction commands.' );
+					self::assertSame( array(), $database->executed_queries, 'Schema readiness must precede transaction commands.' );
 				}
 			}
 		);
@@ -590,8 +589,8 @@ final class ManagedReleaseStoreTest extends TestCase {
 						: $store->transition( $type, 'installed/example.php', PackageSource::RELEASE_ASSET, 4, PackageSource::BRANCH, null, 1, $token )
 					);
 					self::assertCount( $readback_changed ? 1 : 0, $database->updates );
-					self::assertContains( 'ROLLBACK', $database->queries );
-					self::assertNotContains( 'COMMIT', $database->queries );
+					self::assertContains( 'ROLLBACK', $database->executed_queries );
+					self::assertNotContains( 'COMMIT', $database->executed_queries );
 				}
 			}
 		}
@@ -631,8 +630,8 @@ final class ManagedReleaseStoreTest extends TestCase {
 		self::assertSame( array(), $database->updates );
 		self::assertSame( 'release_asset', $database->row['source'] );
 		self::assertSame( 'main', $database->row['branch'] );
-		self::assertContains( 'ROLLBACK', $database->queries );
-		self::assertNotContains( 'COMMIT', $database->queries );
+		self::assertContains( 'ROLLBACK', $database->executed_queries );
+		self::assertNotContains( 'COMMIT', $database->executed_queries );
 	}
 
 	public function test_returning_to_branch_writes_and_verifies_the_chosen_branch(): void {
@@ -670,7 +669,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 		self::assertSame( 'manual', $database->row['deployment_policy'] );
 		self::assertSame( 'release/2.x', $database->row['branch'] );
 		self::assertSame( 'release/2.x', $database->updates[0][1]['branch'] );
-		self::assertContains( 'COMMIT', $database->queries );
+		self::assertContains( 'COMMIT', $database->executed_queries );
 	}
 
 	public function test_transition_rejects_invalid_credential_shaped_or_misplaced_branch_argument(): void {

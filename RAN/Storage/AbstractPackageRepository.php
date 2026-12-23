@@ -289,7 +289,7 @@ abstract class AbstractPackageRepository {
 					return $this->delete_conflict_result();
 				}
 				$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $identifier, $expected_token );
-				if ( 1 !== $execute( $query ) ) {
+				if ( ! is_string( $query ) || 1 !== $execute( $query ) ) {
 					return PackageMutationResult::failed(
 						PackageStorageOperation::DELETE,
 						'ran_booster_storage_delete_failed',
@@ -314,7 +314,7 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
-	 * @param array{connection: \wpdb|SchemaConnection, database: string, prefix: string, table: string, handle: mixed, thread_id: ?string} $storage Verified storage binding.
+	 * @param array{connection: \wpdb, database: string, prefix: string, table: string, handle: mixed, thread_id: ?string} $storage Verified storage binding.
 	 * @param callable(string): (list<object>|int|bool) $read Query on the pinned recovery session.
 	 * @phpstan-impure
 	 */
@@ -325,30 +325,22 @@ abstract class AbstractPackageRepository {
 	}
 
 	/** @return (\Closure(string, bool=): (list<object>|int|bool))|null */
-	private function recovery_session( \wpdb|SchemaConnection $wpdb, mixed $handle, ?string $thread ): ?\Closure {
-		$native = $wpdb instanceof \wpdb && $handle instanceof \mysqli ? $handle : null;
-		if ( $wpdb instanceof \wpdb && ( null === $native || null === $thread ) ) {
+	private function recovery_session( \wpdb $wpdb, mixed $handle, ?string $thread ): ?\Closure {
+		if ( ! $handle instanceof \mysqli || null === $thread ) {
 			return null;
 		}
-		$matches = fn (): bool => ( $GLOBALS['wpdb'] ?? null ) === $wpdb && $this->recovery_handle( $wpdb ) === $handle
-			&& ( null === $native || $this->recovery_thread_id( $native ) === $thread );
-		return function ( string $sql, bool $read = false ) use ( $wpdb, $native, $thread, $matches ): array|int|bool {
+		$matches = fn (): bool => ( $GLOBALS['wpdb'] ?? null ) === $wpdb
+			&& $this->recovery_handle( $wpdb ) === $handle
+			&& $this->recovery_thread_id( $handle ) === $thread;
+		return function ( string $sql, bool $read = false ) use ( $wpdb, $handle, $thread, $matches ): array|int|bool {
 			try {
 				$rollback = 'ROLLBACK' === $sql;
-				if ( null !== $native && $wpdb instanceof \wpdb ) {
-					$sql = $rollback ? $sql : $wpdb->remove_placeholder_escape( $sql );
-					// Rollback can use the original session even if WordPress now points elsewhere.
-					if ( $rollback ? $this->recovery_thread_id( $native ) !== $thread : ! $matches() ) {
-						return false;
-					}
-					$result = $this->recovery_mysqli_query( $native, $sql, $read );
-				} else {
-					if ( ! $matches() ) {
-						return false;
-					}
-					// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Only fixed transaction statements and prepared recovery SQL reach the SchemaConnection fallback.
-					$result = $read ? $this->package_query_rows( $wpdb, $sql ) : $wpdb->query( $sql );
+				$sql      = $rollback ? $sql : $wpdb->remove_placeholder_escape( $sql );
+				// Rollback can use the original session even if WordPress now points elsewhere.
+				if ( $rollback ? $this->recovery_thread_id( $handle ) !== $thread : ! $matches() ) {
+					return false;
 				}
+				$result = $this->recovery_mysqli_query( $handle, $sql, $read );
 				return $rollback || $matches() ? $result : false;
 			} catch ( Throwable ) {
 				return false;
@@ -356,7 +348,7 @@ abstract class AbstractPackageRepository {
 		};
 	}
 
-	private function recovery_handle( \wpdb|SchemaConnection $wpdb ): mixed {
+	private function recovery_handle( \wpdb $wpdb ): mixed {
 		$properties = get_mangled_object_vars( $wpdb );
 		return $properties["\0*\0dbh"] ?? $properties['dbh'] ?? null;
 	}
@@ -424,7 +416,7 @@ abstract class AbstractPackageRepository {
 		);
 	}
 
-	/** @return array{connection: \wpdb|SchemaConnection, table: string, prefix: string, database: string, handle: mixed, thread_id: ?string} */
+	/** @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: ?string} */
 	private function require_recovery_storage(): array {
 		$this->database_lifecycle ??= new Database();
 		$wpdb                       = $GLOBALS['wpdb'] ?? null;
@@ -1202,7 +1194,7 @@ abstract class AbstractPackageRepository {
 	 * @param (callable(string): mixed)|null $read Query on the pinned recovery session when supplied.
 	 * @return list<object>
 	 */
-	private function recovery_package_rows( string $identifier, \wpdb|SchemaConnection $wpdb, string $database, string $table, ?callable $read = null, bool $lock = false ): array {
+	private function recovery_package_rows( string $identifier, \wpdb $wpdb, string $database, string $table, ?callable $read = null, bool $lock = false ): array {
 		$query  = $wpdb->prepare(
 			'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)',
 			$database,
@@ -1220,10 +1212,10 @@ abstract class AbstractPackageRepository {
 	 * @return list<object>
 	 * @phpstan-impure
 	 */
-	private function package_query_rows( \wpdb|SchemaConnection $wpdb, string $query, ?callable $read = null ): array {
+	private function package_query_rows( \wpdb $wpdb, string $query, ?callable $read = null ): array {
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Callers prepare each statement with the exact table and values.
 		$rows  = null === $read ? $wpdb->get_results( $query ) : $read( $query );
-		$error = null === $read && property_exists( $wpdb, 'last_error' ) ? trim( (string) $wpdb->last_error ) : '';
+		$error = null === $read ? trim( (string) $wpdb->last_error ) : '';
 
 		if ( '' !== $error || ! is_array( $rows ) ) {
 			throw PackageStorageFailure::query_failed();

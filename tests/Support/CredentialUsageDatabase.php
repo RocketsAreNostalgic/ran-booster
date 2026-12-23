@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Support;
 
-final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConnection {
-	public string $last_error       = '';
-	public mixed $count             = '0';
-	public mixed $private_count     = '0';
-	public string $server_info      = '8.4.6';
-	public string $innodb_support   = 'DEFAULT';
-	public mixed $update_result     = 0;
-	public mixed $post_update_count = '0';
-	public ?string $fail_query_on   = null;
+final class CredentialUsageDatabase extends \wpdb {
+	public string $last_error            = '';
+	public mixed $count                  = '0';
+	public mixed $private_count          = '0';
+	public string $server_info           = '8.4.6';
+	public string $innodb_support        = 'DEFAULT';
+	public int|false|null $update_result = 0;
+	public mixed $post_update_count      = '0';
+	public ?string $fail_query_on        = null;
 
 	/** @var list<object> */
 	public array $rows = array();
@@ -23,7 +23,12 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 	/** @var list<string> */
 	public array $queries = array();
 
-	public function prepare( string $query, mixed ...$arguments ): string {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query            = (string) $query;
 		$this->prepared[] = array(
 			'query'     => $query,
 			'arguments' => $arguments,
@@ -36,15 +41,26 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 		return $this->server_info;
 	}
 
-	public function get_var( string $query ): mixed {
-		if ( str_contains( $query, 'AND private = 1' ) ) {
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
+		unset( $x, $y );
+		if ( str_contains( (string) $query, 'AND private = 1' ) ) {
 			return $this->private_count;
 		}
 
 		return $this->count;
 	}
 
-	public function query( string $query ): mixed {
+	/**
+	 * @param string $query
+	 * @return mixed
+	 */
+	public function query( $query ) {
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		if ( null !== $this->fail_query_on && str_starts_with( $query, $this->fail_query_on ) ) {
 			return false;
@@ -63,8 +79,13 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 		return true;
 	}
 
-	/** @return list<object> */
-	public function get_results( string $query ): array {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): array {
+		unset( $output );
 		if ( 'SHOW ENGINES' === $query ) {
 			return array(
 				(object) array(

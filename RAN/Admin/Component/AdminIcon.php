@@ -161,15 +161,6 @@ final class AdminIcon {
 	);
 
 	/**
-	 * Returns all canonical Core glyph keys supported by markup() and print().
-	 *
-	 * @return list<string>
-	 */
-	public static function glyph_keys(): array {
-		return array_merge( array_keys( self::CUSTOM_24_SHAPES ), array_keys( self::FILLED_16_PATHS ) );
-	}
-
-	/**
 	 * Returns decorative inline SVG markup for a locked Core glyph key, or an empty string if unknown.
 	 */
 	public static function markup( string $icon, string $class_name = 'ran-booster-icon', int $size = 16 ): string {
@@ -235,19 +226,6 @@ final class AdminIcon {
 		}
 
 		return '<svg class="' . esc_attr( $classes ) . '"' . $brand_style . ' xmlns="http://www.w3.org/2000/svg" viewBox="' . esc_attr( $extension->icon_view_box ) . '" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">' . $paths . '</svg>';
-	}
-
-	/**
-	 * Prints an extension brand mark or its Core category fallback.
-	 */
-	public static function print_extension(
-		?ExtensionMetadata $extension,
-		string $fallback = self::FALLBACK_ADDON,
-		string $class_name = 'ran-booster-icon',
-		int $size = 16,
-		bool $use_brand_color = false
-	): void {
-		echo self::extension_markup( $extension, $fallback, $class_name, $size, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- extension_markup() escapes every attribute and builds paths strictly from validated ExtensionMetadata.
 	}
 
 	/**

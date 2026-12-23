@@ -7,7 +7,6 @@ namespace RAN\Tests\Storage;
 use RAN\AdoptionIdentity;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
-use RAN\Storage\SchemaConnection;
 
 /** Historical schema-13 algorithm retained from Core82ba6dc; never loaded by production. */
 final class HistoricalIdentityMigration {
@@ -94,9 +93,9 @@ final class HistoricalIdentityMigration {
 		return '' !== $this->schema_connection()->last_error;
 	}
 
-	private function schema_connection(): \wpdb|SchemaConnection {
+	private function schema_connection(): \wpdb {
 		$value = $this->invoke( 'schema_connection' );
-		if ( ! $value instanceof \wpdb && ! $value instanceof SchemaConnection ) {
+		if ( ! $value instanceof \wpdb ) {
 			throw new \LogicException();
 		}
 		return $value;

@@ -401,19 +401,27 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$ping_only_plugin = $this->plugin( 'ping-only/plugin.php', 'Ping Only Plugin', 'gh', '565105478', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 		$handmade_plugin  = $this->plugin( 'handmade/plugin.php', 'Handmade Webhook Plugin', 'gh', '565105479', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 
-		$attempt_db = new class() implements \RAN\Storage\SqlReadConnection {
+		$attempt_db = new class() extends \wpdb {
 			/** @var list<object> */
 			public array $rows = array();
 
-			public function prepare( string $query, mixed ...$arguments ): string {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				unset( $arguments );
 
-				return $query;
+				return (string) $query;
 			}
 
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
 
 				return $this->rows;
 			}
@@ -482,15 +490,23 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	public function test_dashboard_fails_closed_when_delivery_history_read_fails(): void {
 		$plugin = $this->plugin( 'fail-closed/plugin.php', 'Fail Closed Plugin', 'gh', '565105480', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 
-		$failing_db = new class() implements \RAN\Storage\SqlReadConnection {
-			public function prepare( string $query, mixed ...$arguments ): string {
+		$failing_db = new class() extends \wpdb {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				unset( $arguments );
 
-				return $query;
+				return (string) $query;
 			}
 
-			public function get_results( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): never {
+				unset( $query, $output );
 
 				throw new \RuntimeException( 'Database unavailable.' );
 			}
@@ -615,7 +631,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	/**
 	 * @param list<Plugin> $managed_plugins
 	 */
-	private function build_dashboard( array $managed_plugins, \RAN\Storage\SqlReadConnection $attempt_db, bool $supports_webhooks = true ): RoutingDashboard {
+	private function build_dashboard( array $managed_plugins, \wpdb $attempt_db, bool $supports_webhooks = true ): RoutingDashboard {
 		$policies   = ShippedSecretPolicyCatalog::create();
 		$interfaces = $supports_webhooks
 			? array(

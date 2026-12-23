@@ -4,28 +4,40 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Activity;
 
-use RAN\Storage\DeploymentWriteConnection;
+require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
 
 /** Keeps real rows so the store's own insert, completion, discard and summary SQL decide what a test sees. */
-final class InMemoryActivityConnection implements DeploymentWriteConnection {
+final class InMemoryActivityConnection extends \wpdb {
 	/** @var list<array<string,mixed>> */
 	public array $rows       = array();
 	public bool $fail_reads  = false;
 	public bool $fail_insert = false;
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
+	public function __construct() {
+	}
+
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
 		return (string) preg_replace_callback(
 			'/%[sd]/',
 			static function () use ( &$arguments ): string {
 				$value = array_shift( $arguments );
 				return is_int( $value ) ? (string) $value : "'" . addslashes( (string) $value ) . "'";
 			},
-			$query
+			(string) $query
 		);
 	}
 
-	public function insert( string $table, array $data ): mixed {
-		unset( $table );
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $table, $format );
 		if ( $this->fail_insert ) {
 			return false;
 		}
@@ -42,7 +54,13 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 		return 1;
 	}
 
-	public function get_results( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+		unset( $output );
+		$query = (string) $query;
 		if ( 1 === preg_match( "/WHERE correlation = '([a-f0-9]+)'/", $query, $match ) ) {
 			return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_values( array_filter( $this->rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) ) );
 		}
@@ -68,7 +86,12 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 		return array();
 	}
 
-	public function query( string $query ): mixed {
+	/**
+	 * @param string $query
+	 * @return int|false
+	 */
+	public function query( $query ) {
+		$query = (string) $query;
 		if ( 1 === preg_match( "/^DELETE FROM \\S+ WHERE id = (\\d+) AND status = 'incomplete'$/", $query, $match ) ) {
 			$id = (int) $match[1];
 			foreach ( $this->rows as $row ) {

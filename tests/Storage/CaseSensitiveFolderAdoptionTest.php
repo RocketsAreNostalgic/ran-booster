@@ -27,7 +27,7 @@ final class CaseSensitiveFolderAdoptionTest extends TestCase {
 		$GLOBALS['ran_booster_attempt_cache_deletes']         = array();
 		$GLOBALS['ran_booster_storage_test_persistent_cache'] = array();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace the database global with the isolated storage double for this test.
-		$GLOBALS['wpdb'] = new StorageTestWpdb();
+		$GLOBALS['wpdb'] = StorageTestWpdb::create();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -42,7 +42,7 @@ final class CaseSensitiveFolderAdoptionTest extends TestCase {
 	}
 
 	public function test_plugin_adoption_blocks_a_second_plugin_in_a_managed_folder_regardless_of_case(): void {
-		/** @var StorageTestWpdb $wpdb */
+		/** @var \wpdb $wpdb */
 		$wpdb    = $GLOBALS['wpdb'];
 		$storage = new CaseSensitiveAdoptionRepository( 1 );
 
@@ -75,7 +75,7 @@ final class CaseSensitiveFolderAdoptionTest extends TestCase {
 	}
 
 	public function test_theme_adoption_blocks_a_case_colliding_theme_folder_but_allows_same_name_plugin(): void {
-		/** @var StorageTestWpdb $wpdb */
+		/** @var \wpdb $wpdb */
 		$wpdb   = $GLOBALS['wpdb'];
 		$themes = new CaseSensitiveAdoptionRepository( 2 );
 
@@ -110,7 +110,7 @@ final class CaseSensitiveFolderAdoptionTest extends TestCase {
 
 	public function test_concurrent_case_colliding_insert_race_reports_adoption_conflict_after_rollback(): void {
 		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			$wpdb = new StorageTestWpdb();
+			$wpdb = StorageTestWpdb::create();
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
 			$GLOBALS['wpdb']       = $wpdb;
 			$wpdb->insert_result   = false;

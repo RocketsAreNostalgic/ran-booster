@@ -35,30 +35,14 @@ final class WebhookManagementController {
 
 	private const NONCE_ACTION_PREFIX = 'ran_booster_repository_webhook_';
 
-	/** @var \Closure(string, string): void */
-	private \Closure $hold_remediation;
-
-	/** @var \Closure(string): ?string */
-	private \Closure $claim_remediation;
-
 	private ?AdminInteractionFacade $admin_interaction = null;
 
 	public function __construct(
 		private readonly WebhookOperationCoordinator $operations,
 		private readonly WebhookDisplayModel $display,
 		private readonly ProviderRegistry $providers,
-		private readonly ManagedPackageWebhookAuthorityResolver $package_authorities,
-		?callable $hold_remediation = null,
-		?callable $claim_remediation = null
+		private readonly ManagedPackageWebhookAuthorityResolver $package_authorities
 	) {
-		$this->hold_remediation  = null === $hold_remediation
-			? static function ( string $action, string $message ): void {
-				SignedAdminInteractionFlow::hold_message( $action, $message );
-			}
-			: \Closure::fromCallable( $hold_remediation );
-		$this->claim_remediation = null === $claim_remediation
-			? static fn ( string $action ): ?string => SignedAdminInteractionFlow::claim_message( $action )
-			: \Closure::fromCallable( $claim_remediation );
 	}
 
 	public function use_admin_interaction_facade( AdminInteractionFacade $admin_interaction ): void {
@@ -201,7 +185,7 @@ final class WebhookManagementController {
 		if ( null !== $marker ) {
 			$encoded = wp_json_encode( array( $remediation, $ping_remediation ) );
 			if ( is_string( $encoded ) ) {
-				( $this->hold_remediation )( $nonce_action, $encoded );
+				SignedAdminInteractionFlow::hold_message( $nonce_action, $encoded );
 			}
 		}
 		$args['_ran_booster_webhook_result_nonce'] = wp_create_nonce( $nonce_action );
@@ -322,7 +306,7 @@ final class WebhookManagementController {
 		$remediation      = null;
 		$ping_remediation = null;
 		if ( null !== $signed_marker ) {
-			$held    = ( $this->claim_remediation )( $nonce_action );
+			$held    = SignedAdminInteractionFlow::claim_message( $nonce_action );
 			$decoded = is_string( $held ) ? json_decode( $held, true ) : null;
 			if ( is_array( $decoded ) && array_key_exists( 0, $decoded ) && array_key_exists( 1, $decoded ) ) {
 				$remediation      = $this->safe_remediation( $decoded[0] );

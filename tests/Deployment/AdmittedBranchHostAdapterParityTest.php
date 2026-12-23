@@ -3294,7 +3294,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
 		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
 
-		$storage_wpdb         = new \RAN\Tests\Storage\StorageTestWpdb();
+		$storage_wpdb         = \RAN\Tests\Storage\StorageTestWpdb::create();
 		$storage_wpdb->rows[] = \RAN\Tests\Support\PackageStorageTestRepository::stored_row(
 			array(
 				'provider_repository_id' => 'R_example',

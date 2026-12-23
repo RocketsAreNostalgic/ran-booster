@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Activity;
 
-use RAN\Storage\DeploymentWriteConnection;
-use RAN\Storage\SchemaConnection;
+require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
 
 /** Scripted connection makes failed reads and conditional-write races explicit. */
-final class ActivityConnection extends SchemaConnection implements DeploymentWriteConnection {
+final class ActivityConnection extends \wpdb {
 	/** A scripted row's completion time that stands for the one the store's own write took from the clock. */
-	public const WRITTEN = '(written)';
+	public const WRITTEN  = '(written)';
+	public string $prefix = '';
 	/** @var list<array{sql:string,args:list<mixed>}> */
 	public array $prepared = array();
 	/** @var list<string> */
@@ -22,13 +22,13 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 	/** @var list<int|bool> */
 	public array $query_results = array();
 	/** @var list<string> */
-	public array $insert_tables        = array();
-	public ?\Throwable $read_failure   = null;
-	public bool $fail_insert           = false;
-	public string|null $engine         = 'InnoDB';
-	public string $charset_collate     = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
-	public int $lower_case_table_names = 0;
-	public ?string $stored_table_name  = null;
+	public array $insert_tables                    = array();
+	public bool|\Throwable|null $read_failure      = null;
+	public bool $fail_insert                       = false;
+	public string|null $engine                     = 'InnoDB';
+	public string $charset_collate                 = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
+	public int|string|null $lower_case_table_names = 0;
+	public ?string $stored_table_name              = null;
 	/** @var list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}>|null */
 	public ?array $columns = null;
 	/** @var list<array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int}>|null */
@@ -123,11 +123,17 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 		return $this->charset_collate;
 	}
 
-	public function esc_like( string $value ): string {
-		return addcslashes( $value, '_%\\' );
+	/** @param string $value */
+	public function esc_like( $value ): string {
+		return addcslashes( (string) $value, '_%\\' );
 	}
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query            = (string) $query;
 		$this->prepared[] = array(
 			'sql'  => $query,
 			'args' => array_values( $arguments ),
@@ -143,7 +149,14 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 		return $query;
 	}
 
-	public function get_var( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+		unset( $x, $y );
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		if ( 'SELECT @@lower_case_table_names' === $query ) {
 			return (string) $this->lower_case_table_names;
@@ -151,9 +164,16 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 		return null;
 	}
 
-	public function get_row( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @param int         $y
+	 */
+	public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+		unset( $output, $y );
+		$query           = (string) $query;
 		$this->queries[] = $query;
-		if ( null !== $this->read_failure ) {
+		if ( $this->read_failure instanceof \Throwable ) {
 			throw $this->read_failure;
 		}
 		if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE (LOWER\\(Name\\)|Name) = '([^']+)'$/", $query, $match ) ) {
@@ -173,9 +193,15 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 		return null;
 	}
 
-	public function get_results( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+		unset( $output );
+		$query           = (string) $query;
 		$this->queries[] = $query;
-		if ( null !== $this->read_failure ) {
+		if ( $this->read_failure instanceof \Throwable ) {
 			throw $this->read_failure;
 		}
 		if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
@@ -216,16 +242,26 @@ final class ActivityConnection extends SchemaConnection implements DeploymentWri
 		return null;
 	}
 
-	public function query( string $query ): int|bool {
-		$this->queries[] = $query;
+	/**
+	 * @param string $query
+	 * @return int|bool
+	 */
+	public function query( $query ) {
+		$this->queries[] = (string) $query;
 		return array_shift( $this->query_results ) ?? 1;
 	}
 
-	public function insert( string $table, array $data ): mixed {
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $format );
 		if ( $this->fail_insert ) {
 			return false;
 		}
-		$this->insert_tables[] = $table;
+		$this->insert_tables[] = (string) $table;
 		$this->inserted[]      = $data;
 		return 1;
 	}

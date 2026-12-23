@@ -865,7 +865,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			'resolved_at'             => null,
 			'resolved_by'             => null,
 		);
-		$attempts    = new DeploymentAttemptRepository( $db, 'wp_ran_booster_deployment_attempts', database_lifecycle: new Database( $db ) );
+		$attempts    = new DeploymentAttemptRepository( $db, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) );
 
 		$edit = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'branch', false, $attempts );
 		self::assertSame( 'a1b2c3d', $edit['package_source']['deployed_commit'] );
@@ -876,7 +876,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		self::assertNull( $edit_other['package_source']['deployed_commit'] );
 
 		// A package adopted without any successful attempt has no recorded commit.
-		$empty_attempts = new DeploymentAttemptRepository( new AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts', database_lifecycle: new Database( new AttemptRepositoryDatabase() ) );
+		$empty_attempts = new DeploymentAttemptRepository( new AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) );
 		$edit_empty     = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'branch', false, $empty_attempts );
 		self::assertNull( $edit_empty['package_source']['deployed_commit'] );
 

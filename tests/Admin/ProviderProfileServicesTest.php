@@ -676,7 +676,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			$registry,
 			$secrets,
 			$lock,
-			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages' ),
+			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ),
 			new InMemoryPublicRepositoryLookupProfileStore(),
 			new InMemoryCredentialExpiryObservationStore(),
 			$evidence

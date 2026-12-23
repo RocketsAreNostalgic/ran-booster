@@ -73,7 +73,7 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		$GLOBALS['ran_booster_cs_theme_roots']                = array( '' => $this->base . '/themes' );
 		$GLOBALS['ran_booster_cs_theme_roots_map']            = '/themes';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace the database global with the isolated storage double for this process.
-		$GLOBALS['wpdb'] = new StorageTestWpdb();
+		$GLOBALS['wpdb'] = StorageTestWpdb::create();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -163,7 +163,7 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		$this->seed_managed_row( 2, 'my-theme', 'owner/my-theme', 'R_theme' );
 
 		$service = $this->operation_service( new CaseSensitiveTestCoordinator() );
-		/** @var StorageTestWpdb $wpdb */
+		/** @var \wpdb $wpdb */
 		$wpdb = $GLOBALS['wpdb'];
 
 		// Linking My-Plugin/other.php when my-plugin/main.php is managed must be refused.
@@ -348,7 +348,7 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 	}
 
 	private function seed_managed_row( int $type, string $identifier, string $repository, string $repository_id ): void {
-		/** @var StorageTestWpdb $wpdb */
+		/** @var \wpdb $wpdb */
 		$wpdb         = $GLOBALS['wpdb'];
 		$wpdb->rows[] = array(
 			'id'                     => count( $wpdb->rows ) + 1,

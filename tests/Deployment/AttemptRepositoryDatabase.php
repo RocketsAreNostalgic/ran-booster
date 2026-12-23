@@ -34,9 +34,11 @@ namespace {
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- The global WordPress doubles and namespaced database fake are loaded together by this fixture.
 namespace RAN\Tests\Deployment {
 
+	require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
+
 	/** In-memory transactional double for deployment-attempt and management storage queries. */
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The fixture pairs WordPress function doubles with its database class for one isolated test environment.
-	final class AttemptRepositoryDatabase extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+	final class AttemptRepositoryDatabase extends \wpdb {
 
 		/** @var \Closure():void|null */
 		public ?\Closure $on_management_read = null;
@@ -57,11 +59,19 @@ namespace RAN\Tests\Deployment {
 			return '';
 		}
 
-		public function esc_like( string $value ): string {
-			return $value;
+		/** @param string $value */
+		public function esc_like( $value ): string {
+			return (string) $value;
 		}
 
-		public function get_row( string $query, string $output = 'OBJECT' ): mixed {
+		/**
+		 * @param string|null $query
+		 * @param string      $output
+		 * @param int         $y
+		 */
+		public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+			unset( $y );
+			$query = (string) $query;
 			if ( preg_match( "/^SELECT option_value FROM `wp_options` WHERE option_name = '([^']+)'$/", $query, $matches ) === 1 ) {
 				$this->before_query?->__invoke( $query );
 				$this->queries[] = $query;
@@ -125,7 +135,12 @@ namespace RAN\Tests\Deployment {
 			return $this->server_info;
 		}
 
-		public function prepare( string $query, mixed ...$arguments ): string {
+		/**
+		 * @param string $query
+		 * @param mixed  ...$arguments
+		 */
+		public function prepare( $query, ...$arguments ): string {
+			$query = (string) $query;
 			if ( in_array( 'active_plugins', $arguments, true )
 				|| ( str_starts_with( $query, 'SHOW ' ) && ! in_array( 'wp_ran_booster_activity', $arguments, true ) ) ) {
 				return $this->selection->prepare( $query, ...$arguments );
@@ -146,9 +161,14 @@ namespace RAN\Tests\Deployment {
 			return $query;
 		}
 
-		/** @param array<string, mixed> $data */
-		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed -- Preserve the wpdb insert signature; this fixture owns one in-memory table.
-		public function insert( string $table, array $data ): int|false {
+		/**
+		 * @param string                    $table
+		 * @param array<string, mixed>      $data
+		 * @param array<string>|string|null $format
+		 */
+		public function insert( $table, $data, $format = null ): int|false {
+			unset( $format );
+			$table = (string) $table;
 			if ( 'wp_ran_booster_activity' === $table ) {
 				$data['id']            = count( $this->activity_rows ) + 1;
 				$this->activity_rows[] = $data;
@@ -190,7 +210,12 @@ namespace RAN\Tests\Deployment {
 			return 1;
 		}
 
-		public function query( string $query ): int|false {
+		/**
+		 * @param string $query
+		 * @return int|false
+		 */
+		public function query( $query ) {
+			$query = (string) $query;
 			$this->before_query?->__invoke( $query );
 			if ( str_starts_with( $query, '[' ) ) {
 				$result           = $this->selection->query( $query );
@@ -383,7 +408,14 @@ namespace RAN\Tests\Deployment {
 			$this->snapshot = null;
 		}
 
-		public function get_var( string $query ): mixed {
+		/**
+		 * @param string|null $query
+		 * @param int         $x
+		 * @param int         $y
+		 */
+		public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+			unset( $x, $y );
+			$query = (string) $query;
 			$this->before_query?->__invoke( $query );
 			$this->queries[] = $query;
 			if ( 'SELECT @@lower_case_table_names' === $query ) {
@@ -403,8 +435,14 @@ namespace RAN\Tests\Deployment {
 			return null;
 		}
 
-		/** @return list<object>|null */
-		public function get_results( string $query ): ?array {
+		/**
+		 * @param string|null $query
+		 * @param string      $output
+		 * @return list<object>|null
+		 */
+		public function get_results( $query = null, $output = 'OBJECT' ): ?array {
+			unset( $output );
+			$query = (string) $query;
 			if ( str_starts_with( $query, '[' ) ) {
 				$data = json_decode( $query, true, 8, JSON_THROW_ON_ERROR );
 				if ( 'active_plugins' === ( $data[1][1] ?? null )

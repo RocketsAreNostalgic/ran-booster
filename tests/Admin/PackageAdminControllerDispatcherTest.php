@@ -17,6 +17,7 @@ require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
+require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -2116,23 +2117,13 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_nonce_checks'] = array();
 			$GLOBALS['ran_booster_test_capabilities'] = array();
 
-			$captured = null;
-			try {
-				\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
-					static function ( string $message, ?string $region ) use ( &$captured ): never {
-						$captured = array( $message, $region );
-						throw new \RuntimeException( 'PACKAGE_EXPIRED_INTERCEPTED' );
-					},
-					fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true )
-				);
-				self::fail( 'An expired HTMX package mutation must terminate via the shared expired-session responder.' );
-			} catch ( \RuntimeException $intercepted ) {
-				self::assertSame( 'PACKAGE_EXPIRED_INTERCEPTED', $intercepted->getMessage() );
-			}
-			self::assertSame(
-				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
-				$captured
+			$captured = \RAN\Tests\Support\HtmxResponseCapture::capture(
+				fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true )
 			);
+			self::assertTrue( $captured->terminated, 'An expired HTMX package mutation must terminate via the shared expired-session responder.' );
+			self::assertSame( 422, $captured->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 
 			// Without JavaScript (no HTTP_HX_REQUEST), check_admin_referer() preserves native behaviour.

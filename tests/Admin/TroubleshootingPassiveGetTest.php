@@ -31,6 +31,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 #[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 final class TroubleshootingPassiveGetTest extends TestCase {
 
+	private \RAN\Tests\RepositoryProvider\HostSelectionDatabase $wpdb;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
@@ -43,8 +45,9 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();
 		$GLOBALS['ran_booster_test_capabilities']      = array();
 		$GLOBALS['ran_booster_test_nonce_valid']       = true;
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The integration fixture must provide WordPress's global database prefix.
-		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		$this->wpdb                                    = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The integration fixture must provide WordPress's global database prefix and observe site-key reads.
+		$GLOBALS['wpdb'] = $this->wpdb;
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -188,7 +191,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		self::assertStringNotContainsString( 'withheld-listing-canary', $html );
 		self::assertStringNotContainsString( 'ran_booster_release_list_candidates', $html );
 
-		self::assertSame( 0, $fixture['secrets']->validations );
+		self::assertFalse( $this->secrets_validated() );
 		self::assertSame( 0, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads );
 	}
@@ -200,7 +203,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 		$this->run_admin_init();
 
-		self::assertSame( 0, $fixture['secrets']->validations );
+		self::assertFalse( $this->secrets_validated() );
 		self::assertSame( 0, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads );
 	}
@@ -220,7 +223,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 		$this->run_admin_init();
 
-		self::assertSame( 1, $fixture['secrets']->validations );
+		self::assertTrue( $this->secrets_validated() );
 		self::assertSame( 1, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads, 'Plugin row links read the inventory only on the Plugins screen (#959).' );
 	}
@@ -232,7 +235,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 		$this->run_admin_init();
 
-		self::assertSame( 1, $fixture['secrets']->validations );
+		self::assertTrue( $this->secrets_validated() );
 		self::assertSame( 1, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads, 'Plugin row links read the inventory only on the Plugins screen (#959).' );
 	}
@@ -271,7 +274,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		} catch ( \RuntimeException $exception ) {
 			self::assertFalse( $valid, $exception->getMessage() );
 		}
-		self::assertSame( 0, $fixture['secrets']->validations );
+		self::assertFalse( $this->secrets_validated() );
 		self::assertSame( 0, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads );
 		self::assertContains( 'manage_options', $GLOBALS['ran_booster_test_capability_checks'] );
@@ -289,7 +292,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		} catch ( \RuntimeException $exception ) {
 			self::assertStringContainsString( 'Invalid diagnostic report request', $exception->getMessage() );
 		}
-		self::assertSame( 0, $fixture['secrets']->validations );
+		self::assertFalse( $this->secrets_validated() );
 		self::assertSame( 0, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads );
 	}
@@ -301,7 +304,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$_POST['ran_booster'] = 'malformed';
 		$fixture['dashboard']->expects( self::never() )->method( 'post_generate_support_report' );
 		$this->run_admin_init();
-		self::assertSame( 1, $fixture['secrets']->validations );
+		self::assertTrue( $this->secrets_validated() );
 		self::assertSame( 1, $fixture['database']->upgrades );
 		self::assertSame( 0, $fixture['plugins']->reads );
 	}
@@ -344,7 +347,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		self::assertTrue( $continued );
 		self::assertSame( 0, $fixture['plugins']->reads );
 		self::assertSame( 1, $fixture['database']->upgrades );
-		self::assertSame( 1, $fixture['secrets']->validations );
+		self::assertTrue( $this->secrets_validated() );
 
 		// On the Plugins screen an unreadable inventory leaves every row's links as they were.
 		self::assertSame( array( 'keep' ), $fixture['booster']->filter_plugin_action_links( array( 'keep' ), 'managed/managed.php', array(), 'all' ) );
@@ -366,22 +369,35 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 	}
 
 	public function test_typed_storage_failure_uses_the_dedicated_notice_without_ageneric_duplicate(): void {
-		$fixture = $this->registered_fixture();
+		$fixture = $this->registered_fixture( typed_storage_failure: true );
+
+		// Positive control: confirm the registered SecretsFile actually throws a typed SecretsStorageUnavailable failure.
+		try {
+			$fixture['real_secrets']->verify_and_secure();
+			self::fail( 'Expected verify_and_secure() to fail with SecretsStorageUnavailable when a site key exists without configured storage.' );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			self::assertSame( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED, $failure->reason() );
+		}
+
+		$this->wpdb->site_key_reads = 0;
 		$fixture['dashboard']->expects( self::never() )->method( 'add_failure_message' );
-		$fixture['secrets']->validation_failure = new SecretsStorageUnavailable(
-			'The encrypted Booster secrets store is incomplete.',
-			'storage_file_missing'
-		);
 		$this->request( 'GET', 'overview' );
 
 		$this->run_admin_init();
 
-		self::assertSame( 1, $fixture['secrets']->validations );
+		self::assertTrue( $this->secrets_validated() );
 	}
 
-	/** @return array{secrets: TrackingSecretsFile, database: TrackingDatabase, plugins: TrackingPluginRepository, dashboard: \RAN\Dashboard&\PHPUnit\Framework\MockObject\MockObject, booster: Booster} */
-	private function registered_fixture( bool $real_dispatcher = false ): array {
-		$secrets   = null;
+	private function secrets_validated(): bool {
+		return $this->wpdb->site_key_reads > 0;
+	}
+
+	/** @return array{secrets: TrackingSecretsFile, real_secrets: SecretsFile, database: TrackingDatabase, plugins: TrackingPluginRepository, dashboard: \RAN\Dashboard&\PHPUnit\Framework\MockObject\MockObject, booster: Booster} */
+	private function registered_fixture( bool $real_dispatcher = false, bool $typed_storage_failure = false ): array {
+		if ( $typed_storage_failure ) {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Canonical serialized 32-byte SiteKeyStore fixture value.
+			$this->wpdb->site_key_option_value = 'a:1:{s:3:"key";s:44:"' . base64_encode( str_repeat( "\x42", 32 ) ) . '";}';
+		}
 		$database  = new TrackingDatabase();
 		$plugins   = new TrackingPluginRepository();
 		$container = new CoreContainer();
@@ -412,18 +428,14 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 			}
 		);
 
-		( new BoosterServiceProvider(
-			static function ( ProviderSecretPolicyCatalog $policies ) use ( &$secrets ): TrackingSecretsFile {
-				$secrets = new TrackingSecretsFile( $policies );
-
-				return $secrets;
-			}
-		) )->register( $container, $booster, new \stdClass(), $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $booster, new \stdClass(), $this->wpdb->basename );
+		$real_secrets = $container->make( SecretsFile::class );
+		$secrets      = new TrackingSecretsFile( new ProviderSecretPolicyCatalog() );
+		$container->bind( SecretsFile::class, $secrets );
 		$container->bind( 'RAN\\Storage\\Database', $database );
 		$container->bind( 'RAN\\Storage\\PluginRepository', $plugins );
 		self::assertInstanceOf( CredentialUsageReader::class, $container->make( CredentialUsageReader::class ) );
 		self::assertInstanceOf( TemporaryDebugCapture::class, $container->make( TemporaryDebugCapture::class ) );
-		self::assertInstanceOf( TrackingSecretsFile::class, $secrets );
 		if ( $real_dispatcher ) {
 			$providers = new \RAN\RepositoryProvider\ProviderRegistry();
 			$themes    = new class() extends \RAN\Storage\ThemeRepository { public function __construct() {} };
@@ -442,11 +454,12 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$booster->init();
 
 		return array(
-			'secrets'   => $secrets,
-			'database'  => $database,
-			'plugins'   => $plugins,
-			'dashboard' => $dashboard,
-			'booster'   => $booster,
+			'secrets'      => $secrets,
+			'real_secrets' => $real_secrets,
+			'database'     => $database,
+			'plugins'      => $plugins,
+			'dashboard'    => $dashboard,
+			'booster'      => $booster,
 		);
 	}
 
@@ -468,21 +481,10 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Private hook spies belong with this full-flow isolation test.
 final class TrackingSecretsFile extends SecretsFile {
-	public int $validations                = 0;
-	public int $purges                     = 0;
-	public ?\Throwable $validation_failure = null;
+	public int $purges = 0;
 
 	public function __construct( ProviderSecretPolicyCatalog $policies ) {
 		parent::__construct( '/unused/troubleshooting-get-secrets.php', array(), $policies );
-	}
-
-	public function verify_and_secure(): bool {
-		++$this->validations;
-		if ( null !== $this->validation_failure ) {
-			throw $this->validation_failure;
-		}
-
-		return false;
 	}
 
 	public function purge_expired_credentials(): array {

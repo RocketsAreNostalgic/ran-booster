@@ -20,8 +20,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseLifecycleFailure;
-use RAN\Storage\DeploymentWriteConnection;
-use RAN\Storage\SchemaConnection;
 use RAN\UpdaterSupport\V1\FailureText;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
@@ -1852,18 +1850,12 @@ final class ActivityStore {
 		return hash( 'sha256', $capture['subject_type'] . "\0" . $capture['subject_identity'] . "\0" . ( $capture['adoption_token'] ?? '' ) . "\0" . $capture['context'] );
 	}
 
-	private function connection(): \wpdb|DeploymentWriteConnection|null {
-		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof DeploymentWriteConnection ) {
-			return null;
-		}
-		return $this->database;
+	private function connection(): ?\wpdb {
+		return $this->database instanceof \wpdb ? $this->database : null;
 	}
 
-	private function schema_connection(): \wpdb|SchemaConnection|null {
-		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof SchemaConnection ) {
-			return null;
-		}
-		return $this->database;
+	private function schema_connection(): ?\wpdb {
+		return $this->connection();
 	}
 
 	private function query( ?string $query ): mixed {
@@ -1871,6 +1863,7 @@ final class ActivityStore {
 	}
 
 	private function prepare( string $query, mixed ...$arguments ): ?string {
+		// @phpstan-ignore argument.type (ActivityStore builds SQL templates solely from closed internal clauses, validated table names, and literal placeholders.)
 		$result = $this->connection()?->prepare( $query, ...$arguments );
 		if ( ! is_string( $result ) ) {
 			return null;

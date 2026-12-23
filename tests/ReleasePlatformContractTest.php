@@ -412,9 +412,12 @@ final class ReleasePlatformContractTest extends TestCase {
 		self::assertStringContainsString( "'readme.txt'", $verifier );
 		self::assertStringContainsString( "'ran-booster/NOTICE.md'", $verifier );
 
+		$admin_icon_source = $this->read_text( $root . '/RAN/Admin/Component/AdminIcon.php' );
+		self::assertSame( 1, preg_match( '/private const array FILLED_16_PATHS = array\((.*?)\n\t\);/s', $admin_icon_source, $filled_block ) );
+		preg_match_all( '/^\t\t\'([a-z0-9-]+)\'\s+=>\s+array\(/m', $filled_block[1] ?? '', $filled_matches );
 		$filled_16_keys = array_values(
 			array_filter(
-				AdminIcon::glyph_keys(),
+				$filled_matches[1],
 				static fn( string $key ): bool => str_contains( AdminIcon::markup( $key ), 'viewBox="0 0 16 16"' )
 			)
 		);

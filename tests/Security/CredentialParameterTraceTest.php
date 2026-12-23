@@ -128,8 +128,6 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\RepositoryProvider\WebhookRequest'            => array( 'validate_retained_headers($headers)' ),
 		'RAN\Secrets\SecretsStorageProvisioner'            => array( 'adopt_recovery($token)', 'reset_orphaned_storage($confirmation)' ),
 		'RAN\Settings\GeneralPreferenceStore'              => array( 'boolean_default($key)', 'boolean_projection($key)', 'integer_default($key)', 'integer_projection($key)', 'saved_integer($key)', 'saved_value($key)', 'source_override_projection($key)', 'valid_integer($key)' ),
-		'RAN\Storage\SchemaConnection'                     => array( 'prepare($arguments)' ),
-		'RAN\Storage\SqlReadConnection'                    => array( 'prepare($arguments)' ),
 		'RAN\Troubleshooting\InstallationFacts'            => array( 'ini_boolean($key)', 'ini_number($key)', 'ini_presence($key)' ),
 		'RAN\Webhook\SignedWebhookVerifier'                => array( 'single_raw_header($header_name)' ),
 		'RAN\Webhook\WebhookStateStore'                    => array( 'mutate($key)', 'valid_storage_key($key)' ),

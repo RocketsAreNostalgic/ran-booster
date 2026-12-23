@@ -7,7 +7,6 @@ namespace RAN\Tests\Activity;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Storage\DeploymentWriteConnection;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
 
@@ -44,7 +43,7 @@ final class DeploymentSettlementPruneTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- SQL adapter is private to the pruning proof.
-final class SettlementPruneConnection implements DeploymentWriteConnection {
+final class SettlementPruneConnection extends \wpdb {
 	public PDO $database;
 	/** @var list<string> */
 	public array $queries = array();
@@ -54,7 +53,12 @@ final class SettlementPruneConnection implements DeploymentWriteConnection {
 		$this->database->setAttribute( PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION );
 	}
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query = (string) $query;
 		foreach ( $arguments as $argument ) {
 			$value = is_int( $argument ) ? (string) $argument : $this->database->quote( (string) $argument );
 			$query = (string) preg_replace( '/%[sd]/', $value, $query, 1 );
@@ -62,7 +66,13 @@ final class SettlementPruneConnection implements DeploymentWriteConnection {
 		return $query;
 	}
 
-	public function get_results( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+		unset( $output );
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		$result          = $this->database->query( $query );
 		if ( false === $result ) {
@@ -71,12 +81,23 @@ final class SettlementPruneConnection implements DeploymentWriteConnection {
 		return $result->fetchAll( PDO::FETCH_ASSOC );
 	}
 
-	public function query( string $query ): mixed {
+	/**
+	 * @param string $query
+	 * @return int|false
+	 */
+	public function query( $query ) {
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		return $this->database->exec( $query );
 	}
 
-	public function insert( string $table, array $data ): mixed {
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $table, $data, $format );
 		throw new \LogicException( 'The pruning proof does not insert through this adapter.' );
 	}
 }

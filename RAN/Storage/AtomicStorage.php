@@ -34,17 +34,17 @@ final class AtomicStorage {
 	 * Execute one callback inside a SERIALIZABLE SQL transaction.
 	 *
 	 * @template TResult
-	 * @param \wpdb|SchemaConnection|ManagedReleaseWriteConnection|CredentialUsageConnection $database
-	 * @param callable(): TResult                                                          $operation
-	 * @param callable(): TResult                                                          $on_start_failure
-	 * @param callable(TResult): TResult                                                   $on_commit_failure
-	 * @param (callable(TResult): bool)|null                                               $should_commit
-	 * @param (callable(): bool)|null                                                      $commit
-	 * @param (callable(string): mixed)|null                                               $execute
+	 * @param \wpdb                                         $database
+	 * @param callable(): TResult                           $operation
+	 * @param callable(): TResult                           $on_start_failure
+	 * @param callable(TResult): TResult                    $on_commit_failure
+	 * @param (callable(TResult): bool)|null                $should_commit
+	 * @param (callable(): bool)|null                       $commit
+	 * @param (callable(string): mixed)|null                $execute
 	 * @return TResult
 	 */
 	public static function serializable_transaction(
-		\wpdb|SchemaConnection|ManagedReleaseWriteConnection|CredentialUsageConnection $database,
+		\wpdb $database,
 		callable $operation,
 		callable $on_start_failure,
 		callable $on_commit_failure,

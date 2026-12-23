@@ -78,13 +78,6 @@ use RAN\WordPress\WordPressUpdaterLock;
  * Registers Core service bindings, request-scoped shared factories, and early bootstrap guards.
  */
 final class BoosterServiceProvider {
-	private readonly ?\Closure $secrets_factory;
-
-	/** @param callable(ProviderSecretPolicyCatalog): SecretsFile|null $secrets_factory */
-	public function __construct( ?callable $secrets_factory = null ) {
-		$this->secrets_factory = null === $secrets_factory ? null : \Closure::fromCallable( $secrets_factory );
-	}
-
 	/**
 	 * @internal Core bootstrap composition only.
 	 * @param array<string, mixed> $plugin_headers
@@ -95,13 +88,8 @@ final class BoosterServiceProvider {
 		$database        = new Database();
 		$secrets_runtime = new SecretsRuntimeAvailability();
 		$secret_policies = new ProviderSecretPolicyCatalog();
-		$secrets         = null === $this->secrets_factory
-			? new SecretsFile( provider_policies: $secret_policies, availability: $secrets_runtime )
-			: ( $this->secrets_factory )( $secret_policies );
-		if ( ! $secrets instanceof SecretsFile ) {
-			throw new \LogicException( 'The Booster secrets factory must return a SecretsFile.' );
-		}
-		$debug_capture = new TemporaryDebugCapture( $secrets->path() );
+		$secrets         = new SecretsFile( provider_policies: $secret_policies, availability: $secrets_runtime );
+		$debug_capture   = new TemporaryDebugCapture( $secrets->path() );
 		BoosterLogger::configure_capture( $debug_capture );
 		$admin_interaction = new CoreAdminInteractionFacade();
 		$admin_interaction->register();

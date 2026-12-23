@@ -659,7 +659,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$lock                                    = new ProspectiveUpdaterLock();
 		$inner                                   = new \RAN\Tests\Activity\ActivityConnection();
 		$lock_released_at_insert                 = array();
-		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \wpdb {
 			/** @param list<bool> $lock_released_at_insert */
 			public function __construct(
 				private \RAN\Tests\Activity\ActivityConnection $inner,
@@ -668,38 +668,65 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			) {
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				return $this->inner->prepare( $query, ...$arguments );
 			}
 
-			public function get_results( string $query ): mixed {
-				return $this->inner->get_results( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				return $this->inner->get_results( $query, $output );
 			}
 
-			public function get_var( string $query ): mixed {
-				return $this->inner->get_var( $query );
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+				return $this->inner->get_var( $query, $x, $y );
 			}
 
 			public function get_charset_collate(): string {
 				return $this->inner->get_charset_collate();
 			}
 
-			public function esc_like( string $value ): string {
+			/** @param string $value */
+			public function esc_like( $value ): string {
 				return $this->inner->esc_like( $value );
 			}
 
-			public function get_row( string $query ): mixed {
-				return $this->inner->get_row( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				return $this->inner->get_row( $query, $output, $y );
 			}
 
-			public function query( string $query ): int|bool {
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
 				return $this->inner->query( $query );
 			}
 
-			/** @param array<string, mixed> $data */
-			public function insert( string $table, array $data ): mixed {
+			/**
+			 * @param string                    $table
+			 * @param array<string, mixed>      $data
+			 * @param array<string>|string|null $format
+			 */
+			public function insert( $table, $data, $format = null ): int|false {
 				$this->lock_released_at_insert[] = null === $this->lock->current_token() && $this->lock->acquire_calls === $this->lock->release_calls;
-				return $this->inner->insert( $table, $data );
+				return $this->inner->insert( $table, $data, $format );
 			}
 		};
 		$activity                                = new ActivityStore( $connection );

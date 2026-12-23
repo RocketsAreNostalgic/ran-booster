@@ -12,8 +12,6 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\PackageSource;
 use RAN\Storage\AtomicStorage;
 use RAN\Storage\Database;
-use RAN\Storage\SqlReadConnection;
-use RAN\Storage\ManagedReleaseWriteConnection;
 use RAN\Storage\RepositorySourceGuard;
 use RuntimeException;
 
@@ -77,7 +75,7 @@ class ManagedReleaseStore {
 
 		$database = $this->write_connection();
 		$pinned   = $this->pinned_wpdb_session( $database );
-		if ( $database instanceof \wpdb && null === $pinned ) {
+		if ( null === $pinned ) {
 			return false;
 		}
 
@@ -242,8 +240,8 @@ class ManagedReleaseStore {
 		);
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Prepared immediately above.
 		$rows  = $database->get_results( $query );
-		$error = property_exists( $database, 'last_error' ) ? trim( (string) $database->last_error ) : '';
-		if ( '' !== $error || ! is_array( $rows ) || 1 !== count( $rows ) || ! is_object( $rows[0] ) ) {
+		$error = trim( (string) $database->last_error );
+		if ( '' !== $error || ! is_array( $rows ) || 1 !== count( $rows ) ) {
 			throw new RuntimeException( 'The managed release package row is unavailable.' );
 		}
 
@@ -339,16 +337,14 @@ class ManagedReleaseStore {
 	 * @return array{0: \mysqli, 1: string}|null
 	 */
 	// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Capture the active wpdb mysqli handle and server connection ID before starting a standalone transition.
-	private function pinned_wpdb_session( \wpdb|ManagedReleaseWriteConnection $database ): ?array {
-		if ( ! $database instanceof \wpdb ) {
-			return null;
-		}
+	private function pinned_wpdb_session( \wpdb $database ): ?array {
 		$dbh = $database->__get( 'dbh' );
 		// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Fail closed if wpdb has no connected mysqli handle before starting the transaction.
 		if ( ! $dbh instanceof \mysqli ) {
 			return null;
 		}
-		$thread_id = (string) $dbh->thread_id;
+		// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Read the server session ID without WordPress callbacks.
+		$thread_id = (string) mysqli_thread_id( $dbh );
 		if ( 1 !== preg_match( '/\A[1-9]\d*\z/D', $thread_id ) ) {
 			return null;
 		}
@@ -359,14 +355,16 @@ class ManagedReleaseStore {
 	 * @param array{0: \mysqli, 1: string}|null $pinned
 	 */
 	// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Commit standalone wpdb transitions strictly on the pinned mysqli handle so lost sessions never retry COMMIT after rollback.
-	private function commit_transition( \wpdb|ManagedReleaseWriteConnection $database, ?array $pinned ): bool {
-		if ( null !== $pinned && $database instanceof \wpdb ) {
+	private function commit_transition( \wpdb $database, ?array $pinned ): bool {
+		if ( null !== $pinned ) {
 			list( $pinned_dbh, $pinned_thread_id ) = $pinned;
-			if ( $database->__get( 'dbh' ) !== $pinned_dbh || (string) $pinned_dbh->thread_id !== $pinned_thread_id ) {
+			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Verify the active wpdb handle still matches the pinned session before committing.
+			if ( $database->__get( 'dbh' ) !== $pinned_dbh || (string) mysqli_thread_id( $pinned_dbh ) !== $pinned_thread_id ) {
 				return false;
 			}
 			try {
-				return true === $pinned_dbh->query( 'COMMIT' ) && 0 === $pinned_dbh->errno;
+				// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query, WordPress.DB.RestrictedFunctions.mysql_mysqli_errno -- Commit directly on the pinned handle without wpdb reconnect/retry.
+				return true === mysqli_query( $pinned_dbh, 'COMMIT' ) && 0 === mysqli_errno( $pinned_dbh );
 			} catch ( \Throwable ) {
 				return false;
 			}
@@ -399,20 +397,20 @@ class ManagedReleaseStore {
 		return 'plugin' === $type ? 1 : 2;
 	}
 
-	private function read_connection(): \wpdb|SqlReadConnection {
+	private function read_connection(): \wpdb {
 		$this->lifecycle?->require_ready();
 		$database = $this->database;
-		if ( ! $database instanceof \wpdb && ! $database instanceof SqlReadConnection ) {
+		if ( ! $database instanceof \wpdb ) {
 			throw new RuntimeException( 'The managed release database is unavailable.' );
 		}
 
 		return $database;
 	}
 
-	private function write_connection(): \wpdb|ManagedReleaseWriteConnection {
+	private function write_connection(): \wpdb {
 		$this->lifecycle?->require_ready();
 		$database = $this->database;
-		if ( ! $database instanceof \wpdb && ! $database instanceof ManagedReleaseWriteConnection ) {
+		if ( ! $database instanceof \wpdb ) {
 			throw new RuntimeException( 'The managed release database is unavailable.' );
 		}
 

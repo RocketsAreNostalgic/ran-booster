@@ -27,7 +27,7 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-		$wpdb = new StorageTestWpdb();
+		$wpdb = StorageTestWpdb::create();
 	}
 
 	public function test_packages_default_to_manual_and_use_the_shared_policy_enum(): void {

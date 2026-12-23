@@ -179,7 +179,7 @@ final class WordPressWorkerWakeupTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class WordPressWorkerWakeupDatabase implements \RAN\Storage\SqlReadConnection {
+final class WordPressWorkerWakeupDatabase extends \wpdb {
 
 	public string $prefix     = 'wp_';
 	public string $last_error = '';
@@ -190,13 +190,23 @@ final class WordPressWorkerWakeupDatabase implements \RAN\Storage\SqlReadConnect
 		return '8.4.6';
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The wpdb fixture retains the prepare call signature while returning the controlled database result.
-	public function prepare( string $query, mixed ...$arguments ): string {
-		return $query;
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		unset( $arguments );
+
+		return (string) $query;
 	}
 
-	/** @return list<object>|null */
-	public function get_results( string $query ): ?array {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>|null
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): ?array {
+		unset( $output );
 		if ( 'SHOW ENGINES' === $query ) {
 			return array(
 				(object) array(

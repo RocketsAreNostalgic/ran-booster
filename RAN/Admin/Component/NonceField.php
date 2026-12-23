@@ -36,9 +36,6 @@ final class NonceField {
 		'ran-booster-webhook-profile-error',
 	);
 
-	/** @var (\Closure(string, ?string): never)|null */
-	private static ?\Closure $htmx_expired_responder = null;
-
 	/**
 	 * Prints the nonce field and optional referer field for an action, without an id.
 	 *
@@ -96,57 +93,22 @@ final class NonceField {
 		if ( null !== $on_expired ) {
 			$on_expired( $message );
 		}
-		if ( null !== self::$htmx_expired_responder ) {
-			( self::$htmx_expired_responder )( $message, $error_region_id );
-		}
 
 		self::respond_htmx_expired( $message, $error_region_id );
 	}
 
 	/**
-	 * Run a callback with a scoped HTMX expired-nonce responder, restoring the previous responder afterwards.
-	 *
-	 * @template T
-	 * @param callable(string, ?string): never $responder
-	 * @param callable(): T                    $callback
-	 * @return T
-	 */
-	public static function with_htmx_expired_responder( callable $responder, callable $callback ): mixed {
-		$previous                     = self::$htmx_expired_responder;
-		self::$htmx_expired_responder = \Closure::fromCallable( $responder );
-		try {
-			return $callback();
-		} finally {
-			self::$htmx_expired_responder = $previous;
-		}
-	}
-
-	/**
 	 * Emit a scoped HTMX refusal response that ran-booster-enhanced-mutations.js
 	 * displays via its server-message branch instead of the generic fallback.
-	 *
-	 * @param (callable(int): void)|null            $emit_status
-	 * @param (callable(string, string): void)|null $emit_header
-	 * @param (callable(): never)|null              $terminate
 	 */
 	public static function respond_htmx_expired(
 		string $message,
-		?string $error_region_id = null,
-		?callable $emit_status = null,
-		?callable $emit_header = null,
-		?callable $terminate = null
+		?string $error_region_id = null
 	): never {
-		if ( null === $emit_status && null === $emit_header && null === $terminate && null !== self::$htmx_expired_responder ) {
-			( self::$htmx_expired_responder )( $message, $error_region_id );
-		}
-
 		self::respond_htmx_error(
 			422,
 			$message,
-			$error_region_id,
-			$emit_status,
-			$emit_header,
-			$terminate
+			$error_region_id
 		);
 	}
 

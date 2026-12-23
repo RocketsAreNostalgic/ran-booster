@@ -31,7 +31,6 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\SqlReadConnection;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Theme;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -108,7 +107,7 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 			}
 		}
 
-		$attempt_connection = $this->createStub( SqlReadConnection::class );
+		$attempt_connection = $this->createStub( \wpdb::class );
 		$attempt_connection->method( 'prepare' )->willReturn( 'fixture read' );
 		$attempt_connection->method( 'get_results' )->willReturn( array() );
 		$attempts = new DeploymentAttemptRepository( $attempt_connection, 'fixture_attempts', database_lifecycle: $this->createStub( Database::class ) );

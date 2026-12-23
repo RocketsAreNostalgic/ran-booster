@@ -100,15 +100,11 @@ final readonly class AdminHttpTransport {
 		return is_string( $encoded ) ? $encoded : null;
 	}
 
-	/**
-	 * Emit `HX-Trigger-After-Swap` carrying the shared `ran-booster:admin-mutation-success` event payload.
-	 *
-	 * @param (callable(string, string): void)|null $emit_header Optional header emitter callback.
-	 */
-	public static function emit_success_trigger( string $message, ?string $operation = null, ?callable $emit_header = null ): void {
+	/** Emit `HX-Trigger-After-Swap` carrying the shared `ran-booster:admin-mutation-success` event payload. */
+	public static function emit_success_trigger( string $message, ?string $operation = null ): void {
 		$trigger = self::success_trigger_header( $message, $operation );
 		if ( null !== $trigger ) {
-			null !== $emit_header ? $emit_header( 'HX-Trigger-After-Swap', $trigger ) : header( 'HX-Trigger-After-Swap: ' . $trigger );
+			header( 'HX-Trigger-After-Swap: ' . $trigger );
 		}
 	}
 

@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 namespace RAN\Admin\Component;
 
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Extension\ExtensionMetadata;
 use RAN\Logging\BoosterLogger;
 
@@ -192,7 +192,7 @@ final class RepositoryDetailRenderer {
 				$message = $receiver_message;
 			} else {
 				$logging_url = current_user_can( 'manage_options' )
-					? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
+					? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
 					: null;
 				$message     = WebhookDisplayModel::link_sentence(
 					/* translators: 1: opening link tag to Troubleshooting -> Logging, or nothing; 2: closing link tag, or nothing. */

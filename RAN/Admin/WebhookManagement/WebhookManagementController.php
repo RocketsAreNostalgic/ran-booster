@@ -110,7 +110,7 @@ final class WebhookManagementController {
 					);
 				}
 
-				$confirm_base         = WebhookManagementAdminUrl::for_path(
+				$confirm_base         = AdminRoutes::admin_url(
 					'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code )
 					. '&panel=repositories&repository=' . rawurlencode( $repository_id )
 				);
@@ -420,7 +420,7 @@ final class WebhookManagementController {
 	}
 
 	private function safe_return_url( string $candidate, string $provider_code, string $repository_id ): string {
-		$fallback = WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) ) . '&panel=repositories'
+		$fallback = AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) ) . '&panel=repositories'
 			. ( '' === $repository_id ? '' : '&repository=' . rawurlencode( $repository_id ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Reconstructs an allowlisted same-admin route; the candidate is never returned directly.
 		$parts = parse_url( $candidate );
@@ -438,7 +438,7 @@ final class WebhookManagementController {
 			&& 'repositories' === $panel
 			&& '' !== $repository_id
 			&& hash_equals( $repository_id, $target ) ) {
-			return WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) );
+			return AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) );
 		}
 		if ( ! in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true )
 			|| '' === $package || strlen( $package ) > 191 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $package )
@@ -446,7 +446,7 @@ final class WebhookManagementController {
 			return $fallback;
 		}
 
-		return WebhookManagementAdminUrl::for_path( 'admin.php' ) . '?page=' . $page . '&package=' . rawurlencode( $package ) . '&source_view=branch&ran_booster_open_advanced=1';
+		return AdminRoutes::admin_url() . '?page=' . $page . '&package=' . rawurlencode( $package ) . '&source_view=branch&ran_booster_open_advanced=1';
 	}
 
 	/** Prove that a package-settings return URL belongs to this signed repository operation. */

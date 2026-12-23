@@ -25,7 +25,7 @@
 defined( 'WPINC' ) || die;
 
 $is_package_edit                 = true === ( $is_package_edit ?? false );
-$provider_base_url               = \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) );
+$provider_base_url               = \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) );
 $repository_readiness            = is_array( $package_branch_readiness['repository'] ?? null )
 	? $package_branch_readiness['repository']
 	: null;

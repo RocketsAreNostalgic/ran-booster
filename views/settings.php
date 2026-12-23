@@ -31,7 +31,7 @@ if ( ! defined( 'WPINC' ) ) {
 		<?php
 		if ( null === $secrets_storage ) {
 			$settings_installation_url = current_user_can( 'manage_options' )
-				? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' ) . '#ran-booster-installation-storage'
+				? \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' ) . '#ran-booster-installation-storage'
 				: null;
 			$card_id                   = 'ran-booster-storage';
 			$card_modifier             = 'ran-booster-settings__card--storage';

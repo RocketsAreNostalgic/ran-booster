@@ -10,11 +10,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\Interaction;
 
+require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Dispatcher;
+use RAN\Tests\Support\HtmxResponseCapture;
 use RuntimeException;
 
 final class AdminHttpTransportTest extends TestCase {
@@ -327,17 +330,12 @@ final class AdminHttpTransportTest extends TestCase {
 	}
 
 	public function test_success_trigger_helpers_encode_and_emit_shared_mutation_event(): void {
-		$captured = array();
-		AdminHttpTransport::emit_success_trigger(
-			'Settings saved.',
-			null,
-			static function ( string $name, string $value ) use ( &$captured ): void {
-				$captured[ $name ] = $value;
-			}
+		$captured = HtmxResponseCapture::observe(
+			static fn () => AdminHttpTransport::emit_success_trigger( 'Settings saved.' )
 		);
 		self::assertSame(
 			array( 'ran-booster:admin-mutation-success' => array( 'message' => 'Settings saved.' ) ),
-			json_decode( $captured['HX-Trigger-After-Swap'] ?? '', true )
+			json_decode( $captured->header( 'HX-Trigger-After-Swap' ) ?? '', true )
 		);
 
 		$with_operation = AdminHttpTransport::success_trigger_header( 'Credential saved.', 'core:save-access-profile' );

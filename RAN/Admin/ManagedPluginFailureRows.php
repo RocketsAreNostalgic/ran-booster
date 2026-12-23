@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
@@ -203,7 +202,7 @@ final readonly class ManagedPluginFailureRows {
 
 	/** @param array<string, int|string|null> $failure */
 	private function activity_url( array $failure ): string {
-		return WebhookManagementAdminUrl::for_path( 'admin.php' )
+		return AdminRoutes::admin_url()
 			. '?page=ran-booster&tab=troubleshooting&panel=activity'
 			. '&attempt=' . rawurlencode( (string) $failure['attempt_id'] )
 			. '&reference=' . rawurlencode( (string) $failure['correlation_id'] );
@@ -211,6 +210,6 @@ final readonly class ManagedPluginFailureRows {
 
 	/** @param array<string, int|string|null> $failure */
 	private function credential_url( array $failure ): string {
-		return ProviderTabLinks::link( $this->links, WebhookManagementAdminUrl::for_path( 'admin.php' ), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
+		return ProviderTabLinks::link( $this->links, AdminRoutes::admin_url(), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
 	}
 }

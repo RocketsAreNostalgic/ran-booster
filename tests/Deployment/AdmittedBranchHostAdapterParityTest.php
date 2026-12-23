@@ -3272,6 +3272,121 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 4, $executor->calls );
 	}
 
+	public function test_webhook_settings_policy_save_keeps_noop_head_skip_while_releases_round_trip_reinstalls(): void {
+		$commit      = str_repeat( 'a', 40 );
+		$token       = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds intact plugin fixture.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" ) );
+		$this->download_fixture( 'example' );
+
+		$prior = $this->running_webhook_update( $commit, 'delivery-2227-prior' );
+		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
+		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$storage_wpdb         = new \RAN\Tests\Storage\StorageTestWpdb();
+		$storage_wpdb->rows[] = array(
+			'id'                     => 1,
+			'package'                => 'example/example.php',
+			'package_type'           => 1,
+			'repository'             => 'owner/example',
+			'branch'                 => 'main',
+			'provider'               => 'gh',
+			'provider_repository_id' => 'R_example',
+			'adoption_token'         => $token,
+			'private'                => 0,
+			'credential_id'          => null,
+			'subdirectory'           => null,
+			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			'source'                 => PackageSource::BRANCH->value,
+			'source_revision'        => 1,
+		);
+		// Toggle Updates Automatic -> Manual -> Automatic through edit_package() (settings-page save path).
+		$edit_input = array(
+			'repository'              => new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ),
+			'subdirectory'            => null,
+			'expected_source'         => PackageSource::BRANCH->value,
+			'expected_adoption_token' => $token,
+		);
+		$storage    = new class( $this->createStub( Database::class ) ) extends \RAN\Storage\AbstractPackageRepository {
+			/** @param array<string, mixed> $input */
+			public function edit_saved( string $identifier, array $input ): PackageMutationResult {
+				return $this->edit_package( $identifier, $input );
+			}
+			protected function package_type(): int {
+				return 1;
+			}
+			protected function package_exists( string $identifier ): bool {
+				return 'example/example.php' === $identifier;
+			}
+			protected function package_from_installation( string $identifier ): \RAN\Package {
+				unset( $identifier );
+				return new Plugin();
+			}
+			protected function not_found_exception(): \Throwable {
+				return new RuntimeException( 'Missing package.' );
+			}
+		};
+
+		$saved_wpdb = $GLOBALS['wpdb'];
+		try {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Temporarily bind StorageTestWpdb to exercise AbstractPackageRepository::edit_package().
+			$GLOBALS['wpdb'] = $storage_wpdb;
+			foreach ( array( DeploymentPolicy::MANUAL, DeploymentPolicy::AUTOMATIC ) as $policy ) {
+				$saved = $storage->edit_saved(
+					'example/example.php',
+					$edit_input + array(
+						'deployment_policy'        => $policy->value,
+						'expected_source_revision' => (int) $storage_wpdb->rows[0]['source_revision'],
+					)
+				);
+				self::assertTrue( $saved->is_successful() );
+			}
+			$after_policy_rev = (int) $storage_wpdb->rows[0]['source_revision'];
+			self::assertSame( 1, $after_policy_rev );
+
+			// Round trip Branch (1) -> Releases (2) -> Branch (3) followed by a policy-only settings save stays at 3.
+			$storage_wpdb->rows[0]['source_revision']   = 3;
+			$storage_wpdb->rows[0]['deployment_policy'] = DeploymentPolicy::MANUAL->value;
+			$after_return                               = $storage->edit_saved(
+				'example/example.php',
+				$edit_input + array(
+					'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+					'expected_source_revision' => 3,
+				)
+			);
+			self::assertTrue( $after_return->is_successful() );
+			$after_return_rev = (int) $storage_wpdb->rows[0]['source_revision'];
+			self::assertSame( 3, $after_return_rev );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the parity database double.
+			$GLOBALS['wpdb'] = $saved_wpdb;
+		}
+
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+
+		// 1. After policy-only settings saves, a push for the installed commit settles as no_change.
+		$this->plugins->managed['fixture']->set_source( PackageSource::BRANCH, $after_policy_rev );
+		$noop_outcome = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( $commit ) ), executor: $executor )
+			->execute_claimed( $this->running_webhook_update( $commit, 'delivery-2227-policy-save', source_revision: $after_policy_rev ) );
+		self::assertSame( DeploymentOutcome::CODE_NO_CHANGE, $noop_outcome->get_code() );
+		self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 0, $executor->calls );
+
+		// 2. After a Releases round trip (source_revision 1 -> 2 -> 3), the same commit still reinstalls.
+		$this->plugins->managed['fixture']->set_source( PackageSource::BRANCH, $after_return_rev );
+		$reinstall_outcome = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( $commit ) ), executor: $executor )
+			->execute_claimed( $this->running_webhook_update( $commit, 'delivery-2227-releases-return', source_revision: $after_return_rev ) );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $reinstall_outcome->get_code() );
+		self::assertCount( 1, $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 1, $executor->calls );
+	}
+
 	public function test_admission_refuses_an_install_into_a_managed_folder_with_its_own_signal_and_records_nothing(): void {
 		// The service answers a repeat install first; admission stays the atomic guard against a race.
 		// A managed folder in another case could be the same folder (PackageDirectory::names_collide()).

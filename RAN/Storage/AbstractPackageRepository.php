@@ -529,7 +529,8 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
-	 * Update the editable repository fields for one package.
+	 * Update editable package fields behind CAS on source, revision, and adoption token;
+	 * policy-only and no-op saves keep `source_revision` unchanged to match bulk policy updates.
 	 *
 	 * @param array<string, mixed> $input Sanitized command input.
 	 */
@@ -615,6 +616,16 @@ abstract class AbstractPackageRepository {
 					$rejected                = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, PackageSource::from( $expected_source->source ), PackageStorageOperation::UPDATE );
 					if ( null !== $rejected ) {
 						return $rejected;
+					}
+					$non_policy_fields = array_diff_key(
+						$data,
+						array(
+							'deployment_policy' => true,
+							'source_revision'   => true,
+						)
+					) + array( 'source_revision' => $expected_source->source_revision );
+					if ( $this->row_matches( $rows[0], $non_policy_fields ) ) {
+						$data['source_revision'] = $expected_source->source_revision;
 					}
 					$result = $wpdb->update( ran_booster_table_name(), $data, $where );
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Storage contract tests for package provider identity, source revision CAS, and hydration.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -247,6 +252,59 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( 'repository-id', $wpdb->rows[0]['provider_repository_id'] );
 		self::assertSame( 'stable', $wpdb->rows[0]['branch'] );
 		self::assertNull( $wpdb->rows[0]['subdirectory'] );
+	}
+
+	public function test_policy_only_and_noop_edits_keep_source_revision_while_other_changes_advance_it(): void {
+		global $wpdb;
+
+		$token        = 'gh:repository-id:12345678-1234-4234-8234-123456789abc';
+		$wpdb->rows[] = array(
+			'id'                     => 1,
+			'package'                => 'example/example.php',
+			'package_type'           => 1,
+			'repository'             => 'owner/example',
+			'branch'                 => 'main',
+			'provider'               => 'gh',
+			'provider_repository_id' => 'repository-id',
+			'adoption_token'         => $token,
+			'private'                => 0,
+			'credential_id'          => 'cred-one',
+			'subdirectory'           => null,
+			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			'source'                 => PackageSource::BRANCH->value,
+			'source_revision'        => 4,
+		);
+		$base_input   = array(
+			'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-one' ),
+			'subdirectory'             => null,
+			'expected_source'          => PackageSource::BRANCH->value,
+			'expected_source_revision' => 4,
+			'expected_adoption_token'  => $token,
+		);
+		$storage      = $this->storage();
+
+		foreach ( array( DeploymentPolicy::MANUAL, DeploymentPolicy::AUTOMATIC, DeploymentPolicy::AUTOMATIC ) as $policy ) {
+			$result = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => $policy->value ) );
+			self::assertTrue( $result->is_successful() );
+			self::assertSame( 4, $wpdb->rows[0]['source_revision'] );
+			self::assertSame( $policy->value, $wpdb->rows[0]['deployment_policy'] );
+		}
+
+		// Changing a non-policy field still advances source_revision and preserves stale-revision conflict detection.
+		$cred_change = $storage->edit_for_test(
+			'example/example.php',
+			array(
+				'repository'        => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main', false, 'cred-two' ),
+				'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
+			) + $base_input
+		);
+		self::assertSame( PackageMutationStatus::CHANGED, $cred_change->get_status() );
+		self::assertSame( 5, $wpdb->rows[0]['source_revision'] );
+
+		$stale = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ) );
+		self::assertSame( PackageMutationStatus::CONFLICT, $stale->get_status() );
+		self::assertSame( 5, $wpdb->rows[0]['source_revision'] );
+		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
 	}
 
 	public function test_release_managed_edit_accepts_legacy_empty_root_subdirectory(): void {

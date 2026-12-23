@@ -820,16 +820,17 @@ final readonly class PackageOperationService {
 				'' === $existing->get_credential_id() ? null : $existing->get_credential_id()
 			);
 			$restore_input    = array(
-				'repository'              => $prior_repository,
-				'branch'                  => $prior_repository->branch,
-				'deployment_policy'       => $existing->get_deployment_policy()->value,
-				'subdirectory'            => $existing->get_subdirectory(),
-				'private'                 => $prior_repository->reference->private,
-				'credential_id'           => $prior_repository->reference->credential_id ?? '',
-				'provider'                => $prior_repository->provider->value,
-				'provider_repository_id'  => $prior_repository->reference->provider_repository_id,
-				'expected_source'         => PackageSource::BRANCH->value,
-				'expected_adoption_token' => AdoptionIdentity::of( $existing ),
+				'repository'                 => $prior_repository,
+				'branch'                     => $prior_repository->branch,
+				'deployment_policy'          => $existing->get_deployment_policy()->value,
+				'subdirectory'               => $existing->get_subdirectory(),
+				'private'                    => $prior_repository->reference->private,
+				'credential_id'              => $prior_repository->reference->credential_id ?? '',
+				'provider'                   => $prior_repository->provider->value,
+				'provider_repository_id'     => $prior_repository->reference->provider_repository_id,
+				'expected_source'            => PackageSource::BRANCH->value,
+				'expected_adoption_token'    => AdoptionIdentity::of( $existing ),
+				'expected_deployment_policy' => $operation->deployment_policy->value,
 			);
 		}
 		$resetting = ReleaseRecheck::would_reset( $existing->get_source(), $existing->get_deployment_policy(), $operation->deployment_policy );
@@ -874,7 +875,7 @@ final readonly class PackageOperationService {
 	}
 
 	/**
-	 * Restore the pre-edit stored branch via CAS on source_revision + adoption_token.
+	 * Restore the pre-edit stored branch via CAS on source_revision, adoption_token, and deployment_policy.
 	 * Never throws so the caller preserves the original deployment outcome or failure.
 	 *
 	 * @param array<string, mixed> $restore_input
@@ -903,17 +904,20 @@ final readonly class PackageOperationService {
 		}
 		$expected_revision = is_int( $restore_input['expected_source_revision'] ?? null ) ? $restore_input['expected_source_revision'] : null;
 		$expected_token    = is_string( $restore_input['expected_adoption_token'] ?? null ) ? $restore_input['expected_adoption_token'] : null;
+		$expected_policy   = is_string( $restore_input['expected_deployment_policy'] ?? null ) ? $restore_input['expected_deployment_policy'] : null;
 		/** @var 'restored'|'skipped_conflict'|null $restore_outcome */
 		$restore_outcome   = null;
 		$restore_attempted = false;
-		$restore           = function () use ( $operation, $identifier, $expected_revision, $expected_token, $restore_input, &$restore_outcome, &$restore_attempted ): array {
+		$restore           = function () use ( $operation, $identifier, $expected_revision, $expected_token, $expected_policy, $restore_input, &$restore_outcome, &$restore_attempted ): array {
 			$restore_attempted = true;
 			$current           = $this->find( $operation->package_type, $identifier );
 			if ( PackageSource::BRANCH !== $current->get_source()
 				|| null === $expected_revision
 				|| $current->get_source_revision() !== $expected_revision
 				|| null === $expected_token
-				|| AdoptionIdentity::of( $current ) !== $expected_token ) {
+				|| AdoptionIdentity::of( $current ) !== $expected_token
+				|| null === $expected_policy
+				|| $current->get_deployment_policy()->value !== $expected_policy ) {
 				$restore_outcome = 'skipped_conflict';
 				return array();
 			}
@@ -946,7 +950,7 @@ final readonly class PackageOperationService {
 				}
 				try {
 					// If the updater lock is still occupied (for example after lock_unavailable or lock-release failure),
-					// CAS on source_revision + adoption_token still prevents clobbering concurrent edits.
+					// CAS on source_revision, adoption_token, and deployment_policy still prevents clobbering concurrent edits.
 					$restore();
 				} catch ( \Throwable $retry_failure ) {
 					BoosterLogger::log_exception(

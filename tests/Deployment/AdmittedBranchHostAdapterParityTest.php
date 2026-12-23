@@ -3272,6 +3272,65 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 4, $executor->calls );
 	}
 
+	public function test_webhook_settings_policy_save_keeps_noop_head_skip(): void {
+		$commit      = str_repeat( 'a', 40 );
+		$token       = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+		$plugin_dir  = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		$plugin_file = $plugin_dir . '/example.php';
+		$this->ensure_directory( $plugin_dir );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds intact plugin fixture.
+		self::assertNotFalse( file_put_contents( $plugin_file, "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" ) );
+
+		$prior = $this->running_webhook_update( $commit, 'delivery-2227-prior' );
+		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
+		$this->attempts->finish( $prior->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$storage_wpdb         = new \RAN\Tests\Storage\StorageTestWpdb();
+		$storage_wpdb->rows[] = \RAN\Tests\Support\PackageStorageTestRepository::stored_row(
+			array(
+				'provider_repository_id' => 'R_example',
+				'adoption_token'         => $token,
+			)
+		);
+		$storage              = new \RAN\Tests\Support\PackageStorageTestRepository( $this->createStub( Database::class ) );
+		$edit_input           = array(
+			'repository'              => new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ),
+			'subdirectory'            => null,
+			'expected_source'         => PackageSource::BRANCH->value,
+			'expected_adoption_token' => $token,
+		);
+
+		// Toggle Updates Automatic -> Manual -> Automatic through edit_package() (settings-page save path).
+		$saved_wpdb = $GLOBALS['wpdb'];
+		try {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Temporarily bind StorageTestWpdb to exercise AbstractPackageRepository::edit_package().
+			$GLOBALS['wpdb'] = $storage_wpdb;
+			foreach ( array( DeploymentPolicy::MANUAL, DeploymentPolicy::AUTOMATIC ) as $policy ) {
+				$saved = $storage->edit_for_test(
+					'example/example.php',
+					$edit_input + array(
+						'deployment_policy'        => $policy->value,
+						'expected_source_revision' => (int) $storage_wpdb->rows[0]['source_revision'],
+					)
+				);
+				self::assertTrue( $saved->is_successful() );
+			}
+			$after_policy_rev = (int) $storage_wpdb->rows[0]['source_revision'];
+			self::assertSame( 1, $after_policy_rev );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the parity database double.
+			$GLOBALS['wpdb'] = $saved_wpdb;
+		}
+
+		$executor = new ParityCoreExecutor();
+		$this->plugins->managed['fixture']->set_source( PackageSource::BRANCH, $after_policy_rev );
+		$noop_outcome = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( $commit ) ), executor: $executor )
+			->execute_claimed( $this->running_webhook_update( $commit, 'delivery-2227-policy-save', source_revision: $after_policy_rev ) );
+		self::assertSame( DeploymentOutcome::CODE_NO_CHANGE, $noop_outcome->get_code() );
+		self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
+		self::assertSame( 0, $executor->calls );
+	}
+
 	public function test_admission_refuses_an_install_into_a_managed_folder_with_its_own_signal_and_records_nothing(): void {
 		// The service answers a repeat install first; admission stays the atomic guard against a race.
 		// A managed folder in another case could be the same folder (PackageDirectory::names_collide()).

@@ -12,10 +12,7 @@
 	// Post an HTMX fragment request and return the parsed root element only when it carries the expected Booster fragment marker.
 	async function postHtmxFragment(url, params, expectedMarker) {
 		const response = await window.fetch(url, {
-			body:
-				params instanceof URLSearchParams
-					? params.toString()
-					: new URLSearchParams(params).toString(),
+			body: new URLSearchParams(params).toString(),
 			credentials: 'same-origin',
 			headers: {
 				Accept: 'text/html',
@@ -25,23 +22,50 @@
 			},
 			method: 'POST',
 		});
-		const html = await response.text().catch(function () {
-			return '';
-		});
-		let root = null;
-		if (html && typeof document.createElement === 'function') {
-			const template = document.createElement('template');
-			template.innerHTML = html.trim();
-			const candidate = template.content?.firstElementChild || null;
-			if (
-				candidate &&
-				(!expectedMarker ||
-					candidate.getAttribute?.(expectedMarker) === '1')
-			) {
-				root = candidate;
-			}
-		}
+		const html = await response.text().catch(() => '');
+		const candidate =
+			html && typeof window.DOMParser === 'function'
+				? new window.DOMParser().parseFromString(
+						html.trim(),
+						'text/html'
+					).body?.firstElementChild
+				: null;
+		const root =
+			candidate &&
+			(!expectedMarker ||
+				candidate.getAttribute?.(expectedMarker) === '1')
+				? candidate
+				: null;
+		root?.querySelectorAll?.('script').forEach((node) => node.remove());
 		return { ok: response.ok, status: response.status, root };
+	}
+
+	// Replace a container's children with cloned server-fragment nodes or safe plain text (optionally in `<p>`).
+	function setDomContent(target, fragment, fallbackText, paragraphClass) {
+		if (!target) {
+			return false;
+		}
+		const owner = target.ownerDocument || document;
+		const nodes = Array.from(fragment?.childNodes || [], (node) =>
+			owner?.importNode
+				? owner.importNode(node, true)
+				: node.cloneNode(true)
+		);
+		if (nodes.length > 0) {
+			target.replaceChildren(...nodes);
+			return true;
+		}
+		if (paragraphClass === undefined) {
+			target.textContent = fallbackText || '';
+			return Boolean(fallbackText);
+		}
+		const p = owner.createElement('p');
+		if (paragraphClass) {
+			p.className = paragraphClass;
+		}
+		p.textContent = fallbackText || '';
+		target.replaceChildren(p);
+		return true;
 	}
 
 	let cleanupPicker = function () {};
@@ -3142,31 +3166,31 @@
 			els.lookupStatus.hidden = true;
 		}
 
-		function showLookupBusy(els) {
-			const text = __('Checking repository…', 'ran-booster');
+		function showLookupStatus(els, fragment, text, className) {
 			if (els.lookupStatus) {
-				els.lookupStatus.innerHTML =
-					'<p class="ran-booster-repository-lookup__busy"></p>';
-				els.lookupStatus.firstElementChild.textContent = text;
+				setDomContent(els.lookupStatus, fragment, text, className);
 				els.lookupStatus.hidden = false;
 			}
 			window.ranBoosterAnnounce(text, 'polite');
 		}
 
-		function showLookupFound(form, els, fragmentHtml) {
+		function showLookupBusy(els) {
+			showLookupStatus(
+				els,
+				null,
+				__('Checking repository…', 'ran-booster'),
+				'ran-booster-repository-lookup__busy'
+			);
+		}
+
+		function showLookupFound(form, els, fragment) {
 			form?.setAttribute?.('data-ran-booster-repository-found', '1');
-			const text = __('Repository found.', 'ran-booster');
-			if (els.lookupStatus) {
-				if (fragmentHtml) {
-					els.lookupStatus.innerHTML = fragmentHtml;
-				} else {
-					els.lookupStatus.innerHTML =
-						'<p class="ran-booster-repository-lookup__found"></p>';
-					els.lookupStatus.firstElementChild.textContent = text;
-				}
-				els.lookupStatus.hidden = false;
-			}
-			window.ranBoosterAnnounce(text, 'polite');
+			showLookupStatus(
+				els,
+				fragment,
+				__('Repository found.', 'ran-booster'),
+				'ran-booster-repository-lookup__found'
+			);
 		}
 
 		function showLookupNoticeError(els, message, politeness) {
@@ -3182,8 +3206,7 @@
 			const notice = window.ranBoosterNotice.create('error', {
 				className: 'ran-booster-repository-lookup__error-notice',
 			});
-			notice.content.innerHTML = '<p></p>';
-			notice.content.firstElementChild.textContent = text;
+			setDomContent(notice.content, null, text, '');
 			els.lookupStatus.replaceChildren(notice.host);
 			els.lookupStatus.hidden = false;
 			window.ranBoosterAnnounce(text, politeness || 'assertive');
@@ -3486,7 +3509,7 @@
 				) {
 					notifyBranchAutoChange(form, branchInput);
 				}
-				showLookupFound(form, els, root.innerHTML);
+				showLookupFound(form, els, root);
 				dispatchRepositoryContextChanged(form, 'lookup', {
 					found: true,
 					repository: repo,
@@ -3500,9 +3523,7 @@
 				state.loadedRepositories = count > 0;
 				state.partialResultMessage =
 					root.dataset.ranBoosterPickerPartialMessage || '';
-				if (els.list) {
-					els.list.innerHTML = root.innerHTML;
-				}
+				setDomContent(els.list, root);
 				if (els.panelStatus) {
 					els.panelStatus.textContent =
 						root.dataset.ranBoosterPickerStatusText ||
@@ -3556,33 +3577,20 @@
 				root?.dataset?.ranBoosterPickerAnnouncement ||
 				fallbackAnnouncement;
 
-			if (root && field === 'credential') {
-				setFieldValidityError(
-					els.credentialInput,
-					els.credentialError,
-					function (container) {
-						container.innerHTML = root.innerHTML;
-					},
-					preserveFocus ? null : els.credentialInput,
-					announcement
-				);
-				dispatchRepositoryContextChanged(form, 'lookup');
-				window.ranBoosterAnnounce(announcement, politeness);
-				return;
-			}
-
-			if (root && field === 'repository') {
-				const isLocked = Boolean(
-					els.repositoryInput &&
-					(els.repositoryInput.readOnly ||
-						els.repositoryInput.getAttribute(
-							'data-ran-booster-update-uri-locked'
-						) === '1')
-				);
-				let focusTarget = els.repositoryInput;
+			if (root && (field === 'credential' || field === 'repository')) {
+				const isCredential = field === 'credential';
+				const isLocked =
+					els.repositoryInput?.readOnly ||
+					els.repositoryInput?.getAttribute(
+						'data-ran-booster-update-uri-locked'
+					) === '1';
+				let focusTarget = isCredential
+					? els.credentialInput
+					: els.repositoryInput;
 				if (preserveFocus) {
 					focusTarget = null;
 				} else if (
+					!isCredential &&
 					reason === 'repository_not_found_or_no_access' &&
 					isLocked &&
 					els.credentialInput
@@ -3590,11 +3598,9 @@
 					focusTarget = els.credentialInput;
 				}
 				setFieldValidityError(
-					els.repositoryInput,
-					els.repositoryError,
-					function (container) {
-						container.innerHTML = root.innerHTML;
-					},
+					isCredential ? els.credentialInput : els.repositoryInput,
+					isCredential ? els.credentialError : els.repositoryError,
+					(container) => setDomContent(container, root),
 					focusTarget,
 					announcement
 				);
@@ -3604,7 +3610,7 @@
 			}
 
 			if (root && els.lookupStatus) {
-				els.lookupStatus.innerHTML = root.innerHTML;
+				setDomContent(els.lookupStatus, root);
 				els.lookupStatus.hidden = false;
 				window.ranBoosterAnnounce(announcement, politeness);
 			} else {
@@ -4720,7 +4726,7 @@
 		return params;
 	}
 
-	function filterBranchRows(listEl, statusEl, filterValue, partialHtml) {
+	function filterBranchRows(listEl, statusEl, filterValue, partialFragment) {
 		if (!listEl) {
 			return;
 		}
@@ -4764,8 +4770,7 @@
 		listEl.hidden = false;
 		if (statusEl) {
 			statusEl.classList?.remove?.('is-error');
-			statusEl.innerHTML = partialHtml || '';
-			statusEl.hidden = !partialHtml;
+			statusEl.hidden = !setDomContent(statusEl, partialFragment);
 		}
 	}
 
@@ -4815,18 +4820,21 @@
 					'[data-ran-booster-branch-picker-list]'
 				);
 
-				let loadedPartialHtml = '';
+				let loadedPartialFragment = null;
 				let listSeq = 0;
 				let lookupSeq = 0;
 				const lookupDefaultLabel = lookupButton?.textContent || '';
 				const listDefaultLabel = listButton?.textContent || '';
 
-				function setLookupStatus(kind, content, isHtml) {
+				function setLookupStatus(kind, fragment, fallbackText) {
 					if (!lookupStatus) {
 						return;
 					}
 					lookupStatus.classList?.remove?.('is-ok', 'is-error');
-					if (kind === 'clear' || !content) {
+					if (
+						kind === 'clear' ||
+						!setDomContent(lookupStatus, fragment, fallbackText)
+					) {
 						lookupStatus.textContent = '';
 						lookupStatus.hidden = true;
 						return;
@@ -4835,11 +4843,6 @@
 					lookupStatus.classList?.add?.(
 						isError ? 'is-error' : 'is-ok'
 					);
-					if (isHtml) {
-						lookupStatus.innerHTML = content;
-					} else {
-						lookupStatus.textContent = content;
-					}
 					lookupStatus.hidden = false;
 					window.ranBoosterAnnounce?.(
 						lookupStatus.textContent || '',
@@ -4884,18 +4887,14 @@
 					button.textContent = label;
 				}
 
-				function setListStatusError(content, isHtml) {
-					loadedPartialHtml = '';
+				function setListStatusError(fragment, fallbackText) {
+					loadedPartialFragment = null;
 					listEl.hidden = true;
 					if (!listStatus) {
 						return;
 					}
 					listStatus.classList?.add?.('is-error');
-					if (isHtml) {
-						listStatus.innerHTML = content;
-					} else {
-						listStatus.textContent = content;
-					}
+					setDomContent(listStatus, fragment, fallbackText);
 					listStatus.hidden = false;
 					window.ranBoosterAnnounce?.(
 						listStatus.textContent || '',
@@ -4958,12 +4957,11 @@
 								if (!ok) {
 									setLookupStatus(
 										'error',
-										root?.innerHTML ||
-											__(
-												'The branch could not be checked. Try again later.',
-												'ran-booster'
-											),
-										Boolean(root?.innerHTML)
+										root,
+										__(
+											'The branch could not be checked. Try again later.',
+											'ran-booster'
+										)
 									);
 									return;
 								}
@@ -4978,12 +4976,11 @@
 								}
 								setLookupStatus(
 									'ok',
-									root.innerHTML ||
-										__(
-											'Branch verified on the Git provider.',
-											'ran-booster'
-										),
-									Boolean(root.innerHTML)
+									root,
+									__(
+										'Branch verified on the Git provider.',
+										'ran-booster'
+									)
 								);
 							} catch {
 								if (seq !== lookupSeq) {
@@ -4991,6 +4988,7 @@
 								}
 								setLookupStatus(
 									'error',
+									null,
 									__(
 										'The Git provider could not be reached. Try again later.',
 										'ran-booster'
@@ -5073,17 +5071,16 @@
 								);
 								if (!ok) {
 									setListStatusError(
-										statusFrag?.innerHTML ||
-											__(
-												'Booster could not list branches. Type a branch name directly or try again later.',
-												'ran-booster'
-											),
-										Boolean(statusFrag?.innerHTML)
+										statusFrag,
+										__(
+											'Booster could not list branches. Type a branch name directly or try again later.',
+											'ran-booster'
+										)
 									);
 									return;
 								}
-								loadedPartialHtml = statusFrag?.innerHTML || '';
-								listEl.innerHTML = listFrag?.innerHTML || '';
+								loadedPartialFragment = statusFrag || null;
+								setDomContent(listEl, listFrag);
 								if (filterInput) {
 									filterInput.value = '';
 								}
@@ -5091,7 +5088,7 @@
 									listEl,
 									listStatus,
 									'',
-									loadedPartialHtml
+									loadedPartialFragment
 								);
 								if (root.dataset.ranBoosterBranchAnnouncement) {
 									window.ranBoosterAnnounce?.(
@@ -5108,11 +5105,11 @@
 								}
 								listEl.classList?.remove?.('is-checking');
 								setListStatusError(
+									null,
 									__(
 										'The Git provider could not be reached. Type a branch name directly or try again later.',
 										'ran-booster'
-									),
-									false
+									)
 								);
 							} finally {
 								if (seq === listSeq) {
@@ -5136,7 +5133,7 @@
 								listEl,
 								listStatus,
 								filterInput.value,
-								loadedPartialHtml
+								loadedPartialFragment
 							);
 						},
 						{ signal: listeners.signal }
@@ -5199,7 +5196,7 @@
 						) {
 							listSeq += 1;
 							lookupSeq += 1;
-							loadedPartialHtml = '';
+							loadedPartialFragment = null;
 							if (listEl) {
 								listEl.classList?.remove?.('is-checking');
 							}

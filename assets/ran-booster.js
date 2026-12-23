@@ -1,9 +1,15 @@
 /* global DOMParser, htmx */
 // Core Booster admin shell behaviors: sticky header offset (`--ran-booster-shell-offset`),
 // documentation deep links, Troubleshooting/Activity pagination, provider repository
-// filters, and receiver setup. Syncs offset across `resize` and HTMX swap/settle events.
+// filters, receiver setup, and HTMX hardening (`allowEval`/`allowScriptTags` disabled).
+// Syncs offset across `resize` and HTMX swap/settle events.
 (function () {
 	'use strict';
+
+	if (typeof htmx !== 'undefined' && htmx?.config) {
+		htmx.config.allowEval = false;
+		htmx.config.allowScriptTags = false;
+	}
 
 	window.wp.domReady(function () {
 		initShellOffset();

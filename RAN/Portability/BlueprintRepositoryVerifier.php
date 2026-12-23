@@ -30,18 +30,24 @@ final class BlueprintRepositoryVerifier {
 
 	private float $preview_started = 0.0;
 
+	/** @var (\Closure(): float)|null */
+	private readonly ?\Closure $clock;
+
 	/** A new, non-persistent observation lifetime; ordinary verification stays fresh. */
 	public function for_preview(): self {
-		$preview                  = new self( $this->providers, $this->secrets );
+		$preview                  = new self( $this->providers, $this->secrets, $this->clock );
 		$preview->observations    = array();
-		$preview->preview_started = hrtime( true ) / 1e9;
+		$preview->preview_started = $this->now();
 		return $preview;
 	}
 
+	/** @param (callable(): float)|null $clock Optional monotonic clock in seconds for deterministic preview-budget checks. */
 	public function __construct(
 		private readonly ProviderRegistry $providers,
-		private readonly SecretsFile $secrets
+		private readonly SecretsFile $secrets,
+		?callable $clock = null
 	) {
+		$this->clock = null === $clock ? null : $clock( ... );
 	}
 
 	/** Returns the provider's canonical HTTPS repository base URL when registered. */
@@ -298,8 +304,12 @@ final class BlueprintRepositoryVerifier {
 		return $release_reviewer( $verified, $credential_id, $repository_private );
 	}
 
+	private function now(): float {
+		return null !== $this->clock ? ( $this->clock )() : hrtime( true ) / 1e9;
+	}
+
 	private function preview_budget_exhausted(): bool {
-		return null !== $this->observations && hrtime( true ) / 1e9 - $this->preview_started >= 8.0;
+		return null !== $this->observations && $this->now() - $this->preview_started >= 8.0;
 	}
 
 	private function is_rate_limited( Throwable $failure ): bool {

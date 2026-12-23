@@ -725,7 +725,7 @@ class Dashboard {
 	/**
 	 * Read-only configuration projection; never starts authentication or recovery.
 	 *
-	 * @return array{state:string,message:string,url?:string,details?:array<string,string>}
+	 * @return array{state:string,reason_code?:string,message:string,url?:string,details?:array<string,string>}
 	 */
 	public function storage_installation_projection(): array {
 		return $this->general_settings_service()->storage_installation_projection(

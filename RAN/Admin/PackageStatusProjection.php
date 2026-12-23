@@ -1675,7 +1675,7 @@ final class PackageStatusProjection {
 	 * @param array<string, string>|null $restore_args Explicit Booster restore query args, empty when none apply, or null to infer.
 	 * @return array{kind: 'booster'|'plugins'|'none', url: string}
 	 */
-	private static function unavailable_provider_restore_target(
+	public static function unavailable_provider_restore_target(
 		string $provider_code,
 		?array $restore_args,
 		string $admin_url,
@@ -1686,7 +1686,7 @@ final class PackageStatusProjection {
 				'page' => 'ran-booster',
 				'tab'  => 'gh',
 			),
-			'' !== $provider_code && in_array( $provider_code, array_column( \RAN\Booster::extension_declarations( false ), 'provider_code' ), true ) => array(
+			ProviderSettingsPresenter::is_catalogue_provider( $provider_code ) => array(
 				'page' => 'ran-booster-extensions',
 			),
 			default => array(),

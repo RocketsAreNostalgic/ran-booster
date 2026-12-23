@@ -395,7 +395,7 @@ final readonly class GeneralSettingsAdminService {
 	/**
 	 * Read-only configuration projection for Troubleshooting Installation & Support Report; never starts authentication or recovery.
 	 *
-	 * @return array{state: string, message: string, url?: string, details?: array<string, string>}
+	 * @return array{state: string, reason_code?: string, message: string, url?: string, details?: array<string, string>}
 	 */
 	public function storage_installation_projection( ?SecretsStorageProvisioningResult $result, string $settings_url ): array {
 		$projection = array(
@@ -410,7 +410,9 @@ final readonly class GeneralSettingsAdminService {
 				'unsupported' => 'unavailable',
 				default => 'unknown',
 			};
-			$projection['message'] = $result->message();
+
+			$projection['reason_code'] = $result->code();
+			$projection['message']     = $result->message();
 			if ( 'actionable' === $projection['state'] ) {
 				$projection['url'] = $settings_url;
 			}

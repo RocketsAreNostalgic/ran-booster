@@ -13,7 +13,6 @@ use RAN\PackageConnectionEligibility;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsFile;
@@ -1162,10 +1161,10 @@ final readonly class ProviderProfileListPresenter {
 		$reason                                 = $record['reason'];
 		list( $label, $sentence, $destination ) = self::describe_webhook_rejection( $reason );
 		$destination_url                        = match ( $destination ) {
-			'secrets'      => CredentialAuthority::held() ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=signing-secrets' ) : null,
+			'secrets'      => CredentialAuthority::held() ? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&view=signing-secrets' ) : null,
 			'storage'      => WebhookDisplayModel::storage_settings_url(),
-			'logging'      => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' ) : null,
-			'repositories' => current_user_can( 'manage_options' ) ? WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories' ) : null,
+			'logging'      => current_user_can( 'manage_options' ) ? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' ) : null,
+			'repositories' => current_user_can( 'manage_options' ) ? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories' ) : null,
 			default        => null,
 		};
 		$description      = null !== $destination ? WebhookDisplayModel::link_sentence( $sentence, null, false ) : $sentence;

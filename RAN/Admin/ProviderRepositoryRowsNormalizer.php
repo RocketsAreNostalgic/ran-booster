@@ -1,4 +1,9 @@
 <?php
+/**
+ * Normalizes and protects Core-owned provider repository table and detail rows.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -544,7 +549,7 @@ final class ProviderRepositoryRowsNormalizer {
 		}
 
 		$logging_url = current_user_can( 'manage_options' )
-			? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
+			? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
 			: null;
 		$warnings    = array();
 		foreach ( $fallback_steps as $step ) {

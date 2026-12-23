@@ -120,14 +120,17 @@ not emit these findings; such a run is no longer the maintained enforcement
 profile. Keep unmatched-ignore reporting enabled.
 
 Analysis declarations follow the supported WordPress 7.0 floor. The direct
-`php-stubs/wordpress-stubs` constraint is `~7.0.0`: accept 7.0 patch declarations
-without silently modelling a later WordPress minor. Updating the support floor
-requires an explicit declaration review. The locked PHPStan 2.2.16 and
-phpstan-wordpress 2.0.4 support the Composer PHP 8.3 platform; their minimum
-constraints also preserve the coverage test's current analyzer API and the
-extension's WordPress 7.0 declaration support. These are development-only tools.
-Their adoption does not raise the enforced analysis level or change its roots,
-exclusions, or `treatPhpDocTypesAsCertain` policy.
+`php-stubs/wordpress-stubs` constraint is `~7.0.0 <7.0.6` (locked at `7.0.5`):
+accept 7.0 patch declarations without silently modelling a later WordPress
+minor. The `<7.0.6` upper bound caps stubs below `7.0.6+` to avoid a
+`wp_unslash()` generic return-type regression introduced in `7.0.6`. Updating
+the support floor or lifting that cap requires an explicit declaration review.
+The locked PHPStan 2.4.1 and phpstan-wordpress 2.0.5 support the Composer
+PHP 8.3 platform; their minimum constraints also preserve the coverage test's
+current analyzer API and the extension's WordPress 7.0 declaration support.
+These are development-only tools. Their adoption does not raise the enforced
+analysis level or change its roots, exclusions, or `treatPhpDocTypesAsCertain`
+policy.
 
 `ProductionAnalysisCoverageTest` derives shipped PHP from `release-files.txt`
 and compares it with PHPStan's effective direct file selection, including

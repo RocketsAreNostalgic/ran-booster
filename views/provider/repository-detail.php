@@ -47,7 +47,7 @@ if ( ! is_array( $selected_repository_row ) ) {
 		if ( is_string( $repository_list_url ?? null ) && '' !== trim( $repository_list_url ) ) {
 			$missing_repository_list_url = $repository_list_url;
 		} elseif ( is_string( $provider['code'] ?? null ) && '' !== trim( $provider['code'] ) ) {
-			$missing_repository_list_url = \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider['code'] ) . '&panel=repositories' );
+			$missing_repository_list_url = \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider['code'] ) . '&panel=repositories' );
 		}
 	}
 	\RAN\Admin\Component\AdminNotice::print(

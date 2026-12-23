@@ -505,7 +505,7 @@ if ( ! $repository_integration_available ) {
 					);
 				}
 				$installation_troubleshooting_url = current_user_can( 'manage_options' )
-					? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' )
+					? \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=installation' )
 					: null;
 				if ( array() !== $repository_table_rows ) {
 					if ( ! $repository_inventory_available ) {

@@ -37,7 +37,7 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 
 		$yaml = $built['yaml'];
-		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $yaml );
+		self::assertStringContainsString( 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0', $yaml );
 		self::assertStringContainsString( 'persist-credentials: false', $yaml );
 		self::assertStringContainsString( "permissions:\n  contents: write", $yaml );
 		self::assertStringContainsString( "on:\n  push:\n    tags:\n      - 'v*'", $yaml );
@@ -240,7 +240,7 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
 		self::assertSame( 3, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
-		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
+		self::assertStringContainsString( 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0', $html );
 		self::assertStringContainsString( '<code>git archive</code> packages committed files only and ignores untracked or generated build output', $html );
 		self::assertStringContainsString( 'replace <code>git archive</code> by staging and zipping the built directory (for example with <code>zip</code>).', $html );
 		self::assertStringContainsString(

@@ -1072,6 +1072,28 @@
 			);
 		}
 
+		/**
+		 * Sort selected review rows by server-computed apply order so parent themes apply before children.
+		 *
+		 * @param {Array<{ getAttribute?: (name: string) => string | null }>} rows Selected review rows.
+		 * @return {Array<{ getAttribute?: (name: string) => string | null }>} Rows in sequential apply order.
+		 */
+		function orderRowsForApply(rows) {
+			return rows
+				.map((row, position) => {
+					const raw = row?.getAttribute?.(
+						'data-portability-apply-order'
+					);
+					const order =
+						typeof raw === 'string' && /^\d+$/.test(raw)
+							? Number.parseInt(raw, 10)
+							: position;
+					return { row, position, order };
+				})
+				.sort((a, b) => a.order - b.order || a.position - b.position)
+				.map((entry) => entry.row);
+		}
+
 		function pendingLookups() {
 			return Array.from(lookups).filter(
 				([, decision]) =>
@@ -1235,9 +1257,39 @@
 			window.htmx.process(form);
 		}
 
+		/**
+		 * Resolve the review_start cursor to send with a preview or credential-refresh request.
+		 *
+		 * @param {{ querySelector?: (selector: string) => { value?: string } | null } | null} container           Review container element.
+		 * @param {boolean}                                                                    isCredentialRefresh Whether the request comes from a credential control.
+		 * @return {string | null} Positive row index string, or null to start from row 0.
+		 */
+		function reviewStartForRequest(container, isCredentialRefresh) {
+			const selector = isCredentialRefresh
+				? '[data-portability-review-current-start]'
+				: '[data-portability-review-start]';
+			const value = container?.querySelector?.(selector)?.value;
+			return typeof value === 'string' && /^[1-9]\d*$/.test(value)
+				? value
+				: null;
+		}
+
 		root.addEventListener('htmx:configRequest', function (event) {
-			if (isPreviewFormRequest(event) && event.detail?.parameters) {
-				appendCredentialDecisions(event.detail.parameters);
+			const params = event.detail?.parameters;
+			if (!params) {
+				return;
+			}
+			const isPreview = isPreviewFormRequest(event);
+			const isRefresh = !isPreview && handlesCredentialRefresh(event);
+			if (!isPreview && !isRefresh) {
+				return;
+			}
+			if (isPreview) {
+				appendCredentialDecisions(params);
+			}
+			const reviewStart = reviewStartForRequest(review, isRefresh);
+			if (reviewStart) {
+				params.review_start = reviewStart;
 			}
 		});
 		root.addEventListener('htmx:beforeRequest', function (event) {
@@ -1542,7 +1594,7 @@
 		});
 
 		apply?.addEventListener('click', async function () {
-			const rows = selectedRows();
+			const rows = orderRowsForApply(selectedRows());
 			const lookupChanges = pendingLookups();
 			if (
 				apply.getAttribute('aria-busy') === 'true' ||

@@ -338,7 +338,7 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 
 			$unknown_storage = $render_storage( null, true );
 			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>', $unknown_storage );
-			self::assertStringContainsString( 'Credential storage status is checked only on demand for administrators who can manage plugins.', $unknown_storage );
+			self::assertStringContainsString( 'Booster checks credential storage only for people who can manage plugins, and your account can&#039;t.', $unknown_storage );
 			self::assertStringNotContainsString( 'wp-config.php', $unknown_storage );
 			self::assertStringNotContainsString( 'panel=logging', $unknown_storage );
 			self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $unknown_storage );

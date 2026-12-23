@@ -283,7 +283,7 @@ ob_start();
 				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
 			<?php } ?>
 		<?php } elseif ( 'unknown' === $storage_state ) { ?>
-			<p><?php esc_html_e( 'Credential storage status is checked only on demand for administrators who can manage plugins. Reload this page with plugin-management permissions, or ask a site administrator who can manage plugins to review credential storage.', 'ran-booster' ); ?></p>
+			<p><?php esc_html_e( 'Booster checks credential storage only for people who can manage plugins, and your account can\'t.', 'ran-booster' ); ?></p>
 			<?php if ( $can_manage_options ) { ?>
 				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $storage_docs_url ); ?>"><?php esc_html_e( 'Read credential storage documentation', 'ran-booster' ); ?></a></p>
 			<?php } ?>

@@ -457,8 +457,8 @@ final class DeploymentAdminPresenter {
 					$base['has_cursor'] = false;
 				}
 			}
-			$page = $this->activity_store?->activity_history( $base['filters'], $cursor, 26 );
-			if ( null === $page || ! $page['available'] || null === $this->attempts ) {
+			$page = $this->activity_store->activity_history( $base['filters'], $cursor, 26 );
+			if ( ! $page['available'] || null === $this->attempts ) {
 				throw new \RuntimeException( 'Activity storage is unavailable.' );
 			}
 			$rows = array();

@@ -982,8 +982,8 @@ final class ReleaseSwitchWorkflowController {
 			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET ) => 'source_paused',
 			default => '',
 		};
-		if ( '' !== $basic || null === $status ) {
-			return '' !== $basic ? $basic : 'unable_to_check';
+		if ( '' !== $basic ) {
+			return $basic;
 		}
 		$unresolved = self::request_boundary(
 			fn (): bool => $this->releases->has_unresolved_attempt( $type, $status->identifier() ),

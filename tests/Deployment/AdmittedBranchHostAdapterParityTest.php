@@ -2375,7 +2375,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			self::assertStringContainsString( '"reason":"rate_limited"', $lines, $label );
 			self::assertStringContainsString( $expected_log_fragment, $lines, $label );
 			self::assertStringNotContainsString( 'secret-token-canary', $lines, $label );
-			self::assertStringNotContainsString( 'secret-token-canary', (string) $this->database->activity_rows[0]['facts'], $label );
+			self::assertStringNotContainsString( 'secret-token-canary', $this->recorded_facts_json(), $label );
 		}
 	}
 
@@ -2409,7 +2409,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( $fixed_now->getTimestamp() + 600, $facts['retry_at'] ?? null );
 		self::assertSame( 'cleanup_also_failed', $facts['branch_reason'] ?? null );
 		self::assertArrayNotHasKey( 'replaced_outcome', $facts );
-		self::assertStringNotContainsString( 'detail_canary_value', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'detail_canary_value', $this->recorded_facts_json() );
 
 		// 2. Cleanup-replaced outcome stores closed replaced_outcome + branch_reason and never detail.
 		$this->database->rows          = array();
@@ -2427,7 +2427,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$facts = $this->activity_facts();
 		self::assertSame( 'core_wordpress_failed', $facts['branch_reason'] ?? null );
 		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $facts['replaced_outcome'] ?? null );
-		self::assertStringNotContainsString( 'secret_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'secret_detail_canary', $this->recorded_facts_json() );
 
 		// 3. Needs-attention outcome stores closed branch_reason via progress_by_correlation.
 		$this->database->rows          = array();
@@ -2442,7 +2442,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 		$facts = $this->activity_facts();
 		self::assertSame( 'adopt_failed', $facts['branch_reason'] ?? null );
-		self::assertStringNotContainsString( 'needs_attention_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'needs_attention_detail_canary', $this->recorded_facts_json() );
 
 		// 4. Succeeded outcome never stores cause facts.
 		$this->database->rows          = array();
@@ -2484,7 +2484,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 'adopt_failed', $facts['branch_reason'] ?? null );
 		self::assertSame( '7', (string) ( $facts['deployment_resolved_by'] ?? '' ) );
 		self::assertNotEmpty( $facts['deployment_resolved_at'] ?? null );
-		self::assertStringNotContainsString( 'resolve_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'resolve_detail_canary', $this->recorded_facts_json() );
 
 		$cause = \RAN\Activity\ActivityStore::branch_cause( $this->database->activity_rows[0] );
 		self::assertSame(
@@ -2695,8 +2695,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $facts['replaced_outcome'] ?? null );
 		self::assertArrayNotHasKey( 'retry_at', $facts );
 		self::assertArrayNotHasKey( 'source_code', $facts );
-		self::assertStringNotContainsString( 'secret-token-canary', (string) $this->database->activity_rows[0]['facts'] );
-		self::assertStringNotContainsString( 'secret-header-canary', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'secret-token-canary', $this->recorded_facts_json() );
+		self::assertStringNotContainsString( 'secret-header-canary', $this->recorded_facts_json() );
 
 		$cause = \RAN\Activity\ActivityStore::branch_cause( $this->database->activity_rows[0] );
 		self::assertSame(
@@ -2917,9 +2917,18 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		return $decoded;
 	}
 
+	/**
+	 * Read the first Activity row's stored facts again; each deployment writes them.
+	 *
+	 * @phpstan-impure
+	 */
+	private function recorded_facts_json(): string {
+		return (string) $this->database->activity_rows[0]['facts'];
+	}
+
 	/** @return array<string,mixed> */
 	private function activity_facts(): array {
-		$facts = json_decode( (string) $this->database->activity_rows[0]['facts'], true );
+		$facts = json_decode( $this->recorded_facts_json(), true );
 		self::assertIsArray( $facts );
 		return $facts;
 	}

@@ -137,7 +137,7 @@
         "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
         "phpstan/phpstan": "^2.2.16",
         "szepeviktor/phpstan-wordpress": "^2.0.4",
-        "php-stubs/wordpress-stubs": "~7.0.0"
+        "php-stubs/wordpress-stubs": "~7.0.0 <7.0.6"
     },
     "config": {
         "platform": {

@@ -248,6 +248,11 @@ final class TroubleshootingService {
 		return true;
 	}
 
+	/**
+	 * Read the clock again; each call can return a later time.
+	 *
+	 * @phpstan-impure
+	 */
 	private function now(): float {
 		return null === $this->clock ? hrtime( true ) / 1_000_000_000 : ( $this->clock )();
 	}

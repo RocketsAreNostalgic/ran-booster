@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Extension;
 
 use InvalidArgumentException;
+use RAN\Deployment\PackageSourceGate;
 
 /**
  * Immutable, display-safe metadata and branding declared by a Booster extension.
@@ -121,11 +122,7 @@ final readonly class ExtensionMetadata {
 		}
 
 		if (
-			'localhost' === $host
-			|| str_ends_with( $host, '.localhost' )
-			|| str_ends_with( $host, '.local' )
-			|| str_ends_with( $host, '.internal' )
-			|| str_ends_with( $host, '.invalid' )
+			PackageSourceGate::is_local_host( $host, local_tlds: array( '.local', '.internal', '.invalid' ) )
 			|| 1 !== preg_match( '/\.(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])\z/', $host )
 		) {
 			return false;

@@ -309,7 +309,7 @@ class Dashboard {
 			: $this->admin_add_ons->get( $requested_tab_key );
 		$selected_key    = $selected_tab?->get_key() ?? $selected_add_on?->key() ?? '';
 		$tabs            = $this->tab_navigation( $selected_key );
-		$admin_url       = $this->admin_page_url( 'admin.php' );
+		$admin_url       = AdminRoutes::admin_url();
 		$data            = array(
 			'tab'  => $selected_key,
 			'tabs' => $tabs,
@@ -621,7 +621,7 @@ class Dashboard {
 		if ( null === $storage && null !== $result ) {
 			$storage = $this->general_settings_service()->storage_setup_payload(
 				$result,
-				$this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
+				AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
 				defined( 'ABSPATH' ) ? ABSPATH : '',
 				current_user_can( 'activate_plugins' )
 			);
@@ -635,7 +635,7 @@ class Dashboard {
 					'general_saved'                        => self::has_canonical_query_flag( 'general_saved', '1' ),
 					'secrets_storage'                      => $storage,
 					'secrets_storage_error'                => $this->secrets_storage_error,
-					'credential_storage_documentation_url' => $this->admin_page_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
+					'credential_storage_documentation_url' => AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
 			)
 		);
@@ -718,7 +718,7 @@ class Dashboard {
 	public function storage_summary(): ?array {
 		return $this->general_settings_service()->storage_summary(
 			$this->storage_status(),
-			$this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' )
+			AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' )
 		);
 	}
 
@@ -730,7 +730,7 @@ class Dashboard {
 	public function storage_installation_projection(): array {
 		return $this->general_settings_service()->storage_installation_projection(
 			$this->secrets_storage_result,
-			$this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' )
+			AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' )
 		);
 	}
 
@@ -1813,7 +1813,7 @@ class Dashboard {
 			return array();
 		}
 
-		$admin_url           = $this->admin_page_url( 'admin.php' );
+		$admin_url           = AdminRoutes::admin_url();
 		$tabs                = array();
 		$hidden_provider_key = $this->hidden_provider_tab_key();
 		$entry               = static fn ( string $key, string $label, string $url, bool $provider ): array => array(
@@ -1927,10 +1927,6 @@ class Dashboard {
 
 	private function should_show_local_development_notice( bool $eligible, string $surface ): bool {
 		return $eligible && ! DevelopmentSafetyNoticeController::is_surface_dismissed( get_current_user_id(), $surface );
-	}
-
-	private function admin_page_url( string $path ): string {
-		return is_multisite() ? network_admin_url( $path ) : admin_url( $path );
 	}
 
 	private function log_admin_step_failure( string $message, Throwable $failure, string $step ): void {

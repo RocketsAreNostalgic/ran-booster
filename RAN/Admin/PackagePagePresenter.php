@@ -165,7 +165,7 @@ final class PackagePagePresenter {
 	}
 
 	public function get_admin_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		return AdminRoutes::admin_url();
 	}
 
 	public function get_action( string $operation ): string {
@@ -906,8 +906,7 @@ final class PackagePagePresenter {
 		if ( null !== $package
 			&& PackageSource::RELEASE_ASSET->value !== $current
 			&& isset( $choices[ $requested ] )
-			&& ! $choices[ $requested ]['disabled']
-			&& ( PackageSource::BRANCH->value === $current || $choices[ $current ]['hydrated'] ) ) {
+			&& ! $choices[ $requested ]['disabled'] ) {
 			$selected = $requested;
 		}
 

@@ -506,7 +506,6 @@ final class BoundaryAdmittedHost implements AdmittedAttemptJournal, AdmittedArch
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
 final class BoundaryAdmittedArtifact implements AdmittedBranchArtifact {
 	/** @param list<string> $events */
-	// @phpstan-ignore property.onlyWritten (The caller reads this by-reference event buffer to verify exact execution ordering.)
 	public function __construct( private array &$events ) {}
 	public function resolved_ref(): string {
 		return str_repeat( 'a', 40 );

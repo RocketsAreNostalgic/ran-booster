@@ -979,10 +979,10 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		// Active handle completion omits unsafe text instead of stranding the row in incomplete.
 		$active->complete( 'succeeded', 'checked', '<script>remote</script>', 'Authorization: Abcdefgh12345678' );
 		self::assertCount( 1, $this->connection->prepared );
-		self::assertSame( 'succeeded', $this->connection->prepared[0]['args'][0] );
-		self::assertSame( 'checked', $this->connection->prepared[0]['args'][1] );
-		self::assertSame( '', $this->connection->prepared[0]['args'][2] );
-		self::assertSame( '', $this->connection->prepared[0]['args'][3] );
+		self::assertSame( 'succeeded', $this->recorded_statements()[0]['args'][0] );
+		self::assertSame( 'checked', $this->recorded_statements()[0]['args'][1] );
+		self::assertSame( '', $this->recorded_statements()[0]['args'][2] );
+		self::assertSame( '', $this->recorded_statements()[0]['args'][3] );
 		self::assertFalse( $this->store->complete( null, 'succeeded', 'checked', '', '', array( 'response' => 'raw response' ) ) );
 	}
 
@@ -1897,7 +1897,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		$this->connection->queries = array();
 		self::assertTrue( $this->store->activity_history( array( 'outcome' => 'needs_attention' ) )['available'] );
-		$history_sql = $this->connection->queries[0] ?? '';
+		$history_sql = $this->recorded_queries()[0] ?? '';
 		self::assertStringContainsString( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $history_sql );
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $history_sql );
 		self::assertSame( 1, substr_count( $history_sql, 'ROW_NUMBER() OVER' ) );
@@ -1906,7 +1906,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		foreach ( array( 'skipped', 'échec' ) as $non_deployment_outcome ) {
 			$this->connection->queries = array();
 			self::assertTrue( $this->store->activity_history( array( 'outcome' => $non_deployment_outcome ) )['available'] );
-			$outcome_sql = $this->connection->queries[0] ?? '';
+			$outcome_sql = $this->recorded_queries()[0] ?? '';
 			self::assertStringContainsString( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $outcome_sql );
 			self::assertStringNotContainsString( 'deployment_state = %s', $outcome_sql );
 		}
@@ -1924,7 +1924,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				)
 			)['available']
 		);
-		$decisive_sql = $this->connection->queries[0] ?? '';
+		$decisive_sql = $this->recorded_queries()[0] ?? '';
 		self::assertStringContainsString( "deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL", $decisive_sql );
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $decisive_sql );
 	}
@@ -2200,5 +2200,23 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			self::assertIsArray( $written_facts );
 			self::assertSame( $detail, $written_facts['branch_detail'] ?? null );
 		}
+	}
+
+	/**
+	 * Read the prepared statements again; store calls add to them.
+	 *
+	 * @return array<int, array{sql: string, args: array<int, mixed>}>
+	 */
+	private function recorded_statements(): array {
+		return $this->connection->prepared;
+	}
+
+	/**
+	 * Read the recorded SQL again; store calls add to it.
+	 *
+	 * @return array<int, string>
+	 */
+	private function recorded_queries(): array {
+		return $this->connection->queries;
 	}
 }

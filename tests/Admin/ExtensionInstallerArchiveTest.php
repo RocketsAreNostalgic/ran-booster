@@ -88,6 +88,31 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 		$this->validate_archive( $path );
 	}
 
+	public function test_rejects_archive_with_inconsistent_local_and_central_headers(): void {
+		$archive = $this->zip(
+			array(
+				'example/example.php' => "<?php\n/*\nPlugin Name: Example\nVersion: 1.2.3\n*/\n",
+			)
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Test-only binary fixture mutation.
+		$bytes = file_get_contents( $archive );
+		self::assertIsString( $bytes );
+		$local_offset = strpos( $bytes, 'example/example.php' );
+		self::assertSame( 30, $local_offset );
+		self::assertIsInt( strpos( $bytes, 'example/example.php', $local_offset + 1 ) );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only binary fixture mutation.
+		self::assertNotFalse( file_put_contents( $archive, substr_replace( $bytes, 'example/tamperd.php', $local_offset, strlen( 'example/example.php' ) ) ) );
+
+		$probe = new ZipArchive();
+		self::assertTrue( $probe->open( $archive, ZipArchive::RDONLY ) );
+		self::assertTrue( $probe->close() );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'Invalid selected release archive.' );
+		$this->validate_archive( $archive );
+	}
+
 	/**
 	 * @param array<string, string>         $entries
 	 * @param (callable(ZipArchive): void)|null $mutate

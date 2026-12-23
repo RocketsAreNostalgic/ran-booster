@@ -1861,7 +1861,7 @@ final readonly class PortabilityController {
 			$row['credential'] = array(
 				'choices'      => $this->credential_choices( $item->package->provider, $provider_list ),
 				'selected_id'  => $selected_credential_id,
-				'settings_url' => ProviderTabLinks::link( $this->links, $this->admin_base_url(), $item->package->provider, '&view=credentials' ),
+				'settings_url' => ProviderTabLinks::link( $this->links, AdminRoutes::admin_url(), $item->package->provider, '&view=credentials' ),
 			);
 		}
 
@@ -2129,7 +2129,7 @@ final readonly class PortabilityController {
 				'label'          => $credential->label,
 				'kind'           => $credential->kind,
 				'kind_label'     => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
-				'settings_url'   => ProviderTabLinks::link( $this->links, $this->admin_base_url(), $credential->provider, '&view=credentials' ),
+				'settings_url'   => ProviderTabLinks::link( $this->links, AdminRoutes::admin_url(), $credential->provider, '&view=credentials' ),
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.
@@ -2248,17 +2248,17 @@ final readonly class PortabilityController {
 			TargetPackageReason::BRANCH_SOURCES_PAUSED => array(
 				/* translators: 1: opening link tag to Branch sources in Settings, or nothing; 2: closing link tag, or nothing. */
 				__( 'Branch sources are turned off on this site. Enable them in %1$sSettings%2$s → General or define RAN_BOOSTER_ALLOW_BRANCH_SOURCES, then review again.', 'ran-booster' ),
-				current_user_can( 'manage_options' ) ? $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-general-branch_sources' : null,
+				current_user_can( 'manage_options' ) ? AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-general-branch_sources' : null,
 			),
 			TargetPackageReason::LOCK_UNAVAILABLE => array(
 				/* translators: 1: opening link tag to Activity, or nothing; 2: closing link tag, or nothing. */
 				__( 'Another package operation is using the WordPress updater lock. Wait for it to finish, check %1$sActivity%2$s for a pending recovery, then retry.', 'ran-booster' ),
-				current_user_can( 'manage_options' ) ? $this->admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=activity' : null,
+				current_user_can( 'manage_options' ) ? AdminRoutes::admin_url() . '?page=ran-booster&tab=troubleshooting&panel=activity' : null,
 			),
 			TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE => array(
 				/* translators: 1: opening link tag to WordPress Plugins, or nothing; 2: closing link tag, or nothing. */
 				__( 'Another deployment plugin is active or active plugin state could not be verified. Deactivate %1$sconflicting deployment plugins%2$s before continuing.', 'ran-booster' ),
-				current_user_can( $plugins_capability ) ? $this->plugins_screen_url() : null,
+				current_user_can( $plugins_capability ) ? AdminRoutes::admin_url( 'plugins.php' ) : null,
 			),
 			TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE => array(
 				/* translators: 1: opening link tag to Secure credential storage in Settings, or nothing; 2: closing link tag, or nothing. */
@@ -2274,15 +2274,7 @@ final readonly class PortabilityController {
 		return wp_kses( self::linked_warning_markup( $linked[0], $linked[1] ), self::ALLOWED_INLINE_LINK_HTML );
 	}
 
-	private function admin_base_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-	}
-
-	private function plugins_screen_url(): string {
-		return is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
-	}
-
 	private function storage_settings_url(): string {
-		return $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage';
+		return AdminRoutes::admin_url() . '?page=ran-booster-settings#ran-booster-storage';
 	}
 }

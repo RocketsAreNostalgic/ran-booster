@@ -215,7 +215,7 @@ try {
 			$result           = $this->database->get_results( $query );
 			$this->last_error = (string) $this->database->last_error;
 
-			return $result;
+			return is_array( $result ) ? $result : null;
 		}
 	};
 	$ran_booster_attempts = ( new RAN\Deployment\DeploymentAttemptRepository( $ran_booster_database, database_lifecycle: new RAN\Storage\Database( $wpdb ) ) )->admit_webhook_batch(

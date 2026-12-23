@@ -55,7 +55,7 @@ final class SiteActivityTest extends RANBoosterTestCase {
 		self::assertSame( array(), $this->connection->inserted );
 
 		self::assertSame( 1, $this->store->begin( '', $request, self::site() ) );
-		self::assertSame( array( '', 'site', 'site' ), array( $this->connection->inserted[0]['provider'], $this->connection->inserted[0]['subject_type'], $this->connection->inserted[0]['subject_identity'] ) );
+		self::assertSame( array( '', 'site', 'site' ), array( $this->inserted_rows()[0]['provider'], $this->inserted_rows()[0]['subject_type'], $this->inserted_rows()[0]['subject_identity'] ) );
 	}
 
 	public function test_export_name_lists_refuse_control_characters_empty_names_secret_shapes_and_oversize_lists(): void {
@@ -163,5 +163,14 @@ final class SiteActivityTest extends RANBoosterTestCase {
 		self::assertSame( array(), $this->connection->inserted );
 		self::assertSame( array(), $this->connection->queries );
 		self::assertSame( array(), $lines );
+	}
+
+	/**
+	 * Read the inserted rows again; store calls add to them.
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function inserted_rows(): array {
+		return $this->connection->inserted;
 	}
 }

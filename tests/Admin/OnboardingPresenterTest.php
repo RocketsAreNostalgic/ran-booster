@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\OnboardingPresenter;
@@ -119,6 +121,31 @@ final class OnboardingPresenterTest extends TestCase {
 				'provider' => false,
 			),
 		);
+	}
+
+	/** @return iterable<string, array{bool, string, string}> */
+	public static function admin_url_cases(): iterable {
+		yield 'single-site default admin.php' => array( false, 'admin.php', 'https://example.test/wp-admin/admin.php' );
+		yield 'single-site plugins.php' => array( false, 'plugins.php', 'https://example.test/wp-admin/plugins.php' );
+		yield 'multisite admin.php routes to network' => array( true, 'admin.php?page=ran-booster', 'https://example.test/wp-admin/network/admin.php?page=ran-booster' );
+		yield 'multisite plugins.php routes to network' => array( true, 'plugins.php', 'https://example.test/wp-admin/network/plugins.php' );
+		yield 'multisite admin-post.php stays on site admin' => array( true, 'admin-post.php?action=test', 'https://example.test/wp-admin/admin-post.php?action=test' );
+		yield 'multisite admin-ajax.php stays on site admin' => array( true, 'admin-ajax.php?action=test', 'https://example.test/wp-admin/admin-ajax.php?action=test' );
+	}
+
+	#[DataProvider( 'admin_url_cases' )]
+	public function test_admin_routes_admin_url_respects_multisite_and_endpoints( bool $multisite, string $path, string $expected ): void {
+		$previous                                      = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
+		try {
+			self::assertSame( $expected, AdminRoutes::admin_url( $path ) );
+		} finally {
+			if ( null === $previous ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			} else {
+				$GLOBALS['ran_booster_package_view_multisite'] = $previous;
+			}
+		}
 	}
 
 	/** @return iterable<string, array{string, string}> */

@@ -1,9 +1,19 @@
 <?php
+/**
+ * Advisory development-environment detector for admin safety warnings.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Deployment\PackageSourceGate;
+
+/**
+ * Evaluates loose advisory signals for local-development admin warnings.
+ */
 final class DevelopmentEnvironmentDetector {
 
 	/**
@@ -25,11 +35,7 @@ final class DevelopmentEnvironmentDetector {
 			return false;
 		}
 
-		$host = strtolower( trim( (string) ( $site_url['host'] ?? '' ), '[]' ) );
-		if (
-			in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true )
-			|| str_ends_with( $host, '.localhost' )
-		) {
+		if ( PackageSourceGate::is_local_host( (string) ( $site_url['host'] ?? '' ), local_tlds: array() ) ) {
 			return true;
 		}
 

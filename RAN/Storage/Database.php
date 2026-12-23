@@ -694,15 +694,15 @@ class Database {
 				|| isset( $indexes[ $name ][1][ $sequence ] ) ) {
 				throw new DatabaseLifecycleFailure( 'schema_read_failed' );
 			}
-			$indexes[ $name ][0]              = $unique;
-			$indexes[ $name ][1][ $sequence ] = $column;
+			$indexes[ $name ] = array( $unique, ( $indexes[ $name ][1] ?? array() ) + array( $sequence => $column ) );
 		}
-		$indexes = array_diff_key( $indexes, $prefix_indexes );
-		foreach ( $indexes as &$index ) {
-			ksort( $index[1], SORT_NUMERIC );
-			$index[1] = array_values( $index[1] );
-		}
-		unset( $index );
+		$indexes = array_map(
+			static function ( array $index ): array {
+				ksort( $index[1], SORT_NUMERIC );
+				return array( $index[0], array_values( $index[1] ) );
+			},
+			array_diff_key( $indexes, $prefix_indexes )
+		);
 
 		ksort( $columns, SORT_STRING );
 		ksort( $indexes, SORT_STRING );

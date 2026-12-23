@@ -100,7 +100,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 
 		self::assertSame( PortabilityReviewResult::BLOCKED, $result->action );
 		self::assertSame( 'forbidden', $result->reason );
-		self::assertSame( array(), $this->provider?->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 	}
 
 	/** @param array<string, bool> $capabilities */
@@ -174,7 +174,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		$saved                                    = $this->candidate( array( 'credential_id' => 'target' ) );
 		$review                                   = $this->facade( true )->review( $saved, 'valid-nonce' );
 		self::assertSame( 'forbidden', $review->reason );
-		self::assertSame( array(), $this->provider?->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 		self::assertSame( 'forbidden', $this->facade( true )->apply( $saved, 'fingerprint', 'valid-nonce' )->reason );
 		self::assertSame( PortabilityReviewResult::ADOPT, $this->facade( true )->review( $this->candidate(), 'valid-nonce' )->action );
 
@@ -306,20 +306,20 @@ final class NativePortabilityFacadeTest extends TestCase {
 		$managed_plugin = $this->facade( true, true, type: 'plugin' );
 		self::assertTrue( $managed_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
 		self::assertFalse( $managed_plugin->is_package_managed( 'theme', 'example-theme' ) );
-		self::assertSame( array(), $this->provider?->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 
 		$unmanaged_plugin = $this->facade( true, false, type: 'plugin' );
 		self::assertFalse( $unmanaged_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
-		self::assertSame( array(), $this->provider->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 
 		$managed_theme = $this->facade( true, true, type: 'theme' );
 		self::assertTrue( $managed_theme->is_package_managed( 'theme', 'example-theme' ) );
 		self::assertFalse( $managed_theme->is_package_managed( 'plugin', 'example/example.php' ) );
-		self::assertSame( array(), $this->provider->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 
 		$unmanaged_theme = $this->facade( true, false, type: 'theme' );
 		self::assertFalse( $unmanaged_theme->is_package_managed( 'theme', 'example-theme' ) );
-		self::assertSame( array(), $this->provider->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 
 		// Unauthorized actors (custom and default manage_options) and Multisite fail closed with null.
 		self::assertNull( $this->facade( true, true, null, false )->is_package_managed( 'plugin', 'example/example.php' ) );
@@ -338,7 +338,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 			$unavailable = $this->facade( true, true, storage_failure: PackageStorageFailure::query_failed() );
 			self::assertNull( $unavailable->is_package_managed( 'plugin', 'example/example.php' ) );
 			self::assertNull( $unavailable->is_package_managed( 'theme', 'example-theme' ) );
-			self::assertSame( array(), $this->provider?->credential_ids );
+			self::assertSame( array(), $this->provider->credential_ids ?? null );
 			$lines = $this->captured_log_lines();
 		} finally {
 			$this->stop_log_capture();
@@ -353,7 +353,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 			self::assertNull( $facade->is_package_managed( $type, $identifier ) );
 		}
 		self::assertNull( call_is_package_managed_weakly( $facade, $type, $identifier ) );
-		self::assertSame( array(), $this->provider?->credential_ids );
+		self::assertSame( array(), $this->provider->credential_ids ?? null );
 	}
 
 	/** @return iterable<string, array{mixed, mixed}> */

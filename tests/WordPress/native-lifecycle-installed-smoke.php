@@ -361,7 +361,7 @@ foreach ( array( $ran_booster_items[ (int) $ran_booster_index - 1 ] ) as $ran_bo
 	} elseif ( 'plugin' === $type ) {
 		// An active plugin is updated through the Update now link Booster renders for it.
 		$ran_booster_identifier = $ran_booster_item['identifier'];
-		if ( ! is_plugin_active( $ran_booster_identifier ) ) {
+		if ( ! is_string( $ran_booster_identifier ) || ! is_plugin_active( $ran_booster_identifier ) ) {
 			throw new RuntimeException( 'The installed native manual plugin fixture is not active.' );
 		}
 		ob_start();

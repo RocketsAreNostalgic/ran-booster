@@ -311,8 +311,8 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$this->database->queries = array();
 		$summary                 = $this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) );
 		self::assertCount( 1, $this->database->queries );
-		self::assertStringContainsString( 'MAX(attention.id)', $this->database->queries[0] );
-		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->database->queries[0] );
+		self::assertStringContainsString( 'MAX(attention.id)', $this->recorded_queries()[0] );
+		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->recorded_queries()[0] );
 		self::assertSame( $attention->get_id(), $summary['latest']?->get_id() );
 		self::assertInstanceOf( DeploymentAttempt::class, $summary['latest'] );
 		self::assertTrue( $summary['latest']->requires_operator_resolution() );
@@ -381,7 +381,7 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$summaries               = $this->repository->package_activity_summaries( 'plugin', $targets );
 
 		self::assertCount( 1, $this->database->queries );
-		self::assertStringContainsString( 'attention_rn = 1', $this->database->queries[0] );
+		self::assertStringContainsString( 'attention_rn = 1', $this->recorded_queries()[0] );
 
 		self::assertSame( $alpha_attention->get_id(), $summaries['alpha/alpha.php']['latest']?->get_id() );
 		self::assertSame( $alpha_ok->get_id(), $summaries['alpha/alpha.php']['last_successful']?->get_id() );
@@ -552,5 +552,14 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 			$identifier,
 			$token
 		);
+	}
+
+	/**
+	 * Read the recorded SQL again; repository calls add to it.
+	 *
+	 * @return array<int, string>
+	 */
+	private function recorded_queries(): array {
+		return $this->database->queries;
 	}
 }

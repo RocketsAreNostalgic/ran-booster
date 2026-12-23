@@ -889,6 +889,11 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	}
 
 	public function test_serialized_php_objects_are_rejected_without_instantiation(): void {
+		self::assertSame( 'plain', GeneralPreferenceStore::safe_unserialize( 'plain' ) );
+		self::assertNull( GeneralPreferenceStore::safe_unserialize( 'N;' ) );
+		self::assertSame( array( 'events' => array() ), GeneralPreferenceStore::safe_unserialize( 'a:1:{s:6:"events";a:0:{}}' ) );
+		self::assertSame( 42, GeneralPreferenceStore::safe_unserialize( 42 ) );
+
 		$GLOBALS['ran_booster_general_preference_gadget_woken'] = 0;
 		try {
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled security test payload proving allowed_classes=false prevents object wakeup.
@@ -896,13 +901,13 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			$store = new GeneralPreferenceStore();
 
 			self::assertTrue( $store->snapshot()['malformed'] );
-			self::assertSame( 0, $GLOBALS['ran_booster_general_preference_gadget_woken'] );
+			self::assertSame( 0, self::gadget_wake_count() );
 
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled security test payload proving nested objects in an array do not wake up.
 			$GLOBALS['ran_booster_general_preference_raw'] = serialize( array( 'nested' => new GeneralPreferenceObjectGadget() ) );
 			$store->view_snapshot();
 
-			self::assertSame( 0, $GLOBALS['ran_booster_general_preference_gadget_woken'] );
+			self::assertSame( 0, self::gadget_wake_count() );
 
 			$warnings = array();
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert truncated serialized bytes fail closed without leaking E_NOTICE/E_WARNING.
@@ -1271,6 +1276,15 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			'history_days'          => '30',
 			'max_download_bytes'    => '52428800',
 		);
+	}
+
+	/**
+	 * Read the wake counter again; unserializing the gadget raises it.
+	 *
+	 * @phpstan-impure
+	 */
+	private static function gadget_wake_count(): mixed {
+		return $GLOBALS['ran_booster_general_preference_gadget_woken'] ?? null;
 	}
 }
 

@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use DateTimeImmutable;
 use DateTimeZone;
 use LogicException;
 use RAN\Activity\ActivityStore;
@@ -19,6 +18,7 @@ use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\InvalidProviderCode;
@@ -468,7 +468,7 @@ final readonly class OnboardingPresenter {
 			$target = PackageStatusProjection::unavailable_provider_restore_target(
 				$latest_provider,
 				null,
-				self::admin_base_url(),
+				AdminRoutes::admin_url(),
 				current_user_can( 'manage_options' )
 			);
 			if ( 'plugins' === $target['kind'] && '' !== $target['url'] ) {
@@ -1099,7 +1099,7 @@ final readonly class OnboardingPresenter {
 	private function managed_package_lookup( array $managed ): array {
 		$by_identity = array();
 		$by_slug     = array();
-		$admin_base  = self::admin_base_url();
+		$admin_base  = AdminRoutes::admin_url();
 		$page_slugs  = array(
 			'plugin' => PackagePagePresenter::plugin()->get_page_slug(),
 			'theme'  => PackagePagePresenter::theme()->get_page_slug(),
@@ -1214,18 +1214,8 @@ final readonly class OnboardingPresenter {
 		);
 	}
 
-	private static function admin_base_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-	}
-
 	private static function admin_url_for( string $query ): string {
-		return self::admin_base_url() . '?' . ltrim( $query, '?' );
-	}
-
-	private static function site_date_format(): string {
-		$format = get_option( 'date_format' );
-
-		return is_string( $format ) && '' !== trim( $format ) ? trim( $format ) : 'F j, Y';
+		return AdminRoutes::admin_url() . '?' . ltrim( $query, '?' );
 	}
 
 	/** @return array{display:?string,datetime:?string} */
@@ -1243,7 +1233,7 @@ final readonly class OnboardingPresenter {
 				'datetime' => null,
 			);
 		}
-		$timestamp = PackageStatusProjection::parse_utc_timestamp( $trimmed );
+		$timestamp = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $trimmed );
 		if ( null === $timestamp ) {
 			return array(
 				'display'  => $trimmed,
@@ -1263,33 +1253,31 @@ final readonly class OnboardingPresenter {
 
 	/** @return array{display:?string,datetime:?string} */
 	private static function format_site_date( ?string $raw ): array {
-		if ( null === $raw ) {
-			return array(
-				'display'  => null,
-				'datetime' => null,
-			);
-		}
-		$trimmed = trim( $raw );
+		$trimmed = null !== $raw ? trim( $raw ) : '';
 		if ( '' === $trimmed ) {
 			return array(
 				'display'  => null,
 				'datetime' => null,
 			);
 		}
-		$utc  = new DateTimeZone( 'UTC' );
-		$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $trimmed, $utc );
-		if ( false === $date || $date->format( 'Y-m-d' ) !== $trimmed ) {
-			return array(
+		$formatted = 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}\z/', $trimmed )
+			? PackageStatusProjection::format_site_date(
+				$trimmed,
+				false,
+				static fn ( string $format, int $timestamp, ?DateTimeZone $timezone = null ): string|false => wp_date( $format, $timestamp, $timezone ),
+				static fn ( string $option ): mixed => get_option( $option )
+			)
+			: '';
+
+		return '' !== $formatted
+			? array(
+				'display'  => $formatted,
+				'datetime' => $trimmed,
+			)
+			: array(
 				'display'  => $trimmed,
 				'datetime' => null,
 			);
-		}
-		$formatted = wp_date( self::site_date_format(), $date->getTimestamp(), $utc );
-
-		return array(
-			'display'  => is_string( $formatted ) && '' !== $formatted ? $formatted : $trimmed,
-			'datetime' => $trimmed,
-		);
 	}
 
 	/** @param list<?string> $times */

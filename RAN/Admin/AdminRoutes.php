@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fixed Booster admin panel/view slugs, route helpers, and network-aware admin URL resolution.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -19,6 +24,20 @@ final class AdminRoutes {
 
 	/** Provider views that replace the overview with a management card. */
 	public const PROVIDER_MANAGEMENT_VIEWS = array( 'credentials', 'signing-secrets' );
+
+	/**
+	 * Build a network-aware WordPress admin URL, keeping `admin-post.php` and
+	 * `admin-ajax.php` on the site-level `admin_url()` endpoint.
+	 */
+	public static function admin_url( string $path = 'admin.php' ): string {
+		$has_function = static fn ( string $name ): bool => function_exists( __NAMESPACE__ . '\\' . $name ) || function_exists( $name );
+		$is_endpoint  = str_starts_with( $path, 'admin-post.php' ) || str_starts_with( $path, 'admin-ajax.php' );
+		if ( ! $is_endpoint && $has_function( 'is_multisite' ) && is_multisite() && $has_function( 'network_admin_url' ) ) {
+			return network_admin_url( $path );
+		}
+
+		return $has_function( 'admin_url' ) ? admin_url( $path ) : $path;
+	}
 
 	/** Validate an opaque, already unslashed provider ID used in administration. */
 	public static function repository_id( mixed $value ): string {

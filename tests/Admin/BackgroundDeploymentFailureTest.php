@@ -20,11 +20,13 @@ require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunc
 
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\BackgroundDeploymentFailureEmail;
 use RAN\Admin\BackgroundDeploymentFailureMonitor;
 use RAN\Admin\DeploymentAdminController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\ManagedPluginFailureRows;
+use RAN\Admin\ProviderTabLinks;
 use RAN\AdoptionIdentity;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentAttempt;
@@ -426,6 +428,36 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$restricted = $render_outcome( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, false );
 		self::assertStringContainsString( 'Git provider rejected', $restricted );
 		self::assertStringNotContainsString( '<a ', $restricted );
+
+		// Deactivated non-GitHub provider: fall through to attempt-specific Activity instead of Overview.
+		$deactivated_links                                    = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( new ProviderRegistry() ) );
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options'   => true,
+			'update_plugins'   => true,
+			'activate_plugins' => true,
+		);
+		$GLOBALS['ran_booster_background_failure_actions']    = array();
+
+		$bb_plugin                       = $this->plugin( 'bb-plugin', 'bb' );
+		$this->managed_plugins           = array( (string) $bb_plugin->get_identifier() => $bb_plugin );
+		$this->activity_db->read_results = array( array( $this->activity_row( 3, 'bb-rejected', 'plugin', $bb_plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ) );
+		( new ManagedPluginFailureRows( $this->plugin_repository(), $this->monitor(), $deactivated_links ) )->register();
+		$bb_hooks = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_bb-plugin/bb-plugin.php'] ?? array();
+		self::assertCount( 1, $bb_hooks );
+		ob_start();
+		$bb_hooks[0]['callback']( 'bb-plugin/bb-plugin.php' );
+		$deactivated_row = (string) ob_get_clean();
+		self::assertStringContainsString( 'Review deployment</a>', $deactivated_row );
+		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=activity&amp;attempt=3&amp;reference=', $deactivated_row );
+		self::assertSame( 1, substr_count( $deactivated_row, '<a ' ) );
+		self::assertStringNotContainsString( 'Replace credential</a>', $deactivated_row );
+		self::assertStringNotContainsString( 'tab=overview', $deactivated_row );
+
+		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
+		ob_start();
+		$bb_hooks[0]['callback']( 'bb-plugin/bb-plugin.php' );
+		$deactivated_restricted = (string) ob_get_clean();
+		self::assertStringNotContainsString( '<a ', $deactivated_restricted );
 	}
 
 	public function test_email_sends_for_unattended_webhook_and_bulk_runs_with_neutral_copy_and_respects_toggle(): void {
@@ -698,7 +730,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		};
 	}
 
-	private function plugin( string $slug = 'example' ): Plugin {
+	private function plugin( string $slug = 'example', string $provider = 'gh' ): Plugin {
 		$plugin = Plugin::from_wp_array(
 			$slug . '/' . $slug . '.php',
 			array(
@@ -715,8 +747,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 				'AuthorName'  => '',
 			)
 		);
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/' . $slug, 'R_' . $slug, 'main', true, 'profile_123' ) );
-		$plugin->set_adoption_token( AdoptionIdentity::create( 'gh', 'R_' . $slug ) );
+		$plugin->set_repository( new ManagedRepository( $provider, 'owner/' . $slug, 'R_' . $slug, 'main', true, 'profile_123' ) );
+		$plugin->set_adoption_token( AdoptionIdentity::create( $provider, 'R_' . $slug ) );
 		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
 		return $plugin;
@@ -761,7 +793,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			'sort_at'          => $timestamp,
 			'started_at'       => sprintf( '2026-07-23 12:%02d:00', $id ),
 			'completed_at'     => 'running' === $state || 'needs_attention' === $state ? null : $timestamp,
-			'provider'         => 'gh',
+			'provider'         => (string) ( $package->get_provider_code() ?? 'gh' ),
 			'subject_type'     => $type,
 			'subject_identity' => $identifier,
 			'adoption_token'   => $token,

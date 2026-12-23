@@ -188,7 +188,8 @@ final readonly class ManagedPluginFailureRows {
 		$can_replace_credential = is_string( $failure['credential_id'] )
 			&& '' !== $failure['credential_id']
 			&& ! PackageMutationGuard::file_mods_disabled()
-			&& CredentialAuthority::held();
+			&& CredentialAuthority::held()
+			&& ( null === $this->links || $this->links->available( (string) $failure['provider'] ) );
 		if ( $can_replace_credential && in_array( $outcome_code, self::CREDENTIAL_RECOVERY_CODES, true ) ) {
 			return $html . ' <a href="' . esc_url( $this->credential_url( $failure ) ) . '">' . esc_html__( 'Replace credential', 'ran-booster' ) . '</a>';
 		}

@@ -219,10 +219,38 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 			$GLOBALS['ran_booster_package_view_multisite'] = false;
 			$GLOBALS['ran_booster_test_capabilities']      = array( 'manage_options' => true );
-			$modal_error                                   = SecretsStorageProvisioner::auto_provision_failure_message( 'wp_config_not_writable' );
-			$modal_html                                    = $this->render_provider_page( 'credentials', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, '', false, $modal_error );
+
+			$modal_error = SecretsStorageProvisioner::auto_provision_failure_message( 'wp_config_not_writable' );
+			$modal_html  = $this->render_provider_page( 'credentials', 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture', false, null, '', false, $modal_error );
 			self::assertStringContainsString( 'id="ran-booster-access-profile-error"', $modal_html );
 			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a> in Settings for manual setup instructions.', $modal_html );
+
+			$render_notices = static function ( bool $manage_options, array $notice_list ): string {
+				$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => $manage_options );
+				$messages                                 = $notice_list;
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/notices.php';
+				return (string) ob_get_clean();
+			};
+			$native_notices = array(
+				array(
+					'type'    => 'error',
+					'code'    => 'ran_booster_credentials_error',
+					'message' => $modal_error,
+				),
+				array(
+					'type'    => 'error',
+					'code'    => 'ran_booster_deployment_failed',
+					'message' => 'Failed. <a href="https://example.test/activity">Activity ID</a>: <code>abc</code>.',
+				),
+			);
+			$linked_notice  = $render_notices( true, $native_notices );
+			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a> in Settings for manual setup instructions.', $linked_notice );
+			self::assertStringContainsString( '<a href="https://example.test/activity">Activity ID</a>: <code>abc</code>.', $linked_notice );
+
+			$plain_notice = $render_notices( false, array( $native_notices[0] ) );
+			self::assertStringContainsString( 'Open Secure credential storage in Settings for manual setup instructions.', $plain_notice );
+			self::assertStringNotContainsString( '<a ', $plain_notice );
 
 			self::assertSame( '&lt;script&gt;Secure credential storage&lt;/script&gt;', ProviderProfileAdminController::storage_error_html( '<script>Secure credential storage</script>' ) );
 

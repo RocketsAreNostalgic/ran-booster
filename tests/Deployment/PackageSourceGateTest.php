@@ -175,6 +175,42 @@ final class PackageSourceGateTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{string, list<string>, bool, bool}> */
+	public static function host_classification_boundaries(): iterable {
+		$dev_tlds     = array( '.local', '.test' );
+		$ext_tlds     = array( '.local', '.internal', '.invalid' );
+		$webhook_tlds = array( '.local', '.test', '.internal', '.invalid' );
+
+		yield 'loopback-only: localhost trailing dot' => array( 'localhost.', array(), false, true );
+		yield 'loopback-only: 127.0.0.2' => array( '127.0.0.2', array(), false, true );
+		yield 'loopback-only: ipv4-mapped loopback ipv6' => array( '[::ffff:127.0.0.1]', array(), false, true );
+		yield 'loopback-only: .local stays false' => array( 'site.local', array(), false, false );
+		yield 'loopback-only: .test stays false' => array( 'site.test', array(), false, false );
+		yield 'loopback-only: rfc1918 stays false' => array( '192.168.1.50', array(), false, false );
+		yield 'dev-site: .local trailing dot' => array( 'Site.Local.', $dev_tlds, false, true );
+		yield 'dev-site: .internal stays false' => array( 'service.internal', $dev_tlds, false, false );
+		yield 'dev-site: cgnat stays false' => array( '100.64.0.1', $dev_tlds, false, false );
+		yield 'extension: .test stays false' => array( 'example.test', $ext_tlds, false, false );
+		yield 'extension: .internal is local' => array( 'service.internal', $ext_tlds, false, true );
+		yield 'extension: .invalid is local' => array( 'site.invalid', $ext_tlds, false, true );
+		yield 'webhook: unspecified 0.0.0.0' => array( '0.0.0.0', $webhook_tlds, true, true );
+		yield 'webhook: cgnat start 100.64.0.1' => array( '100.64.0.1', $webhook_tlds, true, true );
+		yield 'webhook: cgnat end 100.127.255.254' => array( '100.127.255.254', $webhook_tlds, true, true );
+		yield 'webhook: below cgnat 100.63.255.255' => array( '100.63.255.255', $webhook_tlds, true, false );
+		yield 'webhook: above cgnat 100.128.0.0' => array( '100.128.0.0', $webhook_tlds, true, false );
+		yield 'webhook: link-local 169.254.169.254' => array( '169.254.169.254', $webhook_tlds, true, true );
+		yield 'webhook: ipv4-mapped private ipv6' => array( '[::ffff:10.0.0.1]', $webhook_tlds, true, true );
+		yield 'webhook: public ipv4 203.0.113.10' => array( '203.0.113.10', $webhook_tlds, true, false );
+		yield 'webhook: public ipv6' => array( '[2606:4700:4700::1111]', $webhook_tlds, true, false );
+		yield 'webhook: public hostname' => array( 'example.com', $webhook_tlds, true, false );
+	}
+
+	/** @param list<string> $local_tlds */
+	#[DataProvider( 'host_classification_boundaries' )]
+	public function test_is_local_host_preserves_caller_mode_boundaries( string $host, array $local_tlds, bool $include_non_public_ips, bool $expected ): void {
+		self::assertSame( $expected, PackageSourceGate::is_local_host( $host, $local_tlds, $include_non_public_ips ) );
+	}
+
 	private function package( PackageSource $source, DeploymentPolicy $policy = DeploymentPolicy::MANUAL, string $identifier = 'example/example.php' ): Package {
 		$package = $this->createStub( Package::class );
 		$package->method( 'get_source' )->willReturn( $source );

@@ -14,6 +14,7 @@ use Closure;
 use RAN\Admin\AdminRoutes;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
@@ -419,14 +420,11 @@ final class WebhookReadiness {
 			}
 		}
 
-		$host    = rtrim( strtolower( $parts['host'] ), '.' );
-		$ip_host = trim( $host, '[]' );
-
-		return ! in_array( $ip_host, array( 'localhost', '::1' ), true )
-			&& ! str_ends_with( $host, '.local' )
-			&& ! str_ends_with( $host, '.localhost' )
-			&& ! str_ends_with( $host, '.test' )
-			&& ( ! filter_var( $ip_host, FILTER_VALIDATE_IP ) || false !== filter_var( $ip_host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) );
+		return ! PackageSourceGate::is_local_host(
+			$parts['host'],
+			local_tlds: array( '.local', '.test', '.internal', '.invalid' ),
+			include_non_public_ips: true
+		);
 	}
 
 	/** @return array{state: string, profiles: ?array<string, array<string, mixed>>} */

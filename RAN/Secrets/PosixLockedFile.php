@@ -243,9 +243,11 @@ final class PosixLockedFile {
 	}
 
 	/**
-	 * Verify that an open file handle still points to the single-link regular file at $path.
+	 * Verify that an open file handle (or pre-read fstat array) still points to the
+	 * single-link regular file at $path.
 	 *
-	 * @param resource $handle
+	 * @param resource|array<int|string, int>                        $handle
+	 * @param (callable(string): (array<int|string, int>|false))|null $stat_fn
 	 */
 	public static function handle_matches_path(
 		mixed $handle,
@@ -253,17 +255,22 @@ final class PosixLockedFile {
 		bool $require_owner = false,
 		bool $allow_without_posix = false,
 		?int $effective_uid = null,
-		?int $required_mode = null
+		?int $required_mode = null,
+		?callable $stat_fn = null
 	): bool {
-		clearstatcache( true, $path );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted targets fail closed without emitting path-bearing warnings.
-		if ( ! @file_exists( $path ) && ! @is_link( $path ) ) {
-			return false;
+		if ( null !== $stat_fn ) {
+			$path_stat = $stat_fn( $path );
+		} else {
+			clearstatcache( true, $path );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or open_basedir-restricted targets fail closed without emitting path-bearing warnings.
+			if ( ! @file_exists( $path ) && ! @is_link( $path ) ) {
+				return false;
+			}
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+			$path_stat = @lstat( $path );
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
-		$path_stat   = @lstat( $path );
-		$handle_stat = fstat( $handle );
+		$handle_stat = is_array( $handle ) ? $handle : fstat( $handle );
 		if ( false === $path_stat
 			|| false === $handle_stat
 			|| ! self::is_regular_single_link( $path_stat )

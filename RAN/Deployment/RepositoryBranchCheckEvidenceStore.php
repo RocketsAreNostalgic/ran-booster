@@ -200,6 +200,68 @@ class RepositoryBranchCheckEvidenceStore {
 			: null;
 	}
 
+	/**
+	 * Parse a bounded Unix timestamp, UTC `Y-m-d H:i:s`, or ISO-8601 timestamp with explicit
+	 * `Z`/offset into Unix seconds, rejecting invalid calendar dates and out-of-range years.
+	 */
+	public static function parse_utc_timestamp( int|string|null $value ): ?int {
+		if ( is_int( $value ) ) {
+			return ( $value >= -62135596800 && $value <= 253402300799 ) ? $value : null;
+		}
+		if ( null === $value || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+			return null;
+		}
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return null;
+		}
+		$timestamp = self::utc_timestamp( $trimmed );
+		if ( null === $timestamp ) {
+			$utc = new DateTimeZone( 'UTC' );
+			if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
+				if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
+					$timestamp = $parsed->getTimestamp();
+				}
+			} elseif ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):?(\d{2}))\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				if ( 'Z' !== $parts[7] ) {
+					if ( ! isset( $parts[9], $parts[10] ) ) {
+						return null;
+					}
+					$offset_hours   = (int) $parts[9];
+					$offset_minutes = (int) $parts[10];
+					if ( $offset_hours > 14 || $offset_minutes > 59 || ( 14 === $offset_hours && 0 !== $offset_minutes ) ) {
+						return null;
+					}
+				}
+				try {
+					$timestamp = ( new DateTimeImmutable( $trimmed, $utc ) )->getTimestamp();
+				} catch ( \Throwable ) {
+					$timestamp = null;
+				}
+			}
+		}
+
+		return ( null !== $timestamp && $timestamp >= -62135596800 && $timestamp <= 253402300799 )
+			? $timestamp
+			: null;
+	}
+
+	private static function valid_calendar_time( int $year, int $month, int $day, int $hour, int $minute, int $second ): bool {
+		return $year >= 1
+			&& $year <= 9999
+			&& checkdate( $month, $day, $year )
+			&& $hour <= 23
+			&& $minute <= 59
+			&& $second <= 59;
+	}
+
 	/** Current credential-access generation used to invalidate stale observational evidence. */
 	public function current_generation(): int {
 		return $this->all()['generation'];

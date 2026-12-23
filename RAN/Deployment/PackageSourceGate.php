@@ -29,6 +29,51 @@ final class PackageSourceGate {
 	private static array $logged_unreadable = array();
 
 	/**
+	 * Classify whether a raw URL host is local/loopback, ends with one of the
+	 * caller's local-only TLDs, or (when requested) is a non-public IP literal.
+	 *
+	 * Pure string/IP classification with no WordPress runtime dependency so
+	 * Deployment, Extension, and Admin callers share one normalized rule.
+	 *
+	 * @param list<string> $local_tlds Trailing-dot-free lowercase TLD suffixes (e.g. '.local', '.test').
+	 */
+	public static function is_local_host(
+		string $raw_host,
+		array $local_tlds = array( '.local', '.test' ),
+		bool $include_non_public_ips = false
+	): bool {
+		$host = rtrim( strtolower( trim( $raw_host ) ), '.' );
+		$ip   = trim( $host, '[]' );
+		if ( '' === $ip ) {
+			return false;
+		}
+		if ( 'localhost' === $ip || str_ends_with( $host, '.localhost' ) ) {
+			return true;
+		}
+		foreach ( $local_tlds as $tld ) {
+			if ( str_ends_with( $host, $tld ) ) {
+				return true;
+			}
+		}
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+			return false;
+		}
+		$packed = inet_pton( $ip );
+		if ( false === $packed ) {
+			return false;
+		}
+		if ( $include_non_public_ips ) {
+			return ( 4 === strlen( $packed ) && 100 === ord( $packed[0] ) && 0x40 === ( ord( $packed[1] ) & 0xC0 ) )
+				|| false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+		}
+
+		return 4 === strlen( $packed )
+			? 127 === ord( $packed[0] )
+			: "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01" === $packed
+				|| ( str_starts_with( $packed, "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" ) && 127 === ord( $packed[12] ) );
+	}
+
+	/**
 	 * An environment type set explicitly, through the WP_ENVIRONMENT_TYPE constant or
 	 * environment variable that wp_get_environment_type() reads, decides alone: only local
 	 * or development counts, so production or staging overrides the host. With neither
@@ -40,13 +85,8 @@ final class PackageSourceGate {
 			return in_array( wp_get_environment_type(), array( 'local', 'development' ), true );
 		}
 		$host = wp_parse_url( home_url(), PHP_URL_HOST );
-		$host = is_string( $host ) ? strtolower( trim( $host, '[]' ) ) : '';
 
-		return in_array( $host, array( 'localhost', '::1' ), true )
-			|| ( str_starts_with( $host, '127.' ) && false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) )
-			|| str_ends_with( $host, '.localhost' )
-			|| str_ends_with( $host, '.test' )
-			|| str_ends_with( $host, '.local' );
+		return is_string( $host ) && self::is_local_host( $host );
 	}
 
 	/**

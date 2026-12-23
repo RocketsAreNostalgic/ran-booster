@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded per-user admin notice acknowledgement, dismissal, and snooze preference store.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\Admin;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\AtomicStorage;
 
 /**
@@ -137,7 +143,7 @@ final class NoticePreference {
 		}
 
 		$existing_raw = $has_row ? $existing_row->meta_value : '';
-		$stored       = self::build_stored_events( $has_row ? self::unserialize_meta( $existing_raw ) : '', $events, $mode, $known, $acquired_at );
+		$stored       = self::build_stored_events( $has_row ? GeneralPreferenceStore::safe_unserialize( $existing_raw ) : '', $events, $mode, $known, $acquired_at );
 		if ( null === $stored || $this->elapsed_lease_seconds( $acquired_clock, $acquired_mono_ns ) >= self::LOCK_TTL_SECONDS ) {
 			return false;
 		}
@@ -269,28 +275,6 @@ final class NoticePreference {
 		}
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fallback only when WordPress maybe_serialize() is unavailable in isolated unit tests.
 		return is_array( $value ) || is_object( $value ) ? serialize( $value ) : (string) $value;
-	}
-
-	private static function unserialize_meta( mixed $raw ): mixed {
-		if ( ! is_string( $raw ) ) {
-			return $raw;
-		}
-		$trimmed = trim( $raw );
-		$encoded = '' !== $trimmed && ( function_exists( 'is_serialized' )
-			? is_serialized( $trimmed )
-			: ( 'N;' === $trimmed || ( strlen( $trimmed ) >= 4 && ':' === $trimmed[1] && 1 === preg_match( '/\A[aidsb]:/', $trimmed ) ) ) );
-		if ( ! $encoded ) {
-			return $raw;
-		}
-
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Suppress native unserialize notices on malformed stored bytes just as maybe_unserialize() does.
-		set_error_handler( static fn (): bool => true, E_NOTICE | E_WARNING );
-		try {
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decode stored scalar/array user-meta bytes with class instantiation disabled.
-			return unserialize( $trimmed, array( 'allowed_classes' => false ) );
-		} finally {
-			restore_error_handler();
-		}
 	}
 
 	/** @phpstan-impure */

@@ -9,14 +9,13 @@ declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
-use DateTimeImmutable;
-use DateTimeZone;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
@@ -980,15 +979,6 @@ class LocalTroubleshootingService {
 		return $code >= 100 && $code <= 599 ? $code : null;
 	}
 
-	private static function parse_utc_timestamp( ?string $value ): ?int {
-		if ( null === $value || '' === $value ) {
-			return null;
-		}
-		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, new DateTimeZone( 'UTC' ) );
-
-		return false === $parsed ? null : $parsed->getTimestamp();
-	}
-
 	private static function default_cron_lock_timeout(): int {
 		return defined( 'WP_CRON_LOCK_TIMEOUT' ) && is_numeric( constant( 'WP_CRON_LOCK_TIMEOUT' ) )
 			? max( self::STUCK_CRON_LOCK_SECONDS, (int) constant( 'WP_CRON_LOCK_TIMEOUT' ) )
@@ -1220,7 +1210,7 @@ class LocalTroubleshootingService {
 				foreach ( $attempts as $attempt ) {
 					$data = $attempt->safe_data();
 					foreach ( array( $data['finished_at'], $data['mutation_started_at'], 'running' === $data['state'] ? $data['created_at'] : null ) as $timestamp ) {
-						$epoch = self::parse_utc_timestamp( $timestamp );
+						$epoch = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $timestamp );
 						if ( null !== $epoch && ( null === $latest || $epoch > $latest ) ) {
 							$latest = $epoch;
 						}
@@ -1280,7 +1270,7 @@ class LocalTroubleshootingService {
 		$latest = null;
 		foreach ( array( 'max_finished_at', 'max_mutation_started_at', 'max_running_created_at' ) as $column ) {
 			$value = $row[ $column ] ?? null;
-			$epoch = is_string( $value ) ? self::parse_utc_timestamp( $value ) : null;
+			$epoch = is_string( $value ) ? RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value ) : null;
 			if ( null !== $epoch && ( null === $latest || $epoch > $latest ) ) {
 				$latest = $epoch;
 			}
@@ -1490,11 +1480,7 @@ class LocalTroubleshootingService {
 
 	/** @param array<string|int, int> $handle_stat */
 	private function handle_matches_path( array $handle_stat, string $path ): bool {
-		$path_stat = $this->path_stat( $path );
-
-		return is_array( $path_stat )
-			&& PosixLockedFile::is_regular_single_link( $path_stat )
-			&& PosixLockedFile::same_inode( $path_stat, $handle_stat );
+		return PosixLockedFile::handle_matches_path( $handle_stat, $path, stat_fn: $this->path_stat( ... ) );
 	}
 
 	/** @param array<string|int, int> $handle_stat */

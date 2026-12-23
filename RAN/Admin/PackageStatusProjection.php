@@ -185,18 +185,7 @@ final class PackageStatusProjection {
 	}
 
 	private static function mutable_release_auto_updates_settings_url(): string {
-		return self::admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
-	}
-
-	private static function admin_page_url( string $relative_path ): string {
-		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'network_admin_url' ) ) {
-			return network_admin_url( $relative_path );
-		}
-		if ( function_exists( 'admin_url' ) ) {
-			return admin_url( $relative_path );
-		}
-
-		return $relative_path;
+		return AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates' );
 	}
 
 	/** Display label for a deployment policy. */
@@ -1448,7 +1437,7 @@ final class PackageStatusProjection {
 					$is_multisite ? 'theme' : 'stylesheet' => rawurlencode( $identifier_value ),
 					'_wpnonce'                             => wp_create_nonce( ( $is_multisite ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
 				),
-				$is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
+				AdminRoutes::admin_url( 'themes.php' )
 			);
 			$word_press_action_label = $is_multisite ? __( 'Enable theme', 'ran-booster' ) : __( 'Activate theme', 'ran-booster' );
 		}
@@ -1581,8 +1570,8 @@ final class PackageStatusProjection {
 			: null;
 
 		$word_press_screen_url = 'plugin' === $package_view->get_type()
-			? ( current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' ) ? ( $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) : '' )
-			: ( current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ? ( $is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' ) ) : '' );
+			? ( current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' ) ? AdminRoutes::admin_url( 'plugins.php' ) : '' )
+			: ( current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ? AdminRoutes::admin_url( 'themes.php' ) : '' );
 		if ( '' !== $word_press_screen_url && '' !== $word_press_search ) {
 			$word_press_search_key = 'theme' === $package_view->get_type() && ! $is_multisite ? 'search' : 's';
 			$word_press_screen_url = add_query_arg( $word_press_search_key, rawurlencode( $word_press_search ), $word_press_screen_url );
@@ -1704,7 +1693,7 @@ final class PackageStatusProjection {
 		return current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' )
 			? array(
 				'kind' => 'plugins',
-				'url'  => $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ),
+				'url'  => AdminRoutes::admin_url( 'plugins.php' ),
 			)
 			: array(
 				'kind' => 'none',
@@ -1853,69 +1842,23 @@ final class PackageStatusProjection {
 	}
 
 	public static function parse_utc_timestamp( int|string|null $value ): ?int {
-		if ( is_int( $value ) ) {
-			return ( $value >= -62135596800 && $value <= 253402300799 ) ? $value : null;
-		}
-		if ( null === $value || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
-			return null;
-		}
-		$trimmed = trim( $value );
-		if ( '' === $trimmed ) {
-			return null;
-		}
-		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $trimmed );
-		if ( null === $timestamp ) {
-			$utc = new DateTimeZone( 'UTC' );
-			if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\z/', $trimmed, $parts ) ) {
-				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
-					return null;
-				}
-				$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
-				if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
-					$timestamp = $parsed->getTimestamp();
-				}
-			} elseif ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):?(\d{2}))\z/', $trimmed, $parts ) ) {
-				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
-					return null;
-				}
-				if ( 'Z' !== $parts[7] ) {
-					if ( ! isset( $parts[9], $parts[10] ) ) {
-						return null;
-					}
-					$offset_hours   = (int) $parts[9];
-					$offset_minutes = (int) $parts[10];
-					if ( $offset_hours > 14 || $offset_minutes > 59 || ( 14 === $offset_hours && 0 !== $offset_minutes ) ) {
-						return null;
-					}
-				}
-				try {
-					$timestamp = ( new DateTimeImmutable( $trimmed, $utc ) )->getTimestamp();
-				} catch ( \Throwable ) {
-					$timestamp = null;
-				}
-			}
-		}
-
-		return ( null !== $timestamp && $timestamp >= -62135596800 && $timestamp <= 253402300799 )
-			? $timestamp
-			: null;
-	}
-
-	private static function valid_calendar_time( int $year, int $month, int $day, int $hour, int $minute, int $second ): bool {
-		return $year >= 1
-			&& $year <= 9999
-			&& checkdate( $month, $day, $year )
-			&& $hour <= 23
-			&& $minute <= 59
-			&& $second <= 59;
+		return RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value );
 	}
 
 	/**
 	 * Format a stored UTC timestamp (in the site's timezone) or a date-only
 	 * `YYYY-MM-DD` calendar date (preserving calendar-date semantics without a
 	 * UTC-to-local day shift) using WordPress's configured `date_format`.
+	 *
+	 * @param (callable(string, int, ?DateTimeZone): (string|false))|null $date_formatter Optional `wp_date` callback.
+	 * @param (callable(string): mixed)|null                              $option_reader  Optional `get_option` callback.
 	 */
-	public static function format_site_date( ?string $value, bool $preserve_unparseable = false ): string {
+	public static function format_site_date(
+		?string $value,
+		bool $preserve_unparseable = false,
+		?callable $date_formatter = null,
+		?callable $option_reader = null
+	): string {
 		if ( null === $value ) {
 			return '';
 		}
@@ -1926,17 +1869,19 @@ final class PackageStatusProjection {
 		if ( '' === $trimmed ) {
 			return '';
 		}
-		$date_format = function_exists( 'get_option' ) ? \get_option( 'date_format' ) : '';
+		$date_format = null !== $option_reader
+			? $option_reader( 'date_format' )
+			: ( function_exists( 'get_option' ) ? \get_option( 'date_format' ) : '' );
 		$format      = is_string( $date_format ) && '' !== trim( $date_format )
 			? trim( $date_format )
 			: 'F j, Y';
 
 		$timestamp = self::parse_utc_timestamp( $trimmed );
 		if ( null !== $timestamp ) {
-			if ( ! function_exists( 'wp_date' ) ) {
+			if ( null === $date_formatter && ! function_exists( 'wp_date' ) ) {
 				return gmdate( $format, $timestamp );
 			}
-			$formatted = \wp_date( $format, $timestamp );
+			$formatted = null !== $date_formatter ? $date_formatter( $format, $timestamp, null ) : \wp_date( $format, $timestamp );
 
 			return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : '';
 		}
@@ -1947,10 +1892,10 @@ final class PackageStatusProjection {
 			$utc  = new DateTimeZone( 'UTC' );
 			$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $trimmed, $utc );
 			if ( $date instanceof DateTimeImmutable && $date->format( 'Y-m-d' ) === $trimmed ) {
-				if ( ! function_exists( 'wp_date' ) ) {
+				if ( null === $date_formatter && ! function_exists( 'wp_date' ) ) {
 					return $date->format( $format );
 				}
-				$formatted = \wp_date( $format, $date->getTimestamp(), $utc );
+				$formatted = null !== $date_formatter ? $date_formatter( $format, $date->getTimestamp(), $utc ) : \wp_date( $format, $date->getTimestamp(), $utc );
 
 				return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : $trimmed;
 			}
@@ -2441,7 +2386,7 @@ final class PackageStatusProjection {
 					: __( 'FS_METHOD is set to %s in wp-config.php, so direct filesystem writes are unavailable for unattended package updates.', 'ran-booster' ),
 				$configured_fs_method
 			),
-			'fix_url'   => $can_open_diagnostics ? self::admin_page_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ) : null,
+			'fix_url'   => $can_open_diagnostics ? AdminRoutes::admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics' ) : null,
 			'fix_label' => $can_open_diagnostics ? __( 'Open Diagnostics', 'ran-booster' ) : null,
 		);
 	}

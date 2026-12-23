@@ -65,7 +65,7 @@ final class DeploymentOutcomeMessage {
 
 		$can_link               = $as_html && current_user_can( 'manage_options' );
 		$can_manage_credentials = $can_link && CredentialAuthority::held();
-		$admin_url              = $can_link ? self::admin_base_url() : '';
+		$admin_url              = $can_link ? AdminRoutes::admin_url() : '';
 		$unmatched              = null;
 		$has_link               = false;
 
@@ -251,10 +251,6 @@ final class DeploymentOutcomeMessage {
 		}
 
 		return sprintf( $escaped, '<a href="' . esc_url( $url ) . '">', '</a>' );
-	}
-
-	private static function admin_base_url(): string {
-		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 	}
 
 	private static function package_activity_url( string $provider_code, string $package_type, string $package_identifier ): ?string {
@@ -454,7 +450,7 @@ final class DeploymentOutcomeMessage {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}
-		$admin_url    = self::admin_base_url();
+		$admin_url    = AdminRoutes::admin_url();
 		$replacements = array(
 			DeploymentOutcome::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
 			DeploymentOutcome::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',

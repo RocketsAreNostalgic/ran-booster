@@ -655,7 +655,7 @@ final class GeneralPreferenceStore {
 			return $state;
 		}
 		$missing = new \stdClass();
-		$value   = $this->has_function( 'get_option' ) ? get_option( self::OPTION_NAME, $missing ) : $missing;
+		$value   = self::has_function( 'get_option' ) ? get_option( self::OPTION_NAME, $missing ) : $missing;
 		$exists  = $value !== $missing;
 		return array(
 			'exists' => $exists,
@@ -687,7 +687,7 @@ final class GeneralPreferenceStore {
 				'token'  => hash( 'sha256', "\0missing" ),
 			);
 		}
-		$value = $this->unserialized( $raw );
+		$value = self::safe_unserialize( $raw );
 		return array(
 			'exists' => true,
 			'value'  => $value,
@@ -753,12 +753,17 @@ final class GeneralPreferenceStore {
 		return is_string( $table ) && '' !== $table ? $table : null;
 	}
 
-	private function unserialized( mixed $raw ): mixed {
+	/**
+	 * Decode serialized WordPress option or user-meta bytes with class instantiation disabled.
+	 *
+	 * @internal Shared by GeneralPreferenceStore and NoticePreference.
+	 */
+	public static function safe_unserialize( mixed $raw ): mixed {
 		if ( ! is_string( $raw ) ) {
 			return $raw;
 		}
 		$trimmed = trim( $raw );
-		$encoded = $this->has_function( 'is_serialized' ) ? is_serialized( $trimmed ) : $this->looks_serialized( $trimmed );
+		$encoded = self::has_function( 'is_serialized' ) ? is_serialized( $trimmed ) : self::looks_serialized( $trimmed );
 		if ( ! $encoded ) {
 			return $raw;
 		}
@@ -766,14 +771,14 @@ final class GeneralPreferenceStore {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Suppress native unserialize notices on malformed stored bytes just as maybe_unserialize() does.
 		set_error_handler( static fn (): bool => true, E_NOTICE | E_WARNING );
 		try {
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decode stored scalar/array option bytes with class instantiation disabled.
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decode stored scalar/array option or user-meta bytes with class instantiation disabled.
 			return unserialize( $trimmed, array( 'allowed_classes' => false ) );
 		} finally {
 			restore_error_handler();
 		}
 	}
 
-	private function looks_serialized( string $value ): bool {
+	private static function looks_serialized( string $value ): bool {
 		if ( 'N;' === $value ) {
 			return true;
 		}
@@ -790,15 +795,15 @@ final class GeneralPreferenceStore {
 
 	private function serialized( mixed $value ): string {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fallback only when the WordPress option encoder is unavailable.
-		return $this->has_function( 'maybe_serialize' ) ? maybe_serialize( $value ) : serialize( $value );
+		return self::has_function( 'maybe_serialize' ) ? maybe_serialize( $value ) : serialize( $value );
 	}
 
-	private function has_function( string $name ): bool {
+	private static function has_function( string $name ): bool {
 		return function_exists( __NAMESPACE__ . '\\' . $name ) || function_exists( $name );
 	}
 
 	private function clear_cache(): void {
-		if ( $this->has_function( 'wp_cache_delete' ) ) {
+		if ( self::has_function( 'wp_cache_delete' ) ) {
 			wp_cache_delete( self::OPTION_NAME, 'options' );
 			wp_cache_delete( 'alloptions', 'options' );
 			wp_cache_delete( 'notoptions', 'options' );

@@ -23,19 +23,7 @@ if ( ! class_exists( 'wpdb', false ) ) {
 		public int $rows_affected = 0;
 		public mixed $last_result = null;
 
-		/**
-		 * @param string $dbuser
-		 * @param string $dbpassword
-		 * @param string $dbname
-		 * @param string $dbhost
-		 */
-		public function __construct(
-			$dbuser = '',
-			#[\SensitiveParameter] $dbpassword = '',
-			$dbname = '',
-			$dbhost = ''
-		) {
-			unset( $dbuser, $dbpassword, $dbname, $dbhost );
+		public function __construct() {
 		}
 
 		/**

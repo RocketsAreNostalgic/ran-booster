@@ -188,21 +188,104 @@ final readonly class PortabilityApplicationService {
 	}
 
 	/**
+	 * Orders Blueprint row indices for sequential Apply so parent themes in the same Blueprint
+	 * are applied before their child themes while preserving relative order for independent
+	 * packages and terminating deterministically on dependency cycles.
+	 *
+	 * @param list<int>|null $selected_rows Optional subset of Blueprint row indices; null orders all rows.
+	 * @return list<int>
+	 */
+	public static function apply_order( PackageBlueprint $blueprint, ?array $selected_rows = null ): array {
+		$rows = null === $selected_rows
+			? array_keys( $blueprint->packages )
+			: array_values( array_unique( array_filter( $selected_rows, static fn ( int $row ): bool => isset( $blueprint->packages[ $row ] ) ) ) );
+		if ( count( $rows ) < 2 ) {
+			return $rows;
+		}
+
+		$theme_rows = array();
+		foreach ( $rows as $row ) {
+			$package = $blueprint->packages[ $row ];
+			if ( 'theme' === $package->type ) {
+				$theme_rows[ $package->identifier ] = $row;
+			}
+		}
+		if ( count( $theme_rows ) < 2 ) {
+			return $rows;
+		}
+
+		$in_degree = array_fill_keys( $rows, 0 );
+		$children  = array_fill_keys( $rows, array() );
+		foreach ( $rows as $row ) {
+			$package      = $blueprint->packages[ $row ];
+			$declarations = is_array( $package->requirements['declarations'] ?? null ) ? $package->requirements['declarations'] : array();
+			$parent       = 'theme' === $package->type && is_string( $declarations['parent_theme'] ?? null ) ? $declarations['parent_theme'] : null;
+			if ( null !== $parent && isset( $theme_rows[ $parent ] ) && $theme_rows[ $parent ] !== $row ) {
+				$children[ $theme_rows[ $parent ] ][] = $row;
+				++$in_degree[ $row ];
+			}
+		}
+
+		$ordered   = array();
+		$emitted   = array();
+		$remaining = count( $rows );
+		while ( $remaining > 0 ) {
+			$next = null;
+			foreach ( $rows as $row ) {
+				if ( ! isset( $emitted[ $row ] ) && 0 === $in_degree[ $row ] ) {
+					$next = $row;
+					break;
+				}
+			}
+			if ( null === $next ) {
+				foreach ( $rows as $row ) {
+					if ( ! isset( $emitted[ $row ] ) ) {
+						$ordered[] = $row;
+					}
+				}
+				break;
+			}
+			$ordered[]        = $next;
+			$emitted[ $next ] = true;
+			--$remaining;
+			foreach ( $children[ $next ] as $child_row ) {
+				--$in_degree[ $child_row ];
+			}
+		}
+
+		return $ordered;
+	}
+
+	/**
 	 * Reviews every Blueprint package against live local and provider state without writing to storage or wp-config.php.
+	 *
+	 * Verification rotates from `$start_row` and returns canonical Blueprint-order items; when the preview budget runs
+	 * out, `$next_start_row` points to the first unchecked row after `$start_row` so repeated reviews reach the tail.
 	 *
 	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array<int, string> $target_credential_ids
 	 * @return list<BlueprintPlanItem>
 	 */
-	public function review( PackageBlueprint $blueprint, array $credential_decisions = array(), array $target_credential_ids = array() ): array {
-		$items         = $this->reviewer->review( $blueprint );
-		$verified      = array();
-		$verifier      = $this->verifier->for_preview();
-		$storage_ready = null;
+	public function review(
+		PackageBlueprint $blueprint,
+		array $credential_decisions = array(),
+		array $target_credential_ids = array(),
+		int $start_row = 0,
+		?int &$next_start_row = null
+	): array {
+		$items          = $this->reviewer->review( $blueprint );
+		$count          = count( $items );
+		$verified       = array();
+		$verifier       = $this->verifier->for_preview();
+		$storage_ready  = null;
+		$next_start_row = null;
+		$start          = $count > 0 && $start_row > 0 && $start_row < $count ? $start_row : 0;
 
-		foreach ( $items as $index => $item ) {
+		for ( $offset = 0; $offset < $count; ++$offset ) {
+			$index = ( $start + $offset ) % $count;
+			$item  = $items[ $index ];
 			if ( ! $this->selected_operation_supported( $item ) ) {
-				$verified[] = new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION );
+				$verified[ $index ] = new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION );
 				continue;
 			}
 			$ordinal    = null;
@@ -212,7 +295,7 @@ final readonly class PortabilityApplicationService {
 			if ( BlueprintCredentialAction::IMPORT === $action && $this->can_import_credential( $item ) ) {
 				$storage_ready ??= $this->credential_storage_ready();
 				if ( ! $storage_ready ) {
-					$verified[] = new BlueprintPlanItem(
+					$verified[ $index ] = new BlueprintPlanItem(
 						$item->package,
 						TargetPackageAction::BLOCKED,
 						TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE
@@ -220,19 +303,26 @@ final readonly class PortabilityApplicationService {
 					continue;
 				}
 			}
-			$verified[] = $verifier->verify(
+			$verified[ $index ] = $verifier->verify(
 				$item,
 				$credential,
 				$action,
 				$decision['target_id'] ?? ( null === $credential ? ( $target_credential_ids[ $index ] ?? null ) : null ),
 				$repository_private,
 				TargetPackageAction::INSTALL === $item->action && null !== $item->package->release_configuration
-					? fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
+					? fn ( BlueprintPlanItem $verified_item, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified_item, $credential_id )
 					: null
 			);
+			if ( null === $next_start_row
+				&& TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED === $verified[ $index ]->reason
+				&& ( $offset > 0 || 1 === $count ) ) {
+				$next_start_row = $index;
+			}
 		}
 
-		return $verified;
+		ksort( $verified );
+
+		return array_values( $verified );
 	}
 
 	/** Runs only for a repository-verified Release INSTALL preview. */

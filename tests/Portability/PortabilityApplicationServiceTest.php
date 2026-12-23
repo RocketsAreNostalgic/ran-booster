@@ -2576,4 +2576,117 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		yield 'built-in WP Pusher active' => array( array( \RAN\Portability\WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN ), false );
 		yield 'filtered conflicting plugin active' => array( array( 'other-deploy/other-deploy.php' ), true );
 	}
+
+	public function test_review_running_out_of_time_twice_still_reaches_the_last_rows(): void {
+		$now      = 0.0;
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ) use ( &$now ): RepositoryDescriptor {
+				$now += 4.5;
+				$slug = substr( $request->locator, 6 );
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, $slug, 'repo-' . $slug, false, 'main', null );
+			}
+		);
+		$secrets   = $this->createStub( SecretsFile::class );
+		$verifier  = new BlueprintRepositoryVerifier(
+			new ProviderRegistry( array( $provider ) ),
+			$secrets,
+			static function () use ( &$now ): float {
+				return $now;
+			}
+		);
+		$service   = new PortabilityApplicationService(
+			new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+			$verifier,
+			( new \ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+			$secrets
+		);
+		$blueprint = new PackageBlueprint(
+			array_map(
+				static fn ( string $slug ): BlueprintPackage => new BlueprintPackage( 'plugin', $slug . '/' . $slug . '.php', ucfirst( $slug ), 'gh', 'repo-' . $slug, 'owner/' . $slug, 'main', null ),
+				array( 'alpha', 'bravo', 'charlie', 'delta', 'echo' )
+			)
+		);
+		$actions   = static fn ( array $items ): array => array_map( static fn ( \RAN\Portability\BlueprintPlanItem $item ): string => $item->action->value, $items );
+
+		$next  = null;
+		$first = $service->review( $blueprint, array(), array(), 0, $next );
+		self::assertSame( 2, $next );
+		self::assertSame( array( 'install', 'install', 'blocked', 'blocked', 'blocked' ), $actions( $first ) );
+		self::assertSame( TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED, $first[4]->reason );
+
+		$second = $service->review( $blueprint, array(), array(), $next, $next );
+		self::assertSame( 4, $next );
+		self::assertSame( array( 'blocked', 'blocked', 'install', 'install', 'blocked' ), $actions( $second ) );
+		self::assertSame( TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED, $second[4]->reason );
+
+		$third = $service->review( $blueprint, array(), array(), $next, $next );
+		self::assertSame( 1, $next );
+		self::assertSame( array( 'install', 'blocked', 'blocked', 'blocked', 'install' ), $actions( $third ) );
+		self::assertSame( 'echo/echo.php', $third[4]->package->identifier );
+	}
+
+	/**
+	 * @param list<BlueprintPackage> $packages
+	 * @param list<int>|null         $selected
+	 * @param list<string>           $expected_identifiers
+	 */
+	#[DataProvider( 'theme_apply_order_cases' )]
+	public function test_apply_order_places_parent_themes_before_children_without_changing_blueprint_identity(
+		array $packages,
+		?array $selected,
+		array $expected_identifiers
+	): void {
+		$blueprint = new PackageBlueprint( $packages );
+		$reversed  = new PackageBlueprint( array_reverse( $packages ) );
+		self::assertSame( $blueprint->canonical_json(), $reversed->canonical_json() );
+		self::assertSame( $blueprint->artifact_identity(), $reversed->artifact_identity() );
+		self::assertSame(
+			$expected_identifiers,
+			array_map(
+				static fn ( int $row ): string => $blueprint->packages[ $row ]->identifier,
+				PortabilityApplicationService::apply_order( $blueprint, $selected )
+			)
+		);
+	}
+
+	/** @return iterable<string, array{list<BlueprintPackage>, list<int>|null, list<string>}> */
+	public static function theme_apply_order_cases(): iterable {
+		$pkg = static fn ( string $type, string $id, ?string $parent_theme = null ): BlueprintPackage => new BlueprintPackage(
+			$type,
+			$id,
+			$id,
+			'gh',
+			'repo-' . $id,
+			'owner/' . str_replace( '/', '-', $id ),
+			'main',
+			null,
+			requirements: null === $parent_theme ? null : array(
+				'basis'             => 'installed_headers',
+				'observed_identity' => array(),
+				'declarations'      => array( 'parent_theme' => $parent_theme ),
+			)
+		);
+
+		yield 'child sorting alphabetically before parent' => array(
+			array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ),
+			null,
+			array( 'storefront', 'acme-child' ),
+		);
+		yield 'three-level chain preserves independent plugins and themes' => array(
+			array( $pkg( 'plugin', 'alpha/alpha.php' ), $pkg( 'theme', 'a-grandchild', 'm-parent' ), $pkg( 'theme', 'b-independent' ), $pkg( 'theme', 'm-parent', 'z-grandparent' ), $pkg( 'theme', 'z-grandparent' ) ),
+			null,
+			array( 'alpha/alpha.php', 'b-independent', 'z-grandparent', 'm-parent', 'a-grandchild' ),
+		);
+		yield 'cycle terminates deterministically without blocking valid parent-child pair' => array(
+			array( $pkg( 'theme', 'a-cycle', 'b-cycle' ), $pkg( 'theme', 'b-cycle', 'a-cycle' ), $pkg( 'theme', 'c-child', 'd-parent' ), $pkg( 'theme', 'd-parent' ) ),
+			null,
+			array( 'd-parent', 'c-child', 'a-cycle', 'b-cycle' ),
+		);
+		yield 'selected subset omitting parent keeps child row in order' => array(
+			array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ),
+			array( 0 ),
+			array( 'acme-child' ),
+		);
+	}
 }

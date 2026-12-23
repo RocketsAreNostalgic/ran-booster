@@ -7372,6 +7372,155 @@ PHP;
 			}
 		}
 	}
+
+	public function test_native_review_advances_timed_out_cursor_and_applies_parent_theme_before_child(): void {
+		$original_method = $_SERVER['REQUEST_METHOD'] ?? null;
+		$now             = 0.0;
+		$executed        = array();
+		/** @var array<string, \RAN\Theme> $installed */
+		$installed = array();
+		$blueprint = new PackageBlueprint(
+			array(
+				new BlueprintPackage(
+					'theme',
+					'acme-child',
+					'Acme Child',
+					'gh',
+					'repo-acme-child',
+					'owner/acme-child',
+					'main',
+					null,
+					requirements: array(
+						'basis'             => 'installed_headers',
+						'observed_identity' => array(),
+						'declarations'      => array( 'parent_theme' => 'storefront' ),
+					)
+				),
+				new BlueprintPackage( 'theme', 'storefront', 'Storefront', 'gh', 'repo-storefront', 'owner/storefront', 'main', null ),
+				new BlueprintPackage( 'plugin', 'zeta/zeta.php', 'Zeta', 'gh', 'repo-zeta', 'owner/zeta', 'main', null ),
+			)
+		);
+		$file      = $this->blueprint_archive( $blueprint );
+		$secrets   = new PortabilityReadinessSpySecretsFile( true );
+		$provider  = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' ) );
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ) use ( &$now ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				$now += 9.0;
+				$slug = substr( $request->locator, 6 );
+				return new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, $slug, 'repo-' . $slug, false, 'main', null );
+			}
+		);
+		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$plugins  = $this->createStub( PluginRepository::class );
+		$themes   = $this->createStub( ThemeRepository::class );
+		$has      = static function ( string $slug ) use ( &$installed ): bool {
+			return isset( $installed[ $slug ] );
+		};
+		$find     = static function ( string $slug ) use ( &$installed ): \RAN\Theme {
+			return $installed[ $slug ] ?? throw new \RAN\Storage\ThemeNotFound();
+		};
+		$themes->method( 'is_installed' )->willReturnCallback( $has );
+		$themes->method( 'has_management_record' )->willReturnCallback( $has );
+		$themes->method( 'from_slug' )->willReturnCallback( $find );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback( $find );
+		$coordinator = $this->createStub( \RAN\Deployment\DeploymentCoordinator::class );
+		$coordinator->method( 'execute_manual' )->willReturnCallback(
+			static function ( \RAN\PackageOperation $operation ) use ( &$executed, &$installed ): array {
+				$id         = substr( (string) $operation->repository, 6 );
+				$executed[] = $id;
+				if ( 'acme-child' === $id && ! isset( $installed['storefront'] ) ) {
+					return array(
+						'status'         => 'failed',
+						'correlation_id' => str_repeat( 'f', 32 ),
+						'outcome_code'   => \RAN\Deployment\DeploymentOutcome::CODE_UPGRADER_FAILED,
+					);
+				}
+				$theme = new class( $id ) extends \RAN\Theme {
+					public function __construct( string $slug = '' ) {
+						$this->stylesheet = $slug;
+						$this->name       = $slug;
+					}
+				};
+				$theme->set_repository( new ManagedRepository( 'gh', 'owner/' . $id, 'repo-' . $id, 'main', false ) );
+				$theme->set_deployment_policy( DeploymentPolicy::DISABLED );
+				$installed[ $id ] = $theme;
+				return array(
+					'status'         => 'succeeded',
+					'correlation_id' => str_repeat( 'a', 32 ),
+					'outcome_code'   => \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYED,
+				);
+			}
+		);
+		$operations = new PackageOperationService( $plugins, $themes, $coordinator, ( new ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $this->createStub( WordPressUpdaterLock::class ), new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ) );
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier(
+					$registry,
+					$secrets,
+					static function () use ( &$now ): float {
+						return $now;
+					}
+				),
+				$operations,
+				$secrets,
+				providers: $registry
+			),
+			new ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ), null, new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore() )
+		);
+
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$this->set_uploaded_blueprint( $file );
+		try {
+			// Canonical archive order: row 0 = plugin zeta/zeta.php, row 1 = theme acme-child, row 2 = theme storefront.
+			$_POST['action'] = PortabilityController::PREVIEW_ACTION;
+			$review_one      = $controller->handle_native_request();
+			$xpath_one       = $this->xpath_for_html( (string) ( $review_one['portability_native_review_html'] ?? '' ) );
+			self::assertSame( 'install', $review_one['portability_native_review_rows'][0]['action'] ?? null );
+			self::assertSame( 'blocked', $review_one['portability_native_review_rows'][2]['action'] ?? null );
+			self::assertSame( '1', (string) $xpath_one->evaluate( 'string(//input[@name="review_start"][@data-portability-review-start]/@value)' ) );
+			self::assertSame( '0', (string) $xpath_one->evaluate( 'string(//tr[@data-portability-row="0"]/@data-portability-apply-order)' ) );
+			self::assertSame( '2', (string) $xpath_one->evaluate( 'string(//tr[@data-portability-row="1"]/@data-portability-apply-order)' ) );
+			self::assertSame( '1', (string) $xpath_one->evaluate( 'string(//tr[@data-portability-row="2"]/@data-portability-apply-order)' ) );
+
+			$_POST['review_start'] = '1';
+			$review_two            = $controller->handle_native_request();
+			$xpath_two             = $this->xpath_for_html( (string) ( $review_two['portability_native_review_html'] ?? '' ) );
+			self::assertSame( 'install', $review_two['portability_native_review_rows'][1]['action'] ?? null );
+			self::assertSame( '2', (string) $xpath_two->evaluate( 'string(//input[@name="review_start"][@data-portability-review-start]/@value)' ) );
+
+			$_POST['review_start'] = '2';
+			$review_three          = $controller->handle_native_request();
+			self::assertSame( 'install', $review_three['portability_native_review_rows'][2]['action'] ?? null );
+
+			unset( $_POST['review_start'] );
+			$_POST['action']            = PortabilityController::APPLY_ACTION;
+			$_POST['selected_rows']     = array( '1', '2' );
+			$_POST['row_actions']       = array(
+				1 => 'install',
+				2 => 'install',
+			);
+			$_POST['row_review_nonces'] = array(
+				1 => $review_two['portability_native_review_rows'][1]['review_nonce'],
+				2 => $review_three['portability_native_review_rows'][2]['review_nonce'],
+			);
+			$applied                    = $controller->handle_native_request();
+			self::assertSame( array( 'storefront', 'acme-child' ), $executed );
+			self::assertSame( 'installed', $applied['portability_native_apply_results'][0]['status'] ?? null );
+			self::assertSame( 'installed', $applied['portability_native_apply_results'][1]['status'] ?? null );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+			unlink( $file );
+			if ( null === $original_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $original_method;
+			}
+		}
+	}
 }
 
 

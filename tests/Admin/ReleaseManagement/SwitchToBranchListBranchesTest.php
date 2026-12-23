@@ -416,7 +416,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 		);
 		$host_db = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated bootstrap test supplies WordPress's global database prefix and unlocked auto_updater.lock reads.
-		$GLOBALS['wpdb'] = new class( $host_db ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\SqlReadConnection {
+		$GLOBALS['wpdb'] = new class( $host_db ) extends \wpdb {
 			public string $prefix      = 'wp_';
 			public string $base_prefix = 'wp_';
 			public string $options     = 'wp_options';
@@ -427,7 +427,11 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 				$this->basename = $inner->basename;
 			}
 
-			public function query( string $query ): int|bool {
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
 				return $this->inner->query( $query );
 			}
 
@@ -435,35 +439,55 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 				return $this->inner->get_charset_collate();
 			}
 
-			public function esc_like( string $value ): string {
+			/** @param string $value */
+			public function esc_like( $value ): string {
 				return $this->inner->esc_like( $value );
 			}
 
-			public function prepare( string $query, mixed ...$args ): string {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				$query = (string) $query;
 				if ( str_contains( $query, 'active_plugins' ) || in_array( 'active_plugins', $args, true ) ) {
 					return $this->inner->prepare( $query, ...$args );
 				}
 				return $query;
 			}
 
-			public function get_var( string $query ): mixed {
-				if ( str_contains( $query, 'active_plugins' ) ) {
-					return $this->inner->get_var( $query );
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+				if ( str_contains( (string) $query, 'active_plugins' ) ) {
+					return $this->inner->get_var( $query, $x, $y );
 				}
 				return null;
 			}
 
-			public function get_row( string $query ): mixed {
-				if ( str_contains( $query, 'active_plugins' ) ) {
-					return $this->inner->get_row( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				if ( str_contains( (string) $query, 'active_plugins' ) ) {
+					return $this->inner->get_row( $query, $output, $y );
 				}
 				return null;
 			}
 
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				if ( str_contains( $query, 'active_plugins' ) ) {
-					return $this->inner->get_results( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				if ( str_contains( (string) $query, 'active_plugins' ) ) {
+					return $this->inner->get_results( $query, $output );
 				}
 				return array();
 			}
@@ -546,18 +570,20 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 
 			$secrets_path = sys_get_temp_dir() . '/ran-booster-switch-cred-' . bin2hex( random_bytes( 8 ) ) . '.php';
 			try {
-				( new \RAN\BoosterServiceProvider(
-					static fn ( \RAN\RepositoryProvider\ProviderSecretPolicyCatalog $policies ): \RAN\Secrets\SecretsFile => new \RAN\Secrets\SecretsFile(
-						$secrets_path,
-						array(),
-						$policies,
-						new \RAN\Tests\Secrets\InMemorySiteKeyStore( $secrets_path )
-					)
-				) )->register(
+				( new \RAN\BoosterServiceProvider() )->register(
 					$container,
 					$booster,
 					( require dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ),
 					$GLOBALS['wpdb']->basename
+				);
+				$container->bind(
+					\RAN\Secrets\SecretsFile::class,
+					new \RAN\Secrets\SecretsFile(
+						$secrets_path,
+						array(),
+						\RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog::create(),
+						new \RAN\Tests\Secrets\InMemorySiteKeyStore( $secrets_path )
+					)
 				);
 				$container->bind( \RAN\Booster::class, $booster );
 				$container->bind( \RAN\Storage\Database::class, $database );

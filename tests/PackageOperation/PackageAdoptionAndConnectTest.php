@@ -949,7 +949,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$lock                    = new OperationUpdaterLock();
 		$inner                   = new \RAN\Tests\Activity\InMemoryActivityConnection();
 		$lock_released_at_insert = array();
-		$connection              = new class( $inner, $lock, $lock_released_at_insert ) implements \RAN\Storage\DeploymentWriteConnection {
+		$connection              = new class( $inner, $lock, $lock_released_at_insert ) extends \wpdb {
 			/** @param list<bool> $lock_released_at_insert */
 			public function __construct(
 				private \RAN\Tests\Activity\InMemoryActivityConnection $inner,
@@ -958,23 +958,39 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			) {
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				return $this->inner->prepare( $query, ...$arguments );
 			}
 
-			public function get_results( string $query ): mixed {
-				return $this->inner->get_results( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				return $this->inner->get_results( $query, $output );
 			}
 
-			public function query( string $query ): mixed {
+			/**
+			 * @param string $query
+			 * @return int|false
+			 */
+			public function query( $query ) {
 				return $this->inner->query( $query );
 			}
 
-			/** @param array<string, mixed> $data */
-			public function insert( string $table, array $data ): mixed {
+			/**
+			 * @param string                    $table
+			 * @param array<string, mixed>      $data
+			 * @param array<string>|string|null $format
+			 */
+			public function insert( $table, $data, $format = null ): int|false {
 				$counts                          = array_count_values( $this->lock->events );
 				$this->lock_released_at_insert[] = ( $counts['acquire'] ?? 0 ) === ( $counts['release:fixture-lock'] ?? 0 );
-				return $this->inner->insert( $table, $data );
+				return $this->inner->insert( $table, $data, $format );
 			}
 		};
 		$activity                = new ActivityStore( $connection );

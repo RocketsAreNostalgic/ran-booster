@@ -2905,24 +2905,42 @@ final class PortabilityControllerTest extends TestCase {
 
 	public function test_a_failed_activity_write_after_the_download_prints_nothing_and_still_logs_the_export(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
-		$database                                = new class() implements \RAN\Storage\DeploymentWriteConnection {
-			public function prepare( string $query, mixed ...$arguments ): mixed {
+		$database                                = new class() extends \wpdb {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				unset( $arguments );
-				return $query;
+				return (string) $query;
 			}
 
-			public function get_results( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
 				return array();
 			}
 
-			public function query( string $query ): mixed {
+			/**
+			 * @param string $query
+			 * @return int
+			 */
+			public function query( $query ) {
 				unset( $query );
 				return 1;
 			}
 
-			public function insert( string $table, array $data ): mixed {
-				unset( $table, $data );
+			/**
+			 * @param string                    $table
+			 * @param array<string, mixed>      $data
+			 * @param array<string>|string|null $format
+			 */
+			public function insert( $table, $data, $format = null ): never {
+				unset( $table, $data, $format );
 				echo '<div id="error"><p class="wpdberror">Database error</p></div>';
 				throw new RuntimeException( 'Database unavailable.', 2006 );
 			}

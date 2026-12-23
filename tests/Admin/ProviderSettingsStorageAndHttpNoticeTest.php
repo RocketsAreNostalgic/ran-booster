@@ -319,7 +319,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		$policies = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ), $policies );
 
-		return new ProviderSettingsPresenter( $registry, new SecretsFile( $secrets_path, array(), $policies ), new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore(), secrets_storage: $provisioner );
+		return new ProviderSettingsPresenter( $registry, new SecretsFile( $secrets_path, array(), $policies, new \RAN\Tests\Secrets\InMemorySiteKeyStore( $secrets_path ?? 'storage-notice-unconfigured' ) ), new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore(), secrets_storage: $provisioner );
 	}
 
 	/** @param array{message: string, settings_url: string}|null $storage_manual_setup */

@@ -37,7 +37,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 
 		$ran_booster_storage_test_options = array();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-		$wpdb = new StorageTestWpdb();
+		$wpdb = StorageTestWpdb::create();
 	}
 
 	public function test_provider_identity_round_trips_through_insert_and_hydration(): void {
@@ -831,10 +831,10 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
 		$snapshot      = $storage->recovery_record( $identifier );
 		$rows          = $wpdb->stored_rows();
-		$original      = new \stdClass();
+		$original      = new StorageTestMysqli( $wpdb );
 		$wpdb->dbh     = $original;
 		$wpdb->queries = array();
-		$replacement   = new \stdClass();
+		$replacement   = new StorageTestMysqli( $wpdb );
 		$swap          = static function () use ( $wpdb, $replacement ): void {
 			$wpdb->dbh = $replacement;
 		};
@@ -853,12 +853,12 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( $replacement, $wpdb->dbh );
 		if ( 'commit' === $phase ) {
 			self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
-			self::assertCount( 6, $wpdb->queries );
-			self::assertSame( array( 'COMMIT' ), array_slice( $wpdb->queries, -1 ) );
+			self::assertCount( 7, $wpdb->queries );
+			self::assertSame( array( 'COMMIT', 'ROLLBACK' ), array_slice( $wpdb->queries, -2 ) );
 			return;
 		}
 		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION', 'SAVEPOINT ran_booster_recovery_guard' ), $wpdb->queries );
+		self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION', 'SAVEPOINT ran_booster_recovery_guard', 'ROLLBACK' ), $wpdb->queries );
 		self::assertSame( array(), $wpdb->deletes );
 		self::assertSame( $rows, $wpdb->stored_rows() );
 	}
@@ -1015,22 +1015,17 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_recovery_refuses_prefix_change_during_admission_before_transaction( string $change_prefix_query ): void {
 		global $wpdb;
 		$this->install_fixture();
-		$connection                = new class( $change_prefix_query ) extends StorageTestWpdb {
-			public bool $change_prefix = false;
-
-			public function __construct( private string $change_prefix_query ) {
+		$connection                 = StorageTestWpdb::create();
+		$prefix_state               = new \ArrayObject( array( 'change' => false ) );
+		$connection->on_get_results = static function ( string $query, \Closure $fallback ) use ( $connection, $prefix_state, $change_prefix_query ): ?array {
+			$rows = $fallback( $query );
+			if ( (bool) $prefix_state['change'] && $change_prefix_query === $query ) {
+				$connection->prefix = 'other_';
 			}
 
-			/** @return list<object>|null */
-			public function get_results( string $query ): ?array {
-				$rows = parent::get_results( $query );
-				if ( $this->change_prefix && $this->change_prefix_query === $query ) {
-					$this->prefix = 'other_';
-				}
-				return $rows;
-			}
+			return $rows;
 		};
-		$connection->schema_tables = $wpdb->schema_tables;
+		$connection->schema_tables  = $wpdb->schema_tables;
 		$connection->schema_tables['other_ran_booster_packages']            = $wpdb->schema_tables['wp_ran_booster_packages'];
 		$connection->schema_tables['other_ran_booster_deployment_attempts'] = $wpdb->schema_tables['wp_ran_booster_deployment_attempts'];
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Recovery must inspect the schema through the live fixture connection.
@@ -1040,12 +1035,12 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$package    = $this->package( $identifier );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
 		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
-		$snapshot                  = $storage->recovery_record( $identifier );
-		$storage                   = new PackageStorageTestRepository( new Database() );
-		$rows                      = $connection->stored_rows();
-		$connection->queries       = array();
-		$connection->read_queries  = array();
-		$connection->change_prefix = true;
+		$snapshot                 = $storage->recovery_record( $identifier );
+		$storage                  = new PackageStorageTestRepository( new Database() );
+		$rows                     = $connection->stored_rows();
+		$connection->queries      = array();
+		$connection->read_queries = array();
+		$prefix_state['change']   = true;
 		try {
 			$storage->recover_unlink(
 				$identifier,
@@ -1105,17 +1100,17 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			public function require_ready(): void {
 			}
 
-			/** @return array{connection: StorageTestWpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: null} */
+			/** @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: string} */
 			public function require_recovery_ready( ?object $expected_connection = null ): array {
 				global $wpdb;
-				$connection = $expected_connection instanceof StorageTestWpdb ? $expected_connection : $wpdb;
+				$connection = $expected_connection instanceof \wpdb ? $expected_connection : $wpdb;
 				return array(
 					'connection' => $connection,
 					'table'      => ran_booster_table_name(),
 					'prefix'     => $connection->prefix,
 					'database'   => $connection->database_name,
 					'handle'     => $connection->dbh,
-					'thread_id'  => null,
+					'thread_id'  => '41',
 				);
 			}
 		};

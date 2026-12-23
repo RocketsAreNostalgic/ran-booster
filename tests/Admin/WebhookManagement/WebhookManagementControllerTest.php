@@ -246,22 +246,22 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 	}
 
 	public function test_validate_confirms_fresh_same_second_delivery_without_skipping_a_full_second(): void {
-		$provider = new ControllerTestLifecycleProvider(
+		$future_second = gmdate( 'Y-m-d\TH:i:s', time() + 60 );
+		$provider      = new ControllerTestLifecycleProvider(
 			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
 			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
 		);
-		$harness  = $this->harness(
+		$harness       = $this->harness(
 			$provider,
 			array(
 				'gh:101' => array(
 					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => '2026-09-05T12:00:00.100000Z',
+					'last_verified_at'        => $future_second . '.100000Z',
 					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),
-			),
-			static fn (): string => '2026-09-05T12:00:00.100000Z'
+			)
 		);
 
 		$redirect = $harness['controller']->handle_admin_post(
@@ -271,13 +271,13 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		$query    = $this->query_of( $redirect );
 		$since    = (string) ( $query['webhook_management_since'] ?? '' );
 
-		self::assertSame( '2026-09-05T12:00:00.100001Z', $since );
+		self::assertSame( $future_second . '.100001Z', $since );
 		self::assertFalse( $harness['display']->delivery_confirmed( 'gh', '101', $since ) );
 
 		// A fresh ping arriving later in the same second is recorded and immediately confirmed.
 		self::assertSame(
 			WebhookStateStore::WRITE_APPLIED,
-			$harness['state']->record_verified( 'gh', '101', '2026-09-05T12:00:00.250000Z' )
+			$harness['state']->record_verified( 'gh', '101', $future_second . '.250000Z' )
 		);
 		self::assertTrue( $harness['display']->delivery_confirmed( 'gh', '101', $since ) );
 	}

@@ -8,8 +8,10 @@
 # the selected version and immutable commit. ran-booster-packages.json is
 # generated there too, from the locked runtime package versions. languages/
 # holds the translation template, generated there by scripts/make-pot.sh from
-# the staged sources; it is not committed. The build and verification scripts
-# reject every path outside these two declarative allowlists.
+# the staged sources; it is not committed. Lines prefixed with `!` declare
+# committed build-provenance files excluded from the shipped archive. The build
+# and verification scripts reject every path outside these two declarative
+# allowlists.
 NOTICE.md
 RAN
 assets
@@ -23,3 +25,6 @@ ran-booster-release.json
 readme.txt
 uninstall.php
 views
+!assets/lib/ran-booster-wp-ui-static.json
+!assets/lib/ran-booster-wpds-tokens.json
+!views/generated/ran-admin-shell.provenance.json

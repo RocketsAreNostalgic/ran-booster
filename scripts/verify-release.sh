@@ -54,6 +54,11 @@ generated_entries=(
 	'ran-booster-packages.json'
 	'ran-booster-release.json'
 )
+excluded_core_files=(
+	'assets/lib/ran-booster-wp-ui-static.json'
+	'assets/lib/ran-booster-wpds-tokens.json'
+	'views/generated/ran-admin-shell.provenance.json'
+)
 allowed_entries=( "${committed_entries[@]}" "${generated_entries[@]}" )
 
 is_allowed_entry() {
@@ -78,13 +83,36 @@ is_generated_entry() {
 	return 1
 }
 
+is_excluded_core_file() {
+	local candidate=$1
+	local excluded_file
+
+	for excluded_file in "${excluded_core_files[@]}"; do
+		[[ "$candidate" == "$excluded_file" ]] && return 0
+	done
+
+	return 1
+}
+
 load_release_manifest() {
-	local manifest entry existing tree_entry
+	local manifest entry existing tree_entry excluded_path
 	local -a entries=()
+	local -a exclusions=()
 	manifest=$(git show "$commit:release-files.txt") \
 		|| fail 'release ref is missing release-files.txt.'
 	while IFS= read -r entry || [[ -n "$entry" ]]; do
 		[[ -z "$entry" || "$entry" == \#* ]] && continue
+		if [[ "$entry" == !* ]]; then
+			excluded_path=${entry#!}
+			is_excluded_core_file "$excluded_path" \
+				|| fail "unexpected Core runtime exclusion entry: $entry"
+			for existing in "${exclusions[@]:-}"; do
+				[[ "$excluded_path" != "$existing" ]] \
+					|| fail "duplicate exclusion entry: $entry"
+			done
+			exclusions+=( "$excluded_path" )
+			continue
+		fi
 		is_allowed_entry "$entry" \
 			|| fail "unexpected Core runtime allowlist entry: $entry"
 
@@ -102,6 +130,8 @@ load_release_manifest() {
 
 	[[ ${#entries[@]} -eq ${#allowed_entries[@]} ]] \
 		|| fail 'release-files.txt does not contain the complete Core runtime allowlist.'
+	[[ ${#exclusions[@]} -eq ${#excluded_core_files[@]} ]] \
+		|| fail 'release-files.txt does not contain the complete Core runtime exclusion list.'
 
 	local tree
 	tree=$(git ls-tree -r "$commit" -- "${committed_entries[@]}")
@@ -306,7 +336,7 @@ while IFS= read -r path || [[ -n "$path" ]]; do
 		|| fail "unsafe archive path: $path"
 
 	case "$relative" in
-		AGENTS.md|AGENTS.md/*|.agents|.agents/*|.dex|.dex/*|ran-booster-workbench|ran-booster-workbench/*|.github|.github/*|tests|tests/*|scripts|scripts/*|build|build/*|node_modules|node_modules/*|README.md|CHANGELOG.md|release-files.txt|runtime-packaging-policy.json|release-please-config.json|.release-please-manifest.json|package.json|pnpm-lock.yaml|composer.json|composer.lock|.ran-booster|.ran-booster/*|ran-booster-store.json|*/ran-booster-store.json|ran-booster-store.json.lock|*/ran-booster-store.json.lock|secrets.json|*/secrets.json|secrets.json.lock|*/secrets.json.lock|boosterlog|*.log|*.zip|*.tar|*.tar.gz|*.tgz)
+		AGENTS.md|AGENTS.md/*|.agents|.agents/*|.dex|.dex/*|ran-booster-workbench|ran-booster-workbench/*|.github|.github/*|tests|tests/*|scripts|scripts/*|build|build/*|node_modules|node_modules/*|README.md|CHANGELOG.md|release-files.txt|runtime-packaging-policy.json|release-please-config.json|.release-please-manifest.json|package.json|pnpm-lock.yaml|composer.json|composer.lock|.ran-booster|.ran-booster/*|ran-booster-store.json|*/ran-booster-store.json|ran-booster-store.json.lock|*/ran-booster-store.json.lock|secrets.json|*/secrets.json|secrets.json.lock|*/secrets.json.lock|boosterlog|*.log|*.zip|*.tar|*.tar.gz|*.tgz|assets/lib/ran-booster-wp-ui-static.json|assets/lib/ran-booster-wpds-tokens.json|views/generated/ran-admin-shell.provenance.json)
 			fail "development, secret, log, or archive path is forbidden: $path"
 			;;
 		vendor|vendor/|vendor/ran|vendor/ran/)
@@ -328,7 +358,12 @@ if zipinfo -l "$archive" | awk '$1 ~ /^l/ { found = 1 } END { exit !found }'; th
 	fail 'release archive must not contain symbolic links.'
 fi
 
-git ls-tree -r --name-only "$commit" -- "${committed_entries[@]}" > "$core_files"
+: > "$core_files"
+while IFS= read -r candidate_core_file; do
+	[[ -n "$candidate_core_file" ]] || continue
+	is_excluded_core_file "$candidate_core_file" && continue
+	printf '%s\n' "$candidate_core_file" >> "$core_files"
+done < <(git ls-tree -r --name-only "$commit" -- "${committed_entries[@]}")
 sed 's#^#ran-booster/#' "$core_files" > "$expected_files"
 append_runtime_files() {
 	local installed_root=$1
@@ -417,6 +452,9 @@ mkdir -p "$pot_source"
 git -c core.autocrlf=false -c core.eol=lf archive --format=tar "$commit" -- "${committed_entries[@]}" \
 	> "$tmp_dir/pot-source.tar"
 tar -xf "$tmp_dir/pot-source.tar" -C "$pot_source"
+for excluded_file in "${excluded_core_files[@]}"; do
+	rm -f "$pot_source/$excluded_file"
+done
 bash "$script_dir/make-pot.sh" --source "$pot_source" --output "$tmp_dir/expected.pot"
 cmp -s "$tmp_dir/expected.pot" "$extract_dir/ran-booster/languages/ran-booster.pot" \
 	|| fail 'archived translation template does not match one regenerated from the release ref.'

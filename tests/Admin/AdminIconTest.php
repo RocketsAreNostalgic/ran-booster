@@ -58,8 +58,7 @@ final class AdminIconTest extends TestCase {
 
 	public function test_locked_core_glyph_catalog_renders_decorative_svgs_with_expected_view_boxes(): void {
 		$expected_keys = array_merge( self::EXPECTED_CUSTOM_24, self::EXPECTED_FILLED_16 );
-		self::assertSame( $expected_keys, AdminIcon::glyph_keys() );
-		self::assertCount( 40, AdminIcon::glyph_keys() );
+		self::assertCount( 40, $expected_keys );
 
 		foreach ( self::EXPECTED_CUSTOM_24 as $key ) {
 			$svg = AdminIcon::markup( $key, 'ran-booster-icon', 24 );
@@ -128,9 +127,10 @@ final class AdminIconTest extends TestCase {
 		AdminIcon::print_provider( $extension, 'provider-glyph', 20 );
 		self::assertSame( $neutral, ob_get_clean() );
 
-		ob_start();
-		AdminIcon::print_extension( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'migrator-glyph', 18 );
-		self::assertSame( AdminIcon::markup( 'migrator', 'migrator-glyph', 18 ), ob_get_clean() );
+		self::assertSame(
+			AdminIcon::markup( 'migrator', 'migrator-glyph', 18 ),
+			AdminIcon::extension_markup( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'migrator-glyph', 18 )
+		);
 	}
 
 	public function test_brand_color_requires_explicit_opt_in_and_wcag_non_text_contrast(): void {

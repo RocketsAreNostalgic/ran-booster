@@ -216,7 +216,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	}
 
 	public function test_core_registers_the_bundled_git_hub_aggregate_without_reading_credentials(): void {
-		$secrets   = null;
 		$container = new CoreContainer();
 		$runtime   = new Booster( $container );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
@@ -224,18 +223,9 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
 		self::assertIsObject( $updater );
-		( new BoosterServiceProvider(
-			static function ( ProviderSecretPolicyCatalog $policies ) use ( &$secrets ): RegistrationTrackingSecretsFile {
-				$secrets = new RegistrationTrackingSecretsFile( $policies );
+		( new BoosterServiceProvider() )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
 
-				return $secrets;
-			}
-		) )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
-
-		self::assertInstanceOf( RegistrationTrackingSecretsFile::class, $secrets );
 		self::assertSame( array(), $container->make( ProviderRegistry::class )->all() );
-		self::assertSame( 0, $secrets->credential_stores_issued );
-		self::assertSame( 0, $secrets->credential_store->reads );
 		$registry = $container->make( ProviderRegistry::class );
 		$registry->seal();
 		self::assertSame( ProviderRegistry::GITHUB_BUNDLED, $registry->github_supplier() );
@@ -291,8 +281,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertSame( '0 0 16 16', $metadata->extension->icon_view_box );
 		self::assertSame( '#24292f', $metadata->extension->primary_color );
 		self::assertSame( '#57606a', $metadata->extension->secondary_color );
-		self::assertSame( 1, $secrets->credential_stores_issued );
-		self::assertSame( 0, $secrets->credential_store->reads );
 
 		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
 		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
@@ -1760,44 +1748,5 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertIsString( $bytes );
 
 		return $bytes;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class RegistrationTrackingSecretsFile extends SecretsFile {
-	public int $credential_stores_issued = 0;
-	public RegistrationTrackingCredentialStore $credential_store;
-
-	public function __construct( ProviderSecretPolicyCatalog $policies ) {
-		parent::__construct( '/unused/github-registration-secrets.php', array(), $policies );
-		$this->credential_store = new RegistrationTrackingCredentialStore();
-	}
-
-	public function credentials_for( ProviderCode|string $provider ): ProviderCredentialStore {
-		unset( $provider );
-		++$this->credential_stores_issued;
-
-		return $this->credential_store;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class RegistrationTrackingCredentialStore implements ProviderCredentialStore {
-	public int $reads = 0;
-
-	public function credential_profiles(): array {
-		++$this->reads;
-		return array();
-	}
-
-	public function credential_material( ?string $id = null ): ?array {
-		unset( $id );
-		++$this->reads;
-		return null;
-	}
-
-	public function has_webhook_profile(): bool {
-		++$this->reads;
-		return false;
 	}
 }

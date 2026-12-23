@@ -98,6 +98,15 @@ fi
 	tar -xf "$tmp_dir/stage-core.tar" -C "$stage_dir"
 )
 
+for excluded_file in "${excluded_core_files[@]}"; do
+	rm -f "$stage_root/$excluded_file"
+	excluded_dir=$(dirname "$stage_root/$excluded_file")
+	while [[ "$excluded_dir" != "$stage_root" && -d "$excluded_dir" ]]; do
+		rmdir "$excluded_dir" 2>/dev/null || break
+		excluded_dir=$(dirname "$excluded_dir")
+	done
+done
+
 for index in "${!package_roots[@]}"; do
 	package_root=${package_roots[$index]}
 	installed_package=${package_installed[$index]}

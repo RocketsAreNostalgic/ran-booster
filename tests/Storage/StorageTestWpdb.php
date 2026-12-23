@@ -4,10 +4,17 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
-require_once __DIR__ . '/StorageTestEnvironment.php';
+require_once __DIR__ . '/DatabaseDropInWpdb.php';
 
-/** Schema fixture for tests that do not load WordPress's database class. */
-class StorageTestWpdb extends \RAN\Storage\SchemaConnection {
+/**
+ * Factory for native-identity \wpdb test doubles with a connected StorageTestMysqli handle.
+ */
+final class StorageTestWpdb {
 
-	use StorageTestDatabaseBehavior;
+	public static function create(): \wpdb {
+		$wpdb      = new \wpdb();
+		$wpdb->dbh = new StorageTestMysqli( $wpdb );
+
+		return $wpdb;
+	}
 }

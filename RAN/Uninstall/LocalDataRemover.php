@@ -28,7 +28,6 @@ use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Storage\AtomicStorage;
 use RAN\Storage\Database;
-use RAN\Storage\SchemaConnection;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
 
@@ -130,7 +129,7 @@ class LocalDataRemover {
 	/** A read-only snapshot; it does not exclude work that begins after this check. */
 	private function assert_no_recorded_custody(): void {
 		$database = $this->database;
-		if ( ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection ) || ! isset( $database->options ) || ! is_string( $database->options ) || '' === $database->options ) {
+		if ( ! $database instanceof \wpdb || '' === $database->options ) {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
 		$options = $database->prepare(
@@ -148,14 +147,13 @@ class LocalDataRemover {
 			}
 			$present[ $name ] = true;
 		}
-		$suppress_errors      = method_exists( $database, 'suppress_errors' ) ? $database->suppress_errors( ... ) : null;
-		$previous_suppression = $suppress_errors?->__invoke( true );
+		$previous_suppression = $database->suppress_errors( true );
 		try {
 			$mode_rows = $this->custody_rows( $database, 'SELECT @@lower_case_table_names AS lower_case_table_names' );
 		} catch ( \Throwable ) {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		} finally {
-			$suppress_errors?->__invoke( $previous_suppression );
+			$database->suppress_errors( $previous_suppression );
 		}
 		$value = $mode_rows[0]->lower_case_table_names ?? null;
 		if ( 1 !== count( $mode_rows ) || ! in_array( $value, array( 0, 1, 2, '0', '1', '2' ), true ) ) {
@@ -201,27 +199,19 @@ class LocalDataRemover {
 	}
 
 	/** @return list<object> */
-	private function custody_rows( \wpdb|SchemaConnection $database, mixed $query ): array {
+	private function custody_rows( \wpdb $database, mixed $query ): array {
 		if ( ! is_string( $query ) ) {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
-		$read_error           = static fn (): string => (string) $database->last_error;
-		$database->last_error = '';
-		if ( $database instanceof \wpdb || property_exists( $database, 'last_result' ) ) {
-			$read_result           = static fn (): mixed => $database->last_result;
-			$database->last_result = null;
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish cancelled queries and errors from empty results.
-			$result = $database->query( $query );
-			$rows   = $read_result();
-			if ( false === $result || ! is_array( $rows ) || ( is_int( $result ) && count( $rows ) !== $result ) || '' !== $read_error() ) {
-				throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
-			}
-		} else {
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish absence from errors.
-			$rows = $database->get_results( $query );
-			if ( ! is_array( $rows ) || '' !== $read_error() ) {
-				throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
-			}
+		$read_error            = static fn (): string => (string) $database->last_error;
+		$read_result           = static fn (): mixed => $database->last_result;
+		$database->last_error  = '';
+		$database->last_result = null;
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish cancelled queries and errors from empty results.
+		$result = $database->query( $query );
+		$rows   = $read_result();
+		if ( false === $result || ! is_array( $rows ) || ( is_int( $result ) && count( $rows ) !== $result ) || '' !== $read_error() ) {
+			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
 		foreach ( $rows as $row ) {
 			if ( ! is_object( $row ) ) {
@@ -244,9 +234,7 @@ class LocalDataRemover {
 		$database = $this->database;
 		if ( ! function_exists( 'delete_option' )
 			|| ! $this->has_update_transient_storage()
-			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
-			|| ! isset( $database->options )
-			|| ! is_string( $database->options )
+			|| ! $database instanceof \wpdb
 			|| '' === $database->options
 		) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
@@ -268,7 +256,7 @@ class LocalDataRemover {
 	/** Bypass WordPress option caches after deletion, including their negative cache. */
 	private function option_is_absent( string $option ): bool {
 		$database = $this->database;
-		if ( ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection ) || ! isset( $database->options ) || ! is_string( $database->options ) || '' === $database->options ) {
+		if ( ! $database instanceof \wpdb || '' === $database->options ) {
 			return false;
 		}
 		try {
@@ -370,7 +358,7 @@ class LocalDataRemover {
 			return false;
 		}
 		$database = $this->database;
-		if ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection ) {
+		if ( ! $database instanceof \wpdb ) {
 			return false;
 		}
 		if ( $this->is_multisite_scope() ) {
@@ -380,9 +368,7 @@ class LocalDataRemover {
 				&& '' !== $database->sitemeta;
 		}
 
-		return isset( $database->options )
-			&& is_string( $database->options )
-			&& '' !== $database->options;
+		return '' !== $database->options;
 	}
 
 	private function using_external_object_cache(): bool {
@@ -402,7 +388,7 @@ class LocalDataRemover {
 	private function read_authoritative_update_transient( string $transient_name ): array {
 		$database = $this->database;
 		if ( ! function_exists( 'maybe_unserialize' )
-			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+			|| ! $database instanceof \wpdb
 		) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
@@ -438,10 +424,7 @@ class LocalDataRemover {
 			}
 			$raw = $rows[0]->meta_value ?? null;
 		} else {
-			if ( ! isset( $database->options )
-				|| ! is_string( $database->options )
-				|| '' === $database->options
-			) {
+			if ( '' === $database->options ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
 			$rows = $this->custody_rows(
@@ -479,7 +462,7 @@ class LocalDataRemover {
 	private function write_authoritative_db_update_transient( string $transient_name, object $value, string $expected_raw ): bool {
 		$database = $this->database;
 		if ( ! function_exists( 'maybe_serialize' )
-			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+			|| ! $database instanceof \wpdb
 		) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
@@ -530,10 +513,7 @@ class LocalDataRemover {
 			return true;
 		}
 
-		if ( ! isset( $database->options )
-			|| ! is_string( $database->options )
-			|| '' === $database->options
-		) {
+		if ( '' === $database->options ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 		$query = $database->prepare(
@@ -665,7 +645,7 @@ class LocalDataRemover {
 		$database = $this->database;
 		if ( null === $this->verified_table_prefix
 			|| null === $this->lower_case_table_names
-			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+			|| ! $database instanceof \wpdb
 		) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
@@ -751,9 +731,7 @@ class LocalDataRemover {
 	/** Bypass WordPress metadata caches after deletion to distinguish absence from write errors. */
 	private function user_meta_is_absent( string $meta_key ): bool {
 		$database = $this->database;
-		if ( ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
-			|| ! isset( $database->usermeta )
-			|| ! is_string( $database->usermeta )
+		if ( ! $database instanceof \wpdb
 			|| '' === $database->usermeta
 		) {
 			return false;
@@ -805,8 +783,8 @@ class LocalDataRemover {
 			}
 		}
 
-		if ( ( $this->database instanceof \wpdb || $this->database instanceof SchemaConnection )
-			&& isset( $this->database->options ) && is_string( $this->database->options ) && '' !== $this->database->options ) {
+		if ( $this->database instanceof \wpdb
+			&& '' !== $this->database->options ) {
 			$deleted_locks = 0;
 			foreach ( AtomicStorage::EPHEMERAL_LOCK_PREFIXES as $prefix ) {
 				$like  = $this->database->esc_like( $prefix ) . '%';

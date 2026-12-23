@@ -11,7 +11,7 @@ namespace RAN\Tests\Admin\DashboardRouting;
 
 use RAN\Deployment\DeploymentRequest;
 
-final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnection {
+final class DashboardActivityWpdb extends \wpdb {
 
 	/** @var list<array<string, mixed>> */
 	public array $rows = array();
@@ -27,7 +27,12 @@ final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnect
 		return '8.4.6';
 	}
 
-	public function prepare( string $query, mixed ...$arguments ): string {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query = (string) $query;
 		foreach ( $arguments as $argument ) {
 			$query = (string) preg_replace_callback(
 				'/%[dis]/',
@@ -42,21 +47,35 @@ final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnect
 		return $query;
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The wpdb fixture retains the query call signature while returning the controlled database result.
-	public function query( string $query ): int {
+	/**
+	 * @param string $query
+	 * @return int
+	 */
+	public function query( $query ) {
+		unset( $query );
 		++$this->writes;
 		return 0;
 	}
 
-	/** @param array<string, mixed> $data */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- The wpdb fixture retains the insert call signature while returning the controlled database result.
-	public function insert( string $table, array $data ): false {
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $table, $data, $format );
 		++$this->writes;
 		return false;
 	}
 
-	/** @return list<object> */
-	public function get_results( string $query ): array {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): array {
+		unset( $output );
+		$query         = (string) $query;
 		$this->reads[] = $query;
 		if ( str_contains( $query, 'FROM wp_ran_booster_activity ' ) ) {
 			$rows = $this->activity_rows;

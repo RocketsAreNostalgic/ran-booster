@@ -357,9 +357,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_GET['ran_booster_interaction_outcome'] = 'validation_failure';
 		$_SERVER['HTTP_HX_REQUEST']              = 'true';
 		$_SERVER['HTTP_HX_TARGET']               = 'ran-booster-provider-profile-region';
-		$this->headers                           = array();
-
-		$facade->prepare_pending_feedback();
+		$observed                                = \RAN\Tests\Support\HtmxResponseCapture::observe( static fn () => $facade->prepare_pending_feedback() );
+		$this->headers                           = $observed->headers;
 
 		self::assertSame( array(), $this->headers );
 	}
@@ -376,9 +375,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_GET['repository']         = '202';
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-provider-profile-region';
-		$this->headers              = array();
-
-		$facade->prepare_pending_feedback();
+		$observed                   = \RAN\Tests\Support\HtmxResponseCapture::observe( static fn () => $facade->prepare_pending_feedback() );
+		$this->headers              = $observed->headers;
 
 		self::assertSame( array(), $this->headers );
 	}
@@ -601,8 +599,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$this->load_query_from_url( $url );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-provider-profile-region';
-		$this->headers              = array();
-		$this->facade()->prepare_pending_feedback();
+		$observed                   = \RAN\Tests\Support\HtmxResponseCapture::observe( fn () => $this->facade()->prepare_pending_feedback() );
+		$this->headers              = $observed->headers;
 
 		self::assertNull( $this->header( 'HX-Trigger-After-Swap' ) );
 		self::assertNotNull( $this->header( 'HX-Replace-Url' ) );
@@ -1232,20 +1230,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	private function facade(): CoreAdminInteractionFacade {
-		return new CoreAdminInteractionFacade(
-			function ( string $name, string $value ): void {
-				$this->headers[] = array( $name, $value );
-			},
-			function ( int $status ): void {
-				$this->statuses[] = $status;
-			},
-			function ( string $url ): void {
-				$this->redirects[] = $url;
-			},
-			static function (): never {
-				throw new InteractionTerminated();
-			}
-		);
+		return new CoreAdminInteractionFacade();
 	}
 
 	private function set_enhanced_request(): void {
@@ -1267,12 +1252,15 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	private function capture_termination( callable $callback ): void {
-		try {
-			$callback();
-			self::fail( 'The facade response must terminate the request.' );
-		} catch ( InteractionTerminated ) {
-			$this->addToAssertionCount( 1 );
+		$capture         = \RAN\Tests\Support\HtmxResponseCapture::capture( $callback );
+		$this->headers   = array_merge( $this->headers, $capture->headers );
+		$this->statuses  = array_merge( $this->statuses, $capture->statuses );
+		$this->redirects = array_merge( $this->redirects, $capture->redirects );
+		if ( '' !== $capture->body ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replays captured response bytes into the test's own output buffer.
+			echo $capture->body;
 		}
+		self::assertTrue( $capture->terminated, 'The facade response must terminate the request.' );
 	}
 
 	private function header( string $name ): ?string {
@@ -1294,9 +1282,4 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 
 		return $parsed;
 	}
-}
-
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused termination sentinel belongs with its facade test.
-final class InteractionTerminated extends RuntimeException {
 }

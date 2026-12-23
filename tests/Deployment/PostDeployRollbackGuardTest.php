@@ -35,13 +35,11 @@ use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Storage\Database;
-use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\SchemaConnection;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\CapturesBoosterLog;
@@ -470,8 +468,8 @@ final class PostDeployRollbackGuardTest extends TestCase {
 	}
 
 	/** Serves ActivityStore's announcement read from AttemptRepositoryDatabase's stored activity rows. */
-	private function activity_reading_connection(): DeploymentWriteConnection {
-		return new class( $this->database ) extends SchemaConnection implements DeploymentWriteConnection {
+	private function activity_reading_connection(): \wpdb {
+		return new class( $this->database ) extends \wpdb {
 			public function __construct( private AttemptRepositoryDatabase $database ) {
 			}
 
@@ -479,24 +477,46 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				return $this->database->get_charset_collate();
 			}
 
-			public function esc_like( string $value ): string {
-				return $this->database->esc_like( $value );
+			/** @param string $text */
+			public function esc_like( $text ): string {
+				return $this->database->esc_like( $text );
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
-				return $this->database->prepare( $query, ...$arguments );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): mixed {
+				return $this->database->prepare( $query, ...$args );
 			}
 
-			public function get_var( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
+				unset( $x, $y );
 				return $this->database->get_var( $query );
 			}
 
-			public function get_row( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				unset( $output, $y );
 				return $this->database->get_row( $query );
 			}
 
-			public function get_results( string $query ): mixed {
-				if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				unset( $output );
+				if ( ! is_string( $query ) || 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
 					return $this->database->get_results( $query );
 				}
 				$rows = array_filter( $this->database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
@@ -510,11 +530,18 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				);
 			}
 
-			public function query( string $query ): int|bool {
+			/** @param string $query */
+			public function query( $query ): int|bool {
 				return $this->database->query( $query );
 			}
 
-			public function insert( string $table, array $data ): mixed {
+			/**
+			 * @param string               $table
+			 * @param array<string, mixed> $data
+			 * @param mixed                $format
+			 */
+			public function insert( $table, $data, $format = null ): mixed {
+				unset( $format );
 				return $this->database->insert( $table, $data );
 			}
 		};

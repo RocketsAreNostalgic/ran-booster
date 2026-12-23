@@ -7,8 +7,6 @@ namespace RAN\Tests\Activity;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Storage\DeploymentWriteConnection;
-use RAN\Storage\SchemaConnection;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/ActivityConnection.php';
@@ -57,7 +55,7 @@ final class NeedsAttentionAnnouncementSqlTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- SQL adapter is private to the needs-attention proof.
-final class NeedsAttentionSqlConnection extends SchemaConnection implements DeploymentWriteConnection {
+final class NeedsAttentionSqlConnection extends \wpdb {
 	public PDO $database;
 
 	public function __construct() {
@@ -69,11 +67,17 @@ final class NeedsAttentionSqlConnection extends SchemaConnection implements Depl
 		return '';
 	}
 
-	public function esc_like( string $value ): string {
-		return addcslashes( $value, '_%\\' );
+	/** @param string $value */
+	public function esc_like( $value ): string {
+		return addcslashes( (string) $value, '_%\\' );
 	}
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query = (string) $query;
 		foreach ( $arguments as $argument ) {
 			$query = (string) preg_replace_callback(
 				'/%[isd]/',
@@ -89,13 +93,25 @@ final class NeedsAttentionSqlConnection extends SchemaConnection implements Depl
 		return $query;
 	}
 
-	public function get_var( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+		unset( $x, $y );
 		$this->last_error = '';
 		return 'SELECT @@lower_case_table_names' === $query ? '0' : null;
 	}
 
-	public function get_row( string $query ): mixed {
-		if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE Name = '([^']+)'$/", $query, $match ) ) {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @param int         $y
+	 */
+	public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+		unset( $output, $y );
+		if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE Name = '([^']+)'$/", (string) $query, $match ) ) {
 			return (object) array(
 				'Name'   => $match[1],
 				'Engine' => 'InnoDB',
@@ -104,8 +120,15 @@ final class NeedsAttentionSqlConnection extends SchemaConnection implements Depl
 		return null;
 	}
 
-	/** SQLite runs the store's own reads and writes; only MySQL's catalog checks are answered here, as InnoDB with Booster's schema. */
-	public function get_results( string $query ): mixed {
+	/**
+	 * SQLite runs the store's own reads and writes; only MySQL's catalog checks are answered here, as InnoDB with Booster's schema.
+	 *
+	 * @param string|null $query
+	 * @param string      $output
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+		unset( $output );
+		$query = (string) $query;
 		if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
 			return array_map( static fn ( array $row ): object => (object) $row, ActivityConnection::default_columns() );
 		}
@@ -116,11 +139,21 @@ final class NeedsAttentionSqlConnection extends SchemaConnection implements Depl
 		return false === $result ? false : $result->fetchAll( PDO::FETCH_ASSOC );
 	}
 
-	public function query( string $query ): int|bool {
-		return $this->database->exec( $query );
+	/**
+	 * @param string $query
+	 * @return int|false
+	 */
+	public function query( $query ) {
+		return $this->database->exec( (string) $query );
 	}
 
-	public function insert( string $table, array $data ): mixed {
+	/**
+	 * @param string                    $table
+	 * @param array<string, mixed>      $data
+	 * @param array<string>|string|null $format
+	 */
+	public function insert( $table, $data, $format = null ): int|false {
+		unset( $table, $data, $format );
 		throw new \LogicException( 'The needs-attention proof does not insert through this adapter.' );
 	}
 }

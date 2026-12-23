@@ -47,20 +47,10 @@ final class CoreAdminInteractionFacade implements
 	/** @var array{provider: string, id: string}|null */
 	private ?array $rotated_webhook = null;
 
-	/** @param (callable(): never)|null $terminate */
-	public function __construct(
-		?callable $emit_header = null,
-		?callable $emit_status = null,
-		?callable $redirect = null,
-		?callable $terminate = null
-	) {
+	public function __construct() {
 		$this->flow = new SignedAdminInteractionFlow(
 			$this->resolve_pending_request( ... ),
-			$emit_header,
-			$emit_status,
-			$redirect,
-			$terminate,
-			ProviderProfileAdminController::storage_error_html( ... )
+			format_error_html: ProviderProfileAdminController::storage_error_html( ... )
 		);
 	}
 

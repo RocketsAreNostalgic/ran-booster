@@ -9,7 +9,6 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement\Operation;
 
-use Closure;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Webhook\WebhookStateStore;
@@ -74,15 +73,6 @@ final class WebhookOperationCoordinator {
 		'wp_http.http_request_not_executed' => true,
 	);
 
-	/** @var Closure(string): bool */
-	private Closure $acquire_lock;
-
-	/** @var Closure(string): bool */
-	private Closure $release_lock;
-
-	/** @var Closure(): string */
-	private Closure $clock;
-
 	/** @var array<string, true> */
 	private array $held_locks = array();
 
@@ -90,11 +80,7 @@ final class WebhookOperationCoordinator {
 	private array $lease_tokens = array();
 
 	/**
-	 * Configure the coordinator with Core webhook collaborators and optional locking, clock, and storage-provisioning dependencies.
-	 *
-	 * @param callable(string): bool|null $acquire_lock
-	 * @param callable(string): bool|null $release_lock
-	 * @param callable(): string|null     $clock
+	 * Configure the coordinator with Core webhook collaborators and optional activity and storage-provisioning dependencies.
 	 */
 	public function __construct(
 		private readonly WebhookReadiness $readiness,
@@ -102,33 +88,8 @@ final class WebhookOperationCoordinator {
 		private readonly SecretsFile $secrets,
 		private readonly ProviderRegistry $providers,
 		private readonly ?\RAN\Activity\ActivityStore $activity = null,
-		?callable $acquire_lock = null,
-		?callable $release_lock = null,
-		?callable $clock = null,
 		private readonly ?SecretsStorageProvisioner $secrets_storage = null
 	) {
-		$this->clock        = null === $clock
-			? static fn (): string => WebhookStateStore::now_utc()
-			: Closure::fromCallable( $clock );
-		$this->acquire_lock = null === $acquire_lock
-			? function ( string $name ): bool {
-				$lease = AtomicStorage::acquire_option_lease( $name, self::LEASE_TTL_SECONDS, $this->now_timestamp() );
-				if ( null === $lease ) {
-					return false;
-				}
-				$this->lease_tokens[ $name ] = $lease;
-
-				return true;
-			}
-			: Closure::fromCallable( $acquire_lock );
-		$this->release_lock = null === $release_lock
-			? function ( string $name ): bool {
-				$lease = $this->lease_tokens[ $name ] ?? null;
-				unset( $this->lease_tokens[ $name ] );
-
-				return is_string( $lease ) && AtomicStorage::release_option_lease( $name, $lease );
-			}
-			: Closure::fromCallable( $release_lock );
 	}
 
 	/**
@@ -322,7 +283,7 @@ final class WebhookOperationCoordinator {
 		$this->complete_activity( $activity_id, 'upsert', $success_code, true, $remote );
 
 		// upsert() never self-pings; Core explicitly calls ping() after every succeeded upsert.
-		$ping_since = ( $this->clock )();
+		$ping_since = WebhookStateStore::now_utc();
 		$ping       = $this->run_ping( $provider, $target, $credential_id );
 
 		return $this->outcome(
@@ -795,7 +756,7 @@ final class WebhookOperationCoordinator {
 	 * deliveries arriving later in the same second still confirm immediately.
 	 */
 	private function next_listen_since( ?string $previous_verified ): string {
-		$now = ( $this->clock )();
+		$now = WebhookStateStore::now_utc();
 		if ( null === $previous_verified || WebhookStateStore::compare_timestamps( $previous_verified, $now ) < 0 ) {
 			return $now;
 		}
@@ -825,10 +786,15 @@ final class WebhookOperationCoordinator {
 	private function with_target_lock( string $operation, string $provider_code, string $repository_id, callable $callback ): array {
 		$name = AtomicStorage::WEBHOOK_LOCK_PREFIX . substr( hash( 'sha256', $provider_code . "\0" . $repository_id ), 0, 32 );
 		try {
-			if ( isset( $this->held_locks[ $name ] ) || ! ( $this->acquire_lock )( $name ) ) {
+			if ( isset( $this->held_locks[ $name ] ) ) {
 				return $this->outcome( $operation, 'operation_busy', inline_safe: true );
 			}
-			$this->held_locks[ $name ] = true;
+			$lease = AtomicStorage::acquire_option_lease( $name, self::LEASE_TTL_SECONDS, time() );
+			if ( null === $lease ) {
+				return $this->outcome( $operation, 'operation_busy', inline_safe: true );
+			}
+			$this->lease_tokens[ $name ] = $lease;
+			$this->held_locks[ $name ]   = true;
 		} catch ( Throwable $failure ) {
 			$this->log_operation_exception( 'webhook lock acquisition failed', $operation, $provider_code, 'lock_acquire', $failure );
 			return $this->outcome( $operation, 'operation_busy', inline_safe: true );
@@ -844,7 +810,9 @@ final class WebhookOperationCoordinator {
 			}
 		} finally {
 			try {
-				$released = ( $this->release_lock )( $name );
+				$lease = $this->lease_tokens[ $name ] ?? null;
+				unset( $this->lease_tokens[ $name ] );
+				$released = is_string( $lease ) && AtomicStorage::release_option_lease( $name, $lease );
 			} catch ( Throwable $failure ) {
 				$this->log_operation_exception( 'webhook lock release failed', $operation, $provider_code, 'lock_release', $failure );
 				$released = false;
@@ -869,14 +837,6 @@ final class WebhookOperationCoordinator {
 			successful: false,
 			inline_safe: false
 		);
-	}
-
-	private function now_timestamp(): int {
-		$now    = ( $this->clock )();
-		$format = 20 === strlen( $now ) ? '!Y-m-d\TH:i:s\Z' : '!Y-m-d\TH:i:s.u\Z';
-		$moment = \DateTimeImmutable::createFromFormat( $format, $now, new \DateTimeZone( 'UTC' ) );
-
-		return false === $moment ? time() : $moment->getTimestamp();
 	}
 
 	/** @param array{provider_code:string,repository_id:string,repository:string,endpoint:string} $target */

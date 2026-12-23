@@ -12,6 +12,8 @@ use RAN\Storage\CredentialUsageReader;
 use RuntimeException;
 use RAN\Tests\Support\CredentialUsageDatabase;
 
+require_once __DIR__ . '/StorageTestWpdb.php';
+
 final class CredentialUsageReaderTest extends TestCase {
 
 	public function test_native_admission_follows_lifecycle_and_identity_validation_without_querying(): void {
@@ -42,7 +44,7 @@ final class CredentialUsageReaderTest extends TestCase {
 			array( '8.4.6', '!', 'The repository credential identity is invalid.' ),
 			array( '8.4.6', 'profile_one', 'Booster could not verify repository credential usage.' ),
 		) as [$server_version, $credential, $message] ) {
-			$lifecycle_database              = new CredentialUsageDatabase();
+			$lifecycle_database              = StorageTestWpdb::create();
 			$lifecycle_database->server_info = $server_version;
 			$reader                          = new CredentialUsageReader( $database, 'wp_ran_booster_packages', new \RAN\Storage\Database( $lifecycle_database ) );
 			try {
@@ -55,26 +57,40 @@ final class CredentialUsageReaderTest extends TestCase {
 		}
 	}
 
-	public function test_declared_count_and_detail_reader_does_not_require_an_error_property(): void {
-		$database = new class() implements \RAN\Storage\CredentialUsageConnection {
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-				return $query;
+	public function test_declared_count_and_detail_reader_works_on_minimal_wpdb_double(): void {
+		$database = new class() extends \wpdb {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				unset( $args );
+				return (string) $query;
 			}
 
-			public function get_var( string $query ): int {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): int {
+				unset( $query, $x, $y );
+				return 1;
+			}
+
+			/** @param string $query */
+			public function query( $query ): int {
 				unset( $query );
 				return 1;
 			}
 
-			public function query( string $query ): bool {
-				unset( $query );
-				return true;
-			}
-
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
 				return array(
 					(object) array(
 						'type'    => '1',
@@ -83,7 +99,7 @@ final class CredentialUsageReaderTest extends TestCase {
 				);
 			}
 		};
-		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages', new \RAN\Storage\Database( new CredentialUsageDatabase() ) );
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 		self::assertSame(
 			array(
 				'total'    => 1,
@@ -109,7 +125,7 @@ final class CredentialUsageReaderTest extends TestCase {
 			);
 		}
 
-		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages' ) )->read( 'gh', 'profile_one' );
+		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'gh', 'profile_one' );
 
 		self::assertSame( 23, $usage['total'] );
 		self::assertCount( 20, $usage['packages'] );
@@ -124,7 +140,7 @@ final class CredentialUsageReaderTest extends TestCase {
 
 	public function test_credential_id_rejects_trailing_newline_via_anchored_regex(): void {
 		$database = new CredentialUsageDatabase();
-		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 
 		try {
 			$reader->read( 'gh', "profile_one\n" );
@@ -136,7 +152,7 @@ final class CredentialUsageReaderTest extends TestCase {
 	}
 
 	public function test_credential_usage_matches_credential_ids_case_sensitively(): void {
-		$database = new class() implements \RAN\Storage\CredentialUsageConnection {
+		$database = new class() extends \wpdb {
 			/** @var list<array{provider: string, credential_id: string, type: string, package: string}> */
 			public array $stored = array(
 				array(
@@ -156,8 +172,13 @@ final class CredentialUsageReaderTest extends TestCase {
 			/** @var list<string> */
 			public array $queries = array();
 
-			public function prepare( string $query, mixed ...$arguments ): string {
-				foreach ( $arguments as $argument ) {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				$query = (string) $query;
+				foreach ( $args as $argument ) {
 					$query = (string) preg_replace_callback(
 						'/%[dis]/',
 						static fn ( array $matches ): string => '%i' === $matches[0]
@@ -171,28 +192,42 @@ final class CredentialUsageReaderTest extends TestCase {
 				return $query;
 			}
 
-			public function get_var( string $query ): int {
-				$this->queries[] = $query;
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): int {
+				unset( $x, $y );
+				$sql             = (string) $query;
+				$this->queries[] = $sql;
 
-				return count( $this->matching_rows( $query ) );
+				return count( $this->matching_rows( $sql ) );
 			}
 
-			public function query( string $query ): bool {
-				$this->queries[] = $query;
+			/** @param string $query */
+			public function query( $query ): int {
+				$this->queries[] = (string) $query;
 
-				return true;
+				return 1;
 			}
 
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				$this->queries[] = $query;
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $output );
+				$sql             = (string) $query;
+				$this->queries[] = $sql;
 
 				return array_map(
 					static fn ( array $row ): object => (object) array(
 						'type'    => $row['type'],
 						'package' => $row['package'],
 					),
-					$this->matching_rows( $query )
+					$this->matching_rows( $sql )
 				);
 			}
 
@@ -216,7 +251,7 @@ final class CredentialUsageReaderTest extends TestCase {
 			}
 		};
 
-		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', new \RAN\Storage\Database( new CredentialUsageDatabase() ) ) )->read( 'gh', 'CredA' );
+		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'gh', 'CredA' );
 
 		self::assertSame( 1, $usage['total'] );
 		self::assertSame( array( 'upper/plugin.php' ), array_column( $usage['packages'], 'identifier' ) );
@@ -229,7 +264,7 @@ final class CredentialUsageReaderTest extends TestCase {
 
 	public function test_successful_empty_read_uses_one_exact_count_query(): void {
 		$database = new CredentialUsageDatabase();
-		$usage    = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages' ) )->read( 'bb', 'profile_two' );
+		$usage    = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'bb', 'profile_two' );
 
 		self::assertSame(
 			array(
@@ -285,7 +320,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database->rows  = $rows;
 
 		try {
-			( new CredentialUsageReader( $database, 'wp_ran_booster_packages' ) )->read( 'gh', 'canary_profile' );
+			( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'gh', 'canary_profile' );
 			self::fail( 'A malformed usage result must fail closed.' );
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'Booster could not verify repository credential usage.', $exception->getMessage() );
@@ -299,7 +334,7 @@ final class CredentialUsageReaderTest extends TestCase {
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'Booster could not verify repository credential usage.' );
-		( new CredentialUsageReader( $database, 'wp_ran_booster_packages' ) )->read( 'gh', 'profile_one' );
+		( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'gh', 'profile_one' );
 	}
 
 	public function test_unsafe_package_paths_remain_counted_but_never_become_installed_links(): void {
@@ -324,7 +359,7 @@ final class CredentialUsageReaderTest extends TestCase {
 			),
 		);
 
-		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages' ) )->read( 'gh', 'profile_one' );
+		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) ) )->read( 'gh', 'profile_one' );
 
 		self::assertSame( 4, $usage['total'] );
 		self::assertSame( array( false, false, false, false ), array_column( $usage['packages'], 'installed' ) );
@@ -374,7 +409,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database                = new CredentialUsageDatabase();
 		$database->count         = '3';
 		$database->update_result = 3;
-		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 
 		$updated = $reader->reassign( 'gh', 'cred_old', 'cred_new' );
 
@@ -399,7 +434,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database                = new CredentialUsageDatabase();
 		$database->count         = '2';
 		$database->update_result = 2;
-		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 
 		$updated = $reader->reassign( 'gh', 'cred_old', null );
 
@@ -422,7 +457,7 @@ final class CredentialUsageReaderTest extends TestCase {
 
 	public function test_reassign_rejects_same_or_invalid_credential_ids_and_rolls_back_on_failure(): void {
 		$database = new CredentialUsageDatabase();
-		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 
 		try {
 			$reader->reassign( 'gh', 'cred_same', 'cred_same' );
@@ -447,7 +482,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$remaining_db->count             = '2';
 		$remaining_db->update_result     = 1;
 		$remaining_db->post_update_count = '1';
-		$remaining_reader                = new CredentialUsageReader( $remaining_db, 'wp_ran_booster_packages' );
+		$remaining_reader                = new CredentialUsageReader( $remaining_db, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 		try {
 			$remaining_reader->reassign( 'gh', 'cred_old', 'cred_new' );
 			self::fail( 'Remaining references after UPDATE must roll back.' );
@@ -461,7 +496,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$commit_fail_db->count         = '2';
 		$commit_fail_db->update_result = 2;
 		$commit_fail_db->fail_query_on = 'COMMIT';
-		$commit_fail_reader            = new CredentialUsageReader( $commit_fail_db, 'wp_ran_booster_packages' );
+		$commit_fail_reader            = new CredentialUsageReader( $commit_fail_db, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 		try {
 			$commit_fail_reader->reassign( 'gh', 'cred_old', null );
 			self::fail( 'A failed COMMIT must roll back.' );
@@ -484,7 +519,7 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database->update_result     = 1;
 		$database->post_update_count = '0';
 
-		$reader = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+		$reader = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
 		$usage  = $reader->read( 'gh', 'sole_cred' );
 		self::assertSame( 1, $usage['total'] );
 		self::assertStringNotContainsString( 'credential_id IS NULL', $database->prepared[0]['query'] );

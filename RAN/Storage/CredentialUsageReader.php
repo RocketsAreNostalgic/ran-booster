@@ -234,7 +234,7 @@ final class CredentialUsageReader {
 	}
 
 	/**
-	 * @return array{0: \wpdb|CredentialUsageConnection, 1: string}
+	 * @return array{0: \wpdb, 1: string}
 	 */
 	private function resolve_database( string $error_code ): array {
 		$database = $this->database;
@@ -242,7 +242,7 @@ final class CredentialUsageReader {
 			global $wpdb;
 			$database = $wpdb;
 		}
-		if ( ! $database instanceof \wpdb && ! $database instanceof CredentialUsageConnection ) {
+		if ( ! $database instanceof \wpdb ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal storage exception copy; escaped at the admin boundary.
 			throw self::failure( $error_code );
 		}
@@ -251,7 +251,7 @@ final class CredentialUsageReader {
 	}
 
 	/**
-	 * @return array{0: string, 1: list<string>}
+	 * @return array{0: literal-string, 1: list<string>}
 	 */
 	private function credential_where_clause( string $provider_value, string $credential_id ): array {
 		return array(
@@ -260,7 +260,7 @@ final class CredentialUsageReader {
 		);
 	}
 
-	private function read_count( \wpdb|CredentialUsageConnection $database, string $count_query ): int {
+	private function read_count( \wpdb $database, string $count_query ): int {
 		$count = $database->get_var( $count_query );
 		$this->assert_query_succeeded( $database );
 		if ( ! is_int( $count ) && ( ! is_string( $count ) || 1 !== preg_match( '/^(0|[1-9][0-9]*)$/D', $count ) ) ) {

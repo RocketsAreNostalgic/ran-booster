@@ -37,7 +37,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		$ran_booster_storage_test_option_write_result     = true;
 		$GLOBALS['ran_booster_storage_test_schema_unset'] = true;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-		$wpdb = new StorageTestWpdb();
+		$wpdb = StorageTestWpdb::create();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -87,7 +87,26 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public function test_schema_admission_does_not_replace_existing_version_rejection(): void {
 		global $ran_booster_storage_test_options;
 		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '12.0';
-		$connection = new \RAN\Tests\Support\CredentialUsageDatabase();
+		$connection = new class() {
+			/** @var list<string> */
+			public array $prepared = array();
+
+			public function db_server_info(): string {
+				return '8.4.6';
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				return 'SHOW ENGINES' === $query
+					? array(
+						(object) array(
+							'Engine'  => 'InnoDB',
+							'Support' => 'DEFAULT',
+						),
+					)
+					: array();
+			}
+		};
 		try {
 			( new Database( $connection ) )->install();
 			self::fail( 'The stored unsupported version must be rejected first.' );
@@ -250,17 +269,13 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		global $ran_booster_storage_test_options, $wpdb;
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- dbDelta and the table helpers share this isolated connection.
-		$wpdb = new class( $suffix ) extends StorageTestWpdb {
-			public function __construct( private string $suffix ) {
+		$wpdb             = StorageTestWpdb::create();
+		$wpdb->on_get_var = static function ( string $query, \Closure $fallback ) use ( $wpdb, $suffix ): int|string|null {
+			if ( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( 'wp_ran_booster_' . $suffix ) ) === $query ) {
+				return 1;
 			}
 
-			public function get_var( string $query ): int|string|null {
-				if ( $this->prepare( 'SHOW TABLES LIKE %s', $this->esc_like( 'wp_ran_booster_' . $this->suffix ) ) === $query ) {
-					return 1;
-				}
-
-				return parent::get_var( $query );
-			}
+			return $fallback( $query );
 		};
 
 		try {
@@ -310,7 +325,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		foreach ( array( 'option', 'activity', 'read_failure' ) as $state ) {
 			$ran_booster_storage_test_options = array();
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated lifecycle fixture for each existing-state scenario.
-			$wpdb = new StorageTestWpdb();
+			$wpdb = StorageTestWpdb::create();
 			if ( 'option' === $state ) {
 				$ran_booster_storage_test_options['ran_booster_legacy'] = 'existing';
 			} elseif ( 'activity' === $state ) {
@@ -694,20 +709,19 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		global $wpdb;
 
 		$this->install_current_schema();
-		$connection                         = new class() extends StorageTestWpdb {
-			public bool $fail_status_fallback        = false;
-			public ?bool $status_fallback_suppressed = null;
-
-			public function get_row( string $query ): ?object {
-				if ( str_contains( $query, 'WHERE LOWER(Name)' ) ) {
-					$this->status_fallback_suppressed = $this->errors_suppressed;
-					if ( $this->fail_status_fallback ) {
-						$this->last_error = 'database details must not escape';
-						return null;
-					}
+		$connection                         = StorageTestWpdb::create();
+		$fail_status                        = new \ArrayObject( array( 'fail' => false ) );
+		$status_fallback_suppressed         = null;
+		$connection->on_get_row             = static function ( string $query, \Closure $fallback ) use ( $connection, &$status_fallback_suppressed, $fail_status ): ?object {
+			if ( str_contains( $query, 'WHERE LOWER(Name)' ) ) {
+				$status_fallback_suppressed = $connection->errors_suppressed;
+				if ( (bool) $fail_status['fail'] ) {
+					$connection->last_error = 'database details must not escape';
+					return null;
 				}
-				return parent::get_row( $query );
 			}
+
+			return $fallback( $query );
 		};
 		$connection->lower_case_table_names = 2;
 		$connection->schema_tables          = $wpdb->schema_tables;
@@ -715,22 +729,22 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		unset( $connection->schema_tables['wp_ran_booster_packages'] );
 
 		foreach ( array( false, true ) as $previous ) {
-			$connection->errors_suppressed          = $previous;
-			$connection->fail_status_fallback       = false;
-			$connection->status_fallback_suppressed = null;
+			$connection->errors_suppressed = $previous;
+			$fail_status['fail']           = false;
+			$status_fallback_suppressed    = null;
 			( new Database( $connection ) )->require_recovery_ready();
-			self::assertTrue( $connection->status_fallback_suppressed );
+			self::assertTrue( $status_fallback_suppressed );
 			self::assertSame( $previous, $connection->errors_suppressed );
 
-			$connection->fail_status_fallback       = true;
-			$connection->status_fallback_suppressed = null;
+			$fail_status['fail']        = true;
+			$status_fallback_suppressed = null;
 			try {
 				( new Database( $connection ) )->require_recovery_ready();
 				self::fail( 'Expected a failed case-folded status read to stop recovery.' );
 			} catch ( DatabaseLifecycleFailure $failure ) {
 				self::assertSame( 'schema_read_failed', $failure->reason() );
 			}
-			self::assertTrue( $connection->status_fallback_suppressed );
+			self::assertTrue( $status_fallback_suppressed );
 			self::assertSame( $previous, $connection->errors_suppressed );
 		}
 	}
@@ -815,15 +829,13 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public function test_invalid_activity_table_name_stops_install_before_ddl_or_onboarding( string $activity_table ): void {
 		global $ran_booster_storage_test_options, $wpdb;
 
-		$connection = new class( $activity_table ) extends StorageTestWpdb {
-			public function __construct( private string $activity_table ) {}
-
-			public function get_var( string $query ): int|string|null {
-				if ( $query === $this->prepare( 'SHOW TABLES LIKE %s', $this->esc_like( 'wp_ran_booster_activity' ) ) ) {
-					return $this->activity_table;
-				}
-				return parent::get_var( $query );
+		$connection             = StorageTestWpdb::create();
+		$connection->on_get_var = static function ( string $query, \Closure $fallback ) use ( $connection, $activity_table ): int|string|null {
+			if ( $query === $connection->prepare( 'SHOW TABLES LIKE %s', $connection->esc_like( 'wp_ran_booster_activity' ) ) ) {
+				return $activity_table;
 			}
+
+			return $fallback( $query );
 		};
 		try {
 			( new Database( $connection ) )->install();
@@ -843,7 +855,8 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		define( 'WP_CONTENT_DIR', dirname( __DIR__ ) . '/fixtures/wordpress' );
 		self::assertFileDoesNotExist( WP_CONTENT_DIR . '/db.php' );
 		$connection      = new class() extends \wpdb {
-			public function db_connect(): bool {
+			public function db_connect( $allow_bail = true ): bool {
+				unset( $allow_bail );
 				return false;
 			}
 		};
@@ -1030,7 +1043,8 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 						public mixed $dbh = null;
 					},
 					new class() extends \wpdb {
-						public function db_connect(): bool {
+						public function db_connect( $allow_bail = true ): bool {
+							unset( $allow_bail );
 							return false;
 						}
 					},
@@ -1074,22 +1088,29 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 					new class() extends \wpdb {
 						public int $override_calls = 0;
 
-						/** @return list<object>|null */
-						public function get_results( string $query ): ?array {
+						/**
+						 * @param string|null $query
+						 * @param string      $output
+						 * @return list<object>|null
+						 */
+						public function get_results( $query = null, $output = 'OBJECT' ): ?array {
 							++$this->override_calls;
-							return parent::get_results( $query );
+							return parent::get_results( $query, $output );
 						}
 					},
 					new class() extends \wpdb {
 						public int $override_calls = 0;
 
 						/**
-						 * @param array<string, mixed> $data
-						 * @param array<string, mixed> $where
+						 * @param string                    $table
+						 * @param array<string, mixed>      $data
+						 * @param array<string, mixed>      $where
+						 * @param array<string>|string|null $format
+						 * @param array<string>|string|null $where_format
 						 */
-						public function update( string $table, array $data, array $where ): int|false {
+						public function update( $table, $data, $where, $format = null, $where_format = null ): int|false {
 							++$this->override_calls;
-							return parent::update( $table, $data, $where );
+							return parent::update( $table, $data, $where, $format, $where_format );
 						}
 					},
 				);
@@ -1843,12 +1864,12 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public function test_recovery_readiness_pins_and_qualifies_database(): void {
 		global $wpdb;
 		$this->install_current_schema();
-		$wpdb->dbh          = (object) array( 'fixture' => true );
+		$wpdb->dbh          = new StorageTestMysqli( $wpdb );
 		$wpdb->read_queries = array();
 		$result             = ( new Database() )->require_recovery_ready();
 		self::assertSame( $wpdb->database_name, $result['database'] );
 		self::assertSame( $wpdb->dbh, $result['handle'] );
-		self::assertNull( $result['thread_id'] );
+		self::assertSame( '41', $result['thread_id'] );
 		self::assertContains( 'SHOW COLUMNS FROM `' . $wpdb->database_name . '`.`wp_ran_booster_packages`', $wpdb->read_queries );
 		self::assertContains( 'SHOW INDEX FROM `' . $wpdb->database_name . '`.`wp_ran_booster_deployment_attempts`', $wpdb->read_queries );
 	}
@@ -1856,17 +1877,16 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public function test_first_recovery_readiness_rejects_database_switch_during_capability_probe(): void {
 		global $wpdb;
 		$this->install_current_schema();
-		$connection                = new class() extends StorageTestWpdb {
-			/** @return list<object>|null */
-			public function get_results( string $query ): ?array {
-				$rows = parent::get_results( $query );
-				if ( 'SHOW ENGINES' === $query ) {
-					$this->database_name = 'other';
-				}
-				return $rows;
+		$connection                 = StorageTestWpdb::create();
+		$connection->on_get_results = static function ( string $query, \Closure $fallback ) use ( $connection ): ?array {
+			$rows = $fallback( $query );
+			if ( 'SHOW ENGINES' === $query ) {
+				$connection->database_name = 'other';
 			}
+
+			return $rows;
 		};
-		$connection->schema_tables = $wpdb->schema_tables;
+		$connection->schema_tables  = $wpdb->schema_tables;
 		try {
 			( new Database( $connection ) )->require_recovery_ready();
 			self::fail( 'The capability probe must not change the verified database.' );
@@ -1979,7 +1999,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		( new Database() )->install();
 	}
 
-	private function assert_incompatible_schema_fails_before_ddl( StorageTestWpdb $wpdb ): void {
+	private function assert_incompatible_schema_fails_before_ddl( \wpdb $wpdb ): void {
 		global $ran_booster_storage_test_options;
 
 		$wpdb->schemas = array();

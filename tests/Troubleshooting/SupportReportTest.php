@@ -540,17 +540,40 @@ final class SupportReportTest extends TestCase {
 		self::assertNull( $unavailable_data['sections']['diagnostics']['data']['deployment_worker']['running'] );
 
 		// Allowlisted cron spawn failure log line projects closed fields and strips raw exception prose/URLs.
-		$safe_spawn_log = SupportReport::safe_log( '[ran-booster] deployment worker cron spawn failed {"step":"deployment_worker","reason":"failed","exception_code":"91","message":"https://user:secret@private.example/wp-cron.php"}' );
-		self::assertSame( 'deployment worker cron spawn failed; attempt=Unknown; correlation=Unknown; outcome=Unknown; cause_code=91; reason=failed; step=deployment_worker', $safe_spawn_log );
+		$safe_spawn_log = $this->project_log_entry( '[ran-booster] deployment worker cron spawn failed {"step":"deployment_worker","reason":"failed","exception_code":"91","message":"https://user:secret@private.example/wp-cron.php"}' );
+		self::assertSame(
+			array(
+				'message'     => 'deployment worker cron spawn failed',
+				'attempt'     => 'Unknown',
+				'correlation' => 'Unknown',
+				'outcome'     => 'Unknown',
+				'cause'       => '91',
+				'reason'      => 'failed',
+				'step'        => 'deployment_worker',
+			),
+			$safe_spawn_log
+		);
 	}
 
 	public function test_failure_log_lines_show_only_a_numeric_cause_code(): void {
 		$line = '[ran-booster] branch archive preparation failed {"attempt_id":17,"correlation_id":"' . str_repeat( 'a', 32 ) . '","exception_class":"private-class-canary","exception_code":"1010"}';
-		self::assertSame( 'branch archive preparation failed; attempt=17; correlation=' . str_repeat( 'a', 32 ) . '; outcome=Unknown; cause_code=1010', SupportReport::safe_log( $line ) );
-		$leak = SupportReport::safe_log( str_replace( '"1010"', '"/var/www/token=abc"', $line ) );
-		self::assertIsString( $leak );
-		self::assertStringNotContainsString( 'token', $leak );
-		self::assertStringNotContainsString( 'private-class-canary', $leak );
+		self::assertSame(
+			array(
+				'message'     => 'branch archive preparation failed',
+				'attempt'     => '17',
+				'correlation' => str_repeat( 'a', 32 ),
+				'outcome'     => 'Unknown',
+				'cause'       => '1010',
+			),
+			$this->project_log_entry( $line )
+		);
+		$leak = $this->project_log_entry( str_replace( '"1010"', '"/var/www/token=abc"', $line ) );
+		self::assertIsArray( $leak );
+		self::assertSame( 'Unknown', $leak['cause'] ?? null );
+		$encoded = wp_json_encode( $leak );
+		self::assertIsString( $encoded );
+		self::assertStringNotContainsString( 'token', $encoded );
+		self::assertStringNotContainsString( 'private-class-canary', $encoded );
 	}
 
 	public function test_updater_codes_the_updaters_really_emit_are_not_reported_as_unknown(): void {
@@ -825,10 +848,6 @@ final class SupportReportTest extends TestCase {
 			self::assertArrayNotHasKey( 'exception_class', $first );
 			self::assertArrayNotHasKey( 'token', $first );
 
-			self::assertSame(
-				'branch provider archive request failed; attempt=19; correlation=' . str_repeat( 'b', 32 ) . '; outcome=Unknown; cause_code=429; reason=rate_limited; http_status=429; source_code=release_updater.rate_limited; step=prepare_archive',
-				SupportReport::safe_log( '[ran-booster] ' . $prefixes[0][0] . ' ' . wp_json_encode( $prefixes[0][1], JSON_UNESCAPED_SLASHES ) )
-			);
 			self::assertSame( 'wp_http.http_request_failed', $logging['data']['entries'][6]['source_code'] ?? null );
 			self::assertSame( 'github.sso_required', $logging['data']['entries'][9]['source_code'] ?? null );
 
@@ -854,14 +873,18 @@ final class SupportReportTest extends TestCase {
 
 	public function test_safe_log_templates_omit_raw_text_and_unreviewed_context(): void {
 		$line = '[ran-booster] attempt finished {"attempt_id":17,"correlation_id":"' . str_repeat( 'a', 32 ) . '","outcome_code":"archive_download_failed","package_slug":"private-package-canary","resolved_by":"private-actor-canary","exception_class":"private-exception-canary","resolved_ref":"private-ref-canary","branch_refusal":"target_is_working_copy"}';
-		$safe = SupportReport::safe_log( $line );
-		self::assertIsString( $safe );
-		self::assertStringContainsString( 'attempt finished; attempt=17; correlation=' . str_repeat( 'a', 32 ), $safe );
-		self::assertStringNotContainsString( 'canary', $safe );
-		self::assertStringNotContainsString( 'branch_refusal', $safe );
-		self::assertStringNotContainsString( 'target_is_working_copy', $safe );
+		$safe = $this->project_log_entry( $line );
+		self::assertIsArray( $safe );
+		self::assertSame( 'attempt finished', $safe['message'] ?? null );
+		self::assertSame( '17', $safe['attempt'] ?? null );
+		self::assertSame( str_repeat( 'a', 32 ), $safe['correlation'] ?? null );
+		$encoded = wp_json_encode( $safe );
+		self::assertIsString( $encoded );
+		self::assertStringNotContainsString( 'canary', $encoded );
+		self::assertStringNotContainsString( 'branch_refusal', $encoded );
+		self::assertStringNotContainsString( 'target_is_working_copy', $encoded );
 		foreach ( array( '[ran-booster] private-prose-canary', '[ran-booster] attempt finished suffix-canary', '[ran-booster] attempt finished {"attempt_id":"private-canary"', "[ran-booster] attempt finished\xff", '[ran-booster] attempt finished {"nested":{"a":{"b":{"c":1}}}}', str_repeat( 'x', 4097 ) ) as $unrecognized ) {
-			self::assertNull( SupportReport::safe_log( $unrecognized ) );
+			self::assertNull( $this->project_log_entry( $unrecognized ) );
 		}
 	}
 
@@ -2102,7 +2125,7 @@ final class SupportReportTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: list<string>, 3: list<string>}> */
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: array<string, string>, 3: list<string>}> */
 	public static function safe_log_operation_trace_cases(): array {
 		return array(
 			'release switch completed'   => array(
@@ -2114,7 +2137,12 @@ final class SupportReportTest extends TestCase {
 					'outcome_code' => 'outcome_uncertain',
 					'package_slug' => 'private-slug-canary',
 				),
-				array( 'outcome=outcome_uncertain', 'operation=release_switch', 'event=release_switch', 'step=complete_provider_native_mutation' ),
+				array(
+					'outcome'   => 'outcome_uncertain',
+					'operation' => 'release_switch',
+					'event'     => 'release_switch',
+					'step'      => 'complete_provider_native_mutation',
+				),
 				array( 'private-slug-canary' ),
 			),
 			'return to branch lock fail' => array(
@@ -2124,8 +2152,12 @@ final class SupportReportTest extends TestCase {
 					'step'           => 'return_to_branch_lock_acquire',
 					'exception_code' => '9',
 				),
-				array( 'cause_code=9', 'operation=theme', 'step=return_to_branch_lock_acquire' ),
-				array( 'reason=' ),
+				array(
+					'cause'     => '9',
+					'operation' => 'theme',
+					'step'      => 'return_to_branch_lock_acquire',
+				),
+				array( '"reason"' ),
 			),
 			'branch deploy transition'   => array(
 				'attempt finished',
@@ -2137,7 +2169,13 @@ final class SupportReportTest extends TestCase {
 					'outcome_code'   => 'persistence_uncertain',
 					'branch_reason'  => 'adopt_failed',
 				),
-				array( 'attempt=7', 'outcome=persistence_uncertain', 'operation=update', 'transition=running->needs_attention', 'branch_reason=adopt_failed' ),
+				array(
+					'attempt'       => '7',
+					'outcome'       => 'persistence_uncertain',
+					'operation'     => 'update',
+					'transition'    => 'running->needs_attention',
+					'branch_reason' => 'adopt_failed',
+				),
 				array(),
 			),
 			'unsafe fields fail closed'  => array(
@@ -2150,31 +2188,63 @@ final class SupportReportTest extends TestCase {
 					'reason'        => '/etc/passwd',
 					'branch_reason' => 'private_branch_reason',
 				),
-				array( 'outcome=Unknown' ),
+				array( 'outcome' => 'Unknown' ),
 				array( 'private.example', 'private_event_canary', 'a->b', 'ghp_', '/etc/passwd', 'private_branch_reason' ),
 			),
 		);
 	}
 
 	/**
-	 * @param array<string, mixed> $context
-	 * @param list<string>         $expected_substrings
-	 * @param list<string>         $forbidden_substrings
+	 * @param array<string, mixed>  $context
+	 * @param array<string, string> $expected_fields
+	 * @param list<string>          $forbidden_substrings
 	 */
 	#[DataProvider( 'safe_log_operation_trace_cases' )]
 	public function test_safe_log_projects_closed_operation_fields_and_drops_unsafe_values(
 		string $message,
 		array $context,
-		array $expected_substrings,
+		array $expected_fields,
 		array $forbidden_substrings
 	): void {
-		$projected = SupportReport::safe_log( '[ran-booster] ' . $message . ' ' . wp_json_encode( $context, JSON_UNESCAPED_SLASHES ) );
-		self::assertIsString( $projected );
-		foreach ( $expected_substrings as $expected ) {
-			self::assertStringContainsString( $expected, $projected );
+		$projected = $this->project_log_entry( '[ran-booster] ' . $message . ' ' . wp_json_encode( $context, JSON_UNESCAPED_SLASHES ) );
+		self::assertIsArray( $projected );
+		foreach ( $expected_fields as $key => $expected ) {
+			self::assertSame( $expected, $projected[ $key ] ?? null, $key );
 		}
+		$encoded = wp_json_encode( $projected );
+		self::assertIsString( $encoded );
 		foreach ( $forbidden_substrings as $forbidden ) {
-			self::assertStringNotContainsString( $forbidden, $projected );
+			self::assertStringNotContainsString( $forbidden, $encoded );
+		}
+	}
+
+	/** @return array<string, string>|null */
+	private function project_log_entry( string $line ): ?array {
+		$directory = sys_get_temp_dir() . '/ran-support-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		try {
+			$capture = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => 1700000000 );
+			$capture->start();
+			$capture->append( $line );
+			$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), themes: $this->empty_themes(), capture: $capture, clock: static fn (): float => 1700000000.0 ) )->generate( array() )['text'];
+			$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+			if ( array() === $entries ) {
+				return null;
+			}
+			$entry = $entries[0];
+			unset( $entry['timestamp'] );
+
+			return $entry;
+		} finally {
+			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated capture fixture files.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $directory );
 		}
 	}
 

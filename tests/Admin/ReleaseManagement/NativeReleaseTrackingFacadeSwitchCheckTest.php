@@ -48,7 +48,6 @@ use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\SqlReadConnection;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\WordPress\RuntimeUpdaterFacade;
@@ -634,19 +633,24 @@ final class SwitchFacadeSourceGuardDatabase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeUnresolvedAttemptDatabase implements SqlReadConnection {
+final class SwitchFacadeUnresolvedAttemptDatabase extends \wpdb {
 	public string $prefix     = 'wp_';
 	public string $last_error = '';
 
-	public function prepare( string $query, mixed ...$arguments ): mixed {
-		unset( $arguments );
+	/** @param mixed ...$args */
+	public function prepare( $query, ...$args ): mixed {
+		unset( $args );
 
 		return $query;
 	}
 
-	/** @return list<object> */
-	public function get_results( string $query ): array {
-		unset( $query );
+	/**
+	 * @param mixed $query
+	 * @param mixed $output
+	 * @return list<object>
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): array {
+		unset( $query, $output );
 		$request = new DeploymentRequest(
 			'owner/example',
 			null,

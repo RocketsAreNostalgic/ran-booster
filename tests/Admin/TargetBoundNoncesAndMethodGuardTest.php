@@ -16,6 +16,7 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +42,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
+use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Theme;
@@ -417,24 +419,13 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			$identifier_field => $submitted_target,
 		);
 
-		$captured = null;
-		try {
-			NonceField::with_htmx_expired_responder(
-				static function ( string $message, ?string $region ) use ( &$captured ): never {
-					$captured = array( $message, $region );
-					throw new \RuntimeException( 'PACKAGE_NONCE_REJECTED' );
-				},
-				fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
-			);
-			self::fail( 'A replayed package nonce must be rejected before executing the package operation.' );
-		} catch ( \RuntimeException $rejected ) {
-			self::assertSame( 'PACKAGE_NONCE_REJECTED', $rejected->getMessage() );
-		}
-
-		self::assertSame(
-			array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
-			$captured
+		$captured = HtmxResponseCapture::capture(
+			fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
 		);
+		self::assertTrue( $captured->terminated, 'A replayed package nonce must be rejected before executing the package operation.' );
+		self::assertSame( 422, $captured->status );
+		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -451,24 +442,13 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			'reinstall_after_save' => '1',
 		);
 
-		$captured = null;
-		try {
-			NonceField::with_htmx_expired_responder(
-				static function ( string $message, ?string $region ) use ( &$captured ): never {
-					$captured = array( $message, $region );
-					throw new \RuntimeException( 'REINSTALL_NONCE_REJECTED' );
-				},
-				fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
-			);
-			self::fail( 'A reinstall nonce minted for Package A must be rejected when saving and reinstalling Package B.' );
-		} catch ( \RuntimeException $rejected ) {
-			self::assertSame( 'REINSTALL_NONCE_REJECTED', $rejected->getMessage() );
-		}
-
-		self::assertSame(
-			array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
-			$captured
+		$captured = HtmxResponseCapture::capture(
+			fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
 		);
+		self::assertTrue( $captured->terminated, 'A reinstall nonce minted for Package A must be rejected when saving and reinstalling Package B.' );
+		self::assertSame( 422, $captured->status );
+		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 		self::assertSame(
 			array( PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-b/plugin-b.php' ) ),
 			$GLOBALS['ran_booster_test_nonce_checks']
@@ -693,24 +673,13 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 				$field   => $submitted,
 			);
 
-			$captured = null;
-			try {
-				NonceField::with_htmx_expired_responder(
-					static function ( string $message, ?string $region ) use ( &$captured ): never {
-						$captured = array( $message, $region );
-						throw new \RuntimeException( 'SLASHED_NONCE_REJECTED' );
-					},
-					static fn () => $dispatcher->dispatch_post_requests()
-				);
-				self::fail( 'A mismatched nonce for a slashed package identifier must fail cleanly.' );
-			} catch ( \RuntimeException $rejected ) {
-				self::assertSame( 'SLASHED_NONCE_REJECTED', $rejected->getMessage() );
-			}
-
-			self::assertSame(
-				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
-				$captured
+			$captured = HtmxResponseCapture::capture(
+				static fn () => $dispatcher->dispatch_post_requests()
 			);
+			self::assertTrue( $captured->terminated, 'A mismatched nonce for a slashed package identifier must fail cleanly.' );
+			self::assertSame( 422, $captured->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 		}
 	}

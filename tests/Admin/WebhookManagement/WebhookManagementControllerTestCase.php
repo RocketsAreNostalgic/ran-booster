@@ -11,6 +11,7 @@ namespace RAN\Tests\Admin\WebhookManagement;
 
 require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Activity/InMemoryActivityConnection.php';
+require_once dirname( __DIR__ ) . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
@@ -36,15 +37,34 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 abstract class WebhookManagementControllerTestCase extends TestCase {
 	protected const SECRET_ID = 'wh_0123456789abcdef01234567';
 
+	private mixed $previous_wpdb = null;
+
+	protected WebhookOptionLeaseDatabase $lease_database;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$_GET = array();
+		$GLOBALS['ran_booster_interaction_test_meta'] = array();
+		$this->previous_wpdb                          = $GLOBALS['wpdb'] ?? null;
+		$this->lease_database                         = new WebhookOptionLeaseDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated option-lease wpdb double for webhook management tests.
+		$GLOBALS['wpdb'] = $this->lease_database;
 		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'], $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'], $GLOBALS['ran_booster_test_capabilities'] );
+		if ( null === $this->previous_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test database global.
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		}
+		unset(
+			$GLOBALS['ran_booster_interaction_test_meta'],
+			$GLOBALS['ran_booster_repository_webhook_management_nonce_tick'],
+			$GLOBALS['ran_booster_test_capabilities']
+		);
 	}
 
 	public static function op_result(
@@ -73,7 +93,6 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
-	 * @param (callable(): string)|null           $clock
 	 * @return array{
 	 *   controller: WebhookManagementController,
 	 *   display: WebhookDisplayModel,
@@ -84,7 +103,6 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 	protected function harness(
 		ControllerTestLifecycleProvider $provider,
 		array $state_rows = array(),
-		?callable $clock = null,
 		?ActivityStore $activity = null,
 		string $repository_id = '101',
 		PackageSource $source = PackageSource::BRANCH
@@ -137,30 +155,13 @@ abstract class WebhookManagementControllerTestCase extends TestCase {
 			$state,
 			$secrets,
 			$registry,
-			$activity,
-			static fn (): bool => true,
-			static fn (): bool => true,
-			$clock
+			$activity
 		);
-		/** @var array<string, string> $held_remediation */
-		$held_remediation = array();
-		$controller       = new WebhookManagementController(
+		$controller  = new WebhookManagementController(
 			$coordinator,
 			$display,
 			$registry,
-			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
-			static function ( string $action, string $payload ) use ( &$held_remediation ): void {
-				$held_remediation = array( $action => $payload );
-			},
-			static function ( string $action ) use ( &$held_remediation ): ?string {
-				if ( ! array_key_exists( $action, $held_remediation ) ) {
-					return null;
-				}
-				$value = $held_remediation[ $action ];
-				unset( $held_remediation[ $action ] );
-
-				return $value;
-			}
+			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo )
 		);
 
 		return array(

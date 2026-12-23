@@ -136,7 +136,7 @@ class Database {
 	/**
 	 * Verify current tables without installing or repairing them.
 	 *
-	 * @return array{connection: \wpdb|SchemaConnection, table: string, prefix: string, database: string, handle: mixed, thread_id: ?string}
+	 * @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: ?string}
 	 */
 	public function require_recovery_ready( ?object $expected_connection = null ): array {
 		$database = $this->connection();
@@ -150,7 +150,7 @@ class Database {
 		$base_prefix = $entry['base_prefix'] ?? null;
 		unset( $entry );
 		try {
-			$entry_session = $database instanceof \wpdb || $database instanceof SchemaConnection
+			$entry_session = $database instanceof \wpdb
 				? $this->readiness_session( $database )
 				: null;
 		} catch ( DatabaseLifecycleFailure ) {
@@ -201,43 +201,25 @@ class Database {
 	 * @param array{database: string, handle: mixed, thread_id: ?string}|null $expected Original verified session, if captured.
 	 * @return array{database: string, handle: mixed, thread_id: ?string}
 	 */
-	private function readiness_session( \wpdb|SchemaConnection $connection, ?array $expected = null ): array {
+	private function readiness_session( \wpdb $connection, ?array $expected = null ): array {
 		try {
-			$handle    = $this->readiness_handle( $connection );
-			$thread_id = null;
+			$handle = $this->readiness_handle( $connection );
 			if ( null !== $expected && $handle !== $expected['handle'] ) {
 				throw new DatabaseLifecycleFailure( 'schema_read_failed' );
 			}
-			if ( $connection instanceof \wpdb ) {
-				if ( ! $handle instanceof \mysqli ) {
-					throw new DatabaseLifecycleFailure( 'schema_read_failed' );
-				}
-				// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Read the server session ID without WordPress callbacks.
-				$thread_id = (string) mysqli_thread_id( $handle );
-				if ( 1 !== preg_match( '/\A[1-9][0-9]*\z/', $thread_id ) || ( null !== $expected && $thread_id !== $expected['thread_id'] ) ) {
-					throw new DatabaseLifecycleFailure( 'schema_read_failed' );
-				}
-				// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- Read the current database on the original session without reconnecting.
-				$result = mysqli_query( $handle, 'SELECT DATABASE() AS db_name' );
-				$row    = $result instanceof \mysqli_result ? $result->fetch_object() : null;
-				if ( $result instanceof \mysqli_result ) {
-					$result->free();
-				}
-			} else {
-				$last_error = $connection->last_error;
-				$suppress   = method_exists( $connection, 'suppress_errors' ) ? $connection->suppress_errors( ... ) : null;
-				$previous   = $suppress?->__invoke( true );
-				try {
-					$connection->last_error = '';
-					$rows                   = $connection->get_results( 'SELECT DATABASE() AS db_name' );
-					$row                    = is_array( $rows ) && 1 === count( $rows ) ? $rows[0] : null;
-					if ( '' !== trim( $connection->last_error ) ) {
-						throw new DatabaseLifecycleFailure( 'schema_read_failed' );
-					}
-				} finally {
-					$connection->last_error = $last_error;
-					$suppress?->__invoke( $previous );
-				}
+			if ( ! $handle instanceof \mysqli ) {
+				throw new DatabaseLifecycleFailure( 'schema_read_failed' );
+			}
+			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Read the server session ID without WordPress callbacks.
+			$thread_id = (string) mysqli_thread_id( $handle );
+			if ( 1 !== preg_match( '/\A[1-9][0-9]*\z/', $thread_id ) || ( null !== $expected && $thread_id !== $expected['thread_id'] ) ) {
+				throw new DatabaseLifecycleFailure( 'schema_read_failed' );
+			}
+			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- Read the current database on the original session without reconnecting.
+			$result = mysqli_query( $handle, 'SELECT DATABASE() AS db_name' );
+			$row    = $result instanceof \mysqli_result ? $result->fetch_object() : null;
+			if ( $result instanceof \mysqli_result ) {
+				$result->free();
 			}
 			if ( ! is_object( $row ) || ! is_string( $row->db_name ?? null ) || '' === $row->db_name
 				|| $handle !== $this->readiness_handle( $connection ) || ( null !== $expected && $row->db_name !== $expected['database'] ) ) {
@@ -253,7 +235,7 @@ class Database {
 		}
 	}
 
-	private function readiness_handle( \wpdb|SchemaConnection $connection ): mixed {
+	private function readiness_handle( \wpdb $connection ): mixed {
 		$values = get_mangled_object_vars( $connection );
 		return $values["\0*\0dbh"] ?? $values['dbh'] ?? null;
 	}
@@ -317,7 +299,7 @@ class Database {
 		$this->lower_case_table_names();
 
 		$fresh = null === $installed_version && ! in_array( false, $missing_tables, true )
-			&& isset( $wpdb->options ) && is_string( $wpdb->options ) && '' !== $wpdb->options
+			&& '' !== $wpdb->options
 			&& ! defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
 			&& ! $this->has_provider_token_constant();
 		if ( $fresh ) {
@@ -471,7 +453,7 @@ class Database {
 			$query            = $wpdb->prepare( 'ALTER TABLE %i ADD KEY provider_credential (provider, credential_id)', $package_table );
 			$wpdb->last_error = '';
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- The exact schema-15.0 table was verified above and its identifier is prepared.
-			if ( false === $wpdb->query( $query ) || '' !== trim( (string) $wpdb->last_error ) ) {
+			if ( ! is_string( $query ) || false === $wpdb->query( $query ) || '' !== trim( (string) $wpdb->last_error ) ) {
 				throw new DatabaseLifecycleFailure( 'schema_operation_failed' );
 			}
 		} elseif ( $actual['columns'] !== $this->package_columns() || $actual['indexes'] !== $this->package_indexes() ) {
@@ -603,8 +585,7 @@ class Database {
 				$fallback_query = null === $database ? $wpdb->prepare( 'SHOW TABLE STATUS WHERE LOWER(Name) = %s', strtolower( $table_name ) ) : $wpdb->prepare( 'SHOW TABLE STATUS FROM %i WHERE LOWER(Name) = %s', $database, strtolower( $table_name ) );
 			}
 			if ( null !== $fallback_query ) {
-				$suppress_errors      = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( ... ) : null;
-				$previous_suppression = $suppress_errors?->__invoke( true );
+				$previous_suppression = $wpdb->suppress_errors( true );
 				$wpdb->last_error     = '';
 				try {
 					// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared case-folding fallback when lower_case_table_names folds or preserves table names.
@@ -612,7 +593,7 @@ class Database {
 				} catch ( \Throwable ) {
 					throw new DatabaseLifecycleFailure( 'schema_read_failed' );
 				} finally {
-					$suppress_errors?->__invoke( $previous_suppression );
+					$wpdb->suppress_errors( $previous_suppression );
 				}
 				if ( $this->identity_read_failed() ) {
 					throw new DatabaseLifecycleFailure( 'schema_read_failed' );
@@ -1120,15 +1101,14 @@ class Database {
 		}
 
 		$wpdb                 = $this->schema_connection();
-		$suppress_errors      = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( ... ) : null;
-		$previous_suppression = $suppress_errors?->__invoke( true );
+		$previous_suppression = $wpdb->suppress_errors( true );
 		$wpdb->last_error     = '';
 		try {
 			$value = $wpdb->get_var( 'SELECT @@lower_case_table_names' );
 		} catch ( \Throwable ) {
 			throw new DatabaseLifecycleFailure( 'schema_read_failed' );
 		} finally {
-			$suppress_errors?->__invoke( $previous_suppression );
+			$wpdb->suppress_errors( $previous_suppression );
 		}
 		if ( $this->identity_read_failed() ) {
 			throw new DatabaseLifecycleFailure( 'schema_read_failed' );
@@ -1179,12 +1159,12 @@ class Database {
 		);
 	}
 
-	private function schema_connection(): \wpdb|SchemaConnection {
+	private function schema_connection(): \wpdb {
 		$database = $this->connection();
 		if ( null !== $this->checked_connection && $this->checked_connection !== $database ) {
 			throw new DatabaseLifecycleFailure( 'schema_read_failed' );
 		}
-		if ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection ) {
+		if ( ! $database instanceof \wpdb ) {
 			throw new DatabaseLifecycleFailure( 'schema_operation_failed' );
 		}
 

@@ -236,26 +236,48 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	/** The shared fixture does not answer the announcement's read; this serves it from the fixture's rows. */
-	private function activity_reading_connection(): \RAN\Storage\DeploymentWriteConnection {
-		return new class( $this->database ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+	private function activity_reading_connection(): \wpdb {
+		return new class( $this->database ) extends \wpdb {
 			public function __construct( private AttemptRepositoryDatabase $database ) {}
 			public function get_charset_collate(): string {
 				return $this->database->get_charset_collate();
 			}
-			public function esc_like( string $value ): string {
-				return $this->database->esc_like( $value );
+			/** @param string $text */
+			public function esc_like( $text ): string {
+				return $this->database->esc_like( $text );
 			}
-			public function prepare( string $query, mixed ...$arguments ): mixed {
-				return $this->database->prepare( $query, ...$arguments );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): mixed {
+				return $this->database->prepare( $query, ...$args );
 			}
-			public function get_var( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
+				unset( $x, $y );
 				return $this->database->get_var( $query );
 			}
-			public function get_row( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				unset( $output, $y );
 				return $this->database->get_row( $query );
 			}
-			public function get_results( string $query ): mixed {
-				if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				unset( $output );
+				if ( ! is_string( $query ) || 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
 					return $this->database->get_results( $query );
 				}
 				$rows = array_filter( $this->database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
@@ -269,19 +291,30 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 					array_values( $rows )
 				);
 			}
-			public function query( string $query ): int|bool {
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
+				$sql = (string) $query;
 				// The fixture does not evaluate the completing write's completion-time condition.
-				if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $query, $match ) ) {
+				if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $sql, $match ) ) {
 					foreach ( $this->database->activity_rows as $row ) {
 						if ( $row['correlation'] === $match[2] && null !== ( $row['completed_at'] ?? null ) ) {
 							return 0;
 						}
 					}
-					$query = $match[1];
+					$sql = $match[1];
 				}
-				return $this->database->query( $query );
+				return $this->database->query( $sql );
 			}
-			public function insert( string $table, array $data ): mixed {
+			/**
+			 * @param string               $table
+			 * @param array<string, mixed> $data
+			 * @param mixed                $format
+			 */
+			public function insert( $table, $data, $format = null ): mixed {
+				unset( $format );
 				return $this->database->insert( $table, $data );
 			}
 		};
@@ -369,7 +402,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_repeat_degraded_store_hits_execute_zero_sql_writes_against_in_memory_activity_store(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$inner                                   = new \RAN\Tests\Activity\InMemoryActivityConnection();
-		$write_counting                          = new class( $inner ) implements \RAN\Storage\DeploymentWriteConnection {
+		$write_counting                          = new class( $inner ) extends \wpdb {
 			/** @var list<string> */
 			public array $inserts = array();
 			/** @var list<string> */
@@ -378,21 +411,40 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			public function __construct( private \RAN\Tests\Activity\InMemoryActivityConnection $inner ) {
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
-				return $this->inner->prepare( $query, ...$arguments );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): mixed {
+				return $this->inner->prepare( $query, ...$args );
 			}
 
-			public function get_results( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
+				unset( $output );
 				return $this->inner->get_results( $query );
 			}
 
-			public function insert( string $table, array $data ): mixed {
-				$this->inserts[] = $table;
+			/**
+			 * @param string               $table
+			 * @param array<string, mixed> $data
+			 * @param mixed                $format
+			 */
+			public function insert( $table, $data, $format = null ): mixed {
+				unset( $format );
+				$this->inserts[] = (string) $table;
 				return $this->inner->insert( $table, $data );
 			}
 
-			public function query( string $query ): mixed {
-				$this->queries[] = $query;
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
+				$this->queries[] = (string) $query;
 				return $this->inner->query( $query );
 			}
 		};
@@ -427,30 +479,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$repository->activity_journal()->record_rejected_delivery( 'bb', 'secret_store_unavailable' );
 		self::assertCount( $inserts_before, $write_counting->inserts );
 		self::assertCount( $queries_before, $write_counting->queries );
-	}
-
-	public function test_read_only_connection_cannot_start_a_deployment_transaction(): void {
-		$database   = new class( $this->database ) implements \RAN\Storage\SqlReadConnection {
-			public string $last_error = '';
-			public function __construct( private AttemptRepositoryDatabase $database ) {}
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $this->database->prepare( $query, ...$arguments );
-			}
-			/** @return list<object>|null */
-			public function get_results( string $query ): ?array {
-				return $this->database->get_results( $query );
-			}
-			public function query( string $query ): int|false {
-				return $this->database->query( $query );
-			}
-		};
-		$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->createStub( Database::class ) );
-		try {
-			$repository->claim_next();
-			self::fail( 'A reader must not begin a deployment transaction.' );
-		} catch ( DeploymentStorageFailure ) {
-			self::assertSame( array(), $this->database->queries );
-		}
 	}
 
 	public function test_undeclared_connection_is_rejected_after_lifecycle_readiness(): void {
@@ -499,36 +527,25 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	public function test_read_connection_without_a_public_error_slot_does_not_gain_dynamic_state(): void {
-		$database   = new class() implements \RAN\Storage\SqlReadConnection {
-			public bool $fail = false;
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $query . count( $arguments );
-			}
-			/** @return array{}|false */
-			public function get_results( string $query ): array|false {
-				return $this->fail || '' === $query ? false : array();
-			}
-		};
-		$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->database_lifecycle );
-
-		self::assertNull( $repository->find_exact( 1 ) );
-		self::assertSame( array( 'fail' => false ), get_object_vars( $database ) );
-		$database->fail = true;
-		$this->expectException( DeploymentStorageFailure::class );
-		$repository->find_exact( 1 );
-	}
-
 	public function test_read_error_is_observed_after_the_query_even_when_rows_are_returned(): void {
-		$database   = new class() implements \RAN\Storage\SqlReadConnection {
+		$database   = new class() extends \wpdb {
 			public string $last_error = 'stale';
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $query . count( $arguments );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				return (string) $query . count( $args );
 			}
-			/** @return array{} */
-			public function get_results( string $query ): array {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return array{}
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $output );
 				TestCase::assertSame( '', $this->last_error );
-				$this->last_error = 'query-error-' . $query;
+				$this->last_error = 'query-error-' . (string) $query;
 				return array();
 			}
 		};
@@ -536,143 +553,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 		$this->expectException( DeploymentStorageFailure::class );
 		$repository->find_exact( 1 );
-	}
-
-	public function test_private_magic_error_channel_is_observed_after_the_query(): void {
-		$database   = new class() implements \RAN\Storage\SqlReadConnection {
-			private string $last_error = 'stale';
-			public int $queries        = 0;
-			public function __get( string $name ): string {
-				TestCase::assertSame( 'last_error', $name );
-				return $this->last_error;
-			}
-			public function __set( string $name, mixed $value ): void {
-				TestCase::assertSame( 'last_error', $name );
-				TestCase::assertIsString( $value );
-				$this->last_error = $value;
-			}
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $query . count( $arguments );
-			}
-			/** @return array{} */
-			public function get_results( string $query ): array {
-				TestCase::assertSame( '', $this->last_error );
-				++$this->queries;
-				$this->last_error = 'query-error-' . $query;
-				return array();
-			}
-		};
-		$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->database_lifecycle );
-
-		try {
-			$repository->find_exact( 1 );
-			self::fail( 'A magic-backed error channel must reject failed queries.' );
-		} catch ( DeploymentStorageFailure ) {
-			self::assertSame( 1, $database->queries );
-		}
-	}
-
-	public function test_pure_magic_error_channel_is_observed_after_the_query(): void {
-		$database   = new class() implements \RAN\Storage\SqlReadConnection {
-			/** @var array<string, string> */
-			private array $values = array( 'last_error' => 'stale' );
-			public int $queries   = 0;
-			public function __get( string $name ): string {
-				return $this->values[ $name ];
-			}
-			public function __set( string $name, mixed $value ): void {
-				TestCase::assertIsString( $value );
-				$this->values[ $name ] = $value;
-			}
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $query . count( $arguments );
-			}
-			/** @return array{} */
-			public function get_results( string $query ): array {
-				TestCase::assertSame( '', $this->values['last_error'] );
-				++$this->queries;
-				$this->values['last_error'] = 'query-error-' . $query;
-				return array();
-			}
-		};
-		$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->database_lifecycle );
-
-		try {
-			$repository->find_exact( 1 );
-			self::fail( 'A purely magic error channel must reject failed queries.' );
-		} catch ( DeploymentStorageFailure ) {
-			self::assertSame( 1, $database->queries );
-			self::assertSame( array( 'queries' => 1 ), get_object_vars( $database ) );
-		}
-	}
-
-	public function test_inaccessible_error_channel_fails_before_reading_rows(): void {
-		$database   = new class() implements \RAN\Storage\SqlReadConnection {
-			private string $last_error = 'stale';
-			public int $queries        = 0;
-			public function prepare( string $query, mixed ...$arguments ): string {
-				return $query . count( $arguments );
-			}
-			public function current_error(): string {
-				return $this->last_error;
-			}
-			/** @return array{} */
-			public function get_results( string $query ): array {
-				++$this->queries;
-				$this->last_error = $query;
-				return array();
-			}
-		};
-		$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->database_lifecycle );
-
-		try {
-			$repository->find_exact( 1 );
-			self::fail( 'An inaccessible declared error channel must fail closed.' );
-		} catch ( \Error ) {
-			self::assertSame( 0, $database->queries );
-			self::assertSame( 'stale', $database->current_error() );
-		}
-	}
-
-	public function test_partial_magic_error_channels_fail_before_reading_rows(): void {
-		foreach ( array(
-			new class() implements \RAN\Storage\SqlReadConnection {
-				public int $queries = 0;
-				public function __get( string $name ): string {
-					return 'query-error-' . $name;
-				}
-				public function prepare( string $query, mixed ...$arguments ): string {
-					return $query . count( $arguments );
-				}
-				/** @return array{} */
-				public function get_results( string $query ): array {
-					$this->queries += strlen( $query );
-					return array();
-				}
-			},
-			new class() implements \RAN\Storage\SqlReadConnection {
-				public int $queries = 0;
-				public function __set( string $name, mixed $value ): void {
-					TestCase::fail( 'An incomplete magic channel must not be reset: ' . $name . get_debug_type( $value ) );
-				}
-				public function prepare( string $query, mixed ...$arguments ): string {
-					return $query . count( $arguments );
-				}
-				/** @return array{} */
-				public function get_results( string $query ): array {
-					$this->queries += strlen( $query );
-					return array();
-				}
-			},
-		) as $database ) {
-			$repository = new DeploymentAttemptRepository( $database, 'wp_attempts', database_lifecycle: $this->database_lifecycle );
-			try {
-				$repository->find_exact( 1 );
-				self::fail( 'Incomplete magic error channels must fail closed.' );
-			} catch ( DeploymentStorageFailure ) {
-				self::assertSame( 0, $database->queries );
-			}
-		}
 	}
 
 	public function test_manual_admission_and_claim_are_one_atomic_transaction(): void {
@@ -1060,8 +940,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_unsupported_database_blocks_attempt_reads_and_admissions_before_table_access(): void {
-		$this->database->server_info = '5.7.44';
-		$this->repository            = $this->repository_with_maximum( database_lifecycle: new Database( $this->database ) );
+		$lifecycle_database              = \RAN\Tests\Storage\StorageTestWpdb::create();
+		$lifecycle_database->server_info = '5.7.44';
+		$this->repository                = $this->repository_with_maximum( database_lifecycle: new Database( $lifecycle_database ) );
 
 		try {
 			$this->repository->recent_history();

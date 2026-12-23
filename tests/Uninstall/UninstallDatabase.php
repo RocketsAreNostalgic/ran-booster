@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Uninstall;
 
-final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
+final class UninstallDatabase extends \wpdb {
 
 	public string $prefix                          = 'wp_';
 	public string $base_prefix                     = 'wp_';
@@ -30,8 +30,6 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	public bool $duplicate_sitemeta_transient = false;
 	/** @var (\Closure(string): void)|null */
 	public ?\Closure $before_transient_update = null;
-	/** @var list<object>|null */
-	public ?array $last_result = null;
 	/** @var list<array{state:?string,resolved_at:mixed,resolved_by:mixed,provider:string}> */
 	public array $attempts = array();
 	/** @var list<array{package_type:int,package:string,source:string,release_configuration?:?string}> */
@@ -44,10 +42,18 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	public function get_charset_collate(): string {
 		return '';
 	}
-	public function esc_like( string $value ): string {
-		return addcslashes( $value, '_%\\' );
+	/** @param string $value */
+	public function esc_like( $value ): string {
+		return addcslashes( (string) $value, '_%\\' );
 	}
-	public function get_var( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): int|string|null {
+		unset( $x, $y );
+		$query            = (string) $query;
 		$this->reads[]    = $query;
 		$this->last_error = '';
 		if ( 'SELECT @@lower_case_table_names' === $query ) {
@@ -63,8 +69,13 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		}
 		return null;
 	}
-	public function get_row( string $query ): mixed {
-		unset( $query );
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @param int         $y
+	 */
+	public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+		unset( $query, $output, $y );
 		return (object) array(
 			'Name'   => match ( $this->lower_case_table_names ) {
 				1 => strtolower( $this->options ),
@@ -74,13 +85,21 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		);
 	}
 
-	public function suppress_errors( bool $suppress = true ): bool {
+	/** @param bool $suppress */
+	public function suppress_errors( $suppress = true ): bool {
 		$previous                = $this->errors_suppressed;
-		$this->errors_suppressed = $suppress;
+		$this->errors_suppressed = (bool) $suppress;
 		return $previous;
 	}
 
-	public function get_results( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>|null
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): ?array {
+		unset( $output );
+		$query         = (string) $query;
 		$this->reads[] = $query;
 		if ( 'SELECT @@lower_case_table_names AS lower_case_table_names' === $query ) {
 			$this->lower_case_read_suppressed = $this->errors_suppressed;
@@ -255,7 +274,12 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		throw new \LogicException( 'Unexpected cleanup read.' );
 	}
 
-	public function prepare( string $query, mixed ...$arguments ): string {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
+		$query = (string) $query;
 		foreach ( $arguments as $argument ) {
 			$placeholder = substr( $query, (int) strpos( $query, '%' ), 2 );
 			$replacement = match ( $placeholder ) {
@@ -269,7 +293,12 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		return $query;
 	}
 
-	public function query( string $query ): int|false {
+	/**
+	 * @param string $query
+	 * @return int|false
+	 */
+	public function query( $query ) {
+		$query = (string) $query;
 		if ( str_starts_with( $query, 'SELECT ' ) ) {
 			// Match real wpdb::query(): flush() resets last_result to array() and last_error to '' before filtering.
 			$this->last_error  = '';

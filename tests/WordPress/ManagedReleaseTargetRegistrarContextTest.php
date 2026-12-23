@@ -29,7 +29,6 @@ use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageConnection;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
@@ -364,9 +363,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$container = new CoreContainer();
 		$runtime   = new Booster( $container );
-		$provider  = new BoosterServiceProvider(
-			static fn ( \RAN\RepositoryProvider\ProviderSecretPolicyCatalog $policies ): SecretsFile => new SecretsFile( '/tmp/ran-booster-unused-secrets.json', provider_policies: $policies )
-		);
+		$provider  = new BoosterServiceProvider();
 		$provider->register( $container, $runtime, new \stdClass(), 'ran-booster/ran-booster.php', array( 'version' => '1.0.0-beta.51' ) );
 
 		$database     = $container->make( Database::class );
@@ -998,22 +995,41 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		// Commit a credential reassignment via CredentialUsageReader::reassign(); both caches must invalidate immediately.
 		$live_plugin = $plugin_revising;
 		$live_theme  = $theme_revising;
-		$usage_db    = new class() implements CredentialUsageConnection {
-			public string $last_error = '';
-			public function prepare( string $query, mixed ...$arguments ): mixed {
-				unset( $arguments );
-				return $query;
+		$usage_db    = new class() extends \wpdb {
+			public function __construct() {
 			}
-			public function get_results( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				unset( $args );
+				return (string) $query;
+			}
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
 				return array();
 			}
-			public function get_var( string $query ): mixed {
-				unset( $query );
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): string {
+				unset( $query, $x, $y );
 				return '0';
 			}
-			public function query( string $query ): mixed {
-				return str_starts_with( $query, 'UPDATE ' ) ? 2 : true;
+			/**
+			 * @param string $query
+			 * @return int|bool
+			 */
+			public function query( $query ) {
+				return str_starts_with( (string) $query, 'UPDATE ' ) ? 2 : true;
 			}
 		};
 		$reader      = new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages', $this->createStub( Database::class ) );
@@ -1240,45 +1256,11 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process supplies the required WordPress version for release-updater activation.
 			$GLOBALS['wp_version'] = '7.0';
 
-			$credential_lookups = 0;
-			$secrets            = new class( $plugin_root . '/secrets.json', $credential_lookups ) extends SecretsFile {
-				public function __construct( string $path, private int &$lookups ) {
-					parent::__construct( $path );
-				}
-
-				public function credentials_for( \RAN\RepositoryProvider\ProviderCode|string $provider ): \RAN\RepositoryProvider\ProviderCredentialStore {
-					unset( $provider );
-					$lookups = &$this->lookups;
-
-					return new class( $lookups ) implements \RAN\RepositoryProvider\ProviderCredentialStore {
-						public function __construct( private int &$lookups ) {
-						}
-
-						public function credential_material( ?string $credential_id = null ): ?array {
-							unset( $credential_id );
-							++$this->lookups;
-							throw new \RuntimeException( 'Credential store must not be queried after self-update latches.' );
-						}
-
-						public function credential_profiles(): array {
-							return array();
-						}
-
-						public function default_credential_profile(): null {
-							return null;
-						}
-
-						public function has_webhook_profile(): bool {
-							return false;
-						}
-					};
-				}
-			};
-
+			define( 'RAN_BOOSTER_SECRETS_FILE', $plugin_root . '/secrets.json' );
 			$container       = new CoreContainer();
 			$runtime         = new Booster( $container );
 			$release_updater = \RAN\WordPress\ReleaseUpdaterBootstrap::register();
-			$service         = new BoosterServiceProvider( static fn (): SecretsFile => $secrets );
+			$service         = new BoosterServiceProvider();
 			$service->register( $container, $runtime, $release_updater, 'ran-booster/ran-booster.php', array( 'version' => '1.0.0' ) );
 
 			$managed_package = $this->createStub( \RAN\AbstractPackage::class );
@@ -1508,7 +1490,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			self::assertArrayHasKey( 'ordinary/ordinary.php', $refresh_transient->response );
 			self::assertFalse( $refresh_auto_update );
 			self::assertFalse( $extension_auto_update );
-			self::assertSame( 0, $credential_lookups, 'Post-latch update refresh must perform zero managed credential lookups.' );
+			self::assertFalse( file_exists( $plugin_root . '/secrets.json.lock' ), 'Post-latch update refresh must perform zero managed credential lookups.' );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_http_requests'], 'Post-latch update refresh must perform zero HTTP requests for catalogue extensions.' );
 			self::assertSame( array(), $autoloaded_after_replace, 'Post-latch update refresh must trigger zero uncached RAN\\* autoloads.' );
 		} finally {

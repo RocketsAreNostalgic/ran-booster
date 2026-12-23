@@ -684,13 +684,22 @@ final class CredentialExpiryReminderTest extends TestCase {
 			/** @var list<string> */
 			public array $queries = array();
 
-			public function prepare( string $query, mixed ...$args ): string {
-				return (string) wp_json_encode( array( $query, array_values( $args ) ) );
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 */
+			public function prepare( $query, ...$args ): string {
+				return (string) wp_json_encode( array( (string) $query, array_values( $args ) ) );
 			}
 
-			/** @return list<object> */
-			public function get_results( string $query ): array {
-				$decoded = json_decode( $query, true );
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $output );
+				$decoded = json_decode( (string) $query, true );
 				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
 					return array();
 				}

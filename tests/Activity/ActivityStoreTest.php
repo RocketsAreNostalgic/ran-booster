@@ -1737,7 +1737,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
 		self::assertFalse( $this->store->available() );
 
-		$connection = new class() extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+		$connection = new class() extends \wpdb {
 			/** @var list<string> */
 			public array $queries = array();
 			/** @var list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}> */
@@ -1754,22 +1754,39 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
 			}
 
-			public function esc_like( string $value ): string {
-				return $value;
+			/** @param string $value */
+			public function esc_like( $value ): string {
+				return (string) $value;
 			}
 
-			public function prepare( string $query, mixed ...$arguments ): mixed {
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
 				$arg = is_string( $arguments[ count( $arguments ) - 1 ] ?? null ) ? $arguments[ count( $arguments ) - 1 ] : '';
-				return str_replace( array( '%s', '%i' ), array( "'" . $arg . "'", '`' . $arg . '`' ), $query );
+				return str_replace( array( '%s', '%i' ), array( "'" . $arg . "'", '`' . $arg . '`' ), (string) $query );
 			}
 
-			public function get_var( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param int         $x
+			 * @param int         $y
+			 */
+			public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
+				unset( $x, $y );
 				$this->last_error = '';
 				return 'SELECT @@lower_case_table_names' === $query ? '0' : null;
 			}
 
-			public function get_row( string $query ): mixed {
-				if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE Name = '([^']+)'$/", $query, $match ) ) {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @param int         $y
+			 */
+			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
+				unset( $output, $y );
+				if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE Name = '([^']+)'$/", (string) $query, $match ) ) {
 					return (object) array(
 						'Name'   => $match[1],
 						'Engine' => 'InnoDB',
@@ -1778,7 +1795,14 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				return null;
 			}
 
-			public function get_results( string $query ): mixed {
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $output );
+				$query = (string) $query;
 				if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
 					return array_map( static fn ( array $row ): object => (object) $row, $this->columns );
 				}
@@ -1788,7 +1812,12 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				return array();
 			}
 
-			public function query( string $query ): int {
+			/**
+			 * @param string $query
+			 * @return int
+			 */
+			public function query( $query ) {
+				$query           = (string) $query;
 				$this->queries[] = $query;
 				if ( str_contains( $query, 'ADD COLUMN deployment_attempt_id' ) ) {
 					$this->columns = ActivityConnection::default_columns( true );
@@ -1799,8 +1828,13 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				return 1;
 			}
 
-			public function insert( string $table, array $data ): mixed {
-				unset( $table, $data );
+			/**
+			 * @param string                    $table
+			 * @param array<string, mixed>      $data
+			 * @param array<string>|string|null $format
+			 */
+			public function insert( $table, $data, $format = null ): int {
+				unset( $table, $data, $format );
 				return 1;
 			}
 		};

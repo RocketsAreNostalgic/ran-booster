@@ -14,6 +14,7 @@ require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 require_once __DIR__ . '/../../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/../../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
+require_once __DIR__ . '/../../Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -3043,25 +3044,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 			// With capability held, an expired HTMX request emits the scoped 422 session-expiry notice.
 			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
-			$captured = null;
-			\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
-				static function ( string $message, ?string $region ) use ( &$captured ): never {
-					$captured = array( $message, $region );
-					throw new \RuntimeException( 'htmx-expired' );
-				},
+			$captured = \RAN\Tests\Support\HtmxResponseCapture::capture(
 				static function () use ( $controls, $request ): void {
-					try {
-						$controls->process_admin_post_request( 'refresh', $request );
-						self::fail( 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
-					} catch ( \RuntimeException $exception ) {
-						self::assertSame( 'htmx-expired', $exception->getMessage() );
-					}
+					$controls->process_admin_post_request( 'refresh', $request );
 				}
 			);
-			self::assertSame(
-				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
-				$captured
-			);
+			self::assertTrue( $captured->terminated, 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
+			self::assertSame( 422, $captured->status );
+			self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 		} finally {
 			unset( $_SERVER['HTTP_HX_REQUEST'] );
 			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();

@@ -1396,32 +1396,6 @@ final class SupportReport {
 		);
 	}
 
-	/** Project one Booster log line into a redacted summary string, or null when omitted by the sharing policy. */
-	public static function safe_log( string $line ): ?string {
-		$data = self::parse_log_line( $line )['data'] ?? null;
-		if ( null === $data ) {
-			return null;
-		}
-		if ( ! isset( $data['attempt'] ) ) {
-			return $data['message'];
-		}
-		$parts = array(
-			$data['message'],
-			'attempt=' . $data['attempt'],
-			'correlation=' . $data['correlation'],
-			'outcome=' . $data['outcome'],
-		);
-		if ( 'Unknown' !== $data['cause'] ) {
-			$parts[] = 'cause_code=' . $data['cause'];
-		}
-		foreach ( array( 'operation', 'event', 'transition', 'reason', 'branch_reason', 'http_status', 'provider_source', 'source_code', 'step' ) as $key ) {
-			if ( isset( $data[ $key ] ) ) {
-				$parts[] = $key . '=' . $data[ $key ];
-			}
-		}
-		return implode( '; ', $parts );
-	}
-
 	/**
 	 * Project one allowlisted Booster log line with report-local provider and package aliases.
 	 *

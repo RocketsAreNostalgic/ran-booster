@@ -13,6 +13,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
 
@@ -57,25 +59,25 @@ final class FailureSinkPrivacyTest extends TestCase {
 			self::assertSame( 'acme_private_client_slug', ProviderFailure::normalize_source_code( 'acme_private_client_slug' ) );
 			self::assertSame( 'wp_http.acme_private_client_slug', ProviderFailure::normalize_source_code( 'wp_http.acme_private_client_slug' ) );
 
-			$private_slug_export = SupportReport::safe_log( $entries[ count( $entries ) - 3 ]['line'] );
-			self::assertNotNull( $private_slug_export );
-			self::assertStringContainsString( 'reason=http_4xx_other', $private_slug_export );
-			self::assertStringNotContainsString( 'acme_private_client_slug', $private_slug_export );
-			self::assertStringNotContainsString( 'source_code=', $private_slug_export );
+			$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $capture ) )->generate( array() )['text'];
+			$decoded = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+			self::assertCount( count( $entries ), $decoded );
 
-			$prefixed_slug_export = SupportReport::safe_log( $entries[ count( $entries ) - 2 ]['line'] );
-			self::assertNotNull( $prefixed_slug_export );
-			self::assertStringContainsString( 'reason=transport_other', $prefixed_slug_export );
-			self::assertStringNotContainsString( 'acme_private_client_slug', $prefixed_slug_export );
-			self::assertStringNotContainsString( 'source_code=', $prefixed_slug_export );
+			$private_slug_export = $decoded[ count( $decoded ) - 3 ];
+			self::assertSame( 'http_4xx_other', $private_slug_export['reason'] ?? null );
+			self::assertArrayNotHasKey( 'source_code', $private_slug_export );
 
-			$export = SupportReport::safe_log( end( $entries )['line'] );
-			self::assertNotNull( $export );
-			self::assertStringContainsString( 'attempt=', $export );
-			self::assertStringContainsString( 'reason=transport_other', $export );
-			self::assertStringContainsString( 'source_code=wp_http.http_request_failed', $export );
+			$prefixed_slug_export = $decoded[ count( $decoded ) - 2 ];
+			self::assertSame( 'transport_other', $prefixed_slug_export['reason'] ?? null );
+			self::assertArrayNotHasKey( 'source_code', $prefixed_slug_export );
+
+			$export = end( $decoded );
+			self::assertIsArray( $export );
+			self::assertSame( '12', $export['attempt'] ?? null );
+			self::assertSame( 'transport_other', $export['reason'] ?? null );
+			self::assertSame( 'wp_http.http_request_failed', $export['source_code'] ?? null );
 			foreach ( array( 'private-sentinel', 'secret_orchid', 'acme_private_client_slug', 'api%2eerror', str_repeat( 'a', 64 ) . '_secret' ) as $sentinel ) {
-				self::assertStringNotContainsString( $sentinel, $export );
+				self::assertStringNotContainsString( $sentinel, $report );
 			}
 		} finally {
 			BoosterLogger::configure_capture( null );

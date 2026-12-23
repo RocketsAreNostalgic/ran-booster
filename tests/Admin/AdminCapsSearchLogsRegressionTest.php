@@ -335,28 +335,12 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		$providers = new ProviderRegistry( array( $validating_provider ) );
 
 		// 1. Signed interaction save: a throwing ran_booster_activity_recorded listener must NOT enter profile_failure().
-		$saved_count          = 0;
-		$heard                = array();
-		$interaction_redirect = null;
-		$failure_called       = false;
-		$dashboard_mock       = $this->createMock( Dashboard::class );
+		$saved_count    = 0;
+		$heard          = array();
+		$dashboard_mock = $this->createMock( Dashboard::class );
 		$dashboard_mock->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard_mock->expects( self::never() )->method( 'name_refusing_lock_owner' );
-		$interaction_facade = new CoreAdminInteractionFacade(
-			emit_header: static function (): void {
-			},
-			emit_status: static function ( int $status ) use ( &$failure_called ): void {
-				if ( $status >= 400 ) {
-					$failure_called = true;
-				}
-			},
-			redirect: static function ( string $url ) use ( &$interaction_redirect ): void {
-				$interaction_redirect = $url;
-			},
-			terminate: static function (): never {
-				throw new RuntimeException( 'interaction-exited' );
-			}
-		);
+		$interaction_facade = new CoreAdminInteractionFacade();
 		$controller         = $this->profile_controller_for_activity_flush(
 			$interaction_facade,
 			$make_secrets( $saved_count ),
@@ -396,32 +380,18 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		);
 
 		try {
-			$dispatcher->dispatch_post_requests();
+			\RAN\Tests\Support\HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() );
 			self::fail( 'The throwing Activity listener exception must propagate rather than entering profile_failure().' );
 		} catch ( DomainException $exception ) {
 			self::assertSame( 'Listener failure after committed save.', $exception->getMessage() );
 		}
 		self::assertSame( 1, $saved_count );
 		self::assertSame( array( 'credential.valid' ), $heard );
-		self::assertFalse( $failure_called );
-		self::assertNull( $interaction_redirect );
 
 		// 2. Signed interaction save: normal Activity listener runs BEFORE respond_to_provider_profile_success() exits.
 		$saved_count   = 0;
 		$heard         = array();
-		$mutation_seen = array();
-		$facade_ok     = new CoreAdminInteractionFacade(
-			emit_header: static function (): void {
-			},
-			emit_status: static function (): void {
-			},
-			redirect: static function () use ( &$heard, &$mutation_seen ): void {
-				$mutation_seen = $heard;
-			},
-			terminate: static function (): never {
-				throw new RuntimeException( 'interaction-exited' );
-			}
-		);
+		$facade_ok     = new CoreAdminInteractionFacade();
 		$controller_ok = $this->profile_controller_for_activity_flush(
 			$facade_ok,
 			$make_secrets( $saved_count ),
@@ -445,13 +415,10 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 				$heard[] = $record['reason'];
 			},
 		);
-		try {
-			$dispatcher_ok->dispatch_post_requests();
-			self::fail( 'respond_to_provider_profile_success() was expected to exit.' );
-		} catch ( RuntimeException $exited ) {
-			self::assertSame( 'interaction-exited', $exited->getMessage() );
-		}
-		self::assertSame( array( 'credential.valid' ), $mutation_seen );
+		$captured_ok                               = \RAN\Tests\Support\HtmxResponseCapture::capture( static fn () => $dispatcher_ok->dispatch_post_requests() );
+		self::assertTrue( $captured_ok->terminated, 'respond_to_provider_profile_success() was expected to exit.' );
+		self::assertCount( 1, $captured_ok->redirects );
+		self::assertSame( array( 'credential.valid' ), $heard );
 
 		// 3. Install-return save: Activity listener runs BEFORE complete_install_return() terminates.
 		$saved_count                         = 0;
@@ -851,30 +818,18 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		$make_pending_rotation_facade = static function ( string $secret_id ): CoreAdminInteractionFacade {
 			$GLOBALS['ran_booster_interaction_test_actions'] = array();
 			$GLOBALS['ran_booster_interaction_test_meta']    = array();
-			$_GET       = array( 'view' => 'signing-secrets' );
-			$redirected = '';
-			$facade     = new CoreAdminInteractionFacade(
-				emit_header: static function (): void {
-				},
-				emit_status: static function (): void {
-				},
-				redirect: static function ( string $url ) use ( &$redirected ): void {
-					$redirected = $url;
-				},
-				terminate: static function (): never {
-					throw new RuntimeException( 'rotation-redirected' );
-				}
-			);
-			$request    = $facade->provider_profile_request(
+			$_GET    = array( 'view' => 'signing-secrets' );
+			$facade  = new CoreAdminInteractionFacade();
+			$request = $facade->provider_profile_request(
 				'save-webhook-profile',
 				'fixture',
 				ProviderProfileAdminController::rotation_args( 'fixture', $secret_id )
 			);
-			try {
-				$facade->respond_to_provider_profile_success( $request, 'Webhook secret saved.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( 'rotation-redirected', $exception->getMessage() );
-			}
+			$capture = \RAN\Tests\Support\HtmxResponseCapture::capture(
+				static fn () => $facade->respond_to_provider_profile_success( $request, 'Webhook secret saved.' )
+			);
+			self::assertTrue( $capture->terminated );
+			$redirected = $capture->redirects[0] ?? '';
 			self::assertNotSame( '', $redirected );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed rotation redirect fixture.
 			parse_str( (string) parse_url( $redirected, PHP_URL_QUERY ), $query );

@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-use RAN\Storage\SchemaConnection;
-
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 /** Actual host composition uses canonical options SQL fixtures and a passive bundled main file. */
-final class HostSelectionDatabase extends SchemaConnection {
+final class HostSelectionDatabase extends \wpdb {
 	public string $prefix  = 'wp_';
 	public string $options = 'wp_options';
 	public string $basename;
@@ -38,26 +36,52 @@ final class HostSelectionDatabase extends SchemaConnection {
 			unlink( $this->main_file );
 		}
 	}
-	public function query( string $query ): int|bool {
+	/**
+	 * @param string $query
+	 * @return int|bool
+	 */
+	public function query( $query ) {
+		if ( is_string( $query ) && str_starts_with( ltrim( $query ), 'CREATE TABLE' ) ) {
+			return false;
+		}
 		return $this->authority->query( $query );
 	}
 	public function get_charset_collate(): string {
 		return '';
 	}
-	public function esc_like( string $value ): string {
-		return $value;
+	/** @param string $value */
+	public function esc_like( $value ): string {
+		return (string) $value;
 	}
-	public function prepare( string $query, mixed ...$arguments ): string {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
 		return $this->authority->prepare( $query, ...$arguments );
 	}
-	public function get_var( string $query ): mixed {
-		return $this->authority->get_var( $query );
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): string {
+		return $this->authority->get_var( $query, $x, $y );
 	}
-	public function get_row( string $query ): object {
-		return $this->authority->get_row( $query );
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @param int         $y
+	 */
+	public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): object {
+		return $this->authority->get_row( $query, $output, $y );
 	}
-	/** @return list<object> */
-	public function get_results( string $query ): array {
-		return $this->authority->get_results( $query );
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): array {
+		return $this->authority->get_results( $query, $output );
 	}
 }

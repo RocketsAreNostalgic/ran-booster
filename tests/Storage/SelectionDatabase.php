@@ -4,17 +4,15 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
-use RAN\Storage\SchemaConnection;
-
 /** Deterministic SQL boundary double; installed tests prove real database semantics. */
-final class SelectionDatabase extends SchemaConnection {
+final class SelectionDatabase extends \wpdb {
 	/** @var list<object{option_name:string, option_value:string, autoload:string}&\stdClass> */
 	public array $rows = array();
 	/** @var list<string> */
 	public array $queries          = array();
 	public string $engine          = 'InnoDB';
 	public bool $unique            = true;
-	public bool $prefix            = false;
+	public bool $index_prefix      = false;
 	public bool $fail_write        = false;
 	public bool $corrupt_readback  = false;
 	public bool $fail_commit       = false;
@@ -26,7 +24,12 @@ final class SelectionDatabase extends SchemaConnection {
 	/** @var list<object{option_name:string, option_value:string, autoload:string}&\stdClass>|null */
 	public ?array $transaction_rows = null;
 
-	public function query( string $query ): int|bool {
+	/**
+	 * @param string $query
+	 * @return int|bool
+	 */
+	public function query( $query ) {
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		if ( $this->boundary_error === $query ) {
 			$this->last_error = 'boundary failed';
@@ -89,20 +92,39 @@ final class SelectionDatabase extends SchemaConnection {
 	public function get_charset_collate(): string {
 		return '';
 	}
-	public function esc_like( string $value ): string {
-		return $value;
+	/** @param string $value */
+	public function esc_like( $value ): string {
+		return (string) $value;
 	}
-	public function prepare( string $query, mixed ...$arguments ): string {
+	/**
+	 * @param string $query
+	 * @param mixed  ...$arguments
+	 */
+	public function prepare( $query, ...$arguments ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic SQL-double payload, not WordPress data.
-		return json_encode( array( $query, $arguments ), JSON_THROW_ON_ERROR );
+		return json_encode( array( (string) $query, $arguments ), JSON_THROW_ON_ERROR );
 	}
-	public function get_var( string $query ): mixed {
+	/**
+	 * @param string|null $query
+	 * @param int         $x
+	 * @param int         $y
+	 */
+	public function get_var( $query = null, $x = 0, $y = 0 ): string {
+		unset( $x, $y );
+		$query = (string) $query;
 		if ( 'SELECT @@lower_case_table_names' === $query ) {
 			return '0';
 		}
 		throw new \LogicException( $query );
 	}
-	public function get_row( string $query ): object {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @param int         $y
+	 */
+	public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): object {
+		unset( $output, $y );
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		return (object) array(
 			'Name'   => $this->decode( $query )[1][0],
@@ -110,8 +132,14 @@ final class SelectionDatabase extends SchemaConnection {
 		);
 	}
 
-	/** @return list<object> */
-	public function get_results( string $query ): array {
+	/**
+	 * @param string|null $query
+	 * @param string      $output
+	 * @return list<object>
+	 */
+	public function get_results( $query = null, $output = 'OBJECT' ): array {
+		unset( $output );
+		$query           = (string) $query;
 		$this->queries[] = $query;
 		$sql             = $this->decode( $query )[0];
 		if ( str_starts_with( $sql, 'SHOW COLUMNS' ) ) {
@@ -133,7 +161,7 @@ final class SelectionDatabase extends SchemaConnection {
 					'Non_unique'   => $this->unique ? 0 : 1,
 					'Seq_in_index' => 1,
 					'Column_name'  => 'option_name',
-					'Sub_part'     => $this->prefix ? 10 : null,
+					'Sub_part'     => $this->index_prefix ? 10 : null,
 				),
 			);
 		}

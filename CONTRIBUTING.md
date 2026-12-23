@@ -151,25 +151,18 @@ Objects with matching method names alone are no longer admitted at these
 boundaries. Native return types do not replace the existing source, revision,
 nonempty identity, capability or nonce checks.
 
-`DeploymentAttemptRepository` and `ManagedReleaseStore` accept real `wpdb`
-connections or explicitly implementing injected connections. Reads require
-`SqlReadConnection`; deployment mutations require `DeploymentWriteConnection`,
-and managed-release mutations require `ManagedReleaseWriteConnection`.
-Read-only connections need not implement mutation methods. Admission occurs
-at the existing operation boundary after lifecycle readiness, not in the
-constructor. Error channels remain optional. Deployment reads clear a declared
-error slot before querying and read it afterwards through ordinary PHP property
-access; inaccessible declared slots still require working magic accessors. When
-no slot is declared, deployment reads use a callable `__get`/`__set` pair if
-present, rejecting incomplete pairs before querying. Managed-release reads
-inspect a declared error slot after querying without requiring or clearing it.
-All row/result validation remains required.
-Magic dispatch alone no longer satisfies these native method contracts.
-
-`CredentialUsageReader` requires `CredentialUsageConnection` for injected
-connections, adding count reads to the SQL read role. This admission follows
-storage readiness and credential identity validation. Malformed counts, rows
-and query errors still fail closed; the connection's error slot remains optional.
+`DeploymentAttemptRepository`, `ManagedReleaseStore`, `CredentialUsageReader`,
+`ActivityStore`, `LocalDataRemover`, and `Database` require real `\wpdb`
+connections (or test doubles extending `\wpdb` in isolated unit tests).
+Admission occurs at the existing operation boundary after lifecycle readiness,
+not in the constructor. Error channels remain optional. Deployment reads clear
+a declared error slot before querying and read it afterwards through ordinary
+PHP property access; inaccessible declared slots still require working magic
+accessors. When no slot is declared, deployment reads use a callable
+`__get`/`__set` pair if present, rejecting incomplete pairs before querying.
+Managed-release reads inspect a declared error slot after querying without
+requiring or clearing it. All row/result validation remains required. Magic
+dispatch alone no longer satisfies these native method contracts.
 
 This is a deliberate narrowing of accepted injected objects, not a claim that
 all structural database objects are `wpdb`. The separate `Database` capability
@@ -177,13 +170,12 @@ probes and `RepositorySourceGuard` array-token fixtures retain their contracts.
 Do not add methods to those partial fixtures or coerce their query tokens merely
 to satisfy an unrelated connection role.
 
-`Database` admits real `wpdb` or a native `SchemaConnection` for schema work.
-The abstract connection declares the six schema methods and writable public
-`last_error` state. Admission follows capability and installed-version checks:
-a supported partial capability fixture can still pass current-version readiness
-without implementing schema operations. Capability queries retain structural
-and magic dispatch, optional error suppression and restoration. This schema
-boundary deliberately rejects unmarked injected schema objects.
+`Database` admits real `\wpdb` for schema work. Admission follows capability
+and installed-version checks: a supported partial capability fixture can still
+pass current-version readiness without implementing schema operations.
+Capability queries retain structural and magic dispatch, optional error
+suppression and restoration. This schema boundary deliberately rejects non-`wpdb`
+injected schema objects.
 
 `RepositorySourceGuard` retains structural connections and opaque query tokens;
 missing or non-callable query methods now produce its unavailable result after

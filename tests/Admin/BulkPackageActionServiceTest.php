@@ -1473,7 +1473,7 @@ final class BulkPackageActionServiceTest extends TestCase {
 		?SecretsFile $secrets = null
 	): BulkPackageActionService {
 		$policies = new ProviderSecretPolicyCatalog();
-		$secrets  = $secrets ?? new SecretsFile( null, array(), $policies );
+		$secrets  = $secrets ?? new SecretsFile( null, array(), $policies, new \RAN\Tests\Secrets\InMemorySiteKeyStore( 'bulk-action-unconfigured' ) );
 		$registry = new ProviderRegistry( array(), $policies );
 		if ( $register_provider ) {
 			$registry->register( new ExternalFixtureProvider( 'fixture' ) );

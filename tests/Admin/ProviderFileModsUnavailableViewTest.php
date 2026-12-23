@@ -820,14 +820,14 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 					'view' => 'signing-secrets',
 					ProviderProfileAdminController::ROTATED_SECRET => 'owner_hook',
 				);
-				$facade = $this->interaction_facade();
+				$facade = new CoreAdminInteractionFacade();
 				$facade->prepare_pending_feedback();
 
 				return $facade;
 			},
 			'valid rotation nonce without signed interaction' => function (): CoreAdminInteractionFacade {
 				$_GET   = array( 'view' => 'signing-secrets' ) + ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
-				$facade = $this->interaction_facade();
+				$facade = new CoreAdminInteractionFacade();
 				$facade->prepare_pending_feedback();
 
 				return $facade;
@@ -938,26 +938,9 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			foreach ( array( false, true ) as $enhanced ) {
 				$GLOBALS['ran_booster_interaction_test_actions'] = array();
 				$GLOBALS['ran_booster_interaction_test_meta']    = array();
-				$_GET        = array( 'view' => 'signing-secrets' ) + ( '' === $search ? array() : array( 's' => $search ) );
-				$redirected  = '';
-				$hx_redirect = '';
-				$facade      = new CoreAdminInteractionFacade(
-					static function ( string $name, string $value ) use ( &$hx_redirect ): void {
-						if ( 'HX-Redirect' === $name ) {
-							$hx_redirect = $value;
-						}
-					},
-					static function ( int $status ): void {
-						unset( $status );
-					},
-					static function ( string $url ) use ( &$redirected ): void {
-						$redirected = $url;
-					},
-					static function (): never {
-						throw new LogicException( 'terminated' );
-					}
-				);
-				$request     = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' ) );
+				$_GET    = array( 'view' => 'signing-secrets' ) + ( '' === $search ? array() : array( 's' => $search ) );
+				$facade  = new CoreAdminInteractionFacade();
+				$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' ) );
 				if ( $enhanced ) {
 					$_SERVER['HTTP_HX_REQUEST']       = 'true';
 					$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
@@ -966,13 +949,12 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 						'target'    => ProviderProfileAdminController::TARGET_KEY,
 					);
 				}
-				try {
-					$facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' );
-				} catch ( LogicException $exception ) {
-					self::assertSame( 'terminated', $exception->getMessage() );
-				}
+				$capture = \RAN\Tests\Support\HtmxResponseCapture::capture(
+					static fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
+				);
+				self::assertTrue( $capture->terminated );
 				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
-				$destination = $enhanced ? $hx_redirect : $redirected;
+				$destination = $enhanced ? ( $capture->header( 'HX-Redirect' ) ?? '' ) : ( $capture->redirects[0] ?? '' );
 				self::assertNotSame( '', $destination );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
 				parse_str( (string) parse_url( $destination, PHP_URL_QUERY ), $query );
@@ -1096,19 +1078,20 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	): CoreAdminInteractionFacade {
 		$GLOBALS['ran_booster_interaction_test_actions'] = array();
 		$GLOBALS['ran_booster_interaction_test_meta']    = array();
-		$_GET       = array( 'view' => 'signing-secrets' ) + $list_query;
-		$redirected = '';
-		$facade     = $this->interaction_facade( $redirected );
-		$request    = $facade->provider_profile_request( $action, $provider, $rotation );
-		try {
-			if ( $failure ) {
-				$facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' );
-			} else {
-				$facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' );
+		$_GET    = array( 'view' => 'signing-secrets' ) + $list_query;
+		$facade  = new CoreAdminInteractionFacade();
+		$request = $facade->provider_profile_request( $action, $provider, $rotation );
+		$capture = \RAN\Tests\Support\HtmxResponseCapture::capture(
+			static function () use ( $failure, $facade, $request ): void {
+				if ( $failure ) {
+					$facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' );
+				} else {
+					$facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' );
+				}
 			}
-		} catch ( LogicException $exception ) {
-			self::assertSame( 'terminated', $exception->getMessage() );
-		}
+		);
+		self::assertTrue( $capture->terminated );
+		$redirected = $capture->redirects[0] ?? '';
 		self::assertNotSame( '', $redirected );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
 		parse_str( (string) parse_url( $redirected, PHP_URL_QUERY ), $query );
@@ -1119,23 +1102,6 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$facade->prepare_pending_feedback();
 
 		return $facade;
-	}
-
-	private function interaction_facade( string &$redirected = '' ): CoreAdminInteractionFacade {
-		return new CoreAdminInteractionFacade(
-			static function ( string $name, string $value ): void {
-				unset( $name, $value );
-			},
-			static function ( int $status ): void {
-				unset( $status );
-			},
-			static function ( string $url ) use ( &$redirected ): void {
-				$redirected = $url;
-			},
-			static function (): never {
-				throw new LogicException( 'terminated' );
-			}
-		);
 	}
 
 	/** @return array{summary: string, items: array<string, ?string>} */

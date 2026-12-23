@@ -18,6 +18,7 @@ use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\InvalidProviderCode;
@@ -1232,7 +1233,7 @@ final readonly class OnboardingPresenter {
 				'datetime' => null,
 			);
 		}
-		$timestamp = PackageStatusProjection::parse_utc_timestamp( $trimmed );
+		$timestamp = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $trimmed );
 		if ( null === $timestamp ) {
 			return array(
 				'display'  => $trimmed,

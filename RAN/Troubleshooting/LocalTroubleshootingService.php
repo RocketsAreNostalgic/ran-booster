@@ -1480,7 +1480,11 @@ class LocalTroubleshootingService {
 
 	/** @param array<string|int, int> $handle_stat */
 	private function handle_matches_path( array $handle_stat, string $path ): bool {
-		return PosixLockedFile::handle_matches_path( $handle_stat, $path, stat_fn: $this->path_stat( ... ) );
+		$path_stat = $this->path_stat( $path );
+
+		return is_array( $path_stat )
+			&& PosixLockedFile::is_regular_single_link( $path_stat )
+			&& PosixLockedFile::same_inode( $path_stat, $handle_stat );
 	}
 
 	/** @param array<string|int, int> $handle_stat */

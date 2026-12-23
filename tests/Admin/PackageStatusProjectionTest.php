@@ -11,7 +11,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\{BulkPackageAction, BulkPackageActionFailure, BulkPackageActionService, PackagePagePresenter, PackageStatusProjection, ProviderRepositoryRowsNormalizer};
-use RAN\Deployment\{DeploymentAttempt, DeploymentCoordinator, DeploymentPolicy};
+use RAN\Deployment\{DeploymentAttempt, DeploymentCoordinator, DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
 use RAN\{AdoptionIdentity, Package, PackageSource, Plugin, Theme};
 use RAN\RepositoryProvider\{ProviderCode, ProviderRegistry, ProviderSecretPolicyCatalog};
 use RAN\Secrets\{EncryptedSecretsEnvelopeCodec, SecretsFile};
@@ -196,11 +196,11 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 			self::assertSame( 'raw &lt;text&gt;', PackageStatusProjection::site_time_html( 'raw <text>' ) );
 
 			foreach ( array( '2026-02-30T12:00:00Z', '2026-02-30T12:00:00+02:00', '2026-02-30 12:00:00', "2026-11-21T16:33:07Z\0", "2026-11-21\0T16:33:07Z", '2026-11-21T16:33:07+15:00', '2026-11-21T16:33:07+14:30', '2026-11-21T16:33:07+02:60', '9999-12-31T23:30:00-02:00', '0001-01-01T00:30:00+02:00' ) as $invalid ) {
-				self::assertNull( PackageStatusProjection::parse_utc_timestamp( $invalid ), $invalid );
+				self::assertNull( RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $invalid ), $invalid );
 				self::assertStringNotContainsString( '<time', PackageStatusProjection::site_time_html( $invalid ) );
 			}
-			self::assertNull( PackageStatusProjection::parse_utc_timestamp( 253402300800 ) );
-			self::assertNull( PackageStatusProjection::parse_utc_timestamp( -62135596801 ) );
+			self::assertNull( RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( 253402300800 ) );
+			self::assertNull( RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( -62135596801 ) );
 			self::assertSame( '<span class="ran-time">2026-02-30T12:00:00+02:00</span>', PackageStatusProjection::site_time_html( '2026-02-30T12:00:00+02:00', 'ran-time' ) );
 
 			// Overview and Activity views render site-formatted timestamps with UTC datetime attributes.

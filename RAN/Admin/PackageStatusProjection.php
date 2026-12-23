@@ -1841,10 +1841,6 @@ final class PackageStatusProjection {
 		return __( 'Credential missing', 'ran-booster' );
 	}
 
-	public static function parse_utc_timestamp( int|string|null $value ): ?int {
-		return RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value );
-	}
-
 	/**
 	 * Format a stored UTC timestamp (in the site's timezone) or a date-only
 	 * `YYYY-MM-DD` calendar date (preserving calendar-date semantics without a
@@ -1876,7 +1872,7 @@ final class PackageStatusProjection {
 			? trim( $date_format )
 			: 'F j, Y';
 
-		$timestamp = self::parse_utc_timestamp( $trimmed );
+		$timestamp = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $trimmed );
 		if ( null !== $timestamp ) {
 			if ( null === $date_formatter && ! function_exists( 'wp_date' ) ) {
 				return gmdate( $format, $timestamp );
@@ -1919,7 +1915,7 @@ final class PackageStatusProjection {
 		?callable $option_reader = null,
 		bool $fallback_to_wp_defaults = true
 	): string {
-		$timestamp = self::parse_utc_timestamp( $value );
+		$timestamp = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value );
 		if ( null === $timestamp ) {
 			return is_string( $value ) ? $value : '';
 		}
@@ -1971,7 +1967,7 @@ final class PackageStatusProjection {
 		$escape_attr = static fn ( string $text ): string => function_exists( 'esc_attr' )
 			? \esc_attr( $text )
 			: htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		$timestamp   = self::parse_utc_timestamp( $value );
+		$timestamp   = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value );
 		$class_attr  = '' !== trim( $css_class ) ? ' class="' . $escape_attr( trim( $css_class ) ) . '"' : '';
 		if ( null === $timestamp ) {
 			if ( ! is_string( $value ) || '' === trim( $value ) ) {
@@ -1996,7 +1992,7 @@ final class PackageStatusProjection {
 	 * @return array{display: string, datetime: string}
 	 */
 	private static function format_list_timestamp( ?string $value ): array {
-		$timestamp = self::parse_utc_timestamp( $value );
+		$timestamp = RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( $value );
 		if ( null === $timestamp ) {
 			return array(
 				'display'  => '',

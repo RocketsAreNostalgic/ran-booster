@@ -529,7 +529,9 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
-	 * Update the editable repository fields for one package.
+	 * Update editable package fields behind CAS on source, revision, adoption token, and
+	 * optional `expected_deployment_policy`; policy-only and no-op saves keep `source_revision`
+	 * unchanged to match bulk policy updates.
 	 *
 	 * @param array<string, mixed> $input Sanitized command input.
 	 */
@@ -578,12 +580,23 @@ abstract class AbstractPackageRepository {
 			return $this->source_conflict_result();
 		}
 
-		$where = array(
+		$where           = array(
 			'package'         => $model->package,
 			'package_type'    => $this->package_type(),
 			'source'          => $expected_source->source,
 			'source_revision' => $expected_source->source_revision,
 		);
+		$expected_policy = null;
+		if ( array_key_exists( 'expected_deployment_policy', $input ) ) {
+			try {
+				$expected_policy = DeploymentPolicy::from_database(
+					is_string( $input['expected_deployment_policy'] ) ? $input['expected_deployment_policy'] : ''
+				)->value;
+			} catch ( InvalidArgumentException ) {
+				return $this->source_conflict_result();
+			}
+			$where['deployment_policy'] = $expected_policy;
+		}
 		if ( PackageSource::RELEASE_ASSET->value === $expected_source->source ) {
 			try {
 				$rows = $this->package_rows( $model->package );
@@ -604,17 +617,28 @@ abstract class AbstractPackageRepository {
 
 		try {
 			$verified = $this->mutation_transaction(
-				function () use ( $wpdb, $model, $input, $expected_source, $data, $where ): PackageMutationResult {
+				function () use ( $wpdb, $model, $input, $expected_source, $expected_policy, $data, $where ): PackageMutationResult {
 					$rows  = $this->package_rows( $model->package, null, true );
 					$token = $input['expected_adoption_token'] ?? null;
 					if ( 1 !== count( $rows ) || ! is_string( $token ) || $this->row_adoption_token( $rows[0] ) !== $token
-						|| ( $rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
+						|| ( $rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id )
+						|| ( null !== $expected_policy && ( $rows[0]->deployment_policy ?? null ) !== $expected_policy ) ) {
 						return $this->source_conflict_result();
 					}
 					$where['adoption_token'] = $token;
 					$rejected                = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, PackageSource::from( $expected_source->source ), PackageStorageOperation::UPDATE );
 					if ( null !== $rejected ) {
 						return $rejected;
+					}
+					$non_policy_fields = array_diff_key(
+						$data,
+						array(
+							'deployment_policy' => true,
+							'source_revision'   => true,
+						)
+					) + array( 'source_revision' => $expected_source->source_revision );
+					if ( $this->row_matches( $rows[0], $non_policy_fields ) ) {
+						$data['source_revision'] = $expected_source->source_revision;
 					}
 					$result = $wpdb->update( ran_booster_table_name(), $data, $where );
 

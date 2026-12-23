@@ -1,4 +1,9 @@
 <?php
+/**
+ * Package settings branch-change save, deployment, and rollback conflict tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -673,6 +678,50 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			)
 		);
 		self::assertSame( 'hotfix', $plugin->get_branch(), 'Rollback must not overwrite a newer concurrent revision.' );
+	}
+
+	public function test_concurrent_policy_only_save_during_failed_deploy_is_not_clobbered_by_rollback(): void {
+		$correlation = str_repeat( 'c', 32 );
+		$plugin      = $this->plugin( branch: 'main' );
+		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$plugins                 = new BranchChangeSavePluginRepository( $plugin );
+		$coordinator             = new BranchChangeSaveCoordinator();
+		$coordinator->result     = array(
+			'status'         => 'failed',
+			'correlation_id' => $correlation,
+			'outcome_code'   => DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
+		);
+		$coordinator->on_execute = static function () use ( $plugin ): void {
+			// Concurrent policy-only save to Disabled leaves source_revision unchanged.
+			$plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
+		};
+		$dashboard               = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
+
+		$this->start_log_capture();
+		try {
+			$result = $dashboard->post_package_operation(
+				'edit-plugin',
+				$this->edit_input(
+					'plugin',
+					array(
+						'branch'                     => 'develop',
+						'deployment_policy'          => DeploymentPolicy::AUTOMATIC->value,
+						'expected_deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
+					)
+				)
+			);
+			$lines  = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		self::assertFalse( $result );
+		self::assertSame( 1, $plugins->edit_calls, 'Rollback must skip rather than write over a concurrent policy-only save.' );
+		self::assertSame( DeploymentPolicy::DISABLED, $plugin->get_deployment_policy() );
+		self::assertSame( 'develop', $plugin->get_branch() );
+		$conflict_lines = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_conflict' ) ) );
+		self::assertCount( 1, $conflict_lines );
+		self::assertStringContainsString( $correlation, $conflict_lines[0] );
 	}
 
 	public function test_provider_failure_during_resolve_leaves_stored_branch_unchanged(): void {

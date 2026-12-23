@@ -906,8 +906,7 @@ final class PackagePagePresenter {
 		if ( null !== $package
 			&& PackageSource::RELEASE_ASSET->value !== $current
 			&& isset( $choices[ $requested ] )
-			&& ! $choices[ $requested ]['disabled']
-			&& ( PackageSource::BRANCH->value === $current || $choices[ $current ]['hydrated'] ) ) {
+			&& ! $choices[ $requested ]['disabled'] ) {
 			$selected = $requested;
 		}
 

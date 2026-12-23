@@ -1598,8 +1598,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array( 'R_github' ), array_keys( $found ) );
 		self::assertSame( '2026-07-19 00:00:00', $found['R_github'] );
 		self::assertCount( 1, $this->database->queries, 'One grouped read, never one per repository.' );
-		self::assertStringContainsString( 'GROUP BY provider_repository_id', $this->database->queries[0] );
-		self::assertStringContainsString( 'LIMIT 200', $this->database->queries[0] );
+		self::assertStringContainsString( 'GROUP BY provider_repository_id', $this->recorded_queries()[0] );
+		self::assertStringContainsString( 'LIMIT 200', $this->recorded_queries()[0] );
 	}
 
 	public function test_claim_transition_is_one_atomic_transaction(): void {
@@ -1915,7 +1915,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$aged_index     = null;
 		$over_index     = null;
 		$delete_count   = 0;
-		foreach ( $this->database->queries as $index => $query ) {
+		foreach ( $this->recorded_queries() as $index => $query ) {
 			if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
 				$count_index = $index;
 			}
@@ -2541,7 +2541,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( $failed->get_id(), $summary['latest']?->get_id() );
 		self::assertSame( $successful->get_id(), $summary['last_successful']?->get_id() );
 		self::assertCount( 1, $this->database->queries );
-		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->database->queries[0] );
+		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->recorded_queries()[0] );
 	}
 
 	public function test_package_activity_summaries_reads_multiple_packages_in_one_batched_query(): void {
@@ -2930,5 +2930,14 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			);
 		}
 		return new DeploymentRequest( 'org/' . $slug, 'profile_1', true, 'main', $slug, null, DeploymentPolicy::AUTOMATIC, 1, null, $bound ? $slug : null, $bound ? $token : null );
+	}
+
+	/**
+	 * Read the recorded SQL again; repository calls add to it.
+	 *
+	 * @return array<int, string>
+	 */
+	private function recorded_queries(): array {
+		return $this->database->queries;
 	}
 }

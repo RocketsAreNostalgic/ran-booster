@@ -224,11 +224,13 @@ foreach ( $prepared_global_sections as $section ) {
 	if ( null === $chapter || ! isset( $chapters[ $chapter ] ) || 'core' === $chapter || 'reference' === $chapter || str_starts_with( $chapter, 'provider-' ) ) {
 		$chapter = 'reference';
 	}
-	$chapters[ $chapter ]['items'][]    = array(
+	$chapter_content               = $chapters[ $chapter ];
+	$chapter_content['items'][]    = array(
 		'id'      => $section['id'],
 		'summary' => $section['summary'],
 	);
-	$chapters[ $chapter ]['sections'][] = $section;
+	$chapter_content['sections'][] = $section;
+	$chapters[ $chapter ]          = $chapter_content;
 }
 $chapters['reference']['items'][] = array(
 	'id'      => 'ran-booster-about',

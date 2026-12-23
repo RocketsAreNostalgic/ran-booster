@@ -53,12 +53,13 @@ final readonly class RepositoryReleaseCandidateList {
 	 * @return array{scanned_count:int,dropped_count:int,drops:list<array{reason:string,tag:?string}>,truncated:bool}|null
 	 */
 	public static function normalize_diagnostics( mixed $value, bool $projected = false ): ?array {
+		// The drops limit is two comparisons because PHPStan 2.4 crashes on min() here.
 		if ( ! is_array( $value ) || 4 !== count( $value )
 			|| ! is_int( $value['scanned_count'] ?? null ) || ! is_int( $value['dropped_count'] ?? null )
 			|| ! is_array( $value['drops'] ?? null ) || ! is_bool( $value['truncated'] ?? null )
 			|| $value['scanned_count'] < 0 || $value['scanned_count'] > 40
 			|| $value['dropped_count'] < 0 || $value['dropped_count'] > $value['scanned_count']
-			|| ! array_is_list( $value['drops'] ) || count( $value['drops'] ) > min( 8, $value['dropped_count'] )
+			|| ! array_is_list( $value['drops'] ) || count( $value['drops'] ) > 8 || count( $value['drops'] ) > $value['dropped_count']
 			|| ( $value['dropped_count'] > count( $value['drops'] ) ) !== $value['truncated'] ) {
 			return null;
 		}

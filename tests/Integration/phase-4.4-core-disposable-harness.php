@@ -164,7 +164,7 @@ function ran_booster_phase44_launcher(): void {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup tolerates an already-removed disposable fixture or stopped child process.
 			@proc_close( $server ); }
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Disposable fixture owns exact native files, streams and cleanup paths; WordPress filesystem abstraction would change the proof.
-		if ( ! is_link( $base ) && realpath( $base ) === $base && '/private/tmp' === realpath( dirname( $base ) ) && is_file( $marker ) && RAN_BOOSTER_P44_MARKER . "\n" === file_get_contents( $marker ) ) { // @phpstan-ignore booleanNot.alwaysTrue (Cleanup must recheck the disposable root against concurrent symlink replacement before deleting it.)
+		if ( ! is_link( $base ) && realpath( $base ) === $base && '/private/tmp' === realpath( dirname( $base ) ) && is_file( $marker ) && RAN_BOOSTER_P44_MARKER . "\n" === file_get_contents( $marker ) ) {
 			ran_booster_phase44_remove_tree( $base );
 		}
 	}

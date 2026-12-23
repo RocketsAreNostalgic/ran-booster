@@ -87,7 +87,11 @@ final class ProviderDiagnosticRequest {
 		return $this->exhaustion_reason;
 	}
 
-
+	/**
+	 * Seconds left before the deadline, never below zero; later calls can return less.
+	 *
+	 * @phpstan-impure
+	 */
 	public function remaining_seconds(): float {
 		return max( 0.0, $this->deadline - ( $this->clock )() );
 	}

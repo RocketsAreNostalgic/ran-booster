@@ -102,7 +102,7 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		$dispatcher->dispatch_post_requests();
 
 		self::assertSame( array(), $store->profiles );
-		self::assertSame( 1, $this->evidence->records['generation'] );
+		self::assertSame( 1, $this->evidence_records()['generation'] );
 		self::assertNull( $this->controller->response );
 		$redirect = $this->controller->native_redirect;
 		self::assertIsString( $redirect );
@@ -325,7 +325,7 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dispatcher->dispatch_post_requests();
 		self::assertSame( array( 'fixture' => 'saved-fixture' ), $store->profiles );
-		self::assertSame( 1, $this->evidence->records['generation'] );
+		self::assertSame( 1, $this->evidence_records()['generation'] );
 		$redirect = $this->controller->native_redirect;
 		self::assertIsString( $redirect );
 		self::assertStringContainsString( 'tab=other', $redirect );
@@ -415,6 +415,15 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 				return new RepositoryBrowseResult( array() );
 			}
 		};
+	}
+
+	/**
+	 * Read the stored evidence again; dispatching a request can write it.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function evidence_records(): array {
+		return $this->evidence->records;
 	}
 }
 

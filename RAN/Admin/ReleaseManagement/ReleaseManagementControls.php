@@ -610,7 +610,7 @@ final class ReleaseManagementControls {
 			: null;
 
 		$last_check         = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$package_identifier = null !== $projection ? $projection->identifier() : ( $status?->identifier() ?? '' );
+		$package_identifier = null !== $projection ? $projection->identifier() : '';
 		$package_revision   = null !== $status
 			? $status->source_revision()
 			: ( null !== $projection ? $projection->source_revision() : 0 );

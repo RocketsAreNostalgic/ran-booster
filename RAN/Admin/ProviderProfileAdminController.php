@@ -731,7 +731,11 @@ class ProviderProfileAdminController {
 	 */
 	public static function storage_error_html( string $message ): string {
 		$storage_url = WebhookDisplayModel::storage_settings_url();
-		foreach ( array( self::storage_unavailable_sentence(), self::file_mods_storage_sentence(), self::STORAGE_UNAVAILABLE_TEMPLATE ) as $sentence ) {
+		$sentences   = array_merge(
+			array( self::storage_unavailable_sentence(), self::file_mods_storage_sentence(), self::STORAGE_UNAVAILABLE_TEMPLATE ),
+			array_values( SecretsStorageProvisioner::auto_provision_failure_templates() )
+		);
+		foreach ( $sentences as $sentence ) {
 			if ( WebhookDisplayModel::link_sentence( $sentence, null, false ) === $message ) {
 				return WebhookDisplayModel::link_sentence( $sentence, $storage_url, true, false );
 			}

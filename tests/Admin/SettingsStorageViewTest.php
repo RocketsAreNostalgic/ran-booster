@@ -317,9 +317,9 @@ final class SettingsStorageViewTest extends TestCase {
 		};
 		try {
 			$allowed = $render( array( 'manage_options' => true ) );
-			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Storage status</a> is unavailable.', $allowed );
+			self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation#ran-booster-installation-storage">Troubleshooting → Installation</a> for storage details and next steps.', $allowed );
 			$denied = $render( array( 'manage_options' => false ) );
-			self::assertStringContainsString( 'Storage status is unavailable.', $denied );
+			self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check Troubleshooting → Installation for storage details and next steps.', $denied );
 			self::assertStringNotContainsString( 'panel=installation', $denied );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );

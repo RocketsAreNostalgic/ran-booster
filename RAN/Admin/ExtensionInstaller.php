@@ -294,7 +294,7 @@ final class ExtensionInstaller {
 	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */
 	private function validate_archive( string $path, array $extension, int $maximum_bytes ): void {
 		$zip = new ZipArchive();
-		if ( true !== $zip->open( $path, ZipArchive::RDONLY ) ) {
+		if ( true !== $zip->open( $path, ZipArchive::RDONLY | ZipArchive::CHECKCONS ) ) {
 			throw new RuntimeException( 'Invalid selected release archive.' );
 		}
 		$prefix              = dirname( $extension['plugin'] ) . '/';

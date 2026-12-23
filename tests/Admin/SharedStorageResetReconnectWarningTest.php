@@ -1,6 +1,6 @@
 <?php
 /**
- * Regression tests for shared staging/live path warnings before storage reset or reconnect.
+ * Regression tests for shared staging/live path warnings before storage reset, reconnect, or plugin deletion.
  *
  * @package RAN\Booster\Tests
  */
@@ -13,6 +13,7 @@ use DOMDocument;
 use DOMElement;
 use DOMNodeList;
 use DOMXPath;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\SecretsStorageSetupPresenter;
@@ -127,6 +128,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		self::assertStringContainsString( 'deleting Booster', $warning_text );
 		self::assertStringNotContainsStringIgnoringCase( 'adopt', $warning_text );
 		self::assertStringNotContainsString( self::SECRET_CANARY, $html );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-shared-path-warning="delete"])' ) );
 
 		self::assertSame( 'ran-booster-storage-shared-path-warning', $this->first_element( $xpath, '//form[@data-ran-booster-storage-reset-form]//button[@type="submit"]' )->getAttribute( 'aria-describedby' ) );
 		self::assertSame( 'ran-booster-reset-confirmation-help', $this->first_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' )->getAttribute( 'aria-describedby' ) );
@@ -192,6 +194,43 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 			)
 		);
 		self::assertSame( 1.0, $manual_xpath->evaluate( 'count(//div[@id="ran-booster-storage-shared-path-warning" and @data-ran-booster-storage-shared-path-warning="reconnect"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-shared-path-warning="delete"])' ) );
+	}
+
+	/** @return array<string, array{SecretsStorageProvisioningResult, bool}> */
+	public static function pre_deletion_warning_states(): array {
+		$path = '/private/canary-del/ran-booster-store.json';
+		return array(
+			'healthy automatic'      => array( SecretsStorageProvisioningResult::storage_healthy( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), true ),
+			'healthy manual'         => array( SecretsStorageProvisioningResult::storage_healthy( $path, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ), true ),
+			'directory unusable'     => array( SecretsStorageProvisioningResult::storage_needs_attention( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_directory_unusable', 'Directory permissions must be 0700.' ), true ),
+			'configured path unsafe' => array( SecretsStorageProvisioningResult::storage_needs_attention( $path, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'configured_path_unsafe', 'Unsafe path.' ), false ),
+			'path_configured'        => array( SecretsStorageProvisioningResult::path_configured( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), false ),
+			'setup_available'        => array( SecretsStorageProvisioningResult::setup_available( $path ), false ),
+			'manual_required'        => array( SecretsStorageProvisioningResult::manual_required( 'storage_key_present_without_path', 'Manual.' ), false ),
+			'unsupported'            => array( SecretsStorageProvisioningResult::unsupported( 'unsupported', 'Unsupported.' ), false ),
+			'pending_verification'   => array( SecretsStorageProvisioningResult::pending_verification( $path ), false ),
+		);
+	}
+
+	#[DataProvider( 'pre_deletion_warning_states' )]
+	public function test_pre_deletion_shared_path_warning_renders_only_for_healthy_or_unusable_directory_states( SecretsStorageProvisioningResult $result, bool $expect_warning ): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$xpath = $this->xpath( $this->render_storage( $result, null ) );
+		if ( ! $expect_warning ) {
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-storage-shared-path-warning"])' ) );
+			return;
+		}
+		$warning = $this->first_element( $xpath, '//div[@id="ran-booster-storage-shared-path-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-shared-path-warning="delete"]' );
+		self::assertFalse( $warning->hasAttribute( 'role' ) );
+		self::assertSame( 'storage_needs_attention' === $result->status() ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ) );
+		$warning_text = trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-shared-path-warning"])' ) );
+		self::assertStringContainsString( 'Before you delete Booster, check that no other site on this server uses this storage folder.', $warning_text );
+		self::assertStringContainsString( 'wp-config.php', $warning_text );
+		self::assertStringContainsString( 'ran-booster-store.json', $warning_text );
+		self::assertStringContainsString( 'If they share the folder, give this site its own first.', $warning_text );
+		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $warning_text );
+		self::assertStringNotContainsString( 'canary-del', $warning_text );
 	}
 
 	public function test_envelope_version_remains_v1_without_schema_migration(): void {

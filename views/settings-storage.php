@@ -579,15 +579,14 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				<?php if ( ! $shows_storage_override && 'automatic' === $storage_path_source ) { ?>
 					<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 				<?php } ?>
-				<?php if ( in_array( $storage_status, array( 'storage_healthy', 'path_configured' ), true ) && null === $storage_recovery ) { ?>
+				<?php if ( null === $storage_recovery && ( 'storage_healthy' === $storage_status || 'storage_directory_unusable' === $storage_reason_code ) ) { ?>
 					<?php
 					\RAN\Admin\Component\AdminNotice::print(
 						'warning',
 						'<p>' . wp_kses(
 							sprintf(
-								/* translators: 1: directory constant name, 2: wp-config.php filename, 3: encrypted secrets file name. */
-								esc_html__( 'Before deleting RAN Booster, verify that %1$s is not shared with another WordPress site on this server (such as a live site after copying %2$s and the database to staging). Deleting the plugin removes %3$s and any Booster-created storage folder at the configured path, erasing another site’s secrets.', 'ran-booster' ),
-								'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
+								/* translators: 1: wp-config.php filename, 2: encrypted secrets file name. */
+								esc_html__( 'Before you delete Booster, check that no other site on this server uses this storage folder. This can happen when you copy a live site’s %1$s and database to staging. Deleting Booster here also deletes %2$s, so the other site would lose its saved credentials. If they share the folder, give this site its own first.', 'ran-booster' ),
 								'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
 								'<code class="ran-booster-onboarding__storage-inline">ran-booster-store.json</code>'
 							),

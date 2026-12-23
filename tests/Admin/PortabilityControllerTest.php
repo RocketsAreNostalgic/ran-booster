@@ -1835,15 +1835,17 @@ final class PortabilityControllerTest extends TestCase {
 		$this->with_uploaded_blueprint(
 			new PackageBlueprint( array( $this->blueprint_package() ) ),
 			function () use ( &$output ): void {
+				$failure = null;
 				ob_start();
 				try {
 					$this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_preview();
-					self::fail( 'The HTMX response must terminate through wp_die after writing the review HTML.' );
-				} catch ( RuntimeException $failure ) {
-					self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
+				} catch ( RuntimeException $caught ) {
+					$failure = $caught;
 				} finally {
 					$output = (string) ob_get_clean();
 				}
+				self::assertInstanceOf( RuntimeException::class, $failure, 'The HTMX response must terminate through wp_die after writing the review HTML.' );
+				self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
 			}
 		);
 
@@ -1875,15 +1877,17 @@ final class PortabilityControllerTest extends TestCase {
 		$_SERVER['HTTP_HX_REQUEST']                      = 'true';
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 
+		$failure = null;
 		ob_start();
 		try {
 			$this->controller()->handle_preview();
-			self::fail( 'Expected wp_die() for HTMX preview error.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
+		} catch ( RuntimeException $caught ) {
+			$failure = $caught;
 		} finally {
 			$output = (string) ob_get_clean();
 		}
+		self::assertInstanceOf( RuntimeException::class, $failure, 'Expected wp_die() for HTMX preview error.' );
+		self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
 
 		self::assertStringContainsString( 'id="ran-booster-portability-import-preview-message"', $output );
 		self::assertStringContainsString( 'is-error', $output );
@@ -1973,17 +1977,20 @@ final class PortabilityControllerTest extends TestCase {
 		$this->with_uploaded_blueprint(
 			new PackageBlueprint( array( $this->blueprint_package() ) ),
 			static function () use ( $controller ): void {
-				// Empty choices must be dropped so administrators without credential authority can still preview without hitting 403.
+				// Empty choices must be dropped so administrators without credential authority can still preview without hitting 403,
+				// while non-empty choices at both row 0 and the maximum bounded row 127 are retained and enforce credential authority (403).
 				$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
 				$_POST['target_credentials']                          = array( 0 => '' );
 				$empty_choice = $controller->handle_preview();
 				self::assertIsArray( $empty_choice );
 				self::assertTrue( $empty_choice['success'] ?? false, 'Empty saved-credential choices must be dropped rather than requiring credential authority.' );
-				$_POST['target_credentials'] = array( 0 => 'saved-profile' );
-				$unauthorized                = $controller->handle_preview();
-				self::assertIsArray( $unauthorized );
-				self::assertFalse( $unauthorized['success'] ?? true );
-				self::assertSame( 403, $unauthorized['status'] ?? null );
+				foreach ( array( array( 0 => 'saved-profile' ), array( 127 => 'last-profile' ) ) as $retained_choice ) {
+					$_POST['target_credentials'] = $retained_choice;
+					$unauthorized                = $controller->handle_preview();
+					self::assertIsArray( $unauthorized );
+					self::assertFalse( $unauthorized['success'] ?? true );
+					self::assertSame( 403, $unauthorized['status'] ?? null );
+				}
 				unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
 
 				$_POST['target_credentials'] = array(
@@ -4807,12 +4814,13 @@ PHP;
 		);
 
 		foreach ( $mismatches as $label => list( $package, $credential_id, $is_private ) ) {
+			$rejected = null;
 			try {
 				$this->invoke_private( $application, 'assert_disabled_result', array( 'package' => $package ), $blueprint, $credential_id, $is_private );
-				self::fail( $label . ' mismatch must fail exact target verification.' );
-			} catch ( RuntimeException ) {
-				$this->addToAssertionCount( 1 );
+			} catch ( RuntimeException $caught ) {
+				$rejected = $caught;
 			}
+			self::assertInstanceOf( RuntimeException::class, $rejected, $label . ' mismatch must fail exact target verification.' );
 		}
 	}
 
@@ -6507,13 +6515,14 @@ PHP;
 
 			// 2. Non-JS wp_die export renders the linked HTML message directly.
 			unset( $_POST['response_format'] );
-			$die_html = null;
+			$die = null;
 			try {
 				$this->export_controller( new PortabilityReadinessSpySecretsFile( false ) )->handle_export();
-				self::fail( 'Expected non-JS export failure to invoke wp_die().' );
-			} catch ( RuntimeException $die ) {
-				$die_html = $die->getMessage();
+			} catch ( RuntimeException $caught ) {
+				$die = $caught;
 			}
+			self::assertInstanceOf( RuntimeException::class, $die, 'Expected non-JS export failure to invoke wp_die().' );
+			$die_html  = $die->getMessage();
 			$die_xpath = $this->xpath_for_html( $die_html );
 			self::assertSame( 1.0, $die_xpath->evaluate( 'count(//a[@href="' . $expected_url . '" and .="Encrypted credential storage"])' ) );
 			self::assertSame( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', trim( html_entity_decode( wp_strip_all_tags( $die_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
@@ -6532,13 +6541,15 @@ PHP;
 		self::assertArrayNotHasKey( 'message_html', $unlinked_json['data'] );
 
 		unset( $_POST['response_format'] );
+		$die = null;
 		try {
 			$this->invoke_private( $controller, 'export_failure', $plain, 409, null, null, null, null, $template, null );
-			self::fail( 'Expected unlinked non-JS export failure to invoke wp_die().' );
-		} catch ( RuntimeException $die ) {
-			self::assertSame( $plain, $die->getMessage() );
-			self::assertStringNotContainsString( '<a', $die->getMessage() );
+		} catch ( RuntimeException $caught ) {
+			$die = $caught;
 		}
+		self::assertInstanceOf( RuntimeException::class, $die, 'Expected unlinked non-JS export failure to invoke wp_die().' );
+		self::assertSame( $plain, $die->getMessage() );
+		self::assertStringNotContainsString( '<a', $die->getMessage() );
 	}
 
 	public function test_native_review_advances_timed_out_cursor_and_applies_parent_theme_before_child(): void {

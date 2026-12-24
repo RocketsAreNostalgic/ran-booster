@@ -7,7 +7,6 @@ namespace RAN\Tests\Support;
 require_once __DIR__ . '/../Deployment/PackageInstalledActionWordPressFunctions.php';
 
 use PHPUnit\Framework\Assert;
-use RAN\Deployment\PackageInstalledAction;
 
 /** Reads what ran_booster_package_installed fired through its recorded plugin API. */
 final class PackageInstalledActionRecorder {
@@ -20,7 +19,7 @@ final class PackageInstalledActionRecorder {
 	}
 
 	public static function listen( callable $listener ): void {
-		\RAN\Deployment\add_action( PackageInstalledAction::HOOK, $listener );
+		\RAN\Deployment\add_action( 'ran_booster_package_installed', $listener );
 	}
 
 	/**
@@ -39,7 +38,7 @@ final class PackageInstalledActionRecorder {
 	public static function fired(): array {
 		$contexts = array();
 		foreach ( $GLOBALS['ran_booster_package_installed_fired'] ?? array() as $event ) {
-			if ( PackageInstalledAction::HOOK === $event[0] ) {
+			if ( 'ran_booster_package_installed' === $event[0] ) {
 				Assert::assertCount( 1, $event[1] );
 				Assert::assertIsArray( $event[1][0] );
 				Assert::assertSame( self::KEYS, array_keys( $event[1][0] ) );

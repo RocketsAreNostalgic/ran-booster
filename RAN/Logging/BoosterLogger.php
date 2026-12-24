@@ -11,6 +11,8 @@ namespace RAN\Logging;
 
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\WebhookRejected;
+use RAN\Storage\DatabaseCompatibilityFailure;
+use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\UpdaterSupport\V1\FailureText;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
@@ -77,6 +79,24 @@ final class BoosterLogger {
 		'fatal_user_error',
 		'fatal_recoverable_error',
 		'fatal_error',
+		'capability_probe_failed',
+		'database_drop_in',
+		'database_unavailable',
+		'innodb_unavailable',
+		'unknown_server',
+		'unsupported_version',
+		'incompatible_schema',
+		'malformed_schema_version',
+		'newer_schema',
+		'schema_identity_failed',
+		'schema_operation_failed',
+		'schema_read_failed',
+		'schema_verification_failed',
+		'unknown_schema_version',
+		'unsupported_old_schema',
+		'version_verification_failed',
+		'version_write_failed',
+		'wrong_storage_engine',
 	);
 
 	/** @var array<string, true> */
@@ -147,6 +167,9 @@ final class BoosterLogger {
 		// A string code (for example a database state) is provider-shaped text, so only an integer code is recorded.
 		if ( is_int( $code ) ) {
 			$context['exception_code'] = (string) $code;
+		}
+		if ( ! array_key_exists( 'reason', $context ) && ( $exception instanceof DatabaseCompatibilityFailure || $exception instanceof DatabaseLifecycleFailure ) ) {
+			$context['reason'] = $exception->reason();
 		}
 
 		self::log( $message, $context );

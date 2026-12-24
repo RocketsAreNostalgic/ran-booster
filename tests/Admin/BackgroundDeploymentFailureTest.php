@@ -633,7 +633,6 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$monitor  = $this->monitor();
 		$failures = $monitor->failures();
 
-		self::assertFalse( $monitor->unavailable() );
 		self::assertCount( 1, $failures );
 		self::assertSame( 'missing-plugin', $failures[0]['package_slug'] );
 		self::assertSame( 'needs_attention', $failures[0]['state'] );
@@ -657,14 +656,12 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 
 		$verified_empty = $this->monitor();
 		self::assertSame( array(), $verified_empty->failures() );
-		self::assertFalse( $verified_empty->unavailable() );
 
 		$this->start_log_capture();
 		$this->activity_db->read_results = array( false );
 		$unavailable                     = $this->monitor();
 
 		self::assertSame( array(), $unavailable->failures() );
-		self::assertTrue( $unavailable->unavailable() );
 		self::assertNull( $unavailable->fingerprint() );
 		self::assertSame( array(), $unavailable->failures(), 'Cached unavailable status must not re-log in the same request.' );
 

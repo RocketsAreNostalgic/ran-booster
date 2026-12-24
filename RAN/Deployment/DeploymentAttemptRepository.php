@@ -31,9 +31,6 @@ use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
  */
 final class DeploymentAttemptRepository {
 
-	public const DEFAULT_MAX_ATTEMPT_ROWS = 2000;
-	public const MAX_ATTEMPT_ROWS         = 100000;
-
 	private const MAX_HISTORY          = 100;
 	private const MAX_MANUAL_TARGETS   = 20;
 	private const MAX_WEBHOOK_TARGETS  = 64;

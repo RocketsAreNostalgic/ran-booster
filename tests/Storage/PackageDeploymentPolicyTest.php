@@ -49,7 +49,7 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		$package = $this->package();
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
-		$result = $this->storage()->store_for_test( $package );
+		$result = $this->storage()->adopt_for_test( $package );
 
 		self::assertTrue( $result->is_successful() );
 		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->inserts[0][1]['deployment_policy'] );
@@ -311,8 +311,8 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
 final class DeploymentPolicyTestRepository extends AbstractPackageRepository {
 
-	public function store_for_test( Package $package ): PackageMutationResult {
-		return $this->store_package( $package );
+	public function adopt_for_test( Package $package ): PackageMutationResult {
+		return $this->adopt_package( $package );
 	}
 
 	public function find_for_test( string $identifier ): Package {

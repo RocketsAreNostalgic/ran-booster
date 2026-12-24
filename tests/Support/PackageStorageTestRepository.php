@@ -58,8 +58,8 @@ final class PackageStorageTestRepository extends AbstractPackageRepository {
 		);
 	}
 
-	public function store_for_test( Package $package ): PackageMutationResult {
-		return $this->store_package( $package );
+	public function adopt_for_test( Package $package ): PackageMutationResult {
+		return $this->adopt_package( $package );
 	}
 
 	/** @param array<string, mixed> $input */

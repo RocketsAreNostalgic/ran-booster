@@ -195,47 +195,28 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
-	 * Verify storage schema and version readiness before entering a pinned selection transaction.
-	 */
-	public function require_recovery_ready(): void {
-		$this->require_recovery_storage();
-	}
-
-	/**
 	 * Exact local recovery inventory; absence is distinct from unreadable or duplicate rows.
-	 * Caller owns the selection transaction when requesting the locking form. Callers supplying
-	 * $execute must verify storage readiness via require_recovery_ready() before starting the transaction.
 	 *
-	 * @param (callable(string, list<int|string>, 'affected'|'var'|'results'): (int|string|list<mixed>|null))|null $execute
 	 * @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string}|null
 	 */
-	public function native_recovery_record( string $identifier, bool $for_update = false, ?callable $execute = null ): ?array {
+	public function native_recovery_record( string $identifier ): ?array {
 		new PackageModel( array( 'package' => $identifier ) );
 		// A plugin directory can contain more than one main file. Never unlink an unreviewed sibling.
-		$scope = $this->package_folder( $identifier );
-		if ( null !== $execute ) {
-			$rows = $execute(
-				'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d' . ( $for_update ? ' FOR UPDATE' : '' ),
-				array( ran_booster_table_name(), $this->package_type() ),
-				'results'
-			);
-			if ( ! is_array( $rows ) ) {
-				throw PackageStorageFailure::query_failed();
-			}
-		} else {
-			$storage = $this->require_recovery_storage();
-			$wpdb    = $storage['connection'];
-			$query   = $wpdb->prepare( 'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d', $storage['database'], $storage['table'], $this->package_type() );
-			$query  .= $for_update ? ' FOR UPDATE' : '';
-			$rows    = $this->package_query_rows( $wpdb, $query );
+		$scope   = $this->package_folder( $identifier );
+		$storage = $this->require_recovery_storage();
+		$wpdb    = $storage['connection'];
+		$query   = $wpdb->prepare( 'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d', $storage['database'], $storage['table'], $this->package_type() );
+		if ( ! is_string( $query ) ) {
+			throw PackageStorageFailure::query_failed();
 		}
+		$rows = $this->package_query_rows( $wpdb, $query );
 		// Decided in PHP, not by LOWER(package): a Turkish or Azeri collation could miss a row and let recovery remove a folder still managed.
 		// The nested-path prefix folds a whole identifier, the documented collision_key() exception.
 		$scope_prefix = PackageDirectory::collision_key( $scope ) . '/';
 		$rows         = array_values(
 			array_filter(
 				$rows,
-				static fn ( mixed $row ): bool => ! is_object( $row ) || ! is_string( $row->package ?? null )
+				static fn ( object $row ): bool => ! is_string( $row->package ?? null )
 					|| PackageDirectory::names_collide( $row->package, $scope )
 					|| str_starts_with( PackageDirectory::collision_key( $row->package ), $scope_prefix )
 			)
@@ -243,7 +224,7 @@ abstract class AbstractPackageRepository {
 		if ( array() === $rows ) {
 			return null;
 		}
-		if ( 1 !== count( $rows ) || ! is_object( $rows[0] ) ) {
+		if ( 1 !== count( $rows ) ) {
 			throw PackageStorageFailure::query_failed();
 		}
 
@@ -763,77 +744,6 @@ abstract class AbstractPackageRepository {
 		}
 
 		return $this->hydrate_package( $row );
-	}
-
-	protected function store_package( Package $package ): PackageMutationResult {
-		RuntimeSupport::assert_managed_operations_allowed();
-
-		global $wpdb;
-
-		$this->require_storage_support( PackageStorageOperation::INSERT );
-		try {
-			[$model, $data] = $this->package_record( $package );
-		} catch ( InvalidArgumentException ) {
-			return $this->invalid_package_identity_result( PackageStorageOperation::INSERT );
-		}
-		$table_name    = ran_booster_table_name();
-		$where         = array(
-			'package'      => $model->package,
-			'package_type' => $this->package_type(),
-		);
-		$adopted_token = null;
-
-		try {
-			$verified = $this->mutation_transaction(
-				function () use ( $wpdb, $package, $model, $data, $table_name, $where, &$adopted_token ): PackageMutationResult {
-					$rejected = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, $package->get_source(), PackageStorageOperation::INSERT );
-					if ( null !== $rejected ) {
-						return $rejected;
-					}
-					$existing_rows = $this->package_rows( $model->package, null, true );
-					if ( count( $existing_rows ) > 1 ) {
-						return PackageMutationResult::conflict( PackageStorageOperation::QUERY, 'ran_booster_storage_duplicate_package', __( 'Booster found conflicting package management records. No package changes were made.', 'ran-booster' ) );
-					}
-					if ( array() !== $existing_rows ) {
-						$token = $this->row_adoption_token( $existing_rows[0] );
-						if ( AdoptionIdentity::of( $package ) !== $token || ( $existing_rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
-							return $this->source_conflict_result();
-						}
-						$where['adoption_token'] = $token;
-						$stored_source           = $this->source_model_from_row( $existing_rows[0] );
-						if ( PackageSource::BRANCH->value !== $stored_source->source || PackageSource::BRANCH !== $package->get_source() || $stored_source->source_revision !== $package->get_source_revision() || PHP_INT_MAX === $stored_source->source_revision ) {
-							return $this->source_conflict_result();
-						}
-						$data['source']           = PackageSource::BRANCH->value;
-						$data['source_revision']  = $stored_source->source_revision + 1;
-						$where['source']          = PackageSource::BRANCH->value;
-						$where['source_revision'] = $stored_source->source_revision;
-						$result                   = $wpdb->update( $table_name, $data, $where );
-
-						return $this->verify_package_mutation( $model->package, $data, $result, PackageStorageOperation::UPDATE );
-					}
-					if ( null !== AdoptionIdentity::of( $package ) ) {
-						return $this->adoption_conflict();
-					}
-					$adopted_token          = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
-					$data['adoption_token'] = $adopted_token;
-					$insert_data            = array_merge(
-						array(
-							'package'      => $model->package,
-							'package_type' => $this->package_type(),
-						),
-						$data
-					);
-					$result                 = $wpdb->insert( $table_name, $insert_data );
-
-					return $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
-				}
-			);
-		} catch ( Throwable ) {
-			return $this->failure_result( PackageStorageFailure::query_failed() );
-		}
-
-		return $this->finish_committed_mutation( $verified, $model->provider, true, $package, $adopted_token );
 	}
 
 	/** Store an installed package only when no management row exists yet. */

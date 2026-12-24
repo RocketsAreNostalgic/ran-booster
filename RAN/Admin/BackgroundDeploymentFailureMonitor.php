@@ -1,4 +1,9 @@
 <?php
+/**
+ * Background deployment failure monitor projecting decisive update failures from shared Activity.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -20,8 +25,7 @@ use Throwable;
 final class BackgroundDeploymentFailureMonitor {
 
 	/** @var list<array<string, int|string|null>>|null */
-	private ?array $failures  = null;
-	private bool $unavailable = false;
+	private ?array $failures = null;
 
 	public function __construct(
 		private ActivityStore $activity,
@@ -29,11 +33,6 @@ final class BackgroundDeploymentFailureMonitor {
 		private ThemeRepository $themes,
 		private ProviderRegistry $providers
 	) {
-	}
-
-	/** Whether the most recent read could not establish Activity availability. */
-	public function unavailable(): bool {
-		return $this->unavailable;
 	}
 
 	/** @return list<array<string, int|string|null>> */
@@ -45,8 +44,7 @@ final class BackgroundDeploymentFailureMonitor {
 		try {
 			list( $managed, $read ) = $this->adopted_packages();
 			if ( array() === $read ) {
-				$this->unavailable = false;
-				$this->failures    = array();
+				$this->failures = array();
 
 				return $this->failures;
 			}
@@ -60,8 +58,7 @@ final class BackgroundDeploymentFailureMonitor {
 					'step'   => 'background_failure_status',
 				)
 			);
-			$this->unavailable = true;
-			$this->failures    = array();
+			$this->failures = array();
 
 			return $this->failures;
 		}
@@ -75,14 +72,12 @@ final class BackgroundDeploymentFailureMonitor {
 					'outcome_code' => 'activity_unavailable',
 				)
 			);
-			$this->unavailable = true;
-			$this->failures    = array();
+			$this->failures = array();
 
 			return $this->failures;
 		}
 
-		$this->unavailable = false;
-		$ranked            = array();
+		$ranked = array();
 		foreach ( $result['outcomes'] as $index => $outcome ) {
 			if ( ! isset( $managed[ $index ] ) ) {
 				continue;

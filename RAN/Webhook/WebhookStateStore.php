@@ -47,7 +47,6 @@ final class WebhookStateStore {
 	public const PUSH_COOLDOWN_SECONDS      = 60;
 	public const WRITE_APPLIED              = 'applied';
 	public const WRITE_UNCHANGED            = 'unchanged';
-	public const WRITE_CONFLICT             = 'conflict';
 	public const WRITE_FAILED               = 'failed';
 
 	private const CAS_ATTEMPTS          = 5;

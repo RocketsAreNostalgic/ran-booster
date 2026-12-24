@@ -12,14 +12,23 @@ use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Theme;
-use ReflectionClass;
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 
 final class EncodedPackageIdentifierTest extends TestCase {
 
@@ -65,40 +74,31 @@ final class EncodedPackageIdentifierTest extends TestCase {
 	}
 
 	public function test_unencoded_query_arg_control_reproduces_wordpress_corruption(): void {
-		$base = 'https://example.test/wp-admin/admin.php';
-
-		$percent = $this->parse_sanitized_url_query(
-			add_query_arg( array( 'package' => 'my-plugin/m%20ain.php' ), $base )
+		$base  = 'https://example.test/wp-admin/admin.php';
+		$cases = array(
+			'my-plugin/m%20ain.php' => 'my-plugin/m ain.php',
+			'my-plugin/a&b.php'     => 'my-plugin/a',
+			'my-plugin/a+b#c.php'   => 'my-plugin/a b',
+			"my-plugin/bad\x80.php" => 'my-plugin/bad.php',
 		);
-		self::assertSame( 'my-plugin/m ain.php', $percent['package'] ?? null );
 
-		$ampersand = $this->parse_sanitized_url_query(
-			add_query_arg( array( 'package' => 'my-plugin/a&b.php' ), $base )
-		);
-		self::assertSame( 'my-plugin/a', $ampersand['package'] ?? null );
-
-		$plus_and_hash = $this->parse_sanitized_url_query(
-			add_query_arg( array( 'package' => 'my-plugin/a+b#c.php' ), $base )
-		);
-		self::assertSame( 'my-plugin/a b', $plus_and_hash['package'] ?? null );
-
-		$malformed = $this->parse_sanitized_url_query(
-			add_query_arg( array( 'package' => "my-plugin/bad\x80.php" ), $base )
-		);
-		self::assertSame( 'my-plugin/bad.php', $malformed['package'] ?? null );
+		foreach ( $cases as $raw => $expected ) {
+			$parsed = $this->parse_sanitized_url_query( add_query_arg( array( 'package' => $raw ), $base ) );
+			self::assertSame( $expected, $parsed['package'] ?? null );
+		}
 	}
 
-	/** @return array<string, array{string, string, bool}> */
+	/** @return array<string, array{string, string}> */
 	public static function encoded_identifiers(): array {
 		return array(
-			'plugin literal percent-20'   => array( 'plugin', 'my-plugin/m%20ain.php', true ),
-			'plugin raw ampersand'        => array( 'plugin', 'my-plugin/a&b.php', true ),
-			'plugin html entity filename' => array( 'plugin', 'my-plugin/a&amp;b.php', true ),
-			'plugin plus and hash'        => array( 'plugin', 'my-plugin/a+b#c.php', true ),
-			'plugin malformed utf8 byte'  => array( 'plugin', "my-plugin/bad\x80.php", false ),
-			'theme percent and ampersand' => array( 'theme', 'my-theme%20a&b', true ),
-			'theme plus and hash'         => array( 'theme', 'my-theme+a#b', true ),
-			'theme malformed utf8 byte'   => array( 'theme', "bad-theme\x80", false ),
+			'plugin literal percent-20'   => array( 'plugin', 'my-plugin/m%20ain.php' ),
+			'plugin raw ampersand'        => array( 'plugin', 'my-plugin/a&b.php' ),
+			'plugin html entity filename' => array( 'plugin', 'my-plugin/a&amp;b.php' ),
+			'plugin plus and hash'        => array( 'plugin', 'my-plugin/a+b#c.php' ),
+			'plugin malformed utf8 byte'  => array( 'plugin', "my-plugin/bad\x80.php" ),
+			'theme percent and ampersand' => array( 'theme', 'my-theme%20a&b' ),
+			'theme plus and hash'         => array( 'theme', 'my-theme+a#b' ),
+			'theme malformed utf8 byte'   => array( 'theme', "bad-theme\x80" ),
 		);
 	}
 
@@ -133,227 +133,99 @@ final class EncodedPackageIdentifierTest extends TestCase {
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_recovery_view_encodes_recovery_target_in_form_action_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+	public function test_recovery_view_encodes_recovery_target_in_form_action_without_double_encoding( string $type, string $identifier ): void {
+		$package_view = $this->presenter( $type );
 
 		foreach ( array( 'damaged', 'unregistered' ) as $recovery_state ) {
-			$recovery_identifier   = $identifier;
-			$recovery_name         = 'Example';
-			$recovery_reason       = 'Saved management settings could not be read.';
-			$recovery_blocker      = null;
-			$recovery_confirmation = array(
-				'id'               => '42',
-				'package'          => $identifier,
-				'type'             => 'plugin' === $type ? 1 : 2,
-				'adoption_token'   => 'lifetime-token',
-				'source'           => 'branch',
-				'digest'           => 'record-digest',
-				'installed_digest' => 'installed-digest',
-				'folder_absent'    => false,
-			);
-			$messages              = array();
-
-			$html = '';
-			ob_start();
-			try {
-				require dirname( __DIR__, 2 ) . '/views/packages/recovery.php';
-			} finally {
-				$html = (string) ob_get_clean();
-			}
-
-			$action = $this->extract_single_attribute( $html, '/<form method="post" action="([^"]+)"/' );
-			$this->assert_query_param_preserved(
-				$action,
-				'recovery_target',
+			$html   = $this->render_recovery_view(
+				$package_view,
 				$identifier,
+				$recovery_state,
+				'Saved management settings could not be read.',
 				array(
-					'page'     => $package_view->get_page_slug(),
-					'recovery' => '1',
+					'id'               => '42',
+					'package'          => $identifier,
+					'type'             => 'plugin' === $type ? 1 : 2,
+					'adoption_token'   => 'lifetime-token',
+					'source'           => 'branch',
+					'digest'           => 'record-digest',
+					'installed_digest' => 'installed-digest',
+					'folder_absent'    => false,
 				)
 			);
+			$action = $this->extract_single_attribute( $html, '/<form method="post" action="([^"]+)"/' );
+			$this->assert_query_param_preserved( $action, 'recovery_target', $identifier, $this->page_query( $package_view, array( 'recovery' => '1' ) ) );
 		}
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_recovery_view_encodes_package_settings_link_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view          = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
-		$recovery_identifier   = $identifier;
-		$recovery_name         = 'Example';
-		$recovery_state        = 'healthy';
-		$recovery_reason       = 'Management settings are available.';
-		$recovery_blocker      = null;
-		$recovery_confirmation = null;
-		$messages              = array();
-
-		$html = '';
-		ob_start();
-		try {
-			require dirname( __DIR__, 2 ) . '/views/packages/recovery.php';
-		} finally {
-			$html = (string) ob_get_clean();
-		}
-
-		$href = $this->extract_single_attribute( $html, '/href="([^"]+)">Open package settings<\/a>/' );
-		$this->assert_query_param_preserved(
-			$href,
-			'package',
-			$identifier,
-			array( 'page' => $package_view->get_page_slug() )
-		);
+	public function test_recovery_view_encodes_package_settings_link_without_double_encoding( string $type, string $identifier ): void {
+		$package_view = $this->presenter( $type );
+		$html         = $this->render_recovery_view( $package_view, $identifier, 'healthy', 'Management settings are available.', null );
+		$href         = $this->extract_single_attribute( $html, '/href="([^"]+)">Open package settings<\/a>/' );
+		$this->assert_query_param_preserved( $href, 'package', $identifier, $this->page_query( $package_view ) );
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_index_view_encodes_unavailable_package_review_link_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view         = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
-		$packages             = array();
-		$package_providers    = array(
+	public function test_index_view_encodes_unavailable_package_review_link_without_double_encoding( string $type, string $identifier ): void {
+		$package_view = $this->presenter( $type );
+		$html         = $this->render_index_view(
+			$package_view,
+			array(),
 			array(
-				'code'  => 'gh',
-				'label' => 'GitHub',
+				array(
+					'code'  => 'gh',
+					'label' => 'GitHub',
+				),
 			),
-		);
-		$package_return_args  = array(
-			'return_type' => $type,
-			'return_s'    => 'a&b',
-		);
-		$messages             = array();
-		$unavailable_packages = array(
-			array(
-				'identifier' => $identifier,
-				'repository' => 'owner/repo',
-				'provider'   => 'gh',
-				'source'     => 'branch',
-			),
-		);
-
-		$html = '';
-		ob_start();
-		try {
-			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
-		} finally {
-			$html = (string) ob_get_clean();
-		}
-
-		$href = $this->extract_single_attribute( $html, '/href="([^"]+)">Review &amp; stop managing/' );
-		$this->assert_query_param_preserved(
-			$href,
-			'package',
-			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'return_type' => $type,
-				'return_s'    => 'a&b',
+			$this->return_args( $type ),
+			unavailable_packages: array(
+				array(
+					'identifier' => $identifier,
+					'repository' => 'owner/repo',
+					'provider'   => 'gh',
+					'source'     => 'branch',
+				),
 			)
 		);
+		$href         = $this->extract_single_attribute( $html, '/href="([^"]+)">Review &amp; stop managing/' );
+		$this->assert_query_param_preserved( $href, 'package', $identifier, $this->return_query( $package_view, $type ) );
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_package_page_presenter_projection_encodes_settings_url_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view        = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+	public function test_package_page_presenter_projection_encodes_settings_url_without_double_encoding( string $type, string $identifier ): void {
+		$package_view        = $this->presenter( $type );
 		$package             = $this->package_with_identifier( $type, $identifier );
 		$captured_projection = null;
 		$captured_action_url = null;
 
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_settings_sections'][] = static function (
-			AdminPackageProjection $projection,
-			string $settings_url
-		) use (
-			&$captured_projection,
-			&$captured_action_url
-		): void {
+		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_settings_sections'][] = static function ( AdminPackageProjection $projection, string $settings_url ) use ( &$captured_projection, &$captured_action_url ): void {
 			$captured_projection = $projection;
 			$captured_action_url = $settings_url;
 		};
 
-		$edit_data = $package_view->edit(
-			$package,
-			array(
-				'providers' => array(
-					array(
-						'code'                  => 'gh',
-						'label'                 => 'GitHub',
-						'available'             => true,
-						'can_deploy'            => true,
-						'browse'                => false,
-						'has_webhooks'          => false,
-						'credentials'           => array(),
-						'default_credential_id' => '',
-					),
-				),
-			),
-			null,
-			'branch'
-		);
+		$edit_data = $package_view->edit( $package, array( 'providers' => array( $this->provider_row( true ) ) ), null, 'branch' );
 
 		self::assertInstanceOf( AdminPackageProjection::class, $captured_projection );
 		self::assertIsString( $captured_action_url );
 		self::assertSame( $identifier, $captured_projection->identifier() );
 		self::assertSame( $captured_projection->settings_url(), $captured_action_url );
-		$this->assert_query_param_preserved(
-			$captured_projection->settings_url(),
-			'package',
-			$identifier,
-			array( 'page' => $package_view->get_page_slug() )
-		);
+		$this->assert_query_param_preserved( $captured_projection->settings_url(), 'package', $identifier, $this->page_query( $package_view ) );
 
 		$choices    = $edit_data['package_source']['choices'] ?? null;
 		$branch_url = is_array( $choices ) && is_array( $choices['branch'] ?? null ) && is_string( $choices['branch']['url'] ?? null )
 			? $choices['branch']['url']
 			: '';
 		self::assertNotSame( '', $branch_url );
-		$this->assert_query_param_preserved(
-			$branch_url,
-			'package',
-			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'source_view' => 'branch',
-			)
-		);
+		$this->assert_query_param_preserved( $branch_url, 'package', $identifier, $this->page_query( $package_view, array( 'source_view' => 'branch' ) ) );
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_package_status_projection_list_row_encodes_edit_url_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view        = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+	public function test_package_status_projection_list_row_encodes_edit_url_without_double_encoding( string $type, string $identifier ): void {
+		$package_view        = $this->presenter( $type );
 		$package             = $this->package_with_identifier( $type, $identifier );
-		$package_return_args = array(
-			'return_type' => $type,
-			'return_s'    => 'a&b',
-		);
-		$provider_row        = array(
-			'code'         => 'gh',
-			'label'        => 'GitHub',
-			'available'    => true,
-			'can_deploy'   => true,
-			'browse'       => false,
-			'has_webhooks' => false,
-			'credentials'  => array(),
-		);
+		$package_return_args = $this->return_args( $type );
+		$provider_row        = $this->provider_row();
 		$row                 = PackageStatusProjection::list_row(
 			$package,
 			$package_view,
@@ -380,16 +252,7 @@ final class EncodedPackageIdentifierTest extends TestCase {
 		);
 
 		self::assertIsString( $row['edit_url'] ?? null );
-		$this->assert_query_param_preserved(
-			$row['edit_url'],
-			'package',
-			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'return_type' => $type,
-				'return_s'    => 'a&b',
-			)
-		);
+		$this->assert_query_param_preserved( $row['edit_url'], 'package', $identifier, $this->return_query( $package_view, $type ) );
 
 		self::assertIsString( $row['status_line'] ?? null );
 		$advanced_href = $this->extract_single_attribute( $row['status_line'], '/href="([^"]+)"/' );
@@ -397,69 +260,22 @@ final class EncodedPackageIdentifierTest extends TestCase {
 			$advanced_href,
 			'package',
 			$identifier,
-			array(
-				'page'                      => $package_view->get_page_slug(),
-				'return_type'               => $type,
-				'return_s'                  => 'a&b',
-				'ran_booster_open_advanced' => '1',
-			)
+			$this->return_query( $package_view, $type, array( 'ran_booster_open_advanced' => '1' ) )
 		);
 
-		$packages          = array( $package );
-		$package_providers = array( $provider_row );
-		$package_rows      = array( $identifier => $row );
-		$messages          = array();
-		$html              = '';
-		ob_start();
-		try {
-			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
-		} finally {
-			$html = (string) ob_get_clean();
-		}
-
+		$html      = $this->render_index_view( $package_view, array( $package ), array( $provider_row ), $package_return_args, package_rows: array( $identifier => $row ) );
 		$edit_href = $this->extract_single_attribute( $html, '/href="([^"]+)"[^>]*>Edit settings/' );
-		$this->assert_query_param_preserved(
-			$edit_href,
-			'package',
-			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'return_type' => $type,
-				'return_s'    => 'a&b',
-			)
-		);
+		$this->assert_query_param_preserved( $edit_href, 'package', $identifier, $this->return_query( $package_view, $type ) );
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_package_status_projection_edit_encodes_settings_url_and_save_url_without_double_encoding(
-		string $type,
-		string $identifier,
-		bool $valid_utf8
-	): void {
-		unset( $valid_utf8 );
-		$package_view        = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
-		$package             = $this->package_with_identifier( $type, $identifier );
-		$package_return_args = array(
-			'return_type' => $type,
-			'return_s'    => 'a&b',
-		);
-		$projection          = PackageStatusProjection::edit(
+	public function test_package_status_projection_edit_encodes_settings_url_and_save_url_without_double_encoding( string $type, string $identifier ): void {
+		$package_view = $this->presenter( $type );
+		$package      = $this->package_with_identifier( $type, $identifier );
+		$projection   = PackageStatusProjection::edit(
 			$package,
 			$package_view,
-			array(
-				'providers' => array(
-					array(
-						'code'                  => 'gh',
-						'label'                 => 'GitHub',
-						'available'             => true,
-						'can_deploy'            => true,
-						'browse'                => false,
-						'has_webhooks'          => false,
-						'credentials'           => array(),
-						'default_credential_id' => '',
-					),
-				),
-			),
+			array( 'providers' => array( $this->provider_row( true ) ) ),
 			null,
 			array(
 				'choices'           => array(),
@@ -471,55 +287,32 @@ final class EncodedPackageIdentifierTest extends TestCase {
 				'unavailable'       => false,
 			),
 			false,
-			$package_return_args
+			$this->return_args( $type )
 		);
 
 		self::assertIsString( $projection['settings_url'] ?? null );
-		$this->assert_query_param_preserved(
-			$projection['settings_url'],
-			'package',
-			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'return_type' => $type,
-				'return_s'    => 'a&b',
-			)
-		);
+		$this->assert_query_param_preserved( $projection['settings_url'], 'package', $identifier, $this->return_query( $package_view, $type ) );
 
 		self::assertIsString( $projection['settings_save_url'] ?? null );
 		$this->assert_query_param_preserved(
 			$projection['settings_save_url'],
 			'package',
 			$identifier,
-			array(
-				'page'        => $package_view->get_page_slug(),
-				'return_type' => $type,
-				'return_s'    => 'a&b',
-				'source_view' => 'release_asset',
-			)
+			$this->return_query( $package_view, $type, array( 'source_view' => 'release_asset' ) )
 		);
 	}
 
 	#[DataProvider( 'valid_utf8_encoded_identifiers' )]
-	public function test_add_success_notice_preserves_encoded_identifiers_across_nonce_verification(
-		string $type,
-		string $identifier
-	): void {
+	public function test_add_success_notice_preserves_encoded_identifiers_across_nonce_verification( string $type, string $identifier ): void {
 		$controller = new PackageAdminController();
 
 		foreach ( array( 'edit', 'install', 'update', 'unlink', 'unlink-absent', 'unlink-on-disk', 'already-managed', 'connect', 'connect-unchanged' ) as $operation ) {
-			$_GET = array(
-				'ran_booster_result'        => $operation,
-				'ran_booster_package'       => $identifier,
-				'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $operation . '|' . $identifier ),
-			);
+			$this->set_notice_query( $type, $operation, $identifier );
 
-			$dashboard = $this->recording_dashboard();
-			$notice    = $controller->add_success_notice( $dashboard, $type );
+			$dashboard          = $this->recording_dashboard();
+			$notice             = $controller->add_success_notice( $dashboard, $type );
+			$expected_operation = in_array( $operation, array( 'connect', 'connect-unchanged' ), true ) ? 'edit' : $operation;
 
-			$expected_operation = in_array( $operation, array( 'connect', 'connect-unchanged' ), true )
-				? 'edit'
-				: $operation;
 			self::assertSame(
 				array(
 					'operation'  => $expected_operation,
@@ -589,7 +382,9 @@ if ( 'my-plugin/main.php' !== sanitize_text_field( 'my-plugin/m%20ain.php' ) ) {
 	exit( 2 );
 }
 
-$dashboard = ( new ReflectionClass( \RAN\Dashboard::class ) )->newInstanceWithoutConstructor();
+$secrets    = new \RAN\Secrets\SecretsFile( null, array() );
+$registry   = new \RAN\RepositoryProvider\ProviderRegistry( array() );
+$dashboard  = new \RAN\Dashboard( new \RAN\Storage\Database(), new \RAN\Storage\PluginRepository(), new \RAN\Booster(), new \RAN\Storage\ThemeRepository(), new \RAN\Admin\ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader() ), new \RAN\Troubleshooting\TroubleshootingService( new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets ), $registry ) );
 $controller = new \RAN\Admin\PackageAdminController();
 
 $cases = array(
@@ -641,18 +436,11 @@ PHP;
 	}
 
 	#[DataProvider( 'rejected_notice_identifiers' )]
-	public function test_add_success_notice_rejects_malformed_utf8_and_control_characters_even_with_matching_nonce(
-		string $type,
-		string $identifier
-	): void {
+	public function test_add_success_notice_rejects_malformed_utf8_and_control_characters_even_with_matching_nonce( string $type, string $identifier ): void {
 		$controller = new PackageAdminController();
 
 		foreach ( array( 'edit', 'unlink', 'unlink-absent', 'unlink-on-disk' ) as $operation ) {
-			$_GET = array(
-				'ran_booster_result'        => $operation,
-				'ran_booster_package'       => $identifier,
-				'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $operation . '|' . $identifier ),
-			);
+			$this->set_notice_query( $type, $operation, $identifier );
 
 			$dashboard = $this->recording_dashboard();
 			self::assertNull( $controller->add_success_notice( $dashboard, $type ), $operation );
@@ -660,15 +448,8 @@ PHP;
 		}
 	}
 
-	/**
-	 * @param array<string, string> $expected_other_params
-	 */
-	private function assert_query_param_preserved(
-		string $url,
-		string $param,
-		string $identifier,
-		array $expected_other_params
-	): void {
+	/** @param array<string, string> $expected_other_params */
+	private function assert_query_param_preserved( string $url, string $param, string $identifier, array $expected_other_params ): void {
 		self::assertStringContainsString( $param . '=' . rawurlencode( $identifier ), $url );
 		self::assertStringNotContainsString(
 			$param . '=' . rawurlencode( rawurlencode( $identifier ) ),
@@ -716,6 +497,93 @@ PHP;
 		return $parsed;
 	}
 
+	private function presenter( string $type ): PackagePagePresenter {
+		return 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+	}
+
+	/** @return array<string, string> */
+	private function return_args( string $type ): array {
+		return array(
+			'return_type' => $type,
+			'return_s'    => 'a&b',
+		);
+	}
+
+	/**
+	 * @param array<string, string> $extra
+	 * @return array<string, string>
+	 */
+	private function page_query( PackagePagePresenter $package_view, array $extra = array() ): array {
+		return array( 'page' => $package_view->get_page_slug() ) + $extra;
+	}
+
+	/**
+	 * @param array<string, string> $extra
+	 * @return array<string, string>
+	 */
+	private function return_query( PackagePagePresenter $package_view, string $type, array $extra = array() ): array {
+		return $this->page_query( $package_view, $this->return_args( $type ) + $extra );
+	}
+
+	/** @return array<string, mixed> */
+	private function provider_row( bool $include_default_credential = false ): array {
+		return array(
+			'code'         => 'gh',
+			'label'        => 'GitHub',
+			'available'    => true,
+			'can_deploy'   => true,
+			'browse'       => false,
+			'has_webhooks' => false,
+			'credentials'  => array(),
+		) + ( $include_default_credential ? array( 'default_credential_id' => '' ) : array() );
+	}
+
+	/** @param array<string, mixed>|null $recovery_confirmation */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Included view reads parameters as local template variables.
+	private function render_recovery_view( PackagePagePresenter $package_view, string $recovery_identifier, string $recovery_state, string $recovery_reason, ?array $recovery_confirmation ): string {
+		$recovery_name    = 'Example';
+		$recovery_blocker = null;
+		$messages         = array();
+
+		ob_start();
+		try {
+			require dirname( __DIR__, 2 ) . '/views/packages/recovery.php';
+		} finally {
+			$html = (string) ob_get_clean();
+		}
+
+		return $html;
+	}
+
+	/**
+	 * @param list<Package>                       $packages
+	 * @param list<array<string, mixed>>          $package_providers
+	 * @param array<string, string>               $package_return_args
+	 * @param array<string, array<string, mixed>> $package_rows
+	 * @param list<array<string, string>>         $unavailable_packages
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Included view reads parameters as local template variables.
+	private function render_index_view( PackagePagePresenter $package_view, array $packages, array $package_providers, array $package_return_args, array $package_rows = array(), array $unavailable_packages = array() ): string {
+		$messages = array();
+
+		ob_start();
+		try {
+			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
+		} finally {
+			$html = (string) ob_get_clean();
+		}
+
+		return $html;
+	}
+
+	private function set_notice_query( string $type, string $operation, string $identifier ): void {
+		$_GET = array(
+			'ran_booster_result'        => $operation,
+			'ran_booster_package'       => $identifier,
+			'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $operation . '|' . $identifier ),
+		);
+	}
+
 	private function package_with_identifier( string $type, string $identifier ): Package {
 		if ( 'plugin' === $type ) {
 			$package = Plugin::from_wp_array(
@@ -752,6 +620,16 @@ PHP;
 	}
 
 	private function recording_dashboard(): Dashboard {
-		return ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$secrets  = new SecretsFile( null, array() );
+		$registry = new ProviderRegistry( array() );
+
+		return new Dashboard(
+			new Database(),
+			new PluginRepository(),
+			new Booster(),
+			new ThemeRepository(),
+			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
+		);
 	}
 }

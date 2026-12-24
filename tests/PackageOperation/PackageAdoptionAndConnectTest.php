@@ -1028,19 +1028,47 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 			}
 			self::assertTrue( $caught );
 
-			// Lock release failure MUST suppress Activity recording (never write while the updater lock may still be held).
+			// Lock release failure MUST suppress Activity recording (never write while the updater lock may still be held),
+			// including when both the operation and release fail or when release throws directly.
 			$plugins->adoption_result = null;
 			$lock->releasable         = false;
 			$branch_lock_failed       = false;
 			try {
 				$service->execute( $operation );
-			} catch ( \RuntimeException ) {
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame( 'The package operation lock could not be released.', $failure->getMessage() );
 				$branch_lock_failed = true;
 			}
 			self::assertTrue( $branch_lock_failed );
 			self::assertCount( 2, $inner->rows, 'Branch adoption must not write Activity when updater lock release fails.' );
 
-			$uncertain = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			$operation_and_release_failed = false;
+			try {
+				$service->execute( $mismatch );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame( 'The package operation lock could not be released.', $failure->getMessage() );
+				self::assertInstanceOf( PackageFolderMismatch::class, $failure->getPrevious() );
+				$operation_and_release_failed = true;
+			}
+			self::assertTrue( $operation_and_release_failed );
+			self::assertCount( 2, $inner->rows, 'Branch adoption must not write Activity when operation and lock release both fail.' );
+
+			$lock->releasable      = true;
+			$lock->release_failure = new \RuntimeException( 'Lock storage unavailable.' );
+			$release_threw         = false;
+			try {
+				$service->execute( $operation );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame( 'The package operation lock could not be released.', $failure->getMessage() );
+				self::assertSame( $lock->release_failure, $failure->getPrevious() );
+				$release_threw = true;
+			}
+			self::assertTrue( $release_threw );
+			self::assertCount( 2, $inner->rows, 'Branch adoption must not write Activity when lock release throws.' );
+			$lock->release_failure = null;
+
+			$lock->releasable = false;
+			$uncertain        = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
 			self::assertSame( 'uncertain', $uncertain['status'] );
 			self::assertCount( 2, $inner->rows, 'Release adoption must not write Activity when updater lock release fails.' );
 

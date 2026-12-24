@@ -598,8 +598,9 @@ final class DeploymentAttemptRepository {
 		BoosterLogger::log(
 			'attempt finished',
 			$attempt->log_context() + array(
-				'transition'   => 'running->' . $outcome->get_state()->value,
-				'outcome_code' => $outcome->get_code(),
+				'transition'     => 'running->' . $outcome->get_state()->value,
+				'outcome_code'   => $outcome->get_code(),
+				'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
 			+ ( DeploymentState::SUCCEEDED !== $outcome->get_state() && null !== $failure_reason ? array( 'branch_reason' => $failure_reason->reason->value ) : array() )
 		);
@@ -1139,7 +1140,7 @@ final class DeploymentAttemptRepository {
 				$attempt->log_context() + array(
 					'transition'   => 'running->' . $outcome->get_state()->value,
 					'outcome_code' => $outcome->get_code(),
-				)
+				) + ( $runner_throw ? array( 'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ) ) : array() )
 			);
 		}
 		$this->log_drained_attempts( $drained );

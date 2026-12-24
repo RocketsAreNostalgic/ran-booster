@@ -12,9 +12,10 @@ namespace RAN\Tests\PackageOperation;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class OperationUpdaterLock extends WordPressUpdaterLock {
-	public bool $available  = true;
-	public bool $releasable = true;
-	public ?string $token   = null;
+	public bool $available              = true;
+	public bool $releasable             = true;
+	public ?\Throwable $release_failure = null;
+	public ?string $token               = null;
 	/** @var list<string> */
 	public array $events = array();
 
@@ -35,6 +36,9 @@ final class OperationUpdaterLock extends WordPressUpdaterLock {
 
 	public function release( string $token ): bool {
 		$this->events[] = 'release:' . $token;
+		if ( null !== $this->release_failure ) {
+			throw $this->release_failure;
+		}
 		return $this->releasable;
 	}
 }

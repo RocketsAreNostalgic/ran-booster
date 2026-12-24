@@ -161,28 +161,8 @@ final class TemporaryDebugCapture {
 	 * Verify exact managed capture ownership without changing the filesystem.
 	 */
 	public function assert_managed_storage_deletable(): void {
-		$path = $this->path;
-		if ( null === $path ) {
-			return;
-		}
-
-		$legacy_lock = $path . '.lock';
-		$has_file    = $this->capture_exists();
-		$has_lock    = file_exists( $legacy_lock ) || is_link( $legacy_lock );
-		if ( ! $has_file && ! $has_lock ) {
-			$directory = dirname( $path );
-			if ( file_exists( $directory ) || is_link( $directory ) ) {
-				$this->assert_writable_location();
-			}
-
-			return;
-		}
-
-		$this->assert_writable_location();
-		if ( is_link( $legacy_lock ) ) {
-			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
-		}
-		if ( $has_file ) {
+		$targets = $this->managed_storage_targets();
+		if ( null !== $targets && $targets['has_file'] ) {
 			$this->with_locked_file(
 				'rb',
 				LOCK_SH,
@@ -200,36 +180,20 @@ final class TemporaryDebugCapture {
 	 * symlinked material.
 	 */
 	public function delete_managed_storage(): void {
-		$path = $this->path;
-		if ( null === $path ) {
+		$targets = $this->managed_storage_targets();
+		if ( null === $targets ) {
 			return;
 		}
 
-		$legacy_lock = $path . '.lock';
-		$has_file    = $this->capture_exists();
-		$has_lock    = file_exists( $legacy_lock ) || is_link( $legacy_lock );
-		if ( ! $has_file && ! $has_lock ) {
-			$directory = dirname( $path );
-			if ( file_exists( $directory ) || is_link( $directory ) ) {
-				$this->assert_writable_location();
-			}
-
-			return;
-		}
-
-		$this->assert_writable_location();
-		if ( is_link( $legacy_lock ) ) {
-			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
-		}
-		if ( $has_file ) {
+		if ( $targets['has_file'] ) {
 			$this->delete_verified_capture();
 		}
-		if ( $has_lock ) {
+		if ( null !== $targets['legacy_lock'] ) {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up any leftover legacy lock file after checking it is not a symbolic link without emitting a path-bearing warning.
-			if ( ! @unlink( $legacy_lock ) ) {
+			if ( ! @unlink( $targets['legacy_lock'] ) ) {
 				throw new RuntimeException( 'Could not delete the Booster debug capture lock safely.' );
 			}
-			clearstatcache( true, $legacy_lock );
+			clearstatcache( true, $targets['legacy_lock'] );
 		}
 	}
 
@@ -356,6 +320,40 @@ final class TemporaryDebugCapture {
 		} catch ( Throwable ) {
 			return false;
 		}
+	}
+
+	/**
+	 * Validate managed capture and legacy lock preconditions before verifying or removing files.
+	 *
+	 * @return array{has_file: bool, legacy_lock: ?string}|null
+	 */
+	private function managed_storage_targets(): ?array {
+		$path = $this->path;
+		if ( null === $path ) {
+			return null;
+		}
+
+		$legacy_lock = $path . '.lock';
+		$has_file    = $this->capture_exists();
+		$has_lock    = file_exists( $legacy_lock ) || is_link( $legacy_lock );
+		if ( ! $has_file && ! $has_lock ) {
+			$directory = dirname( $path );
+			if ( file_exists( $directory ) || is_link( $directory ) ) {
+				$this->assert_writable_location();
+			}
+
+			return null;
+		}
+
+		$this->assert_writable_location();
+		if ( is_link( $legacy_lock ) ) {
+			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
+		}
+
+		return array(
+			'has_file'    => $has_file,
+			'legacy_lock' => $has_lock ? $legacy_lock : null,
+		);
 	}
 
 	/**

@@ -893,8 +893,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$repositories = array( $repo( 'uncovered', '101' ), $repo( 'covered', '102' ) );
 		$readiness    = array(
 			'by_id'         => array(
-				'101' => self::readiness_repo( 'acme/uncovered', '101', 'none', with_empty_reasons: true ),
-				'102' => self::readiness_repo( 'acme/covered', '102', 'repository', with_empty_reasons: true ),
+				'101' => self::readiness_repo( 'acme/uncovered', '101', 'none', with_empty_reasons: true, provider_code: null ),
+				'102' => self::readiness_repo( 'acme/covered', '102', 'repository', with_empty_reasons: true, provider_code: null ),
 			),
 			'by_repository' => array(),
 		);
@@ -946,7 +946,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$render_detail  = fn ( array $webhooks, string $coverage = 'repository' ): string => $this->render_provider(
 			'overview',
 			webhooks: array_values( $webhooks ),
-			readiness_repositories: array( self::readiness_repo( 'owner/repo', '101', $coverage, with_empty_reasons: true ) ),
+			readiness_repositories: array( self::readiness_repo( 'owner/repo', '101', $coverage, with_empty_reasons: true, provider_code: null ) ),
 			provider_repositories: $repo_inventory,
 			task: 'repositories',
 			requested_repository_id: '101'
@@ -1375,13 +1375,15 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function readiness_repo( string $repository, ?string $id, string $coverage = 'shared', ?string $verified_secret_id = null, bool $with_empty_reasons = false ): array {
+	private static function readiness_repo( string $repository, ?string $id, string $coverage = 'shared', ?string $verified_secret_id = null, bool $with_empty_reasons = false, ?string $provider_code = 'fixture' ): array {
 		$entry = array(
-			'provider_code'         => 'fixture',
 			'repository'            => $repository,
 			'repository_id'         => $id,
 			'local_secret_coverage' => $coverage,
 		);
+		if ( null !== $provider_code ) {
+			$entry['provider_code'] = $provider_code;
+		}
 		if ( $with_empty_reasons ) {
 			$entry['reason_codes'] = array();
 		}

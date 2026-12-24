@@ -2001,7 +2001,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 1, $dashboard->add_failure_message_calls );
 		// The in-POST page names the same owner, so a native render keeps the #1331 notice.
-		self::assertContains( $token, $dashboard->refusing_lock_owners );
+		self::assertSame( array( null, $token ), $dashboard->refusing_lock_owners );
 		self::assertSame( 'unexpected_failure', $response->kind );
 		self::assertSame( $enhanced, $interaction->enhanced_redirect );
 		// The refusal loads the page instead of swapping an error into the submitted form.

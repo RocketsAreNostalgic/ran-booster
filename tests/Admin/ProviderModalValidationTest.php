@@ -56,6 +56,7 @@ final class ProviderModalValidationTest extends TestCase {
 		$base = array(
 			'has_credential_settings' => true,
 			'has_webhook_settings'    => true,
+			'secrets_url'             => null,
 			'provider'                => $this->provider(
 				array(
 					'code'             => 'bb',
@@ -461,6 +462,7 @@ final class ProviderModalValidationTest extends TestCase {
 									'label'             => 'Used org hook',
 									'scope'             => 'owner',
 									'target'            => 'acme',
+									'origin'            => 'manual',
 									'configured'        => true,
 									'push_repositories' => array(
 										array(
@@ -476,6 +478,7 @@ final class ProviderModalValidationTest extends TestCase {
 									'label'             => 'Unused org hook',
 									'scope'             => 'owner',
 									'target'            => 'idle',
+									'origin'            => 'manual',
 									'configured'        => true,
 									'push_repositories' => array(),
 								)
@@ -527,6 +530,7 @@ final class ProviderModalValidationTest extends TestCase {
 							array(
 								'label'        => 'Manual repo hook',
 								'authority_id' => '101',
+								'origin'       => 'manual',
 								'configured'   => true,
 								'editable'     => true,
 								'retired'      => false,
@@ -568,6 +572,7 @@ final class ProviderModalValidationTest extends TestCase {
 						array(
 							'label'        => 'Repo hook',
 							'authority_id' => '101',
+							'origin'       => 'manual',
 							'configured'   => true,
 							'editable'     => true,
 							'retired'      => false,
@@ -579,6 +584,7 @@ final class ProviderModalValidationTest extends TestCase {
 							'label'      => 'Shared org hook',
 							'scope'      => 'owner',
 							'target'     => 'acme',
+							'origin'     => 'manual',
 							'configured' => true,
 							'editable'   => true,
 							'retired'    => false,
@@ -739,6 +745,7 @@ final class ProviderModalValidationTest extends TestCase {
 									'label'    => 'Site hook',
 									'scope'    => 'site',
 									'target'   => '',
+									'origin'   => 'manual',
 									'editable' => true,
 									'retired'  => false,
 								)
@@ -854,6 +861,7 @@ final class ProviderModalValidationTest extends TestCase {
 								'label'    => 'Owner hook',
 								'scope'    => 'owner',
 								'target'   => 'acme',
+								'origin'   => 'manual',
 								'editable' => true,
 								'retired'  => false,
 							)
@@ -1279,7 +1287,7 @@ PHP;
 	}
 
 	/**
-	 * Build a webhook-profile fixture row without forcing the optional editable key.
+	 * Build a webhook-profile fixture row without forcing optional origin or editable keys.
 	 *
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
@@ -1291,7 +1299,6 @@ PHP;
 				'label'     => 'Webhook',
 				'scope'     => 'repository',
 				'target'    => 'acme/plugin',
-				'origin'    => 'manual',
 				'source'    => 'file',
 				'immutable' => false,
 			),
@@ -1386,22 +1393,18 @@ PHP;
 	/**
 	 * Build a repository-detail row fixture for views/provider.php tests.
 	 *
-	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function repository_detail_row( array $overrides = array() ): array {
-		return array_merge(
-			array(
-				'repository'            => 'acme/plugin',
-				'repository_id'         => '101',
-				'source_key'            => 'branch',
-				'has_branch_consumer'   => true,
-				'local_secret_coverage' => 'repository',
-				'package_summaries'     => array(),
-				'details'               => array(),
-				'actions'               => array(),
-			),
-			$overrides
+	private function repository_detail_row(): array {
+		return array(
+			'repository'            => 'acme/plugin',
+			'repository_id'         => '101',
+			'source_key'            => 'branch',
+			'has_branch_consumer'   => true,
+			'local_secret_coverage' => 'repository',
+			'package_summaries'     => array(),
+			'details'               => array(),
+			'actions'               => array(),
 		);
 	}
 
@@ -1424,12 +1427,7 @@ PHP;
 				'owners'       => array( 'acme' ),
 				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
 			);
-		$credentials_url                = is_string( $vars['credentials_url'] ?? null )
-			? $vars['credentials_url']
-			: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=' . $provider_code . '&view=credentials';
-		$secrets_url                    = is_string( $vars['secrets_url'] ?? null )
-			? $vars['secrets_url']
-			: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=' . $provider_code . '&view=signing-secrets';
+		$credentials_url                = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=' . $provider_code . '&view=credentials';
 		$provider_return_url            = is_string( $vars['provider_return_url'] ?? null ) ? $vars['provider_return_url'] : null;
 		$credential_form                = $this->credential_form(
 			is_array( $vars['credential_form'] ?? null ) ? $vars['credential_form'] : array()
@@ -1438,6 +1436,11 @@ PHP;
 		$delete_replacement_credentials = is_array( $vars['delete_replacement_credentials'] ?? null )
 			? $vars['delete_replacement_credentials']
 			: null;
+		if ( ! array_key_exists( 'secrets_url', $vars ) || is_string( $vars['secrets_url'] ) ) {
+			$secrets_url = is_string( $vars['secrets_url'] ?? null )
+				? $vars['secrets_url']
+				: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=' . $provider_code . '&view=signing-secrets';
+		}
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
@@ -1483,12 +1486,12 @@ PHP;
 	private function render_provider_view( array $vars = array() ): string {
 		$provider                            = is_array( $vars['provider'] ?? null ) ? $vars['provider'] : $this->provider();
 		$provider_view                       = is_string( $vars['provider_view'] ?? null ) ? $vars['provider_view'] : 'overview';
-		$provider_task                       = is_string( $vars['provider_task'] ?? null ) ? $vars['provider_task'] : 'repositories';
+		$provider_task                       = 'repositories';
 		$requested_repository_id             = is_string( $vars['requested_repository_id'] ?? null ) ? $vars['requested_repository_id'] : '';
 		$selected_repository_row             = is_array( $vars['selected_repository_row'] ?? null ) ? $vars['selected_repository_row'] : null;
 		$has_credential_settings             = (bool) ( $vars['has_credential_settings'] ?? false );
-		$has_webhook_settings                = (bool) ( $vars['has_webhook_settings'] ?? true );
-		$provider_has_webhook_settings       = (bool) ( $vars['provider_has_webhook_settings'] ?? true );
+		$has_webhook_settings                = true;
+		$provider_has_webhook_settings       = true;
 		$repository_inventory_available      = true;
 		$repository_integration_available    = true;
 		$storage_unavailable                 = false;
@@ -1496,12 +1499,10 @@ PHP;
 		$file_mods_disabled                  = false;
 		$webhook_profiles                    = is_array( $vars['webhook_profiles'] ?? null ) ? $vars['webhook_profiles'] : array();
 		$webhook_assistance_readiness        = is_array( $vars['webhook_assistance_readiness'] ?? null ) ? $vars['webhook_assistance_readiness'] : null;
-		$managed_repositories                = is_array( $vars['managed_repositories'] ?? null )
-			? $vars['managed_repositories']
-			: array(
-				'owners'       => array( 'acme' ),
-				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
-			);
+		$managed_repositories                = array(
+			'owners'       => array( 'acme' ),
+			'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+		);
 		$webhook_assistance_provider_capable = (bool) ( $vars['webhook_assistance_provider_capable'] ?? false );
 		$webhook_assistance_site_ready       = true;
 		$credential_row_count                = 0;

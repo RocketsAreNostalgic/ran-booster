@@ -367,6 +367,20 @@ function makeSwapModal() {
 		ownerDocument: { getElementById: () => null },
 		selectors: {
 			form,
+			'[data-swap-credential-in-use]': makeEl(),
+			'[data-swap-credential-packages]': makeEl(),
+			'[data-swap-credential-package-list]': makeEl(),
+			'[data-swap-credential-replacement]': makeEl({
+				options: [],
+				required: false,
+			}),
+			'[data-swap-credential-replacement-help]': makeEl(),
+			'[data-swap-credential-public-only]': makeEl(),
+			'[data-swap-credential-public-transfer]': makeEl(),
+			'[data-swap-credential-public-transfer-input]': makeEl({
+				checked: false,
+			}),
+			'[data-swap-credential-confirm]': makeEl(),
 			'[data-swap-credential-label]': { textContent: '' },
 		},
 	});
@@ -477,10 +491,11 @@ test('credential secret visibility reveals only entered text and resets to maske
 		},
 	});
 
-	trigger.click();
 	assert.equal(access.visibility.disabled, true);
 	assert.equal(access.visibility.hidden, true);
 	assert.equal(access.secret.type, 'password');
+
+	trigger.click();
 
 	access.secret.value = 'github_pat_test-value';
 	access.secret.fire('input');

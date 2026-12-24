@@ -92,6 +92,17 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   Default to subtracting, reusing, and deduplicating (80/20 — net growth requires a concrete
   security, bug-fix, perf, or user-visible reason); never shift complexity sideways via
   pass-through trampolines or closure-bag splits just to shrink a single file.
+  Judge concept count by **net** concrete-type and seam delta, not a blanket ban on internal
+  helpers: a cohesive `@internal` helper or type is subtraction, not bloat, **only** when it
+  delivers a net production-LoC and concept reduction **without increasing call-stack depth,
+  retaining 1-to-1 forwarding wrappers (including test-preservation shells), or passing mutating
+  callbacks/mode flags to steer divergent callers**. Callers must invoke the single owner directly.
+  Cross-repo extractions may add `+X` in a shared library only when paired with a named Core
+  deletion `-Y` (`Y > X`) verified at whole-product (`Core + Updaters`) NCLOC (`PU-021`). Keep
+  execution engines separate where required (`PU-001`), but align cross-cutting operational failure
+  semantics (locks, archive cleanup, diagnostics) rather than letting paths drift into conflicting
+  behavior. Enforce exact line-level deltas at implementation and merge—not to block lightweight
+  scope spikes or single-pair prototypes—and actively retire any seam once its consumer is removed.
 - **Secrets & disposable-site safety:** Never commit or print PATs, Bitbucket tokens, webhook
   secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`. Any change touching an
   auth header, token prefix, or secret-bearing field must satisfy the 4-layer Credential &

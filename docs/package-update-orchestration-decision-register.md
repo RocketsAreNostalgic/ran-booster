@@ -30,6 +30,19 @@ proposals may link here, but this register must remain self-contained.
   or persistent field requires the owner's approval before implementation,
   supported by a current Core-owned invariant, rejected smaller alternatives
   and an exact projected delta.
+- Evaluate concept-count discipline on **net** concrete types, seams, and
+  whole-product (`Core + Updaters`) production NCLOC (`PU-021`). A small
+  `@internal` helper is admissible as net subtraction only when callers call it
+  directly, call-stack depth does not grow, no 1-to-1 forwarding or
+  test-preservation wrapper remains, and no mutating callbacks or mode flags are
+  needed to bridge divergent policies. A cross-repo primitive addition `+X` is
+  admissible when paired with a named Core deletion `-Y` (`Y > X`) at
+  whole-product scale. Separate execution engines (`PU-001`, `PU-009`) do not
+  license conflicting operator semantics for identical cross-cutting failures
+  (locks, archive cleanup, diagnostic codes). Apply exact-delta enforcement at
+  implementation and merge—never to block lightweight scope spikes or
+  single-pair prototypes—and retire seams promptly once their consumer-removal
+  trigger is met.
 
 ## Current decisions
 

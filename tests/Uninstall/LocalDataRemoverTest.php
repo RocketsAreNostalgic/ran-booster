@@ -6,6 +6,7 @@ namespace RAN\Tests\Uninstall;
 
 // Native fixture operations prove filesystem, ownership, and WP-CLI config-path boundaries.
 
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -1684,7 +1685,7 @@ final class LocalDataRemoverTest extends TestCase {
 		try {
 			$remover->remove();
 		} catch ( \Throwable $failure ) {
-			if ( ! $failure instanceof $expected_class ) {
+			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
 				throw $failure;
 			}
 			$caught = $failure;

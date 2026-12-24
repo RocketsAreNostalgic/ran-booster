@@ -165,9 +165,13 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		self::assertCount( $entries_before_shutdown, $this->capture->snapshot()['entries'], 'Disarmed shutdown must not emit fatal logs.' );
 
 		$lines = $this->captured_lines();
-		self::assertSame( 1, preg_match( '/\[ran-booster\] attempt finished \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
 		if ( $throw_in_runner ) {
+			self::assertSame( 1, preg_match( '/\[ran-booster\] attempt reconciled as stopped \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+			self::assertSame( 0, substr_count( $lines, 'attempt finished' ), $lines );
 			self::assertSame( 1, preg_match( '/\[ran-booster\] deployment execution threw \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+		} else {
+			self::assertSame( 1, substr_count( $lines, 'attempt finished' ), $lines );
+			self::assertSame( 1, preg_match( '/\[ran-booster\] attempt finished \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
 		}
 		self::assertSame( DeploymentState::FAILED, $this->attempts->find_exact( $attempt_id )?->get_state() );
 	}
@@ -229,7 +233,8 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		self::assertStringContainsString( 'deployment execution terminated unexpectedly', $lines );
 		self::assertStringContainsString( '"reason":"fatal_memory_exhausted"', $lines );
 		self::assertSame( 1, preg_match( '/deployment execution terminated unexpectedly \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
-		self::assertSame( 1, preg_match( '/attempt finished \{[^\n]*"outcome_code":"' . $expected_code . '"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+		self::assertSame( 1, preg_match( '/attempt reconciled as stopped \{[^\n]*"outcome_code":"' . $expected_code . '"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+		self::assertStringNotContainsString( 'attempt finished', $lines );
 		self::assertStringNotContainsString( '/var/www/private-site', $lines );
 		self::assertStringNotContainsString( 'ghp_1234567890', $lines );
 		self::assertStringNotContainsString( 'Allowed memory size', $lines );
@@ -354,7 +359,8 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		$this->invoke_shutdown( null );
 
 		self::assertSame( DeploymentState::SUCCEEDED, $this->attempts->find_exact( $already_done->get_id() )?->get_state() );
-		self::assertStringNotContainsString( '"step":"attempt_finished"', $this->captured_lines() );
+		self::assertSame( 1, substr_count( $this->captured_lines(), 'attempt finished' ) );
+		self::assertStringNotContainsString( 'attempt reconciled as stopped', $this->captured_lines() );
 
 		$unwritable                          = $this->running_attempt( 'beta', 'delivery-beta-fail' );
 		$this->database->fail_query_contains = "SET state = 'failed'";
@@ -702,7 +708,8 @@ PHP;
 			self::assertStringContainsString( 'deployment execution terminated unexpectedly', $lines );
 			self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $lines );
 			self::assertSame( 1, preg_match( '/deployment execution terminated unexpectedly \{[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
-			self::assertSame( 1, preg_match( '/attempt finished \{[^\n]*"outcome_code":"' . $expected_outcome . '"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+			self::assertSame( 1, preg_match( '/attempt reconciled as stopped \{[^\n]*"outcome_code":"' . $expected_outcome . '"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines ), $lines );
+			self::assertStringNotContainsString( 'attempt finished', $lines );
 			self::assertStringNotContainsString( $script_path, $lines );
 			self::assertStringNotContainsString( 'Allowed memory size', $lines );
 		} finally {

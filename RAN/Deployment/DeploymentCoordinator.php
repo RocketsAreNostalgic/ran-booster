@@ -382,7 +382,6 @@ class DeploymentCoordinator {
 		if ( ! wp_doing_cron() ) {
 			throw new RuntimeException( 'The deployment worker is unavailable outside WordPress cron.' );
 		}
-		self::record_worker_wakeup();
 		// The worker claims only queued rows: a push, or a manual row from the Reinstall queue.
 		return $this->execute_running( $attempt, unattended: true );
 	}
@@ -860,15 +859,7 @@ class DeploymentCoordinator {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 		$outcome = $finished->get_outcome() ?? throw DeploymentStorageFailure::inconsistent();
-		BoosterLogger::log(
-			'attempt finished',
-			$finished->log_context() + array(
-				'step'           => 'attempt_finished',
-				'outcome_code'   => $outcome->get_code(),
-				'peak_memory_mb' => self::peak_memory_mb(),
-			)
-		);
-		$data = $finished->safe_data();
+		$data    = $finished->safe_data();
 		if ( null !== $this->failure_notifier
 			&& ( $unattended || 'webhook' === $data['source'] )
 			&& in_array( $finished->get_state(), array( DeploymentState::FAILED, DeploymentState::NEEDS_ATTENTION ), true )

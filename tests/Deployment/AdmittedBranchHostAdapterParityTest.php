@@ -473,18 +473,28 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 				self::assertSame( 'running', $this->database->rows[0]['state'] );
 				self::assertSame( 'running', $this->activity_facts()['deployment_state'] );
 				self::assertArrayNotHasKey( 'deployment_settled_by', $this->activity_facts() );
-				self::assertStringNotContainsString( '"step":"attempt_finished"', $lines );
+				self::assertStringNotContainsString( 'attempt reconciled as stopped', $lines );
+				self::assertStringNotContainsString( 'attempt finished', $lines );
 			} else {
 				self::assertNull( $caught );
 				self::assertIsArray( $result );
 				self::assertSame( 'worker_stopped', $result['outcome_code'] );
 				self::assertSame( 'failed', $this->database->rows[0]['state'] );
 				self::assertSame( 'runner_throw', $this->activity_facts()['deployment_settled_by'] );
-				self::assertSame( 1, substr_count( $lines, '"step":"attempt_finished"' ) );
+				self::assertSame( 1, substr_count( $lines, 'attempt reconciled as stopped' ) );
+				self::assertStringNotContainsString( 'attempt finished', $lines );
 				$this->database->on_lock_release = null;
-				$healthy                         = $coordinator->execute_manual( $command );
+				$healthy                         = null;
+				$healthy_lines                   = $this->captured_logs(
+					static function () use ( $coordinator, $command, &$healthy ): void {
+						$healthy = $coordinator->execute_manual( $command );
+					}
+				);
+				self::assertIsArray( $healthy );
 				self::assertSame( 'policy_blocked', $healthy['outcome_code'] );
 				self::assertNotSame( $result['correlation_id'], $healthy['correlation_id'] );
+				self::assertSame( 1, substr_count( $healthy_lines, 'attempt finished' ), $healthy_lines );
+				self::assertSame( 1, preg_match( '/attempt finished \{[^\n]*"outcome_code":"policy_blocked"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $healthy_lines ), $healthy_lines );
 				$facts = json_decode( (string) $this->database->activity_rows[1]['facts'], true );
 				self::assertSame( 'target_is_working_copy', $facts['branch_refusal'] ?? null );
 			}

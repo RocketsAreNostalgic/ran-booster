@@ -424,38 +424,23 @@ final readonly class PackageOperationService {
 	 * @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	private function deploy( PackageOperation $operation, ?bool &$deployment_succeeded = null, ?string $connect_identifier = null, ?\Closure $connect_ready = null ): array {
-		$result         = null === $connect_identifier || null === $connect_ready
+		$result = null === $connect_identifier || null === $connect_ready
 			? $this->deployments->execute_manual( $operation )
 			: $this->deployments->execute_connect( $operation, $connect_identifier, $connect_ready );
-		$status         = $result['status'] ?? null;
-		$correlation_id = $result['correlation_id'] ?? null;
-		$outcome_code   = $result['outcome_code'] ?? null;
-		if ( ! in_array( $status, array( 'succeeded', 'failed' ), true )
-			|| ! is_string( $correlation_id )
-			|| preg_match( '/^[a-f0-9]{32}$/D', $correlation_id ) !== 1
-			|| ! is_string( $outcome_code )
-		) {
-			throw new RuntimeException( 'The manual deployment result is invalid.' );
-		}
-		$outcome = DeploymentOutcome::from_code( $outcome_code );
-		if ( ( 'succeeded' === $status ) !== ( 'succeeded' === $outcome->get_state()->value ) ) {
-			throw new RuntimeException( 'The manual deployment result is inconsistent.' );
-		}
-
-		$safe = array(
-			'status'         => $status,
-			'correlation_id' => $correlation_id,
-			'outcome_code'   => $outcome_code,
+		$safe   = array(
+			'status'         => $result['status'],
+			'correlation_id' => $result['correlation_id'],
+			'outcome_code'   => $result['outcome_code'],
 		);
-		if ( null !== $connect_identifier && is_string( $result['resolved_ref'] ?? null ) && 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $result['resolved_ref'] ) ) {
+		if ( null !== $connect_identifier && isset( $result['resolved_ref'] ) && 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $result['resolved_ref'] ) ) {
 			$safe['resolved_ref'] = $result['resolved_ref'];
 		}
-		if ( 'failed' === $status ) {
+		if ( 'failed' === $safe['status'] ) {
 			return $safe;
 		}
 
 		$deployment_succeeded = true;
-		$already_managed      = 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $outcome_code;
+		$already_managed      = 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $safe['outcome_code'];
 		$safe['package']      = null === $connect_identifier
 			? $this->deployed_package( $operation, $already_managed )
 			: $this->find( $operation->package_type, $connect_identifier );
@@ -1060,27 +1045,30 @@ final readonly class PackageOperationService {
 	 */
 	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false, string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): array {
 		$lock_release_failed = false;
-		try {
-			$token = $this->updater_lock->acquire( $owner_operation );
-		} catch ( \Throwable $failure ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
-			throw new RuntimeException( 'Another package operation is in progress.', 0, $failure );
-		}
+		$started             = false;
+		/** @var \Throwable|null $operation_failure */
+		$operation_failure = null;
 
 		try {
-			return $operation();
-		} finally {
-			try {
-				$released = $this->updater_lock->release( $token );
-			} catch ( \Throwable $failure ) {
+			return $this->updater_lock->run(
+				static function () use ( $operation, &$started, &$operation_failure ): array {
+					$started = true;
+					try {
+						return $operation();
+					} catch ( \Throwable $failure ) {
+						$operation_failure = $failure;
+						throw $failure;
+					}
+				},
+				'Another package operation is in progress.',
+				'The package operation lock could not be released.',
+				$owner_operation
+			);
+		} catch ( \Throwable $failure ) {
+			if ( $started && $failure !== $operation_failure ) {
 				$lock_release_failed = true;
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
-				throw new RuntimeException( 'The package operation lock could not be released.', 0, $failure );
 			}
-			if ( ! $released ) {
-				$lock_release_failed = true;
-				throw new RuntimeException( 'The package operation lock could not be released.' );
-			}
+			throw $failure;
 		}
 	}
 

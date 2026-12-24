@@ -16,7 +16,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentWorker;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\BoosterLogger;
@@ -152,7 +151,7 @@ final class DeploymentCoordinatorWorkerWakeupTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_worker_and_execute_claimed_record_non_autoloaded_wakeup_and_tolerate_write_failures(): void {
+	public function test_worker_records_non_autoloaded_wakeup_once_per_run_and_tolerates_write_failures(): void {
 		$GLOBALS['ran_booster_worker_doing_cron']   = true;
 		$GLOBALS['ran_booster_test_wakeup_options'] = array();
 		$GLOBALS['ran_booster_test_wakeup_writes']  = array();
@@ -179,10 +178,10 @@ final class DeploymentCoordinatorWorkerWakeupTest extends TestCase {
 			$GLOBALS['ran_booster_test_wakeup_writes']
 		);
 
-		// execute_claimed() also records and tolerates option write throws without breaking execution.
-		$token                             = 'gh:R_demo:11111111-1111-4111-8111-111111111111';
-		$database->management['demo']      = $token;
-		$database->management_rows['demo'] = array(
+		// Draining a queued attempt writes wake-up telemetry once in DeploymentWorker without a duplicate write in execute_claimed().
+		$token                                     = 'gh:R_demo:11111111-1111-4111-8111-111111111111';
+		$database->management['demo']              = $token;
+		$database->management_rows['demo']         = array(
 			'provider'               => 'gh',
 			'provider_repository_id' => 'R_demo',
 			'repository'             => 'owner/demo',
@@ -194,10 +193,15 @@ final class DeploymentCoordinatorWorkerWakeupTest extends TestCase {
 			'source'                 => 'branch',
 			'source_revision'        => 1,
 		);
+		$GLOBALS['ran_booster_test_wakeup_writes'] = array();
+		$database->rows[]                          = $this->queued_row( 1 );
+		self::assertSame( 'processed', $worker->run_once()['status'] );
+		self::assertCount( 1, $GLOBALS['ran_booster_test_wakeup_writes'] );
+
+		// Option write throws are tolerated without breaking worker execution.
 		$GLOBALS['ran_booster_test_wakeup_write_throw'] = true;
-		$request                                        = new DeploymentRequest( 'owner/demo', null, false, 'main', 'demo', null, DeploymentPolicy::AUTOMATIC, null, 52428800, 'demo', $token );
-		$attempt                                        = $attempts->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_demo', $request, 'main', 'branch', 1 );
-		self::assertNotSame( '', $coordinator->execute_claimed( $attempt )->get_code() );
+		$database->rows[]                               = $this->queued_row( 2 );
+		self::assertSame( 'processed', $worker->run_once()['status'] );
 	}
 
 	/** @return array{0: AttemptRepositoryDatabase, 1: DeploymentAttemptRepository, 2: DeploymentCoordinator} */
